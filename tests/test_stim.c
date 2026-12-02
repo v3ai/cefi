@@ -153,6 +153,8 @@ static void test_player(void)
     ce_stim s;
     char r[48];
     int ch, lvl, i, n;
+    p_s32 a0;
+    p_u32 t0, d;
 
     /* 36-1 at 6000 rpm on an 84 MHz timer; the timer wraps during the run */
     ce_stim_init(&s, 84000000UL);
@@ -184,10 +186,13 @@ static void test_player(void)
     ce_stim_stop(&s);
     EQ(s.run, 0);
 
-    /* a pattern change while running waits for the cycle end */
+    /* a pattern change while running waits for the cycle end, and the new pattern's
+       first edge comes where it belongs in the next cycle (600 rpm: 200000 us a cycle) */
     ce_stim_init(&s, 1000000UL);
     EQ(ce_stim_start(&s, 0), 0);
     n = s.pat.n;
+    a0 = s.pat.e[0].ang;
+    t0 = s.t_next;
     ce_stim_putc(&s, 'p', r, sizeof(r), 0);
     ce_stim_putc(&s, ' ', r, sizeof(r), 0);
     ce_stim_putc(&s, 'n', r, sizeof(r), 0);
@@ -200,6 +205,27 @@ static void test_player(void)
     ce_stim_step(&s, &ch, &lvl);
     EQ(s.pat.n, 22);
     EQ(s.pi, 0);
+    d = s.t_next - (t0 + (p_u32)((p_u64)(s.pat.e[0].ang - a0 + CE_CYCLE) * 200000u / CE_CYCLE));
+    CHECK(d + 1u <= 2u);                    /* within a tick either way */
+
+    /* and to a longer pattern (NB -> 36-1), where the old last edge's slot is
+       overwritten by the rebuild: the wrap gap must use the old edge's angle */
+    ce_stim_init(&s, 1000000UL);
+    s.kind = CE_STIM_NB;
+    EQ(ce_stim_start(&s, 0), 0);
+    n = s.pat.n;
+    a0 = s.pat.e[0].ang;
+    t0 = s.t_next;
+    for (i = 0; i < 6; i++)
+        ce_stim_putc(&s, "p 36-1"[i], r, sizeof(r), 0);
+    EQ(ce_stim_putc(&s, '\n', r, sizeof(r), 0), 1);
+    EQ(strcmp(r, "ok"), 0);
+    for (i = 0; i < n; i++)
+        ce_stim_step(&s, &ch, &lvl);
+    CHECK(s.pat.n > n);
+    EQ(s.pi, 0);
+    d = s.t_next - (t0 + (p_u32)((p_u64)(s.pat.e[0].ang - a0 + CE_CYCLE) * 200000u / CE_CYCLE));
+    CHECK(d + 1u <= 2u);
 }
 
 /* send a line, return the reply ("" if none) */
@@ -318,6 +344,41 @@ static void test_protocol(void)
     EQ(s.run, 0);
 }
 
+/* an rpm change mid-run: the next gap is the new rate's, to a tick. The fraction of a
+   tick left over at the old rate is in parts of the old cycle and must not be carried
+   into the new one as whole ticks (20000 -> 10 rpm would add up to 2000). */
+static void test_rpm_change(void)
+{
+    ce_stim s;
+    int i, n, ch, lvl;
+    p_u32 t0, d;
+    p_s32 dang;
+
+    for (i = 0; i < 2; i++) {
+        ce_stim_init(&s, 84000000UL);
+        s.rpm10 = 200000u;
+        EQ(ce_stim_start(&s, 0), 0);
+        for (n = 0; n < 7; n++)
+            ce_stim_step(&s, &ch, &lvl);
+        s.rem = (p_u64)CE_CYCLE * 200000u - 1u;     /* the largest left-over at 20000 */
+        if (i == 0) {
+            EQ(strcmp(cmd(&s, "r 10", 0), "ok"), 0);
+        } else {
+            /* a ramp whose next step lands on 10 rpm: changed inside ce_stim_step */
+            s.ramp_from10 = 200000u;
+            s.ramp_to10 = 100u;
+            s.ramp_len = 1u;
+            s.ramp_el = 1u;
+        }
+        t0 = s.t_next;
+        dang = s.pat.e[s.pi + 1].ang - s.pat.e[s.pi].ang;
+        ce_stim_step(&s, &ch, &lvl);
+        EQ(s.rpm10, 100u);
+        d = s.t_next - t0 - (p_u32)((p_u64)dang * 84000000UL * 1200u / ((p_u64)CE_CYCLE * 100u));
+        CHECK(d <= 1u);
+    }
+}
+
 static void test_ramp(void)
 {
     ce_stim s;
@@ -368,4 +429,5 @@ void test_stim(void)
     test_player();
     test_protocol();
     test_ramp();
+    test_rpm_change();
 }

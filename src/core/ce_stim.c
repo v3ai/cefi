@@ -157,7 +157,8 @@ static p_u32 ramp_rpm(const ce_stim *s)
 void ce_stim_step(ce_stim *s, int *ch, int *lvl)
 {
     const ce_stim_edge *e = &s->pat.e[s->pi];
-    p_s32 dang;
+    p_s32 dang, ang = e->ang;                    /* build() below rewrites pat */
+    p_u32 rpm10 = s->rpm10;
     p_u64 num, den, dt;
     int j = s->pi + 1;
 
@@ -170,15 +171,19 @@ void ce_stim_step(ce_stim *s, int *ch, int *lvl)
             s->run = 0;
             return;
         }
-        dang = s->pat.e[0].ang + CE_CYCLE - e->ang;
+        dang = s->pat.e[0].ang + CE_CYCLE - ang;
     } else {
-        dang = s->pat.e[j].ang - e->ang;
+        dang = s->pat.e[j].ang - ang;
     }
     if (s->ramp_len != 0) {
         s->rpm10 = ramp_rpm(s);
         if (s->ramp_el >= s->ramp_len)
             s->ramp_len = 0;
     }
+    /* the remainder is in parts of the old rpm's denominator: at a new rpm, drop it
+       (under one tick) rather than add it as up to den_old / den_new ticks */
+    if (s->rpm10 != rpm10)
+        s->rem = 0;
     /* dang / 72000 of a cycle of clk * 1200 / rpm10 ticks, as an exact fraction; the
        part of a tick left over is carried to the next edge */
     den = (p_u64)CE_CYCLE * (p_u64)s->rpm10;
@@ -358,6 +363,7 @@ static const char *command(ce_stim *s, const char *l, char *reply, size_t cap, p
         if (!q || !is_end(q) || a < CE_STIM_RPM_MIN10 || a > CE_STIM_RPM_MAX10)
             return "err rpm";
         s->rpm10 = (p_u32)a;
+        s->rem = 0;                     /* in parts of the old rpm's cycle: see ce_stim_step */
         s->ramp_len = 0;
         return "ok";
     case 'n':
@@ -388,6 +394,7 @@ static const char *command(ce_stim *s, const char *l, char *reply, size_t cap, p
         s->ramp_from10 = (p_u32)a;
         s->ramp_to10 = (p_u32)b;
         s->rpm10 = (p_u32)a;
+        s->rem = 0;
         s->ramp_len = (p_u64)c * (p_u64)s->clk;
         s->ramp_el = 0;
         return "ok";
@@ -410,6 +417,8 @@ int ce_stim_putc(ce_stim *s, int c, char *reply, size_t cap, p_u32 now)
 {
     const char *r;
 
+    if (c == 0)
+        return 0;                                    /* would end the line early */
     if (c != '\n' && c != '\r') {
         if (s->nline < (int)sizeof(s->line) - 1)
             s->line[s->nline++] = (char)c;

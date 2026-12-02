@@ -36,8 +36,8 @@ centre of cylinder 1; the player starts at the first edge of the list.
 | `N-M cam [off]` | the same plus one cam tooth rising at `cam` degrees (0..719.99); `off` = angle of tooth 0 in degrees (default 0) |
 | `N-Mc [off]` | the wheel on the cam (one 720-degree turn per cycle), crank channel only |
 
-N is 3..200 and M is 1..N-2; the edges of both turns must fit 260 (so N-M is at most 64 on
-the crank). Cam teeth and the cam phase are 20 degrees high. Examples: `p 36-1`,
+N is 3..200 and M is 1..N-2; the edges of both turns must fit 260 (so N-M is at most 65 on
+the crank, 64 with a cam tooth). Cam teeth and the cam phase are 20 degrees high. Examples: `p 36-1`,
 `p 60-2 100`, `p 36-1 100 -80`, `p 24-1c`.
 
 ## Protocol
@@ -81,7 +81,11 @@ its pin from the TIM2 compare interrupt, the only interrupt that is enabled, at 
 priority, as the first thing the handler does. The remaining jitter is the interrupt
 latency's variation (a few cycles at 168 MHz, tens of nanoseconds). Parsing a command line
 masks the interrupt for some microseconds, so one edge can be late by that much if you type
-while playing; send commands in the gaps if you are measuring jitter. The timer is exact
+while playing; send commands in the gaps if you are measuring jitter. A command that builds
+a pattern (`p`, `n`, `g`) takes longer with the interrupt masked, and a pattern change
+while playing is built inside the interrupt at the cycle's end; at high rpm on a wheel with
+many teeth that can make the next few edges late (they then come back to back). Change
+patterns while stopped, or ignore the first cycle after a change. The timer is exact
 to the 8 MHz crystal, which is measured against the HSI at start-up as in the engine
 firmware (`clock.c`).
 

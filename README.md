@@ -11,7 +11,7 @@ Engine-control firmware written as a small replacement for rusEFI. Boards so far
 [miata-ecus](https://github.com/v3ai/miata-ecus) boards (STM32F405VG; STM32F407VG up to
 rev 0.11) and rusEFI's Proteus (F4). Adding an STM32F4 board means writing one header;
 see [docs/BOARDS.md](docs/BOARDS.md). Engines with 1–12 cylinders, any firing order, on
-the Miata triggers or any missing-tooth wheel.
+the Miata triggers, any missing-tooth wheel, Toyota 36-2, Subaru 36-2-2-2 or Subaru 6/7.
 
 **Building it needs a POSIX shell and `arm-none-eabi-gcc`. Nothing else.** There is no
 make, no Java, no Python, no RTOS, no vendor HAL, no submodules and no code generator
@@ -143,7 +143,8 @@ src/core/          the engine, in Universal C (C89, no UB, integers only, no har
   ce_math          fixed-point helpers, interpolation, CRC32
   ce_cfg           the tune page: one X-macro list -> struct, LE codec, field table
   ce_presets       starting tunes for each NA / NB
-  ce_trig          NA / NB trigger decoders, NB cam phase
+  ce_trig          NA / NB and missing-tooth trigger decoders, NB cam phase
+  ce_trigtab       table-driven trigger shapes (Toyota 36-2, Subaru 36-2-2-2, 6/7)
   ce_sched         sorted output-event queue
   ce_engine        sensors, fuel and spark, cuts, per-tooth scheduling, output channels
   ce_aux           idle, VVT, boost, alternator, fans, A/C, relays, GPPWM, nitrous, bench test
