@@ -5,6 +5,15 @@ only, with the engine logic in Universal C. 0.2 covered the miata-ecus board. Wh
 removes the Miata assumptions, then widens hardware support, then fills the remaining
 features.
 
+## Milestone 0: the bench
+
+1. **Done: trigger stimulator.** `./build.sh stim` builds a second firmware that plays
+   Miata NA, NB and N-M wheel patterns (optional cam tooth, cam phase, rpm ramps) out of
+   two pins of an STM32F407 Discovery, driven over USB serial. The pattern geometry is
+   shared with the tests' simulator (`src/core/ce_stim.c`). See [BENCH.md](BENCH.md).
+   Not done: a UART command path (Nucleo boards), VR-level output, patterns beyond the
+   three above, and a run on real hardware and an ECU.
+
 ## Phase 1: the engine, not the Miata (core, testable on the host)
 
 1. **Done (0.3):** **Any cylinder count (1–12) and firing order.** Even-fire spacing from the cylinder

@@ -10,6 +10,10 @@
 #include "stm32f4.h"
 #include "usb.h"
 
+#ifndef USB_PRODUCT
+#define USB_PRODUCT "cefi engine controller"
+#endif
+
 #define EPENA  (1u << 31)
 #define EPDIS  (1u << 30)
 #define SD0PID (1u << 28)
@@ -122,7 +126,7 @@ static void flush_fifos(void)
 
 static size_t string_desc(unsigned idx, uint8_t *out)
 {
-    static const char *const s[3] = { "cefi", "cefi engine controller", 0 };
+    static const char *const s[3] = { "cefi", USB_PRODUCT, 0 };
     char serial[25];
     const char *str;
     size_t i, n;

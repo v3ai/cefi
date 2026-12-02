@@ -28,7 +28,8 @@ BOARD=proteus-f4 ./build.sh fw   # firmware for another board (src/boards/<name>
 ./build.sh strict     # the tests under gcc and clang at -std=c89 c99 c11 c17 c2x
 ./build.sh armtest    # the same tests on an emulated Cortex-M4 (needs qemu-system-arm)
 ./build.sh ini        # regenerate ini/cefi.ini (needs a host cc)
-./build.sh all        # test, strict, every board's fw and armtest
+./build.sh stim       # the trigger stimulator firmware for a bench, see docs/BENCH.md
+./build.sh all        # test, strict, every board's fw, the stim fw and armtest
 ```
 
 `build.sh` finds `arm-none-eabi-gcc` on `PATH`, or in `~/.local/opt/arm-gnu-toolchain-*/bin`

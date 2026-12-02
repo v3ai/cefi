@@ -5,6 +5,9 @@
 #                        default miata-ecus; boards are src/boards/<name>/board.h
 #                        -> build/fw/<board>/cefi.elf .bin .hex
 #   ./build.sh boards    firmware for every board
+#   ./build.sh stim      the trigger stimulator firmware (STM32F407 Discovery), see
+#                        docs/BENCH.md -> build/fw/stim/stim.elf .bin .hex
+#   ./build.sh stimboot  boot the stim image in QEMU (netduinoplus2) and check it runs
 #   ./build.sh test      engine core + tests on this computer (cc), run them
 #   ./build.sh strict    the universal-C check: core + tests under gcc and clang,
 #                        -std=c89 c99 c11 c17 c2x, every warning an error
@@ -12,7 +15,7 @@
 #                        (qemu-system-arm, semihosting); the output digest must
 #                        match the host run
 #   ./build.sh ini       regenerate ini/cefi.ini from the tune layout (cc)
-#   ./build.sh all       test, strict, every board's fw, armtest
+#   ./build.sh all       test, strict, every board's fw, the stim fw and its QEMU boot, armtest
 #   ./build.sh clean
 #
 # Env: CC (host compiler, default cc), CROSS (default arm-none-eabi-), JOBS, BOARD,
@@ -135,6 +138,32 @@ firmware() {
     echo "firmware: $FW/cefi.bin (board $BOARD, flash at 0x08000000)"
 }
 
+# The trigger stimulator: portable pattern code from the core, plus the F4 start-up,
+# clock and USB code shared with the engine firmware; its own main and board header.
+stim() {
+    find_cross
+    FW=build/fw/stim
+    PLAT=src/plat/stm32f4
+    rm -rf "$FW"
+    mkdir -p "$FW"
+    # shellcheck disable=SC2086
+    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $WARN -Isrc/core -c \
+        src/core/ce_stim.c src/core/ce_math.c src/core/p_util.c
+    # shellcheck disable=SC2086
+    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
+        -Isrc/core -Isrc/plat/stim -I$PLAT -DUSB_PRODUCT='"cefi trigger stimulator"' \
+        -c $PLAT/startup.c $PLAT/clock.c $PLAT/usb.c src/plat/stim/main.c
+    mv ./*.o "$FW"/
+    # shellcheck disable=SC2086
+    ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
+        -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,-Map="$FW/stim.map" \
+        "$FW"/*.o -o "$FW/stim.elf"
+    ${CROSS}objcopy -O binary "$FW/stim.elf" "$FW/stim.bin"
+    ${CROSS}objcopy -O ihex "$FW/stim.elf" "$FW/stim.hex"
+    ${CROSS}size "$FW/stim.elf"
+    echo "stim: $FW/stim.bin (STM32F407 Discovery, flash at 0x08000000)"
+}
+
 all_boards() {
     for b in $(ls src/boards); do
         BOARD=$b
@@ -164,6 +193,35 @@ armtest() {
     fi
 }
 
+# Boot the stim image on QEMU's STM32F405 machine (netduinoplus2) and read it back through
+# the monitor: the player's state was initialised (main ran past start-up and the clock)
+# and the CPU is inside main, not in the fault handler. QEMU forces the no-crystal path,
+# so USB and the commands cannot be tried, and it does not model GPIO or the timer
+# compare interrupt, so no edges can be seen: see docs/BENCH.md.
+stimboot() {
+    find_cross
+    command -v qemu-system-arm >/dev/null 2>&1 || { echo "stimboot: qemu-system-arm not found" >&2; exit 1; }
+    [ -f build/fw/stim/stim.elf ] || stim
+    elf=build/fw/stim/stim.elf
+    st=$(${CROSS}nm $elf | awk '$3 == "st" { print $1 }')
+    lo=$(${CROSS}nm $elf | awk '$3 == "main" { print $1 }')
+    hi=$(${CROSS}nm $elf | awk '$3 == "Default_Handler" { print $1 }')
+    out=$( (sleep 2; echo "xp /32wx 0x$st"; echo "info registers"; echo quit) |
+        timeout 30 qemu-system-arm -M netduinoplus2 -kernel $elf -nographic -serial none \
+            -monitor stdio 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' ) || true
+    echo "$out" | grep -a '^0000' | tail -8
+    echo "$out" | grep -aq '0x312d3633' || { echo "stimboot: player state not initialised" >&2; exit 1; }
+    echo "$out" | grep -aq '0x00001770' || { echo "stimboot: default rpm missing" >&2; exit 1; }
+    pc=$(echo "$out" | grep -ao 'R15=[0-9a-f]*' | head -1 | cut -d= -f2)
+    [ -n "$pc" ] || { echo "stimboot: no register dump" >&2; exit 1; }
+    if [ $((0x$pc)) -ge $((0x$lo & ~1)) ] && [ $((0x$pc)) -lt $((0x$hi)) ]; then
+        echo "stimboot: stim image running in main (pc $pc), player initialised"
+    else
+        echo "stimboot: pc $pc outside main ($lo..$hi)" >&2
+        exit 1
+    fi
+}
+
 ini() {
     mkdir -p build/host ini
     # shellcheck disable=SC2086
@@ -176,11 +234,13 @@ ini() {
 case ${1:-fw} in
     fw)      firmware ;;
     boards)  all_boards ;;
+    stim)    stim ;;
+    stimboot) stimboot ;;
     test)    host_test ;;
     strict)  strict ;;
     armtest) armtest ;;
     ini)     ini ;;
-    all)     host_test; strict; all_boards; armtest ;;
+    all)     host_test; strict; all_boards; stim; stimboot; armtest ;;
     clean)   rm -rf build ;;
     *)       sed -n '2,20p' "$0"; exit 1 ;;
 esac
