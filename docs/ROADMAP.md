@@ -104,9 +104,13 @@ cam teeth over 720 deg, and how many gaps to match. The decoder finds sync from 
 measured gap ratios, tracks the tooth index, resolves the 720 deg phase from the cam
 teeth, and drops sync on a mismatch. Shapes so far: Toyota 36-2, Subaru 36-2-2-2 (EJ
 crank, half sync), Subaru 6/7 (needs the cam pattern). Chosen with
-`trigger_type = table shape` and `trig_shape`. Still open: the missing-tooth wheel as a
-table, a per-shape gap tolerance for very slow cranking, and cam noise at start-up
-that mimics the other turn's cam teeth (once locked, the phase never moves on noise).
+`trigger_type = table shape` and `trig_shape`. A place found from the gaps counts only
+after a whole repeat has tracked against the table, and the cam phase is decided over a
+whole cycle (every cam tooth present, the fewest stray pulses), so a stray crank or cam
+edge no longer re-syncs a tooth or 180 deg off. Still open: the missing-tooth wheel as
+a table, a per-shape gap tolerance for very slow cranking, faster re-sync under heavy
+noise (a clean repeat is needed: 34 teeth on Toyota), and a stray edge at 75-80% of a
+6/7 gap, which passes as the tooth and gives up to 3 teeth early before sync drops.
 
 Order, by how common the engines are on rusEFI's boards:
 1. 36-2-2-2 (Subaru, some Mazda);

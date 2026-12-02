@@ -197,6 +197,7 @@ void ce_trigtab_reset(ce_trig *t)
     t->tt_bad = 0;
     t->tt_turns = 0;
     t->tt_nrej = 0;
+    t->tt_conf = 0;
     t->tt_nteeth = 0;
     t->tt_gd = 0;
     t->tt_gn = 0;
@@ -207,7 +208,7 @@ static void set_level(ce_trig *t)
     const ce_shape *sh = t->tt_shape;
     int was = t->sync, lv;
 
-    if (!t->tt_trk)
+    if (!t->tt_trk || t->tt_conf > 0)
         lv = CE_SYNC_NONE;
     else if (t->tt_k >= 0)
         lv = CE_SYNC_FULL;
@@ -296,18 +297,15 @@ static int near_cam(const ce_shape *sh, p_s32 a, p_s32 *dev)
     return 1;
 }
 
-/* Is repeat k of the pattern consistent with the cam edges recorded so far? Every
-   edge must fit a cam tooth, and every cam tooth that fell inside the travelled span
-   (less the tolerance at both ends) must have an edge. */
-static int hyp_ok(const ce_trig *t, int k)
+/* How well does repeat k of the pattern explain the cam edges recorded so far? Gives
+   the edges that fit no cam tooth (strays), or -1 if a cam tooth that fell inside the
+   travelled span (less the tolerance at both ends) has no edge. */
+static int hyp_strays(const ce_trig *t, int k)
 {
     const ce_shape *sh = t->tt_shape;
     p_s32 base = sh_ang(sh, t->tt_r0 + k * t->tt_s), rel, dev;
-    int c, e, found;
+    int c, e, found, strays = 0;
 
-    for (e = 0; e < t->tt_nc; e++)
-        if (!near_cam(sh, ce_wrap(base + t->tt_ca[e], CE_CYCLE), &dev))
-            return 0;
     for (c = 0; c < sh->ncam; c++) {
         rel = ce_wrap(sh->cam[c] - base, CE_CYCLE);
         if (rel < sh->cam_tol || rel + sh->cam_tol > t->tt_abs)
@@ -317,38 +315,59 @@ static int hyp_ok(const ce_trig *t, int k)
             if (iabs(t->tt_ca[e] - rel) <= sh->cam_tol)
                 found = 1;
         if (!found)
-            return 0;
+            return -1;
     }
-    return 1;
+    for (e = 0; e < t->tt_nc; e++)
+        if (!near_cam(sh, ce_wrap(base + t->tt_ca[e], CE_CYCLE), &dev))
+            strays++;
+    return strays;
 }
 
+#define TT_MAXSTRAY 2
+
+/* Decide the 720-degree phase once a whole cycle of cam edges is on record. Before
+   that a stray cam pulse can fit a wrong repeat while ruling out the right one (some
+   cam patterns, like Subaru's 7 teeth, look alike at 180-degree shifts). Over a whole
+   cycle a wrong repeat misses real cam teeth, so the one repeat that has every tooth
+   and the fewest strays (at most TT_MAXSTRAY) wins; strays then never move the phase,
+   and a stray every cycle does not keep it from being found. */
 static void try_resolve(ce_trig *t)
 {
-    int k, m = t->tt_nt / t->tt_s, nvalid = 0, kv = 0;
+    int k, m = t->tt_nt / t->tt_s, best = -1, kv = 0, tie = 0, n;
 
-    if (t->tt_nc == 0)
+    if (t->tt_nc == 0 || t->tt_abs < CE_CYCLE)
         return;
-    for (k = 0; k < m; k++)
-        if (hyp_ok(t, k)) {
-            nvalid++;
+    for (k = 0; k < m; k++) {
+        n = hyp_strays(t, k);
+        if (n < 0)
+            continue;
+        if (best < 0 || n < best) {
+            best = n;
             kv = k;
+            tie = 0;
+        } else if (n == best) {
+            tie = 1;
         }
-    if (nvalid == 1) {
+    }
+    if (best >= 0 && best <= TT_MAXSTRAY && !tie) {
+        t->noise += (p_u32)best;
         t->tt_k = kv;
         t->tt_i = (t->tt_r0 + kv * t->tt_s + t->tt_steps) % t->tt_nt;
         t->tt_turns = 0;
         t->tt_bad = 0;
         t->tt_nc = 0;
         set_level(t);
-    } else if (nvalid == 0) {
-        t->noise++;              /* an edge that fits nowhere: start the record over */
-        reset_origin(t);
-    } else if (t->tt_abs >= CE_CYCLE) {
+    } else {
+        t->noise++;              /* nothing fits clearly: start the record over */
         reset_origin(t);
     }
 }
 
-/* look for the one place that fits the last win gaps */
+/* Look for the one place that fits the last win gaps. The window may hold a stray
+   edge that happens to look like the pattern's gap, so a place found here only counts
+   after a whole repeat of the pattern has been tracked against the table (a wrong place
+   meets the real gap where the table has an ordinary one, and drops). Until then there
+   is no sync, the speed ring holds only tracked teeth, and cam edges are not recorded. */
 static int acquire(ce_trig *t)
 {
     const ce_shape *sh = t->tt_shape;
@@ -375,9 +394,10 @@ static int acquire(ce_trig *t)
     reset_origin(t);
     t->tt_gd = d[0];
     t->tt_gn = sh_gap(sh, found - 1);
+    t->tt_conf = t->tt_s;
     t->mt_nr = 0;
-    for (j = sh->win; j >= 0; j--)
-        ce_trig_ring(t, t->tt_t[j], j == sh->win ? 0L : sh_gap(sh, found - 1 - j));
+    t->rev_us = 0;
+    ce_trig_ring(t, t->tt_t[0], 0L);
     return 1;
 }
 
@@ -433,6 +453,12 @@ int ce_trigtab_crank(ce_trig *t, p_u32 now)
     t->tt_gn = n;
     add_time(t, now);
     ce_trig_ring(t, now, n);
+    if (t->tt_conf > 0) {
+        t->tt_i = (t->tt_i + 1) % (t->tt_k < 0 ? t->tt_s : t->tt_nt);
+        if (--t->tt_conf == 0)
+            reset_origin(t);                 /* confirmed: record cam edges from here */
+        return emit(t);
+    }
     if (t->tt_k < 0) {
         t->tt_abs += n;
         t->tt_steps++;
@@ -452,7 +478,8 @@ void ce_trigtab_cam(ce_trig *t, p_u32 now)
     const ce_shape *sh = t->tt_shape;
     p_s32 since, dev;
 
-    if (sh == 0 || sh->ncam == 0 || !t->tt_trk || t->rev_us == 0u || t->tt_nteeth == 0)
+    if (sh == 0 || sh->ncam == 0 || !t->tt_trk || t->tt_conf > 0 || t->rev_us == 0u ||
+        t->tt_nteeth == 0)
         return;
     since = (p_s32)ce_udiv_round((p_u64)ce_time_since(now, t->tt_t[0]) * (p_u64)CE_REV,
                                  (p_u64)t->rev_us);

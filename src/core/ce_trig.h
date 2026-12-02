@@ -88,6 +88,7 @@ typedef struct ce_trig {
     int tt_bad;            /* cam edges in a row that fit no table tooth */
     int tt_turns;          /* crank turns since the last cam edge that fit */
     int tt_nrej;           /* teeth in a row rejected as noise */
+    int tt_conf;           /* teeth still to track before an acquired position counts */
     int tt_nteeth;         /* entries in tt_t */
     p_u32 tt_t[8];         /* times of the last accepted teeth, [0] newest */
     p_u32 tt_gd;           /* last gap, us, and the table's angle for it, cdeg */

@@ -895,6 +895,68 @@ static void stress(int id, int kind, int scen, const char *what)
     CHECK(s->good_angle > 100);
 }
 
+/* One stray crank edge, once, at pct % of the gap after the gap-th crank tooth of the
+   cycle (on 6/7 also a stray cam pulse where a cam tooth would be 180 deg on, while
+   the decoder finds the phase again). Whatever the decoder does with it, no tooth may
+   be reported at a wrong angle, and sync must come back. */
+static void one_stray(int id, int gap, int pct)
+{
+    static pat_edge save[MAXPAT];
+    sim *s = &S;
+    const p_u32 rpm = 4000u;
+    int full = shape_full(id) ? CE_SYNC_FULL : CE_SYNC_HALF, nsave, i, j, cnt = -1;
+    p_s32 a, b;
+
+    shape_setup(s, id, 0, 4, "1342", shape_full(id) ? CE_IGN_COP : CE_IGN_WASTED,
+                shape_full(id) ? CE_INJ_SEQ : CE_INJ_BATCH);
+    run(s, 250, 6);
+    ramp(s, 250, rpm);
+    run(s, rpm, 4);
+    EQ(s->e.trig.sync, full);
+    nsave = s->npat;
+    memcpy(save, s->pat, sizeof(save[0]) * (size_t)nsave);
+    for (i = 0; i < nsave; i++)
+        if (s->pat[i].ch == 0 && s->pat[i].lvl == 1 && ++cnt == gap)
+            break;
+    for (j = i + 1; j < nsave && !(s->pat[j].ch == 0 && s->pat[j].lvl == 1); j++)
+        ;
+    a = s->pat[i].ang;
+    b = j < nsave ? s->pat[j].ang : s->pat[0].ang + CE_CYCLE;
+    a += (b - a) * (p_s32)pct / (p_s32)100;
+    s->pat[s->npat].ang = ce_wrap(a, CE_CYCLE);
+    s->pat[s->npat].ch = 0;
+    s->pat[s->npat++].lvl = 1;
+    s->pat[s->npat].ang = ce_wrap(a + 50L, CE_CYCLE);
+    s->pat[s->npat].ch = 0;
+    s->pat[s->npat++].lvl = 0;
+    if (shape_full(id))
+        pulse(s, 18500L, 1);
+    sort_pat(s);
+    resume(s);
+    s->bad_angle = 0;
+    s->good_angle = 0;
+    run(s, rpm, 1);
+    /* the crank edge was once; the cam pulse stays while the phase is found again */
+    memcpy(s->pat, save, sizeof(save[0]) * (size_t)nsave);
+    s->npat = nsave;
+    if (shape_full(id)) {
+        pulse(s, 18500L, 1);
+        sort_pat(s);
+    }
+    resume(s);
+    run(s, rpm, 4);
+    memcpy(s->pat, save, sizeof(save[0]) * (size_t)nsave);
+    s->npat = nsave;
+    resume(s);
+    run(s, rpm, 4);
+    if (s->bad_angle || s->e.trig.sync != full)
+        printf("  one stray edge (shape %d, gap %d, %d%%): %d bad angles, sync %d\n", id, gap,
+               pct, s->bad_angle, s->e.trig.sync);
+    EQ(s->bad_angle, 0);
+    EQ(s->e.trig.sync, full);
+    CHECK(s->good_angle > 50);
+}
+
 static void test_shapes(void)
 {
     ce_trig t;
@@ -942,8 +1004,9 @@ static void test_shapes(void)
     S.c.trig_shape = 0;
     CHECK(ce_cfg_check(&S.c) != 0);
 
-    /* Toyota 36-2 by hand at 6000 rpm (10 deg = 278 us): sync at the first tooth
-       after the gap, whatever tooth the first edge was */
+    /* Toyota 36-2 by hand at 6000 rpm (10 deg = 278 us): the place is found at the
+       first tooth after the gap, whatever tooth the first edge was, and counts once a
+       whole turn has been tracked against the table: sync at the next tooth 0 */
     ce_trig_init(&t, CE_TRIG_SHAPE, 100, 0, 0, 0);
     ce_trig_shape(&t, CE_SHAPE_TOYOTA_36_2);
     for (i = 0; i < 33; i++) {
@@ -952,7 +1015,17 @@ static void test_shapes(void)
         ce_trig_edge(&t, 0, 0, now + 100u);
     }
     EQ(t.sync, CE_SYNC_NONE);              /* only equal gaps so far: no place found */
-    now += 834u;                            /* tooth 0 */
+    now += 834u;                            /* tooth 0: found, not yet confirmed */
+    EQ(ce_trig_edge(&t, 0, 1, now), CE_TRIG_NOTHING);
+    ce_trig_edge(&t, 0, 0, now + 100u);
+    EQ(t.sync, CE_SYNC_NONE);
+    for (i = 0; i < 33; i++) {
+        now += 278u;
+        EQ(ce_trig_edge(&t, 0, 1, now), CE_TRIG_NOTHING);
+        ce_trig_edge(&t, 0, 0, now + 100u);
+    }
+    EQ(t.sync, CE_SYNC_NONE);
+    now += 834u;                            /* tooth 0 again: confirmed */
     EQ(ce_trig_edge(&t, 0, 1, now), CE_TRIG_TOOTH);
     ce_trig_edge(&t, 0, 0, now + 100u);
     EQ(t.sync, CE_SYNC_HALF);
@@ -989,6 +1062,19 @@ static void test_shapes(void)
     stress(CE_SHAPE_SUBARU_6_7, ST_CAM_NOISE, 0, "cam noise");
     stress(CE_SHAPE_SUBARU_6_7, ST_CAM_NOISE_START, 0, "cam noise from the start");
     stress(CE_SHAPE_SUBARU_6_7, ST_CAM_STOPS, 0, "cam stops");
+
+    /* one stray crank edge late in each gap of the cycle: once it re-syncs on a wrong
+       place (a tooth off, or 180 deg off on 6/7 with a stray cam pulse) */
+    for (id = 0; id < CE_NSHAPES; id++) {
+        sh = ce_trigtab_shape(id);
+        sc = sh->turn == CE_REV ? 2 * sh->n : sh->n;    /* crank teeth in a cycle */
+        for (i = 0; i < sc; i++) {
+            one_stray(id, i, 62);
+            one_stray(id, i, 66);
+            one_stray(id, i, 70);
+            one_stray(id, i, 74);
+        }
+    }
 }
 
 static void test_layouts(void)
