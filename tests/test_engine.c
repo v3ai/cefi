@@ -19,7 +19,7 @@ static const pat_edge na_pat[12] = {
 };
 
 #define MAXLOG 6000
-#define MAXPAT 24
+#define MAXPAT 260
 
 typedef struct sim {
     ce_cfg c;
@@ -99,6 +99,36 @@ static void pat_nb(sim *s, p_s32 cam_sync, p_s32 vvt)
         s->pat[n++].lvl = 0;
     }
     s->npat = n;
+    sort_pat(s);
+}
+
+/* missing-tooth wheel: teeth rising at off + k * turn / n (k = 0 first after the gap),
+   half a tooth high; on the crank repeated each turn. cam >= 0: one cam tooth rising at
+   cam + vvt, 20 deg high. */
+static void pat_wheel(sim *s, int n, int m, int on_cam, p_s32 off, p_s32 cam, p_s32 vvt)
+{
+    p_s32 turn = on_cam ? CE_CYCLE : CE_REV, a;
+    int k, r, cnt = 0;
+
+    for (r = 0; r < (on_cam ? 1 : 2); r++)
+        for (k = 0; k < n - m; k++) {
+            a = off + (p_s32)k * turn / (p_s32)n + (p_s32)r * CE_REV;
+            s->pat[cnt].ang = ce_wrap(a, CE_CYCLE);
+            s->pat[cnt].ch = 0;
+            s->pat[cnt++].lvl = 1;
+            s->pat[cnt].ang = ce_wrap(a + turn / (p_s32)n / 2, CE_CYCLE);
+            s->pat[cnt].ch = 0;
+            s->pat[cnt++].lvl = 0;
+        }
+    if (cam >= 0) {
+        s->pat[cnt].ang = ce_wrap(cam + vvt, CE_CYCLE);
+        s->pat[cnt].ch = 1;
+        s->pat[cnt++].lvl = 1;
+        s->pat[cnt].ang = ce_wrap(cam + vvt + 2000, CE_CYCLE);
+        s->pat[cnt].ch = 1;
+        s->pat[cnt++].lvl = 0;
+    }
+    s->npat = cnt;
     sort_pat(s);
 }
 
@@ -432,6 +462,126 @@ static void layout(int n, const char *order, int ign, int inj, p_u32 rpm, const 
     CHECK(s->max_coil_on <= (p_u32)s->c.max_dwell);
 }
 
+/* an engine on a missing-tooth wheel: off = tooth 0 angle (cdeg), cam < 0 none */
+static void wheel(int n, int m, int on_cam, p_s32 off, p_s32 cam, p_s32 vvt, int cyl, const char *order,
+                  int ign, int inj, p_u32 rpm, const char *what)
+{
+    sim *s = &S;
+    int k, mark;
+
+    sim_init(s, 0);
+    s->c.trigger_type = CE_TRIG_WHEEL;
+    s->c.trig_teeth = (p_u8)n;
+    s->c.trig_missing = (p_u8)m;
+    s->c.trig_on_cam = (p_u8)on_cam;
+    s->c.trig_cam = cam >= 0 ? 1u : 0u;
+    s->c.trigger_offset = (p_s16)(off / 10);
+    s->c.cam_sync_angle = (p_s16)((cam >= 0 ? cam : 0) / 10);
+    s->c.cylinders = (p_u8)cyl;
+    memset(s->c.firing_order, 0, sizeof(s->c.firing_order));
+    for (k = 0; k < cyl; k++)
+        s->c.firing_order[k] = (p_u8)(order[k] - '0');
+    s->c.ign_mode = (p_u8)ign;
+    s->c.inj_mode = (p_u8)inj;
+    if (ce_cfg_check(&s->c)) {
+        printf("  %s: tune refused: %s\n", what, ce_cfg_check(&s->c));
+        CHECK(0);
+        return;
+    }
+    pat_wheel(s, n, m, on_cam, off, cam, vvt);
+    sim_start(s);
+    run(s, 250, 4);
+    CHECK(s->e.trig.sync != CE_SYNC_NONE);
+    ramp(s, 250, rpm);
+    run(s, rpm, 10);
+    mark = s->n;
+    run(s, rpm, 10);
+    EQ(s->e.trig.sync, (on_cam || cam >= 0) ? CE_SYNC_FULL : CE_SYNC_HALF);
+    analyze(s, mark, ign == CE_IGN_SINGLE ? 2 : ign == CE_IGN_COP, inj == CE_INJ_SEQ, what);
+    EQ(s->e.trig.errors, 0);
+    EQ(s->e.trig.noise, 0);
+    EQ(s->e.q.dropped, 0);
+    CHECK(s->max_coil_on <= (p_u32)s->c.max_dwell);
+    if (cam >= 0 && !on_cam)
+        NEAR(s->e.trig.cam_dev, vvt, 30);
+}
+
+static void test_wheels(void)
+{
+    ce_trig t;
+    p_u32 now = 1000u;
+    int i, k;
+
+    /* 36-1, tooth 0 at 80 deg BTDC (Ford-style), cam at 100 deg: 4 cyl COP/seq */
+    wheel(36, 1, 0, -8000, 10000, 0, 4, "1342", CE_IGN_COP, CE_INJ_SEQ, 6000, "36-1+cam 6000 COP/seq");
+    /* the same with the cam 20 deg late: still in sync, phase measured */
+    wheel(36, 1, 0, -8000, 10000, 2000, 4, "1342", CE_IGN_COP, CE_INJ_SEQ, 3000, "36-1+cam late cam");
+    /* 60-2 crank only: half sync, wasted spark and batch */
+    wheel(60, 2, 0, -11400, -1, 0, 4, "1342", CE_IGN_WASTED, CE_INJ_BATCH, 7000, "60-2 7000 wasted/batch");
+    /* 60-2 + cam on a V8 */
+    wheel(60, 2, 0, 2000, 30000, 0, 8, "18436572", CE_IGN_COP, CE_INJ_SEQ, 6000, "60-2+cam V8 COP/seq");
+    /* 36-1 on the cam: 720-degree sync from the wheel alone, I6 */
+    wheel(36, 1, 1, 0, -1, 0, 6, "153624", CE_IGN_COP, CE_INJ_SEQ, 5000, "36-1 cam wheel I6 COP/seq");
+    /* 12-1 + cam, 3 cylinders */
+    wheel(12, 1, 0, -6000, 20000, 0, 3, "123", CE_IGN_COP, CE_INJ_SEQ, 4000, "12-1+cam 3 cyl COP/seq");
+    /* 24-1 + cam, 5 cylinders on one coil */
+    wheel(24, 1, 0, 1000, 5000, 0, 5, "12453", CE_IGN_SINGLE, CE_INJ_BATCH, 2000, "24-1+cam 5 cyl distributor");
+    /* 4-1, the fewest useful teeth */
+    wheel(4, 1, 0, 0, 20000, 0, 4, "1342", CE_IGN_COP, CE_INJ_SEQ, 3000, "4-1+cam COP/seq");
+
+    /* decoder details on a 36-1 crank wheel at 6000 rpm (10 deg = 277.8 us) */
+    ce_trig_init(&t, CE_TRIG_WHEEL, 0, 0, 0, 0);
+    ce_trig_wheel(&t, 36, 1, 0, 1);
+    for (i = 0; i < 3 * 35; i++) {
+        k = i % 35;
+        now += (k == 0) ? 556u : 278u;  /* tooth 0 comes after the double gap */
+        ce_trig_edge(&t, 0, 1, now);
+        ce_trig_edge(&t, 0, 0, now + 100u);
+    }
+    EQ(t.sync, CE_SYNC_HALF);
+    EQ(t.mt_k, 34);
+    NEAR((long)ce_trig_rpm(&t), 6000L, 10L);
+    EQ(t.errors, 0);
+    /* a noise spike between teeth is rejected */
+    ce_trig_edge(&t, 0, 1, now + 30u);
+    ce_trig_edge(&t, 0, 0, now + 40u);
+    EQ(t.noise, 1);
+    EQ(t.sync, CE_SYNC_HALF);
+    /* a lost tooth: the gap arrives where tooth 34 should be, wait - 33 teeth then a gap */
+    now += 556u;
+    ce_trig_edge(&t, 0, 1, now);          /* tooth 0 */
+    ce_trig_edge(&t, 0, 0, now + 100u);
+    for (k = 1; k < 20; k++) {
+        now += 278u;
+        ce_trig_edge(&t, 0, 1, now);
+        ce_trig_edge(&t, 0, 0, now + 100u);
+    }
+    now += 556u;                          /* tooth 20 missing */
+    ce_trig_edge(&t, 0, 1, now);
+    ce_trig_edge(&t, 0, 0, now + 100u);
+    EQ(t.errors, 1);
+    CHECK(t.sync == CE_SYNC_HALF || t.sync == CE_SYNC_NONE);
+    /* with the cam: full sync; then the cam stops and it falls back to half */
+    for (i = 0; i < 4 * 35 + 15; i++) {
+        k = i % 35;
+        now += (k == 0) ? 556u : 278u;
+        ce_trig_edge(&t, 0, 1, now);
+        ce_trig_edge(&t, 0, 0, now + 100u);
+    }
+    ce_trig_edge(&t, 1, 1, now + 50u);
+    ce_trig_edge(&t, 1, 0, now + 150u);
+    EQ(t.sync, CE_SYNC_FULL);
+    for (i = 0; i < 4 * 35; i++) {
+        k = (i + 15) % 35;
+        now += (k == 0) ? 556u : 278u;
+        ce_trig_edge(&t, 0, 1, now);
+        ce_trig_edge(&t, 0, 0, now + 100u);
+    }
+    EQ(t.sync, CE_SYNC_HALF);
+    EQ(ce_trig_timeout(&t, now + 600000UL), 1);
+    EQ(t.sync, CE_SYNC_NONE);
+}
+
 static void test_layouts(void)
 {
     ce_cfg c;
@@ -578,4 +728,5 @@ void test_engine(void)
     EQ(s->e.q.dropped, 0);
 
     test_layouts();
+    test_wheels();
 }

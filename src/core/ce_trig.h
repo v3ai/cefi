@@ -1,8 +1,11 @@
-/* ce_trig.h - crank/cam decoders for the Miata patterns (universal C).
+/* ce_trig.h - crank/cam decoders (universal C): the Miata NA and NB patterns, and
+ * generic missing-tooth wheels (36-1, 60-2, 24-1, 12-1, ... any N-M) on the crank or
+ * the cam, with an optional one-tooth cam signal for 720-degree sync.
  *
- * Channel 0 is the crank signal (NA: CAS SGT, NB: CKP), channel 1 the cam signal
- * (NA: CAS SGC, NB: CMP). Feed every edge of both with ce_trig_edge(); levels are
- * logic levels at the MCU pin after the board's input stage.
+ * Channel 0 is the crank signal (NA: CAS SGT, NB: CKP, wheel: the toothed wheel),
+ * channel 1 the cam signal (NA: CAS SGC, NB and wheel: CMP). Feed every edge of both
+ * with ce_trig_edge(); levels are logic levels at the MCU pin after the board's input
+ * stage. The wheel decoder uses rising edges (after inversion) only.
  */
 #ifndef CE_TRIG_H
 #define CE_TRIG_H
@@ -20,9 +23,14 @@ P_BEGIN_DECLS
 
 typedef struct ce_trig {
     /* configuration */
-    int type;              /* CE_TRIG_NA_CAS / CE_TRIG_NB */
-    p_s32 offset;          /* cdeg added to every tooth angle (base timing correction) */
-    p_s32 cam_sync;        /* NB: cycle angle of the cam pair's second rising edge, cdeg */
+    int type;              /* CE_TRIG_NA_CAS / CE_TRIG_NB / CE_TRIG_WHEEL */
+    p_s32 offset;          /* cdeg added to every tooth angle (base timing correction);
+                              wheel: the angle of the first tooth after the gap */
+    p_s32 cam_sync;        /* NB: cycle angle of the cam pair's second rising edge, cdeg;
+                              wheel: cycle angle of the cam tooth's rising edge */
+    int mt_n, mt_m;        /* wheel: tooth spaces per turn, missing teeth */
+    int mt_on_cam;         /* wheel turns once per cycle (on the cam) */
+    int mt_use_cam;        /* crank wheel: a cam tooth gives 720-degree sync */
     int invert[2];         /* invert channel 0 / 1 */
 
     /* outputs, valid after CE_TRIG_TOOTH */
@@ -52,10 +60,19 @@ typedef struct ce_trig {
     int cam_seen;
     p_s32 cam_dev;         /* NB: cam pair edge minus its nominal angle, cdeg (+ = later) */
     p_u32 cam_n;           /* NB: cam phase measurements so far */
+    int mt_k;              /* wheel: index of the last tooth, 0 = first after the gap */
+    int mt_half;           /* crank wheel: which turn of the cycle (full sync) */
+    int mt_camless;        /* crank wheel: gaps since the last cam tooth */
+    p_u32 mt_norm;         /* wheel: last ordinary tooth gap, us */
+    int mt_nr;             /* wheel: entries in the speed ring */
+    p_u32 mt_t[16];        /* wheel: tooth times, [0] newest */
+    p_s32 mt_a[16];        /* wheel: angle travelled to each tooth, cdeg, [0] = 0 */
 } ce_trig;
 
 void ce_trig_init(ce_trig *t, int type, p_s32 offset_cdeg, p_s32 cam_sync_cdeg,
                   int invert_crank, int invert_cam);
+/* Wheel geometry for CE_TRIG_WHEEL; call after ce_trig_init. */
+void ce_trig_wheel(ce_trig *t, int teeth, int missing, int on_cam, int use_cam);
 /* Tell the decoder a channel's present level (at start-up), without an edge. */
 void ce_trig_level(ce_trig *t, int ch, int level);
 /* level: the channel's new level (0/1) after the edge, before inversion. */

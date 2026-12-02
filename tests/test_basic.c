@@ -70,7 +70,7 @@ void test_cfg(void)
         }
     }
     CHECK(ok);
-    EQ(ce_cfg_nfields, 258);
+    EQ(ce_cfg_nfields, 262);
 
     ce_cfg_defaults(&c);
     CHECK(ce_cfg_check(&c) == 0);

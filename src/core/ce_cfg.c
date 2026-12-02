@@ -105,8 +105,17 @@ static p_bool ascending(const p_s16 *v, int n)
 const char *ce_cfg_check(const ce_cfg *c)
 {
     ce_cfg_unused();
-    if (c->trigger_type > CE_TRIG_NB)
+    if (c->trigger_type > CE_TRIG_WHEEL)
         return "unknown trigger type";
+    if (c->trigger_type == CE_TRIG_WHEEL) {
+        if (c->trig_teeth < 3 || c->trig_teeth > 120 || c->trig_missing < 1 || c->trig_missing > 3 ||
+            c->trig_teeth - c->trig_missing < 2)
+            return "the wheel needs 3-120 teeth, 1-3 missing, and at least 2 present";
+        if (c->trig_on_cam > 1 || c->trig_cam > 1)
+            return "a list setting has an invalid value";
+        if (!c->trig_on_cam && !c->trig_cam && (c->cylinders & 1))
+            return "an odd cylinder count needs 720-degree sync: a cam signal or a cam wheel";
+    }
     if (c->displacement_cc < 100 || c->inj_flow < 50 || c->fuel_density < 500 || c->stoich < 500)
         return "engine or injector constants out of range";
     if (c->rev_limit <= c->crank_rpm || c->rev_hyst >= c->rev_limit)

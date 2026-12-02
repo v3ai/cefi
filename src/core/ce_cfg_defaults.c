@@ -108,6 +108,8 @@ void ce_cfg_defaults(ce_cfg *c)
     c->displacement_cc = 1597;
     c->cylinders = 4;
     c->trigger_type = CE_TRIG_NA_CAS;
+    c->trig_teeth = 36;                   /* used when trigger_type is a wheel */
+    c->trig_missing = 1;
     c->trigger_offset = 0;
     c->trigger_invert = 0;
     c->ign_mode = CE_IGN_WASTED;

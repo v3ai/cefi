@@ -7,12 +7,12 @@ features.
 
 ## Phase 1: the engine, not the Miata (core, testable on the host)
 
-1. **Any cylinder count (1–12) and firing order.** Even-fire spacing from the cylinder
+1. **Done (0.3):** **Any cylinder count (1–12) and firing order.** Even-fire spacing from the cylinder
    count. Each cylinder gets its own logical injector and coil channel. Ignition modes:
    individual coils, wasted spark and one coil (distributor). Injection modes:
    sequential, batch and simultaneous. Per-cylinder trims and knock for all 12.
-2. **Generic trigger wheels.** Missing-tooth crank wheels (36-1, 60-2, 24-1, 12-1, any
-   N-M), with optional cam sync for sequential; the NA and NB decoders stay. Later:
+2. **Generic trigger wheels.** Done (0.3): missing-tooth wheels (36-1, 60-2, 24-1, 12-1,
+   any N-M) on the crank or the cam, with optional one-tooth cam sync. Later:
    36-2-2-2, GM 24x/7x, Honda, Nissan, Mitsubishi, Ford EDIS and the rest of rusEFI's
    list. Each comes with a simulator pattern in the tests.
 3. **Odd-fire and V engines** (per-cylinder TDC table).

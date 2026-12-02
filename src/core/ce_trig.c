@@ -17,6 +17,13 @@
  * and a timing light). The cam has a pair of teeth ~35-41 deg apart and a single one
  * 360 deg later; the pair's second rising edge (configured cam_sync angle) gives the
  * 720 deg phase. Crank alone repeats every 180 deg, so NB needs the cam to run.
+ *
+ * Missing-tooth wheel: N evenly spaced tooth positions per wheel turn, M adjacent ones
+ * missing (36-1, 60-2, ...). A tooth gap more than halfway between one and M+1
+ * ordinary gaps marks the first tooth after the missing ones (tooth 0, at
+ * trigger_offset from TDC 1). On the crank the position is known modulo 360 deg
+ * after the first gap; a cam tooth once per cycle at cam_sync_angle then gives 720.
+ * On the cam the wheel gives 720 at the first gap. Rising edges only.
  */
 #include "ce_trig.h"
 #include "ce_cfg.h"
@@ -72,6 +79,9 @@ static void lose_sync(ce_trig *t)
     t->cam_seen = 0;
     t->gap_last = 0;
     t->gap_prev = 0;
+    t->mt_norm = 0;
+    t->mt_nr = 0;
+    t->mt_camless = 0;
 }
 
 /* returns P_FALSE if the edge came too soon after the last tooth to be real */
@@ -289,6 +299,154 @@ static void nb_cam_rise(ce_trig *t, p_u32 now)
     t->cam_seen = 1;
 }
 
+/* ---------------------------------------------------------------- wheel */
+
+void ce_trig_wheel(ce_trig *t, int teeth, int missing, int on_cam, int use_cam)
+{
+    t->mt_n = teeth;
+    t->mt_m = missing;
+    t->mt_on_cam = on_cam ? 1 : 0;
+    t->mt_use_cam = use_cam && !on_cam ? 1 : 0;
+}
+
+static p_s32 mt_turn(const ce_trig *t)
+{
+    return t->mt_on_cam ? CE_CYCLE : CE_REV;
+}
+
+/* angle of tooth k from tooth 0 */
+static p_s32 mt_ang(const ce_trig *t, int k)
+{
+    return (p_s32)k * mt_turn(t) / (p_s32)t->mt_n;
+}
+
+/* angle from tooth k to the next tooth (across the gap after the last one) */
+static p_s32 mt_step(const ce_trig *t, int k)
+{
+    if (k >= t->mt_n - t->mt_m - 1)
+        return mt_turn(t) - mt_ang(t, k);
+    return mt_ang(t, k + 1) - mt_ang(t, k);
+}
+
+/* record a tooth `travel` cdeg after the previous one; speed over about 90 deg */
+static void mt_ring(ce_trig *t, p_u32 now, p_s32 travel)
+{
+    int i, q;
+
+    for (i = 15; i > 0; i--) {
+        t->mt_t[i] = t->mt_t[i - 1];
+        t->mt_a[i] = t->mt_a[i - 1] + travel;
+    }
+    t->mt_t[0] = now;
+    t->mt_a[0] = 0;
+    if (t->mt_nr < 16)
+        t->mt_nr++;
+    for (q = 1; q < t->mt_nr - 1 && t->mt_a[q] < 9000L; q++)
+        ;
+    if (q < t->mt_nr && t->mt_a[q] > 0)
+        t->rev_us = ce_udiv_round((p_u64)ce_time_since(now, t->mt_t[q]) * (p_u64)CE_REV,
+                                  (p_u64)t->mt_a[q]);
+}
+
+static int mt_crank(ce_trig *t, p_u32 now)
+{
+    int real = t->mt_n - t->mt_m, was = t->sync, gap_tooth = 0;
+    p_u32 gap = t->nhist > 0 ? ce_time_since(now, t->hist[0]) : 0u;
+    p_s32 travel, a;
+
+    /* noise: closer than a quarter of an ordinary gap */
+    if (t->mt_norm != 0u && gap < t->mt_norm / 4u) {
+        t->noise++;
+        return CE_TRIG_NOTHING;
+    }
+    if (t->mt_norm != 0u &&
+        (p_u64)gap * 2u > (p_u64)t->mt_norm * (p_u64)(t->mt_m + 2))
+        gap_tooth = 1;
+    t->hist[0] = now;
+    t->nhist = 1;
+    t->t_tooth = now;
+    t->teeth++;
+
+    if (gap_tooth) {
+        if (t->sync != CE_SYNC_NONE && t->mt_k != real - 1) {
+            t->errors++;                  /* the gap came early: teeth were lost */
+            t->sync = CE_SYNC_NONE;
+            t->mt_nr = 0;
+        }
+        travel = t->sync != CE_SYNC_NONE ? mt_step(t, real - 1) : 0;
+        t->mt_k = 0;
+        if (t->mt_on_cam) {
+            t->sync = CE_SYNC_FULL;
+        } else {
+            t->mt_half ^= 1;
+            if (t->mt_camless < 100)
+                t->mt_camless++;
+            if (t->mt_use_cam && t->mt_camless > 2 && t->sync == CE_SYNC_FULL)
+                t->sync = CE_SYNC_HALF;   /* the cam signal stopped */
+            if (t->sync == CE_SYNC_NONE)
+                t->sync = CE_SYNC_HALF;
+        }
+        if (was == CE_SYNC_NONE)
+            t->syncs++;
+    } else {
+        if (gap != 0u)
+            t->mt_norm = gap;
+        if (t->sync == CE_SYNC_NONE)
+            return CE_TRIG_NOTHING;
+        if (t->mt_k + 1 >= real) {
+            t->errors++;                  /* no gap where it belongs */
+            t->sync = CE_SYNC_NONE;
+            t->mt_nr = 0;
+            return CE_TRIG_NOTHING;
+        }
+        travel = mt_step(t, t->mt_k);
+        t->mt_k++;
+    }
+    mt_ring(t, now, travel);
+
+    a = mt_ang(t, t->mt_k);
+    if (t->sync == CE_SYNC_FULL) {
+        t->period = CE_CYCLE;
+        if (!t->mt_on_cam && t->mt_half)
+            a += CE_REV;
+    } else {
+        t->period = CE_REV;
+    }
+    t->angle = ce_wrap(a + t->offset, t->period);
+    t->next = t->angle + mt_step(t, t->mt_k);
+    return t->rev_us != 0u ? CE_TRIG_TOOTH : CE_TRIG_NOTHING;
+}
+
+/* the cam tooth: picks which crank turn this is, and measures the cam phase */
+static void mt_cam(ce_trig *t, p_u32 now)
+{
+    p_s32 since, a0, a1, d0, d1, cam;
+    int half;
+
+    if (!t->mt_use_cam || t->sync == CE_SYNC_NONE || t->rev_us == 0u)
+        return;
+    since = (p_s32)ce_udiv_round((p_u64)ce_time_since(now, t->hist[0]) * (p_u64)CE_REV,
+                                 (p_u64)t->rev_us);
+    if (since > CE_REV)
+        return;
+    /* the edge's cycle angle if this is the first turn, and if it is the second */
+    a0 = ce_wrap(mt_ang(t, t->mt_k) + t->offset + since, CE_CYCLE);
+    a1 = ce_wrap(a0 + CE_REV, CE_CYCLE);
+    d0 = circ_dist(a0, t->cam_sync);
+    d1 = circ_dist(a1, t->cam_sync);
+    half = d1 < d0 ? 1 : 0;
+    cam = half ? a1 : a0;
+    if (t->sync == CE_SYNC_FULL && half != t->mt_half)
+        t->errors++;
+    if (t->sync != CE_SYNC_FULL)
+        t->syncs++;
+    t->mt_half = half;
+    t->mt_camless = 0;
+    t->sync = CE_SYNC_FULL;
+    t->cam_dev = ce_wrap(cam - t->cam_sync + CE_REV, CE_CYCLE) - CE_REV;
+    t->cam_n++;
+}
+
 void ce_trig_level(ce_trig *t, int ch, int level)
 {
     if (ch >= 0 && ch <= 1)
@@ -305,6 +463,14 @@ int ce_trig_edge(ce_trig *t, int ch, int level, p_u32 now)
     if (lv == t->lvl[ch] && t->teeth != 0u)
         return CE_TRIG_NOTHING;      /* not an edge (bounce, or a missed one) */
     t->lvl[ch] = lv;
+    if (t->type == CE_TRIG_WHEEL) {
+        if (!lv)
+            return CE_TRIG_NOTHING;
+        if (ch == 0)
+            return t->mt_n - t->mt_m >= 2 ? mt_crank(t, now) : CE_TRIG_NOTHING;
+        mt_cam(t, now);
+        return CE_TRIG_NOTHING;
+    }
     if (t->type == CE_TRIG_NA_CAS) {
         if (ch == 0)
             return na_sgt_edge(t, lv, now);

@@ -127,4 +127,5 @@ any function, as rusEFI's pin assignments do.
 | Text console, engine sniffer, trigger simulator | Not done | |
 | Multiple tunes / table switching / blending | Not done | |
 | Real-time clock | Not applicable | Log files carry a fixed date |
-| Other boards and trigger wheels | Not applicable | cefi is for this board and the NA/NB triggers |
+| Missing-tooth trigger wheels | Done | N-M on crank or cam, optional one-tooth cam; other shapes (36-2-2-2, GM 24x, Honda, ...) per docs/ROADMAP.md |
+| Other boards | In progress | docs/ROADMAP.md phase 2 |
