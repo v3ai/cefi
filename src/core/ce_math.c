@@ -67,6 +67,22 @@ p_u32 ce_udiv_round(p_u64 n, p_u64 d)
     return (p_u32)q;
 }
 
+p_u32 ce_mul_div_round(p_u32 a, p_u32 b, p_u32 c)
+{
+    p_u32 q, r;
+
+    if (c == 0u)
+        return 0xFFFFFFFFUL;
+    if (b != 0u && a > (p_u32)0xFFFFFFFFUL / b)
+        return ce_udiv_round((p_u64)a * (p_u64)b, (p_u64)c);
+    a *= b;                             /* fits 32 bits: no 64-bit division (slow on a Cortex-M) */
+    q = a / c;
+    r = a % c;
+    if (r >= c - r)
+        q++;
+    return q;
+}
+
 p_s32 ce_clamp(p_s32 v, p_s32 lo, p_s32 hi)
 {
     if (v < lo)
@@ -80,8 +96,17 @@ p_s32 ce_wrap(p_s32 a, p_s32 period)
 {
     if (period <= 0)
         return 0;
-    if (a >= 0)
+    /* The scheduler wraps differences of angles that are less than a period apart
+       about a hundred times a tooth; those need no division. */
+    if (a >= 0) {
+        if (a < period)
+            return a;
+        if (a - period < period)
+            return a - period;
         return a % period;
+    }
+    if (a >= -period)
+        return a + period;
     /* a < 0: -(a+1) is >= 0, so `%` only sees non-negative operands */
     return period - 1 - ((-(a + 1)) % period);
 }

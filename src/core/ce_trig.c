@@ -115,8 +115,7 @@ static p_bool push_tooth(ce_trig *t, p_u32 now)
 static void set_rev(ce_trig *t, p_s32 span)
 {
     if (t->nhist >= 3 && span > 0)
-        t->rev_us = ce_udiv_round((p_u64)ce_time_since(t->hist[0], t->hist[2]) * (p_u64)CE_REV,
-                                  (p_u64)span);
+        t->rev_us = ce_mul_div_round(ce_time_since(t->hist[0], t->hist[2]), (p_u32)CE_REV, (p_u32)span);
 }
 
 static int popcount8(unsigned m)
@@ -382,8 +381,7 @@ static void mt_ring(ce_trig *t, p_u32 now, p_s32 travel)
     for (q = 1; q < t->mt_nr - 1 && t->mt_a[q] < 9000L; q++)
         ;
     if (q < t->mt_nr && t->mt_a[q] > 0)
-        t->rev_us = ce_udiv_round((p_u64)ce_time_since(now, t->mt_t[q]) * (p_u64)CE_REV,
-                                  (p_u64)t->mt_a[q]);
+        t->rev_us = ce_mul_div_round(ce_time_since(now, t->mt_t[q]), (p_u32)CE_REV, (p_u32)t->mt_a[q]);
 }
 
 static int mt_crank(ce_trig *t, p_u32 now)

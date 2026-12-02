@@ -23,6 +23,38 @@ void test_math(void)
     EQ(ce_wrap(-1, 72000L), 71999L);
     EQ(ce_wrap(72000L, 72000L), 0);
     EQ(ce_wrap(-144001L, 72000L), 71999L);
+    /* the no-division paths of ce_wrap against the arithmetic definition */
+    {
+        p_s32 a, p;
+        int bad = 0;
+
+        for (p = 1; p <= 7; p += 3)
+            for (a = -5 * p - 3; a <= 5 * p + 3; a++) {
+                p_s32 want = a % p;
+                if (want < 0)
+                    want += p;
+                if (ce_wrap(a, p) != want)
+                    bad++;
+            }
+        EQ(bad, 0);
+        EQ(ce_wrap(-72000L, 72000L), 0);
+        EQ(ce_wrap(143999L, 72000L), 71999L);
+        CHECK(ce_wrap(-2147483647L - 1L, 72000L) >= 0 && ce_wrap(-2147483647L - 1L, 72000L) < 72000L);
+    }
+    /* ce_mul_div_round equals the 64-bit form, with and without 32-bit overflow */
+    {
+        static const p_u32 v[9] = { 0u, 1u, 7u, 36000u, 119304u, 119305u, 4000000u, 0x7FFFFFFFUL, 0xFFFFFFFFUL };
+        int i, j, k, bad = 0;
+
+        for (i = 0; i < 9; i++)
+            for (j = 0; j < 9; j++)
+                for (k = 1; k < 9; k++)
+                    if (ce_mul_div_round(v[i], v[j], v[k]) !=
+                        ce_udiv_round((p_u64)v[i] * (p_u64)v[j], (p_u64)v[k]))
+                        bad++;
+        EQ(bad, 0);
+        EQ(ce_mul_div_round(5u, 5u, 0u), (long)0xFFFFFFFFUL);
+    }
     CHECK(ce_time_before(0xFFFFFFF0UL, 5u));
     CHECK(!ce_time_before(5u, 0xFFFFFFF0UL));
     CHECK(!ce_time_before(5u, 5u));

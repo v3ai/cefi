@@ -531,36 +531,95 @@ int ce_engine_publish(ce_engine *e, p_u32 now_us)
 
 /* ---------------------------------------------------------------- scheduling */
 
-static p_u32 ang_us(p_s32 cdeg, p_u32 rev_us)
+/* Angle <-> time at the speed of the current tooth.
+ *
+ * Every conversion in one tooth uses the same revolution time, so two factors are
+ * computed once per tooth (one 32-bit division each, in the common case) and each
+ * conversion is then a multiply and a shift:
+ *   k  = rev_us / 36000, in units of 2^-20 us per centidegree
+ *   ka = 36000 / rev_us, in units of 2^-16 centidegree per us
+ * Both round to nearest, as the exact divisions did. What is added to the half unit of
+ * rounding that remained is the rounding of the factor times the argument:
+ *   ang_us: at most 0.5 * cdeg / 2^20 us, under 0.04 us for a whole 720 degree cycle
+ *           (72000 cdeg), and far less for the angles inside one tooth;
+ *   us_ang: a relative error of at most 0.5 / ka, with ka = 2^16 * 36000 / rev_us: 2e-6
+ *           at 8000 rpm, 1e-5 at 1300 rpm, 6e-5 at 200 rpm and 6e-4 at 20 rpm (a 4 ms
+ *           dwell at 8000 rpm, 14400 cdeg, is off by under 0.03 cdeg).
+ * rev_us is limited to 2^27 us (134 s a turn) and us to 2^28 us, so nothing overflows. */
+typedef struct tscale {
+    p_u32 k;
+    p_u32 ka;
+} tscale;
+
+#define SC_K_SHIFT  20
+#define SC_KA_SHIFT 16
+
+static void tscale_set(tscale *s, p_u32 rev)
 {
-    return ce_udiv_round((p_u64)cdeg * (p_u64)rev_us, (p_u64)CE_REV);
+    if (rev > 134217728UL)
+        rev = 134217728UL;
+    if (rev == 0u)
+        rev = 1u;
+    /* k = round(rev * 2^20 / 36000) = round(rev * 2^15 / 1125). The numerator fits
+       32 bits below 131072 us (over 458 rpm); slower, use a 64-bit division. */
+    if (rev < 131072UL)
+        s->k = (rev * (p_u32)32768 + (p_u32)562) / (p_u32)1125;
+    else
+        s->k = (p_u32)(((p_u64)rev * 32768UL + 562UL) / 1125UL);
+    /* 36000 * 2^16 = 2359296000 fits 32 bits */
+    s->ka = ((p_u32)2359296000UL + rev / 2u) / rev;
 }
 
-static p_s32 us_ang(p_u32 us, p_u32 rev_us)
+static p_u32 ang_us(p_s32 cdeg, const tscale *s)
 {
-    p_u32 a = ce_udiv_round((p_u64)us * (p_u64)CE_REV, (p_u64)rev_us);
-    return a > 1000000UL ? 1000000L : (p_s32)a;
+    p_u64 v = (p_u64)(p_u32)cdeg * (p_u64)s->k + ((p_u64)1 << (SC_K_SHIFT - 1));
+
+    v >>= SC_K_SHIFT;
+    return v > (p_u64)0xFFFFFFFFUL ? 0xFFFFFFFFUL : (p_u32)v;
 }
 
+static p_s32 us_ang(p_u32 us, const tscale *s)
+{
+    p_u64 v;
+
+    if (us > 268435456UL)
+        us = 268435456UL;
+    v = ((p_u64)us * (p_u64)s->ka + ((p_u64)1 << (SC_KA_SHIFT - 1))) >> SC_KA_SHIFT;
+    return v > 1000000UL ? 1000000L : (p_s32)v;
+}
+
+/* ce_wrap for the scheduler: the argument is nearly always within one period of the
+   range, which needs no call and no division. */
+static p_s32 wrapq(p_s32 a, p_s32 period)
+{
+    if (a >= 0 && a < period)
+        return a;
+    if (a < 0 && a >= -period)
+        return a + period;
+    return ce_wrap(a, period);
+}
+
+/* One coil. Angles are taken modulo the event period, so each sum is wrapped once:
+   `fire` is the spark angle ahead of the engine (tdc - adv - a), `dwa` the dwell as an
+   angle at this tooth's speed, limited to 40 % of the period (the same for every coil of
+   a mode, so it is converted once per tooth). */
 static void schedule_coil(ce_engine *e, int out, p_s32 tdc, p_s32 adv, p_s32 evp, p_s32 a,
-                          p_s32 win, p_u32 t0, p_u32 rev)
+                          p_s32 win, p_u32 t0, const tscale *sc, p_s32 dwa)
 {
     const ce_targets *g = &e->cur;
     int k = out - CE_OUT_IGN1;
     p_u32 bit = (p_u32)1 << k;
-    p_s32 fire = ce_wrap(tdc - adv, evp);
-    p_s32 dw = us_ang(g->dwell_us, rev), d;
+    p_s32 fire = tdc - adv - a;
+    p_s32 dw = dwa, d;
     p_u32 tf;
 
-    if (dw > evp * 4 / 10)
-        dw = evp * 4 / 10;
     /* a coil whose fire time (estimate or refined) has passed is free again */
     if ((e->armed & bit) && !ce_time_before(t0, e->coil_fire[k]))
         e->armed &= ~bit;
     if (!(e->armed & bit) && !g->spark_cut) {
-        d = ce_wrap(fire - dw - a, evp);
+        d = wrapq(fire - dw, evp);
         if (d < win) {
-            p_u32 ton = t0 + ang_us(d, rev);
+            p_u32 ton = t0 + ang_us(d, sc);
             p_u32 dwell = g->dwell_us < g->max_dwell_us ? g->dwell_us : g->max_dwell_us;
             ce_q_add(&e->q, ton, out, 1);
             /* fire by time unless a later tooth refines it; also the max-dwell bound */
@@ -571,14 +630,14 @@ static void schedule_coil(ce_engine *e, int out, p_s32 tdc, p_s32 adv, p_s32 evp
             if (g->tach) {
                 /* a tach pulse with every spark: 90 degrees long */
                 ce_q_add(&e->q, e->coil_fire[k], CE_OUT_TACH, 1);
-                ce_q_add(&e->q, e->coil_fire[k] + ang_us(9000L, rev), CE_OUT_TACH, 0);
+                ce_q_add(&e->q, e->coil_fire[k] + ang_us(9000L, sc), CE_OUT_TACH, 0);
             }
         }
     }
     if (e->armed & bit) {
-        d = ce_wrap(fire - a, evp);
+        d = wrapq(fire, evp);
         if (d < win) {
-            tf = t0 + ang_us(d, rev);
+            tf = t0 + ang_us(d, sc);
             /* never before the dwell started, never past the max dwell */
             if (ce_time_before(tf, e->coil_on[k] + 200u))
                 tf = e->coil_on[k] + 200u;
@@ -593,19 +652,19 @@ static void schedule_coil(ce_engine *e, int out, p_s32 tdc, p_s32 adv, p_s32 evp
     }
 }
 
+/* One injector: the squirt ends inj_end before TDC and lasts pw (pwa as an angle; evp_us
+   is the event period as a time; both converted once per tooth). */
 static void schedule_inj(ce_engine *e, int out, p_s32 tdc, p_s32 evp, p_s32 a, p_s32 win,
-                         p_u32 t0, p_u32 rev, p_u32 pw)
+                         p_u32 t0, const tscale *sc, p_u32 pw, p_s32 pwa, p_u32 evp_us)
 {
     const ce_targets *g = &e->cur;
     int k = out - CE_OUT_INJ1;
-    p_s32 end = ce_wrap(tdc - g->inj_end, evp);
-    p_s32 start = ce_wrap(end - us_ang(pw, rev), evp);
-    p_s32 d = ce_wrap(start - a, evp);
-    p_u32 ton, evp_us = ang_us(evp, rev);
+    p_s32 d = wrapq(tdc - g->inj_end - pwa - a, evp);
+    p_u32 ton;
 
     if (d >= win)
         return;
-    ton = t0 + ang_us(d, rev);
+    ton = t0 + ang_us(d, sc);
     /* one squirt per event period, whatever the angle did between teeth */
     if ((e->inj_seen & ((p_u32)1 << k)) && ce_time_since(ton, e->inj_last[k]) < evp_us / 2u)
         return;
@@ -615,7 +674,7 @@ static void schedule_inj(ce_engine *e, int out, p_s32 tdc, p_s32 evp, p_s32 a, p
     ce_q_add(&e->q, ton + pw, out, 0);
 }
 
-static void schedule_knock(ce_engine *e, int cyl, p_s32 a, p_s32 win, p_u32 t0, p_u32 rev)
+static void schedule_knock(ce_engine *e, int cyl, p_s32 a, p_s32 win, p_u32 t0, const tscale *sc)
 {
     const ce_targets *g = &e->cur;
     p_s32 d = ce_wrap(g->tdc[cyl] + g->knock_start - a, CE_CYCLE);
@@ -624,13 +683,13 @@ static void schedule_knock(ce_engine *e, int cyl, p_s32 a, p_s32 win, p_u32 t0, 
 
     if (d >= win)
         return;
-    ton = t0 + ang_us(d, rev);
-    if ((e->knock_seen & bit) && ce_time_since(ton, e->knock_last[cyl]) < ang_us(CE_REV, rev))
+    ton = t0 + ang_us(d, sc);
+    if ((e->knock_seen & bit) && ce_time_since(ton, e->knock_last[cyl]) < ang_us(CE_REV, sc))
         return;
     e->knock_seen |= bit;
     e->knock_last[cyl] = ton;
     ce_q_add(&e->q, ton, CE_OUT_KNOCK(cyl), 1);
-    ce_q_add(&e->q, ton + ang_us(g->knock_len, rev), CE_OUT_KNOCK(cyl), 0);
+    ce_q_add(&e->q, ton + ang_us(g->knock_len, sc), CE_OUT_KNOCK(cyl), 0);
 }
 
 static p_s32 smin(p_s32 a, p_s32 b)
@@ -656,12 +715,12 @@ static p_u32 trim_pw(p_u32 base, p_s32 trim10, p_u32 dead, p_u32 cap)
    Wasted spark: the coil of the cylinder that fires first in each pair 360 degrees
    apart, once per turn, at the most retarded trim of the pair. One coil (distributor):
    coil 1 at every cylinder's TDC. */
-static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, p_u32 rev)
+static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const tscale *sc)
 {
     const ce_targets *g = &e->cur;
     const ce_trig *t = &e->trig;
     int n = g->ncyl, i, c, mode = g->ign_mode;
-    p_s32 evp, a, trim;
+    p_s32 evp, a, trim, dwa = us_ang(g->dwell_us, sc), dwm;
 
     if (mode == CE_IGN_COP && !full)
         mode = CE_IGN_WASTED;             /* until the cam has been seen */
@@ -669,21 +728,24 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, p_u32 re
         if (!full && (n & 1))
             return;
         evp = CE_CYCLE / n;
+        dwm = smin(dwa, evp * 4 / 10);
         trim = g->cyl_adv[0];
         for (i = 1; i < n; i++)
             trim = smin(trim, g->cyl_adv[i]);
-        schedule_coil(e, CE_OUT_IGN(0), 0, g->adv + trim, evp, ce_wrap(t->angle, evp), win, t0, rev);
+        schedule_coil(e, CE_OUT_IGN(0), 0, g->adv + trim, evp, ce_wrap(t->angle, evp), win, t0, sc, dwm);
     } else if (mode == CE_IGN_COP) {
         a = ce_wrap(t->angle, CE_CYCLE);
+        dwm = smin(dwa, CE_CYCLE * 4 / 10);
         for (c = 0; c < n; c++)
-            schedule_coil(e, CE_OUT_IGN(c), g->tdc[c], g->adv + g->cyl_adv[c], CE_CYCLE, a, win, t0, rev);
+            schedule_coil(e, CE_OUT_IGN(c), g->tdc[c], g->adv + g->cyl_adv[c], CE_CYCLE, a, win, t0, sc, dwm);
     } else if (!(n & 1)) {
         a = ce_wrap(t->angle, CE_REV);
+        dwm = smin(dwa, CE_REV * 4 / 10);
         for (i = 0; i < n / 2; i++) {
             c = g->fire[i];
-            schedule_coil(e, CE_OUT_IGN(c), ce_wrap(g->tdc[c], CE_REV),
+            schedule_coil(e, CE_OUT_IGN(c), g->tdc[c],
                           g->adv + smin(g->cyl_adv[c], g->cyl_adv[g->fire[i + n / 2]]), CE_REV, a, win,
-                          t0, rev);
+                          t0, sc, dwm);
         }
     }
 }
@@ -693,19 +755,23 @@ static void schedule(ce_engine *e)
     const ce_trig *t = &e->trig;
     const ce_targets *g = &e->cur;
     p_u32 rev = t->rev_us, t0 = t->t_tooth, base, evp_us, cap;
-    p_s32 win = t->next - t->angle, evp, a;
+    tscale scale;
+    const tscale *sc = &scale;
+    p_s32 win = t->next - t->angle, evp, a, pwa = 0;
+    p_u32 last_pw = 0xFFFFFFFFUL;
     int full = t->sync == CE_SYNC_FULL, c, n = g->ncyl;
 
     if (rev == 0u || win <= 0 || n < 1)
         return;
+    tscale_set(&scale, rev);
 
-    schedule_spark(e, full, win, t0, rev);
+    schedule_spark(e, full, win, t0, sc);
 
     /* knock windows, per cylinder (needs the 720-degree position) */
     if (g->knock && full) {
         a = ce_wrap(t->angle, CE_CYCLE);
         for (c = 0; c < n; c++)
-            schedule_knock(e, c, a, win, t0, rev);
+            schedule_knock(e, c, a, win, t0, sc);
     }
 
     /* fuel: sequential once per cycle at each cylinder's own phase; batch once per
@@ -720,7 +786,7 @@ static void schedule(ce_engine *e)
         evp = CE_REV;
         base = g->cranking ? g->crank_us : (g->fuel_us + 1u) / 2u;
     }
-    evp_us = ang_us(evp, rev);
+    evp_us = ang_us(evp, sc);
     cap = evp_us * 9u / 10u;             /* 90 % duty at most */
     if (base + g->dead_us > cap)
         base = cap > g->dead_us ? cap - g->dead_us : 0u;
@@ -729,9 +795,14 @@ static void schedule(ce_engine *e)
     e->squirt_us = base + g->dead_us;
     a = ce_wrap(t->angle, evp);
     for (c = 0; c < n; c++) {
-        p_s32 tdc = g->inj_mode == CE_INJ_SIMUL && evp == CE_REV ? 0 : ce_wrap(g->tdc[c], evp);
-        schedule_inj(e, CE_OUT_INJ(c), tdc, evp, a, win, t0, rev,
-                     trim_pw(base, g->cyl_fuel[c], g->dead_us, cap));
+        p_s32 tdc = g->inj_mode == CE_INJ_SIMUL && evp == CE_REV ? 0 : g->tdc[c];
+        p_u32 pw = trim_pw(base, g->cyl_fuel[c], g->dead_us, cap);
+
+        if (pw != last_pw) {            /* cylinders without a trim share one pulse */
+            last_pw = pw;
+            pwa = us_ang(pw, sc);
+        }
+        schedule_inj(e, CE_OUT_INJ(c), tdc, evp, a, win, t0, sc, pw, pwa, evp_us);
     }
 }
 

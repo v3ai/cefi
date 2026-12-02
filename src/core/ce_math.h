@@ -29,6 +29,10 @@ P_BEGIN_DECLS
 p_s32 ce_muldiv(p_s32 a, p_s32 b, p_s32 c);
 /* Unsigned n/d rounded to nearest, d > 0, result clamped to 0xFFFFFFFF. */
 p_u32 ce_udiv_round(p_u64 n, p_u64 d);
+/* a*b/c rounded to nearest, as ce_udiv_round(a*b, c) gives, but with a 32-bit division
+   when a*b fits 32 bits (the 64-bit one is a library call of over a hundred
+   instructions on a Cortex-M4). */
+p_u32 ce_mul_div_round(p_u32 a, p_u32 b, p_u32 c);
 p_s32 ce_clamp(p_s32 v, p_s32 lo, p_s32 hi);
 
 /* Wrap an angle into [0, period). period > 0. */

@@ -11,11 +11,13 @@
 #   ./build.sh armtest   the same tests built for the Cortex-M4 and run in QEMU
 #                        (qemu-system-arm, semihosting); the output digest must
 #                        match the host run
+#   ./build.sh bench     instructions per trigger tooth (12 cyl COP/seq, 60-2, 8000 rpm)
+#                        on the Cortex-M4 in QEMU (tools/bench.c)
 #   ./build.sh ini       regenerate ini/cefi.ini from the tune layout (cc)
 #   ./build.sh all       test, strict, every board's fw, armtest
 #   ./build.sh clean
 #
-# Env: CC (host compiler, default cc), CROSS (default arm-none-eabi-), JOBS, BOARD,
+# Env: BENCH_OPT (optimisation flag for bench, default -O2), CC (host compiler, default cc), CROSS (default arm-none-eabi-), JOBS, BOARD,
 # WBO_IMAGE (optional wideband controller binary to build in, see wbo_image below).
 # If arm-none-eabi-gcc is not on PATH, the Arm GNU Toolchain unpacked under
 # ~/.local/opt/arm-gnu-toolchain-*/ is used.
@@ -164,6 +166,20 @@ armtest() {
     fi
 }
 
+bench() {
+    find_cross
+    command -v qemu-system-arm >/dev/null 2>&1 || { echo "bench: qemu-system-arm not found" >&2; exit 1; }
+    mkdir -p build/bench
+    # shellcheck disable=SC2086
+    ${CROSS}gcc -std=c99 $ARMFLAGS ${BENCH_OPT:--O2} -g -Isrc/core \
+        -nostartfiles --specs=rdimon.specs -T src/plat/qemu/mps2.ld \
+        src/plat/qemu/start.c $CORE tools/bench.c -o build/bench/bench.elf -lrdimon
+    # -icount shift=0: one instruction is one nanosecond of virtual time
+    qemu-system-arm -M mps2-an386 -nographic -monitor none -serial none -icount shift=0 \
+        -semihosting-config enable=on,target=native \
+        -kernel build/bench/bench.elf
+}
+
 ini() {
     mkdir -p build/host ini
     # shellcheck disable=SC2086
@@ -179,6 +195,7 @@ case ${1:-fw} in
     test)    host_test ;;
     strict)  strict ;;
     armtest) armtest ;;
+    bench)   bench ;;
     ini)     ini ;;
     all)     host_test; strict; all_boards; armtest ;;
     clean)   rm -rf build ;;
