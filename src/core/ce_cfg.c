@@ -141,9 +141,144 @@ static int pin_clash(const ce_cfg *c)
     return 0;
 }
 
+/* a decimal from the tune layout ("0.1", "-720"): value = *m / 10^*d; 0 if empty */
+static int dec(const char *s, p_s64 *m, int *d)
+{
+    int neg = 0, frac = -1;
+
+    if (*s == '\0')
+        return 0;
+    if (*s == '-') {
+        neg = 1;
+        s++;
+    }
+    *m = 0;
+    for (; *s != '\0'; s++) {
+        if (*s == '.') {
+            frac = 0;
+            continue;
+        }
+        *m = *m * 10 + (*s - '0');
+        if (frac >= 0)
+            frac++;
+    }
+    if (neg)
+        *m = -*m;
+    *d = frac < 0 ? 0 : frac;
+    return 1;
+}
+
+static p_s64 pow10i(int n)
+{
+    p_s64 r = 1;
+    while (n-- > 0)
+        r *= 10;
+    return r;
+}
+
+/* the limits of one field, as raw values compare: raw * sm / 10^sd in [lo, hi] */
+typedef struct {
+    int on, sd, ld, hd, dd;
+    p_s64 sm, lm, hm;
+} range;
+
+static void range_of(range *r, const char *sc, const char *lo, const char *hi)
+{
+    r->on = dec(sc, &r->sm, &r->sd) && dec(lo, &r->lm, &r->ld) && dec(hi, &r->hm, &r->hd);
+    if (r->on) {
+        r->dd = r->sd;
+        if (r->ld > r->dd)
+            r->dd = r->ld;
+        if (r->hd > r->dd)
+            r->dd = r->hd;
+        r->sm *= pow10i(r->dd - r->sd);
+        r->lm *= pow10i(r->dd - r->ld);
+        r->hm *= pow10i(r->dd - r->hd);
+    }
+}
+
+static int outside(const range *r, p_s32 raw)
+{
+    p_s64 v = (p_s64)raw * r->sm;
+    return r->on && (v < r->lm || v > r->hm);
+}
+
+/* every number in the tune within the limits TunerStudio shows for it: a page written
+   by hand or damaged in storage must not reach the engine (a fuel trim of -110 % used
+   to wrap to an injector pulse of seconds). One table row per field, from the layout. */
+#define RT_U08 0
+#define RT_S08 1
+#define RT_U16 2
+#define RT_S16 3
+#define RT_U32 4
+
+typedef struct {
+    const char *name, *sc, *lo, *hi;
+    p_u16 off, n;
+    p_u8 ty;
+} limit;
+
+static const limit limits[] = {
+#define LIM_S(name, type, off, u, sc, lo, hi, dg, opts) \
+    { #name, sc, lo, hi, (p_u16)offsetof(ce_cfg, name), 1, RT_##type },
+#define LIM_A(name, type, off, rows, cols, u, sc, lo, hi, dg) \
+    { #name, sc, lo, hi, (p_u16)offsetof(ce_cfg, name), (rows) * (cols), RT_##type },
+    CE_CFG_SCALARS(LIM_S)
+    CE_CFG_ARRAYS(LIM_A)
+#undef LIM_S
+#undef LIM_A
+};
+
+static p_s32 field_at(const ce_cfg *c, const limit *l, int k)
+{
+    const unsigned char *b = (const unsigned char *)c + l->off;
+    p_u8 u8;
+    p_s8 s8;
+    p_u16 u16;
+    p_s16 s16;
+    p_u32 u32;
+
+    switch (l->ty) {
+    case RT_U08: memcpy(&u8, b + k, 1); return (p_s32)u8;
+    case RT_S08: memcpy(&s8, b + k, 1); return (p_s32)s8;
+    case RT_U16: memcpy(&u16, b + 2 * k, 2); return (p_s32)u16;
+    case RT_S16: memcpy(&s16, b + 2 * k, 2); return (p_s32)s16;
+    default:     memcpy(&u32, b + 4 * k, 4); return (p_s32)u32;
+    }
+}
+
+static const char *check_ranges(const ce_cfg *c)
+{
+    static char why[48];
+    range r;
+    int i, k, j;
+
+    for (i = 0; i < (int)P_ARRAY_LEN(limits); i++) {
+        range_of(&r, limits[i].sc, limits[i].lo, limits[i].hi);
+        if (!r.on)
+            continue;
+        for (k = 0; k < (int)limits[i].n; k++)
+            if (outside(&r, field_at(c, &limits[i], k))) {
+                const char *tail = " is out of range";
+                for (j = 0; limits[i].name[j] != '\0' && j < 30; j++)
+                    why[j] = limits[i].name[j];
+                for (k = 0; tail[k] != '\0'; k++)
+                    why[j++] = tail[k];
+                why[j] = '\0';
+                return why;
+            }
+    }
+    return 0;
+}
+
 const char *ce_cfg_check(const ce_cfg *c)
 {
+    const char *why;
+
     ce_cfg_unused();
+    why = check_ranges(c);
+    if (why != 0)
+        return why;
     if (c->trigger_type > CE_TRIG_WHEEL)
         return "unknown trigger type";
     if (c->trigger_type == CE_TRIG_WHEEL) {

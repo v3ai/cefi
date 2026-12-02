@@ -58,12 +58,16 @@ typedef struct ce_trig {
     p_s32 nb_abs;          /* NB: unwrapped crank angle of the last tooth, cdeg */
     p_s32 cam_abs;         /* NB: unwrapped crank angle of the previous cam rise */
     int cam_seen;
+    int cam_odd;           /* cam readings in a row that disagree with full sync */
+    int cam_good;          /* cam readings in a row that agreed (1 = just taken) */
+    p_u32 cam_odd_t;       /* time of the first disagreeing reading, us */
     p_s32 cam_dev;         /* NB: cam pair edge minus its nominal angle, cdeg (+ = later) */
     p_u32 cam_n;           /* NB: cam phase measurements so far */
     int mt_k;              /* wheel: index of the last tooth, 0 = first after the gap */
     int mt_half;           /* crank wheel: which turn of the cycle (full sync) */
     int mt_camless;        /* crank wheel: gaps since the last cam tooth */
     p_u32 mt_norm;         /* wheel: last ordinary tooth gap, us */
+    int mt_aftergap;       /* wheel: the last tooth ended a gap, so the next is ordinary */
     int mt_nr;             /* wheel: entries in the speed ring */
     p_u32 mt_t[16];        /* wheel: tooth times, [0] newest */
     p_s32 mt_a[16];        /* wheel: angle travelled to each tooth, cdeg, [0] = 0 */

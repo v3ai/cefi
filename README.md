@@ -76,8 +76,14 @@ payload, CRC32).
 
 - Edits apply live, but only once the whole tune passes its checks. A half-typed bin
   axis never reaches the engine; the "TUNE BAD" indicator shows while one is pending.
-- **Burn** writes flash. It is refused (busy) while the engine turns, because a sector
-  erase stalls the CPU for 1–2 s.
+  Every number must also be within the limits TunerStudio shows for it, so a damaged or
+  hand-edited tune is refused rather than run.
+- Trigger, cylinder-count and output-assignment changes restart the engine core, so
+  with the engine running they wait until it stops. The rest of the same edit applies
+  at once.
+- **Burn** writes flash. It is refused (busy) while the engine turns or an output pulse
+  (a bench test, the priming squirt) is still running, because a sector erase stalls the
+  CPU for 1–2 s.
 
 ## What it does
 
@@ -133,7 +139,9 @@ computes the next targets and swaps them in with interrupts masked.
 
 ## Verified
 
-- 484 host tests pass. They cover the math, the tune layout (every field in bounds,
+- 931 host tests pass, and a stress test is recorded in
+  [docs/STRESS.md](docs/STRESS.md).
+- The host tests cover the math, the tune layout (every field in bounds,
   aligned and non-overlapping, with a round trip through the codec), the fuel equation
   against a hand calculation, and the protocol (split frames, CRC errors, range errors,
   two commands in one chunk, timeouts). The engine simulator runs NA and NB patterns

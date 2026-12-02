@@ -529,8 +529,9 @@ static void test_wheels(void)
     /* 4-1, the fewest useful teeth */
     wheel(4, 1, 0, 0, 20000, 0, 4, "1342", CE_IGN_COP, CE_INJ_SEQ, 3000, "4-1+cam COP/seq");
 
-    /* decoder details on a 36-1 crank wheel at 6000 rpm (10 deg = 277.8 us) */
-    ce_trig_init(&t, CE_TRIG_WHEEL, 0, 0, 0, 0);
+    /* decoder details on a 36-1 crank wheel at 6000 rpm (10 deg = 277.8 us); the cam
+       tooth comes just after tooth 14, about 142 deg */
+    ce_trig_init(&t, CE_TRIG_WHEEL, 0, 14200, 0, 0);
     ce_trig_wheel(&t, 36, 1, 0, 1);
     for (i = 0; i < 3 * 35; i++) {
         k = i % 35;
@@ -570,7 +571,48 @@ static void test_wheels(void)
     }
     ce_trig_edge(&t, 1, 1, now + 50u);
     ce_trig_edge(&t, 1, 0, now + 150u);
+    EQ(t.sync, CE_SYNC_HALF);             /* one cam tooth could be noise */
+    for (i = 0; i < 2 * 35; i++) {        /* the same place a cycle later */
+        k = (i + 15) % 35;
+        now += (k == 0) ? 556u : 278u;
+        ce_trig_edge(&t, 0, 1, now);
+        ce_trig_edge(&t, 0, 0, now + 100u);
+    }
+    ce_trig_edge(&t, 1, 1, now + 50u);
+    ce_trig_edge(&t, 1, 0, now + 150u);
     EQ(t.sync, CE_SYNC_FULL);
+    /* with full sync confirmed, a stray cam pulse half a turn out is ignored, and two
+       a few degrees apart in the wrong turn do not move the phase */
+    {
+        p_u32 e0 = t.errors;
+        int h0 = t.mt_half;
+        for (i = 0; i < 35; i++) {
+            k = (i + 15) % 35;
+            now += (k == 0) ? 556u : 278u;
+            ce_trig_edge(&t, 0, 1, now);
+            ce_trig_edge(&t, 0, 0, now + 100u);
+            if (i == 10) {
+                ce_trig_edge(&t, 1, 1, now + 50u);
+                ce_trig_edge(&t, 1, 0, now + 60u);
+            }
+        }
+        ce_trig_edge(&t, 1, 1, now + 50u);     /* the cam position, but the other turn */
+        ce_trig_edge(&t, 1, 0, now + 60u);
+        ce_trig_edge(&t, 1, 1, now + 120u);
+        ce_trig_edge(&t, 1, 0, now + 130u);
+        EQ(t.sync, CE_SYNC_FULL);
+        EQ(t.errors, e0 + 1u);
+        for (i = 0; i < 35; i++) {
+            k = (i + 15) % 35;
+            now += (k == 0) ? 556u : 278u;
+            ce_trig_edge(&t, 0, 1, now);
+            ce_trig_edge(&t, 0, 0, now + 100u);
+        }
+        ce_trig_edge(&t, 1, 1, now + 50u);     /* the real cam tooth: agrees again */
+        ce_trig_edge(&t, 1, 0, now + 150u);
+        EQ(t.sync, CE_SYNC_FULL);
+        EQ(t.mt_half, h0);
+    }
     for (i = 0; i < 4 * 35; i++) {
         k = (i + 15) % 35;
         now += (k == 0) ? 556u : 278u;
@@ -654,12 +696,66 @@ static void test_layouts(void)
     EQ(c.pin_fan, 22);
     EQ(c.pin_tach, 23);
     CHECK(ce_cfg_check(&c) == 0);
+
+    /* every number within the limits TunerStudio shows: a fuel trim of -110 % used to
+       wrap to an injector pulse of seconds */
+    ce_cfg_defaults(&c);
+    c.cyl_fuel[2] = -1100;
+    CHECK(ce_cfg_check(&c) != 0 && strstr(ce_cfg_check(&c), "cyl_fuel") != 0);
+    c.cyl_fuel[2] = -200;
+    CHECK(ce_cfg_check(&c) == 0);
+    c.cyl_fuel[2] = 201;
+    CHECK(ce_cfg_check(&c) != 0);
+    c.cyl_fuel[2] = 200;
+    CHECK(ce_cfg_check(&c) == 0);
+    c.ve[5] = 0x7FFF;
+    CHECK(ce_cfg_check(&c) != 0);
+}
+
+/* the 90 % duty cap holds after a cylinder's fuel trim, at full load */
+static void test_duty_cap(void)
+{
+    sim *s = &S;
+    p_u32 on_at[2] = {0, 0}, max_on[2] = {0, 0}, evp;
+    int i, mark, j, bad;
+
+    sim_init(s, 0);
+    s->c.inj_flow = 50;                         /* tiny injectors: fuel is at the cap */
+    s->c.cyl_fuel[0] = 200;                     /* +20 %, the most the tune allows */
+    s->adc[CE_AN_MAP] = counts(1143, 1560);     /* 100 kPa */
+    CHECK(ce_cfg_check(&s->c) == 0);
+    pat_na(s);
+    sim_start(s);
+    run(s, 250, 4);
+    ramp(s, 250, 6000);
+    run(s, 6000, 10);
+    s->n = 0;                                   /* the log is full by now */
+    mark = 0;
+    bad = s->bad_order;
+    run(s, 6000, 10);
+    EQ(s->bad_order, bad);                      /* no pulse runs into the next */
+    evp = s->e.cur.inj_mode == CE_INJ_SEQ && s->e.trig.sync == CE_SYNC_FULL ? s->us_cycle
+                                                                            : s->us_cycle / 2u;
+    for (i = mark; i < s->n; i++)
+        for (j = 0; j < 2; j++)
+            if (s->lo[i] == CE_OUT_INJ(j)) {
+                if (s->lon[i])
+                    on_at[j] = s->lt[i];
+                else if (on_at[j] != 0u && ce_time_since(s->lt[i], on_at[j]) > max_on[j])
+                    max_on[j] = ce_time_since(s->lt[i], on_at[j]);
+            }
+    CHECK(max_on[1] * 100u >= evp * 85u);       /* cylinder 2 is at the cap */
+    CHECK(max_on[0] * 10u <= evp * 9u + 10u);   /* cylinder 1, trimmed, is not over it */
+    CHECK(max_on[0] * 100u >= evp * 85u);       /* nor cut short: a pulse longer than its
+                                                   period used to wrap to a few hundred us */
 }
 
 void test_engine(void)
 {
     sim *s = &S;
     int mark, i;
+
+    test_duty_cap();
 
     /* --- NA, factory tune: wasted spark, batch fuel ---------------------------- */
     sim_init(s, 0);

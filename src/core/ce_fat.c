@@ -164,7 +164,7 @@ static int lognum(const unsigned char *e)
 int ce_fat_create(ce_fat *f)
 {
     unsigned char *b = f->buf;
-    p_u32 c = f->root, next, lba = 0, slot_lba = 0;
+    p_u32 c = f->root, next, lba = 0, slot_lba = 0, walked = 0;
     int s, i, n, hi = 0, slot_off = -1, end = 0;
     p_u32 num;
 
@@ -202,6 +202,10 @@ int ce_fat_create(ce_fat *f)
             break;
         if (fat_get(f, c, &next))
             return CE_FAT_EIO;
+        /* a damaged card: a chain that points past the volume, or loops (longer than
+           the volume has clusters) is refused, not followed */
+        if (++walked > f->nclus || (next >= f->nclus + 2u && next < 0x0FFFFFF8UL))
+            return CE_FAT_ENOFS;
         if (next < 2u || next >= 0x0FFFFFF8UL) {
             if (slot_off >= 0)
                 break;

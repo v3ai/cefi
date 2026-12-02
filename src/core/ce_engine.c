@@ -638,11 +638,18 @@ static p_s32 smin(p_s32 a, p_s32 b)
     return a < b ? a : b;
 }
 
-static p_u32 trim_pw(p_u32 base, p_s32 trim10, p_u32 dead)
+/* one cylinder's pulse: the base fuel times its trim, plus dead time, never over the
+   duty cap (the trim comes after the cap on the base, so it is capped again here) */
+static p_u32 trim_pw(p_u32 base, p_s32 trim10, p_u32 dead, p_u32 cap)
 {
-    if (trim10 == 0)
-        return base + dead;
-    return (p_u32)ce_muldiv((p_s32)base, 1000L + trim10, 1000L) + dead;
+    p_u32 pw = base;
+
+    if (trim10 <= -1000L)
+        pw = 0u;
+    else if (trim10 != 0)
+        pw = (p_u32)ce_muldiv((p_s32)base, 1000L + trim10, 1000L);
+    pw += dead;
+    return pw < cap ? pw : cap;
 }
 
 /* Ignition. Coil on plug: each cylinder's coil once per cycle (needs 720-degree sync).
@@ -724,7 +731,7 @@ static void schedule(ce_engine *e)
     for (c = 0; c < n; c++) {
         p_s32 tdc = g->inj_mode == CE_INJ_SIMUL && evp == CE_REV ? 0 : ce_wrap(g->tdc[c], evp);
         schedule_inj(e, CE_OUT_INJ(c), tdc, evp, a, win, t0, rev,
-                     trim_pw(base, g->cyl_fuel[c], g->dead_us));
+                     trim_pw(base, g->cyl_fuel[c], g->dead_us, cap));
     }
 }
 

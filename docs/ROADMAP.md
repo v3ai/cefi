@@ -46,5 +46,11 @@ features.
     external software" rule. If it is wanted, the plan is a small, separately built
     module that boards can leave out.
 
+## Robustness (from the 0.3 stress test, docs/STRESS.md)
+
+13. **Cheaper tooth interrupt**: precompute the per-cylinder angle-to-time conversions
+    once per tooth, and timestamp trigger edges with timer input capture.
+14. **Non-blocking SD logging**, so a busy card never holds up the 1 ms loop.
+
 Each step lands with tests: the host suite, the strict compiler matrix, the same digest
 on an emulated Cortex-M4, and a QEMU boot of every board that has a QEMU machine.

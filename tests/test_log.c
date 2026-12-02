@@ -151,6 +151,23 @@ static void test_fat(void)
     EQ(ce_fat_write(&f, src, 600u), CE_FAT_EIO);
     fail_writes = 0;
     t_mix(disk[PART + 32u], 64);
+
+    /* a damaged card: a full root directory whose chain loops on itself, or points past
+       the volume, is refused (it used to loop for ever) */
+    {
+        int d;
+        mkfs(0, 1);
+        for (d = 0; d < 512; d += 32) {
+            memcpy(disk[40] + d, "FILE    TXT", 11);
+            disk[40][d + 11] = 0x20;
+        }
+        p_store_u32le(disk[32] + 8, 2u);                /* FAT[2] = 2: a loop */
+        EQ(ce_fat_mount(&f, rd, wr, 0), CE_FAT_OK);
+        EQ(ce_fat_create(&f), CE_FAT_ENOFS);
+        p_store_u32le(disk[32] + 8, 0x0FFFFFF0UL);     /* past the end of the volume */
+        EQ(ce_fat_mount(&f, rd, wr, 0), CE_FAT_OK);
+        EQ(ce_fat_create(&f), CE_FAT_ENOFS);
+    }
 }
 
 static void test_mlg(void)

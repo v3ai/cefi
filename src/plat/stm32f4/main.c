@@ -25,6 +25,7 @@ static ce_can can;
 static ce_log logger;
 static ce_wbf wbf;
 static int page_dirty, sd_card, log_tried, wbf_on, can_up;
+static int restart_wait;          /* a layout change waits for the engine to stop */
 static unsigned char wbf_status;    /* shown as benchStatus: 2 flashing, 3 done, 4 failed */
 static unsigned sys_cmd;            /* reboot / DFU, done once the reply has gone */
 static uint32_t sys_at;
@@ -51,9 +52,10 @@ static void ts_changed(void *ctx, size_t off, size_t n)
     page_dirty = 1;
 }
 
+/* stopped, and no output pulse (a bench test, a priming squirt) still to end */
 static int engine_stopped(void)
 {
-    return eng.rpm == 0u && eng.trig.sync == CE_SYNC_NONE;
+    return eng.rpm == 0u && eng.trig.sync == CE_SYNC_NONE && eng.q.n == 0;
 }
 
 /* Writing flash stalls the CPU (an erase for a second or two), so only with the
@@ -95,8 +97,48 @@ static int outputs_changed(const ce_cfg *a, const ce_cfg *b)
            memcmp(x, y, sizeof(x)) != 0;
 }
 
+/* the trigger, cylinder count and output assignment: changing these restarts the
+   engine core */
+static int layout_changed(const ce_cfg *a, const ce_cfg *b)
+{
+    return a->trigger_type != b->trigger_type || a->trigger_invert != b->trigger_invert ||
+           a->cam_sync_angle != b->cam_sync_angle || a->trig_teeth != b->trig_teeth ||
+           a->trig_missing != b->trig_missing || a->trig_on_cam != b->trig_on_cam ||
+           a->trig_cam != b->trig_cam || outputs_changed(a, b);
+}
+
+/* those settings, and the firing order that goes with the cylinder count, from b */
+static void keep_layout(ce_cfg *a, const ce_cfg *b)
+{
+    a->trigger_type = b->trigger_type;
+    a->trigger_invert = b->trigger_invert;
+    a->cam_sync_angle = b->cam_sync_angle;
+    a->trig_teeth = b->trig_teeth;
+    a->trig_missing = b->trig_missing;
+    a->trig_on_cam = b->trig_on_cam;
+    a->trig_cam = b->trig_cam;
+    a->cylinders = b->cylinders;
+    a->pin_tach = b->pin_tach;
+    a->pin_iacv = b->pin_iacv;
+    a->pin_vvt = b->pin_vvt;
+    a->pin_boost = b->pin_boost;
+    a->pin_alt = b->pin_alt;
+    a->pin_fp = b->pin_fp;
+    a->pin_mainrly = b->pin_mainrly;
+    a->pin_ac = b->pin_ac;
+    a->pin_fan = b->pin_fan;
+    a->pin_cel = b->pin_cel;
+    a->pin_ls7 = b->pin_ls7;
+    memcpy(a->inj_pin, b->inj_pin, sizeof(a->inj_pin));
+    memcpy(a->ign_pin, b->ign_pin, sizeof(a->ign_pin));
+    memcpy(a->firing_order, b->firing_order, sizeof(a->firing_order));
+}
+
 /* An edit from the tuner: applied only if the whole tune is valid (TunerStudio
-   writes tables in pieces; a half-written bin axis must not stop the engine). */
+   writes tables in pieces; a half-written bin axis must not stop the engine).
+   A layout change restarts the engine core, which cuts every coil mid-dwell and
+   drops sync, so with the engine running it waits until the engine stops; the rest
+   of the edit applies now. */
 static void apply_page(void)
 {
     page_dirty = 0;
@@ -106,13 +148,17 @@ static void apply_page(void)
         return;
     }
     eng.ext_status &= ~(uint32_t)CE_ST_TUNE_BAD;
-    if (cand.trigger_type != cfg.trigger_type || cand.trigger_invert != cfg.trigger_invert ||
-        cand.cam_sync_angle != cfg.cam_sync_angle || cand.trig_teeth != cfg.trig_teeth ||
-        cand.trig_missing != cfg.trig_missing || cand.trig_on_cam != cfg.trig_on_cam ||
-        cand.trig_cam != cfg.trig_cam || outputs_changed(&cand, &cfg)) {
-        cfg = cand;
-        restart_engine();                 /* the decoder has to start over */
-        return;
+    restart_wait = 0;
+    if (layout_changed(&cand, &cfg)) {
+        if (engine_stopped()) {
+            cfg = cand;
+            restart_engine();             /* the decoder has to start over */
+            return;
+        }
+        restart_wait = 1;
+        keep_layout(&cand, &cfg);
+        if (ce_cfg_check(&cand) != 0)
+            return;                       /* the rest needs the new layout too */
     }
     cfg = cand;                           /* the interrupts only read eng.cur, not cfg */
     irq_disable();
@@ -259,6 +305,8 @@ static void tick_1ms(void)
     hw_aux(eng.aux_duty, eng.aux_hz);
     hw_drivers(eng.drivers);
     hw_knock_poll();
+    if (restart_wait && engine_stopped())
+        page_dirty = 1;
     if (page_dirty)
         apply_page();
     ce_ts_tick(&ts, ms_now);

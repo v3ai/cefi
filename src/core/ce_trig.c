@@ -77,9 +77,12 @@ static void lose_sync(ce_trig *t)
     t->rev_us = 0;
     t->nb_phase = 0;
     t->cam_seen = 0;
+    t->cam_odd = 0;
+    t->cam_good = 0;
     t->gap_last = 0;
     t->gap_prev = 0;
     t->mt_norm = 0;
+    t->mt_aftergap = 0;
     t->mt_nr = 0;
     t->mt_camless = 0;
 }
@@ -206,6 +209,43 @@ static p_s32 circ_dist(p_s32 a, p_s32 b)
     return d > CE_REV ? CE_CYCLE - d : d;
 }
 
+/* whether to take a cam reading. Once two readings in a row have agreed, one that
+   disagrees is more likely noise than a slipped cycle: count it as an error and keep
+   the phase; a second in a row moves it. Before that (a reading may itself have been
+   noise) a disagreeing reading is taken at once. The second disagreeing reading must
+   come about a cycle after the first: a cam tooth comes once a cycle, so two within a
+   turn cannot both be real. */
+static int cam_take(ce_trig *t, int agrees, p_u32 now)
+{
+    if (t->sync != CE_SYNC_FULL) {
+        t->cam_odd = 0;
+        t->cam_good = 1;
+        return 1;
+    }
+    if (agrees) {
+        t->cam_odd = 0;
+        if (t->cam_good < 2)
+            t->cam_good++;
+        return 1;
+    }
+    if (t->cam_good >= 2) {
+        if (t->cam_odd == 0) {
+            t->errors++;
+            t->cam_odd = 1;
+            t->cam_odd_t = now;
+            return 0;
+        }
+        if ((p_u64)ce_time_since(now, t->cam_odd_t) * 2u < (p_u64)t->rev_us * 3u) {
+            t->noise++;
+            return 0;
+        }
+    }
+    t->errors++;
+    t->cam_odd = 0;
+    t->cam_good = 1;
+    return 1;
+}
+
 static int nb_crank_rise(ce_trig *t, p_u32 now)
 {
     p_u32 gap = 0;
@@ -282,9 +322,7 @@ static void nb_cam_rise(ce_trig *t, p_u32 now)
                 best = i;
             }
         }
-        if (best >= 0) {
-            if (t->sync == CE_SYNC_FULL && best != t->idx)
-                t->errors++;
+        if (best >= 0 && cam_take(t, best == t->idx, now)) {
             if (t->sync != CE_SYNC_FULL)
                 t->syncs++;
             t->idx = best;
@@ -359,9 +397,13 @@ static int mt_crank(ce_trig *t, p_u32 now)
         t->noise++;
         return CE_TRIG_NOTHING;
     }
-    if (t->mt_norm != 0u &&
+    /* a long gap is the missing teeth; never two in a row, so a tooth after a gap is
+       ordinary and refreshes mt_norm (a glitch or a sudden slow-down that shrank
+       mt_norm cannot make every later tooth look like the gap) */
+    if (t->mt_norm != 0u && !t->mt_aftergap &&
         (p_u64)gap * 2u > (p_u64)t->mt_norm * (p_u64)(t->mt_m + 2))
         gap_tooth = 1;
+    t->mt_aftergap = gap_tooth;
     t->hist[0] = now;
     t->nhist = 1;
     t->t_tooth = now;
@@ -369,9 +411,11 @@ static int mt_crank(ce_trig *t, p_u32 now)
 
     if (gap_tooth) {
         if (t->sync != CE_SYNC_NONE && t->mt_k != real - 1) {
-            t->errors++;                  /* the gap came early: teeth were lost */
-            t->sync = CE_SYNC_NONE;
+            t->errors++;                  /* the gap came early: noise, lost teeth */
+            t->sync = CE_SYNC_NONE;       /* or a slow-down; wait for the next gap */
             t->mt_nr = 0;
+            t->cam_good = 0;
+            return CE_TRIG_NOTHING;
         }
         travel = t->sync != CE_SYNC_NONE ? mt_step(t, real - 1) : 0;
         t->mt_k = 0;
@@ -381,8 +425,10 @@ static int mt_crank(ce_trig *t, p_u32 now)
             t->mt_half ^= 1;
             if (t->mt_camless < 100)
                 t->mt_camless++;
-            if (t->mt_use_cam && t->mt_camless > 2 && t->sync == CE_SYNC_FULL)
+            if (t->mt_use_cam && t->mt_camless > 2 && t->sync == CE_SYNC_FULL) {
                 t->sync = CE_SYNC_HALF;   /* the cam signal stopped */
+                t->cam_good = 0;
+            }
             if (t->sync == CE_SYNC_NONE)
                 t->sync = CE_SYNC_HALF;
         }
@@ -397,6 +443,7 @@ static int mt_crank(ce_trig *t, p_u32 now)
             t->errors++;                  /* no gap where it belongs */
             t->sync = CE_SYNC_NONE;
             t->mt_nr = 0;
+            t->cam_good = 0;
             return CE_TRIG_NOTHING;
         }
         travel = mt_step(t, t->mt_k);
@@ -435,9 +482,24 @@ static void mt_cam(ce_trig *t, p_u32 now)
     d0 = circ_dist(a0, t->cam_sync);
     d1 = circ_dist(a1, t->cam_sync);
     half = d1 < d0 ? 1 : 0;
+    if ((half ? d1 : d0) > 9000L) {
+        t->noise++;                       /* nowhere near where the cam tooth belongs */
+        return;
+    }
+    if (t->sync != CE_SYNC_FULL) {
+        /* full sync needs two cam teeth a cycle apart that agree, so one noise pulse
+           near the cam position cannot put the engine a turn out */
+        if (t->cam_good == 0 || half != t->mt_half) {
+            t->mt_half = half;
+            t->cam_good = 1;
+            t->mt_camless = 0;
+            return;
+        }
+        t->cam_good = 2;                  /* two in a row agreed: confirmed */
+    } else if (!cam_take(t, half == t->mt_half, now)) {
+        return;
+    }
     cam = half ? a1 : a0;
-    if (t->sync == CE_SYNC_FULL && half != t->mt_half)
-        t->errors++;
     if (t->sync != CE_SYNC_FULL)
         t->syncs++;
     t->mt_half = half;
