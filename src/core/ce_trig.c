@@ -97,6 +97,15 @@ static p_bool push_tooth(ce_trig *t, p_u32 now)
     return P_TRUE;
 }
 
+/* speed from the last two teeth spanning `span` cdeg (about 180 deg): uses the
+   pattern's real tooth spacing instead of a nominal 180 */
+static void set_rev(ce_trig *t, p_s32 span)
+{
+    if (t->nhist >= 3 && span > 0)
+        t->rev_us = ce_udiv_round((p_u64)ce_time_since(t->hist[0], t->hist[2]) * (p_u64)CE_REV,
+                                  (p_u64)span);
+}
+
 static int popcount8(unsigned m)
 {
     int n = 0;
@@ -167,10 +176,12 @@ static int na_sgt_edge(ce_trig *t, int rise, p_u32 now)
         t->period = CE_CYCLE;
         a = na_tab[t->idx].angle;
         b = na_tab[(t->idx + 1) % 8].angle;
+        set_rev(t, ce_wrap(a - na_tab[(t->idx + 6) % 8].angle, CE_CYCLE));
     } else {
         t->period = CE_REV;
         a = na_tab[t->idx].angle;
         b = na_tab[(t->idx + 1) % 4].angle;
+        set_rev(t, ce_wrap(a - na_tab[(t->idx + 2) % 4].angle, CE_REV));
     }
     t->angle = ce_wrap(a + t->offset, t->period);
     t->next = t->angle + ce_wrap(b - a, t->period);

@@ -19,9 +19,9 @@
 
 P_BEGIN_DECLS
 
-#define CE_DEG(d)      ((p_s32)(d) * 100L)   /* whole degrees -> centidegrees */
-#define CE_CYCLE       72000L                /* 720 degrees */
-#define CE_REV         36000L                /* 360 degrees */
+#define CE_DEG(d)      ((p_s32)((d) * 100L))  /* whole degrees -> centidegrees */
+#define CE_CYCLE       ((p_s32)72000L)       /* 720 degrees */
+#define CE_REV         ((p_s32)36000L)       /* 360 degrees */
 
 /* a*b/c rounded to nearest (halves away from zero). c must be > 0. Result clamped
    to the p_s32 range. Never uses `/` on a negative operand (C89 leaves its

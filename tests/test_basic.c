@@ -255,10 +255,10 @@ void test_ts(void)
     ce_wr16le(cmd + 1, 0);
     n += frame(buf + n, cmd, 3);
     i = ce_ts_rx(&s, buf, n, 9);
-    EQ(i, 11);
+    EQ(i, n);                            /* both taken; the second waits in rx */
     EQ(reply(&s, out, &outn), CE_TS_OK);
     CHECK(outn == 3 && out[0] == 10 && out[2] == 12);
-    ce_ts_rx(&s, buf + i, n - i, 9);
+    ce_ts_rx(&s, 0, 0, 9);               /* nothing new: runs the buffered command */
     EQ(reply(&s, 0, 0), CE_TS_BURN_OK);
     EQ(ts_burns, 1);
 

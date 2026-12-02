@@ -178,6 +178,8 @@ size_t ce_ts_rx(ce_ts *s, const unsigned char *data, size_t n, p_u32 ms)
 {
     size_t used = 0, k;
 
+    while (s->txn == 0 && parse(s))      /* a command still buffered from before */
+        ;
     while (used < n && s->txn == 0) {
         k = CE_TS_RXMAX - s->rxn;
         if (k > n - used)

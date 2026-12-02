@@ -1,0 +1,475 @@
+/* test_engine.c - the engine core driven by simulated Miata crank/cam signals.
+ *
+ * Everything is integer microseconds and centidegrees, so the run is identical on
+ * every platform (main.c prints a digest of all output actions). */
+#include <string.h>
+#include "t.h"
+#include "ce_engine.h"
+
+typedef struct pat_edge {
+    p_s32 ang;
+    int ch, lvl;
+} pat_edge;
+
+/* NA CAS in the TDC-1 frame (see ce_trig.c) */
+static const pat_edge na_pat[12] = {
+    {   865L, 0, 0 }, { 11845L, 0, 1 }, { 18882L, 0, 0 }, { 28304L, 1, 1 },
+    { 29888L, 0, 1 }, { 36890L, 0, 0 }, { 42600L, 1, 0 }, { 47896L, 0, 1 },
+    { 54864L, 0, 0 }, { 64290L, 1, 1 }, { 65864L, 0, 1 }, { 71482L, 1, 0 }
+};
+
+#define MAXLOG 6000
+#define MAXPAT 24
+
+typedef struct sim {
+    ce_cfg c;
+    ce_engine e;
+    pat_edge pat[MAXPAT];
+    int npat;
+    /* motion: the engine is at absolute angle ang0 at time t_ang0, turning at us_cycle */
+    p_s32 ang0;
+    p_u32 t_ang0, us_cycle;
+    p_u32 now, next_slow;
+    int pi;          /* next pattern edge */
+    p_s32 cyc;       /* cycle of that edge */
+    /* log */
+    int n;
+    p_u32 lt[MAXLOG];
+    p_s32 la[MAXLOG];
+    unsigned char lo[MAXLOG], lon[MAXLOG];
+    int on[CE_NOUT];
+    p_u32 on_since[CE_NOUT];
+    p_u32 max_coil_on;
+    int bad_order;
+    p_u16 adc[CE_NAN];
+} sim;
+
+static sim S;
+
+static p_u16 counts(p_s32 mv, p_s32 div)
+{
+    return (p_u16)ce_udiv_round((p_u64)mv * 4095000UL, (p_u64)3300UL * (p_u64)div);
+}
+
+static void sort_pat(sim *s)
+{
+    int i, j;
+    for (i = 1; i < s->npat; i++) {
+        pat_edge x = s->pat[i];
+        j = i;
+        while (j > 0 && s->pat[j - 1].ang > x.ang) {
+            s->pat[j] = s->pat[j - 1];
+            j--;
+        }
+        s->pat[j] = x;
+    }
+}
+
+static void pat_na(sim *s)
+{
+    memcpy(s->pat, na_pat, sizeof(na_pat));
+    s->npat = 12;
+}
+
+/* NB: crank teeth 4 deg low pulses ending at 100/170 deg after each TDC; cam pair at
+   cam_sync - 38 and cam_sync, single at cam_sync + 360, each 20 deg high; vvt shifts the cam */
+static void pat_nb(sim *s, p_s32 cam_sync, p_s32 vvt)
+{
+    static const p_s32 teeth[8] = { 10000L, 17000L, 28000L, 35000L, 46000L, 53000L, 64000L, 71000L };
+    p_s32 cam[3];
+    int i, n = 0;
+
+    for (i = 0; i < 8; i++) {
+        s->pat[n].ang = teeth[i] - 400;
+        s->pat[n].ch = 0;
+        s->pat[n++].lvl = 0;
+        s->pat[n].ang = teeth[i];
+        s->pat[n].ch = 0;
+        s->pat[n++].lvl = 1;
+    }
+    cam[0] = cam_sync - 3800 + vvt;
+    cam[1] = cam_sync + vvt;
+    cam[2] = cam_sync + CE_REV + vvt;
+    for (i = 0; i < 3; i++) {
+        s->pat[n].ang = ce_wrap(cam[i], CE_CYCLE);
+        s->pat[n].ch = 1;
+        s->pat[n++].lvl = 1;
+        s->pat[n].ang = ce_wrap(cam[i] + 2000, CE_CYCLE);
+        s->pat[n].ch = 1;
+        s->pat[n++].lvl = 0;
+    }
+    s->npat = n;
+    sort_pat(s);
+}
+
+static void sim_init(sim *s, int nb)
+{
+    memset(s, 0, sizeof(*s));
+    ce_cfg_defaults(&s->c);
+    if (nb)
+        s->c.trigger_type = CE_TRIG_NB;
+    s->now = 1000000UL;                 /* not 0, to exercise the clock */
+    s->next_slow = s->now;
+    s->t_ang0 = s->now;
+    s->ang0 = 1000;                     /* engine stopped at 10 deg ATDC 1 */
+    s->adc[CE_AN_VBAT] = counts(14000, 5853);
+    s->adc[CE_AN_VIGN] = counts(14000, 5853);
+    s->adc[CE_AN_MAP] = counts(457, 1560);      /* 40 kPa */
+    s->adc[CE_AN_CLT] = counts(523, 1560);      /* 80 C */
+    s->adc[CE_AN_IAT] = counts(2198, 1560);     /* 20 C */
+    s->adc[CE_AN_TPS] = counts(500, 1560);
+}
+
+static void sim_start(sim *s)
+{
+    ce_engine_init(&s->e, &s->c);
+    /* first pattern edge after the start angle */
+    s->cyc = 0;
+    s->pi = 0;
+    while (s->pi < s->npat && s->pat[s->pi].ang <= s->ang0)
+        s->pi++;
+    if (s->pi == s->npat) {
+        s->pi = 0;
+        s->cyc = 1;
+    }
+}
+
+static p_s32 abs_edge(const sim *s)
+{
+    return s->cyc * CE_CYCLE + s->pat[s->pi].ang;
+}
+
+static p_u32 time_of(const sim *s, p_s32 a)
+{
+    return s->t_ang0 + ce_udiv_round((p_u64)(a - s->ang0) * (p_u64)s->us_cycle, (p_u64)CE_CYCLE);
+}
+
+static p_s32 angle_at(const sim *s, p_u32 t)
+{
+    p_s32 d = (p_s32)ce_udiv_round((p_u64)ce_time_since(t, s->t_ang0) * (p_u64)CE_CYCLE,
+                                   (p_u64)s->us_cycle);
+    return ce_wrap(s->ang0 + d, CE_CYCLE);
+}
+
+static void do_action(sim *s, const ce_act *a)
+{
+    int o = a->out;
+
+    if (s->on[o] && a->on)
+        s->bad_order++;                 /* switched on twice */
+    if (s->on[o] && !a->on && o >= CE_OUT_IGN1) {
+        p_u32 d = ce_time_since(a->t, s->on_since[o]);
+        if (d > s->max_coil_on)
+            s->max_coil_on = d;
+    }
+    if (a->on && !s->on[o])
+        s->on_since[o] = a->t;
+    if (s->on[o] != (int)a->on && s->n < MAXLOG) {
+        s->lt[s->n] = a->t;
+        s->la[s->n] = s->us_cycle ? angle_at(s, a->t) : 0;
+        s->lo[s->n] = (unsigned char)o;
+        s->lon[s->n] = a->on;
+        s->n++;
+        t_mix_u32(a->t);
+        t_mix_u32((p_u32)o * 2u + a->on);
+    }
+    s->on[o] = a->on;
+}
+
+/* run until time `until`, feeding edges, popping actions, running the slow loop */
+static void run_until(sim *s, p_u32 until, int edges)
+{
+    ce_act a;
+    p_u32 tq, te;
+    int edge_due;
+
+    for (;;) {
+        edge_due = 0;
+        te = until;
+        if (edges && s->us_cycle) {
+            p_u32 tn = time_of(s, abs_edge(s));
+            if (!ce_time_before(until, tn)) {
+                te = tn;
+                edge_due = 1;
+            }
+        }
+        /* actions and slow ticks due up to te */
+        for (;;) {
+            p_bool hq = ce_q_next(&s->e.q, &tq);
+            if (hq && !ce_time_before(te, tq) && !ce_time_before(s->next_slow, tq)) {
+                ce_q_pop_due(&s->e.q, tq, &a);
+                do_action(s, &a);
+            } else if (!ce_time_before(te, s->next_slow)) {
+                s->now = s->next_slow;
+                ce_engine_slow(&s->e, (p_u32)((s->now - 1000000UL) / 1000u), s->adc);
+                ce_engine_publish(&s->e);
+                if (ce_engine_stall(&s->e, s->now))
+                    t_mix_u32(0xDEADu);
+                s->next_slow += 1000u;
+            } else {
+                break;
+            }
+        }
+        if (!edge_due)
+            break;
+        s->now = te;
+        ce_engine_edge(&s->e, s->pat[s->pi].ch, s->pat[s->pi].lvl, te);
+        if (++s->pi == s->npat) {
+            s->pi = 0;
+            s->cyc++;
+        }
+    }
+    s->now = until;
+}
+
+/* turn at `rpm` for `cycles` engine cycles */
+static void run(sim *s, p_u32 rpm, int cycles)
+{
+    p_s32 a_now;
+    p_u32 end;
+
+    if (s->us_cycle) {
+        /* re-anchor the motion at the current time and angle */
+        a_now = s->ang0 + (p_s32)ce_udiv_round((p_u64)ce_time_since(s->now, s->t_ang0) * CE_CYCLE,
+                                               (p_u64)s->us_cycle);
+        s->ang0 = a_now;
+        s->t_ang0 = s->now;
+    }
+    s->us_cycle = ce_udiv_round((p_u64)120000000UL, (p_u64)rpm);
+    end = s->now + s->us_cycle * (p_u32)cycles;
+    run_until(s, end, 1);
+}
+
+/* change speed by about 5 % per engine cycle */
+static void ramp(sim *s, p_u32 from, p_u32 to)
+{
+    p_u32 r = from;
+    while (r != to) {
+        if (to > r)
+            r = r + r / 20u + 1u > to ? to : r + r / 20u + 1u;
+        else
+            r = r - r / 20u - 1u < to ? to : r - r / 20u - 1u;
+        run(s, r, 1);
+    }
+}
+
+/* check every action logged after log index `from` against the expected angles */
+static void analyze(sim *s, int from, int cop, int seq, const char *what)
+{
+    const ce_targets *g = &s->e.cur;
+    int i, j, fires = 0, squirts = 0, bad_ang = 0, bad_dwell = 0, bad_pw = 0, bad_end = 0;
+    p_s32 evp, tdc, want, got, d;
+
+    for (i = from; i < s->n; i++) {
+        int o = s->lo[i];
+        if (s->lon[i])
+            continue;
+        for (j = i - 1; j >= 0 && !(s->lo[j] == o && s->lon[j]); j--)
+            ;
+        if (j < from)
+            continue;
+        if (o >= CE_OUT_IGN1) {
+            static const p_s32 cop_tdc[4] = { 0L, 18000L, 54000L, 36000L };   /* IGN1..4 */
+            evp = cop ? CE_CYCLE : CE_REV;
+            tdc = cop ? cop_tdc[o - CE_OUT_IGN1] : (o == CE_OUT_IGN1 ? 0L : 18000L);
+            want = ce_wrap(tdc - g->adv, evp);
+            got = ce_wrap(s->la[i], evp);
+            d = ce_wrap(got - want + evp / 2, evp) - evp / 2;
+            if (d > 15 || d < -15) {
+                if (!bad_ang)
+                    printf("  %s: IGN%d fired at %ld cdeg, want %ld\n", what, o - CE_OUT_IGN1 + 1,
+                           (long)got, (long)want);
+                bad_ang++;
+            }
+            d = (p_s32)ce_time_since(s->lt[i], s->lt[j]) - (p_s32)g->dwell_us;
+            if (d > 3 || d < -3) {
+                if (!bad_dwell)
+                    printf("  %s: dwell %ld us, want %ld\n", what,
+                           (long)ce_time_since(s->lt[i], s->lt[j]), (long)g->dwell_us);
+                bad_dwell++;
+            }
+            fires++;
+        } else {
+            /* injector: width and end angle */
+            static const p_s32 seq_tdc[4] = { 0L, 54000L, 18000L, 36000L };   /* INJ1..4 */
+            d = (p_s32)ce_time_since(s->lt[i], s->lt[j]) - (p_s32)s->e.squirt_us;
+            if (d > 1 || d < -1) {
+                if (!bad_pw)
+                    printf("  %s: INJ%d %ld us, want %ld\n", what, o + 1,
+                           (long)ce_time_since(s->lt[i], s->lt[j]), (long)s->e.squirt_us);
+                bad_pw++;
+            }
+            evp = seq ? CE_CYCLE : CE_REV;
+            tdc = seq ? seq_tdc[o] : ((o == CE_OUT_INJ1 || o == CE_OUT_INJ4) ? 0L : 18000L);
+            want = ce_wrap(tdc - g->inj_end, evp);
+            got = ce_wrap(s->la[i], evp);
+            d = ce_wrap(got - want + evp / 2, evp) - evp / 2;
+            if (d > 15 || d < -15) {
+                if (!bad_end)
+                    printf("  %s: INJ%d closed at %ld cdeg, want %ld\n", what, o + 1,
+                           (long)got, (long)want);
+                bad_end++;
+            }
+            squirts++;
+        }
+    }
+    CHECK(fires > 10);
+    CHECK(squirts > 10);
+    EQ(bad_ang, 0);
+    EQ(bad_dwell, 0);
+    EQ(bad_pw, 0);
+    EQ(bad_end, 0);
+    EQ(s->bad_order, 0);
+}
+
+static int count_out(const sim *s, int from, int out, int on)
+{
+    int i, n = 0;
+    for (i = from; i < s->n; i++)
+        if (s->lo[i] == out && s->lon[i] == on)
+            n++;
+    return n;
+}
+
+void test_trig(void)
+{
+    ce_trig t;
+    int i;
+    p_u32 now = 0;
+
+    /* NA: a rising SGT edge with SGC low gives 360-degree sync at once */
+    ce_trig_init(&t, CE_TRIG_NA_CAS, 0, 0, 0, 0);
+    ce_trig_edge(&t, 0, 1, now);
+    EQ(t.sync, CE_SYNC_HALF);
+    EQ(t.angle, 11845);
+    /* the next fall (SGC still low) keeps half sync; with SGC high it is unique */
+    ce_trig_edge(&t, 0, 0, now += 10000u);
+    EQ(t.sync, CE_SYNC_HALF);
+    ce_trig_edge(&t, 1, 1, now += 9000u);
+    ce_trig_edge(&t, 0, 1, now += 1000u);
+    EQ(t.sync, CE_SYNC_HALF);
+    ce_trig_edge(&t, 0, 0, now += 10000u);
+    EQ(t.sync, CE_SYNC_FULL);
+    EQ(t.angle, 36890);
+    EQ(t.errors, 0);
+
+    /* NB: crank alone never syncs */
+    ce_trig_init(&t, CE_TRIG_NB, 0, 9000, 0, 0);
+    for (i = 0; i < 40; i++) {
+        ce_trig_edge(&t, 0, 1, now += (i % 2) ? 7000u : 11000u);
+        ce_trig_edge(&t, 0, 0, now + 100u);
+    }
+    EQ(t.sync, CE_SYNC_NONE);
+    EQ(ce_trig_timeout(&t, now + 600000UL), 1);
+}
+
+void test_engine(void)
+{
+    sim *s = &S;
+    int mark, i;
+
+    /* --- NA, factory tune: wasted spark, batch fuel ---------------------------- */
+    sim_init(s, 0);
+    pat_na(s);
+    sim_start(s);
+    run(s, 250, 3);                       /* cranking */
+    EQ(s->e.trig.sync, CE_SYNC_FULL);
+    CHECK(s->e.cur.cranking);
+    mark = s->n;
+    run(s, 250, 4);
+    CHECK(count_out(s, mark, CE_OUT_IGN1, 0) >= 7);
+    analyze(s, mark, 0, 0, "NA cranking");
+    run(s, 900, 10);
+    run(s, 3000, 10);
+    mark = s->n;
+    run(s, 3000, 20);
+    EQ(s->e.rpm, 3000);
+    NEAR(s->e.cur.adv, 3420, 1);          /* 27 + 0.12 * 60 kPa = 34.2 deg at 40 kPa */
+    analyze(s, mark, 0, 0, "NA 3000 wasted/batch");
+    EQ(count_out(s, mark, CE_OUT_IGN1, 0), 40);
+    EQ(s->e.trig.errors, 0);
+    CHECK(s->max_coil_on <= (p_u32)s->c.max_dwell);
+
+    /* acceleration 1000 -> 6000 rpm, about 10 % per cycle, and back down */
+    for (i = 1000; i <= 6000; i = i * 11 / 10)
+        run(s, (p_u32)i, 1);
+    for (; i >= 1000; i = i * 9 / 10)
+        run(s, (p_u32)i, 1);
+    EQ(s->e.trig.errors, 0);
+    CHECK(s->max_coil_on <= (p_u32)s->c.max_dwell);
+
+    /* a noise pulse on the SGT line: sync is lost, regained, and nothing stays on */
+    run(s, 3000, 5);
+    ce_engine_edge(&s->e, 0, s->e.trig.lvl[0] ? 0 : 1, s->now + 300u);
+    ce_engine_edge(&s->e, 0, s->e.trig.lvl[0] ? 0 : 1, s->now + 600u);
+    s->now += 600u;
+    run(s, 3000, 5);
+    CHECK(s->e.trig.errors >= 1);
+    EQ(s->e.trig.sync, CE_SYNC_FULL);
+    mark = s->n;
+    run(s, 3000, 10);
+    analyze(s, mark, 0, 0, "NA after noise");
+    CHECK(s->max_coil_on <= (p_u32)s->c.max_dwell);
+
+    /* rev limiter: fuel cut, spark continues */
+    run(s, 7600, 20);
+    mark = s->n;
+    run(s, 7600, 10);
+    EQ(count_out(s, mark, CE_OUT_INJ1, 1), 0);
+    CHECK(count_out(s, mark, CE_OUT_IGN1, 0) >= 18);
+    run(s, 3000, 20);
+    mark = s->n;
+    run(s, 3000, 10);
+    CHECK(count_out(s, mark, CE_OUT_INJ1, 1) >= 18);
+
+    /* stall: no edges for 0.6 s, every output off */
+    run_until(s, s->now + 600000UL, 0);
+    EQ(s->e.trig.sync, CE_SYNC_NONE);
+    for (i = 0; i < CE_NOUT; i++)
+        EQ(s->on[i], 0);
+    EQ(s->e.rpm, 0);
+
+    /* --- NA, coil on plug + sequential at 6000 rpm ----------------------------- */
+    sim_init(s, 0);
+    pat_na(s);
+    s->c.ign_mode = CE_IGN_COP;
+    s->c.inj_mode = CE_INJ_SEQ;
+    sim_start(s);
+    run(s, 250, 3);
+    run(s, 2000, 10);
+    run(s, 6000, 20);
+    mark = s->n;
+    run(s, 6000, 20);
+    analyze(s, mark, 1, 1, "NA 6000 COP/seq");
+    EQ(count_out(s, mark, CE_OUT_IGN3, 0), 20);
+    EQ(count_out(s, mark, CE_OUT_INJ2, 0), 20);
+
+    /* --- NB with the cam 25 deg advanced, wasted/batch ------------------------- */
+    sim_init(s, 1);
+    pat_nb(s, 9000, 2500);
+    sim_start(s);
+    run(s, 250, 4);
+    EQ(s->e.trig.sync, CE_SYNC_FULL);
+    ramp(s, 250, 3000);
+    mark = s->n;
+    run(s, 3000, 20);
+    analyze(s, mark, 0, 0, "NB 3000 wasted/batch");
+    EQ(s->e.trig.errors, 0);
+
+    /* --- NB, COP + sequential, cam 30 deg retarded, 7000 rpm ------------------- */
+    sim_init(s, 1);
+    s->c.ign_mode = CE_IGN_COP;
+    s->c.inj_mode = CE_INJ_SEQ;
+    pat_nb(s, 9000, -3000);
+    sim_start(s);
+    run(s, 300, 4);
+    ramp(s, 300, 3000);
+    ramp(s, 3000, 7000);
+    run(s, 7000, 20);
+    mark = s->n;
+    run(s, 7000, 20);
+    analyze(s, mark, 1, 1, "NB 7000 COP/seq");
+    EQ(s->e.trig.errors, 0);
+    CHECK(s->max_coil_on <= (p_u32)s->c.max_dwell);
+    EQ(s->e.q.dropped, 0);
+}
