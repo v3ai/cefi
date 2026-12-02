@@ -615,6 +615,45 @@ static void test_layouts(void)
     CHECK(ce_cfg_check(&c) == 0);
     c.cylinders = 13;
     CHECK(ce_cfg_check(&c) != 0);
+
+    /* output assignment: injector and coil on one output, aux and tach clashes */
+    ce_cfg_defaults(&c);
+    c.ign_pin[0] = c.inj_pin[2];
+    CHECK(ce_cfg_check(&c) != 0);
+    ce_cfg_defaults(&c);
+    c.inj_pin[1] = c.inj_pin[0];          /* two injectors on one driver: allowed */
+    CHECK(ce_cfg_check(&c) == 0);
+    c.pin_fan = c.pin_fp;
+    CHECK(ce_cfg_check(&c) != 0);
+    ce_cfg_defaults(&c);
+    c.pin_tach = c.ign_pin[3];
+    CHECK(ce_cfg_check(&c) != 0);
+    ce_cfg_defaults(&c);
+    c.pin_ac = 33;
+    CHECK(ce_cfg_check(&c) != 0);
+    c.pin_ac = 0;                         /* not connected: fine */
+    CHECK(ce_cfg_check(&c) == 0);
+    /* outputs past the cylinder count are not checked */
+    c.cylinders = 2;
+    c.firing_order[2] = 0;
+    c.firing_order[3] = 0;
+    c.firing_order[0] = 1;
+    c.firing_order[1] = 2;
+    c.inj_pin[3] = c.ign_pin[0];
+    CHECK(ce_cfg_check(&c) == 0);
+
+    /* a preset keeps the board's output assignment */
+    ce_cfg_defaults(&c);
+    c.inj_pin[0] = 20;
+    c.ign_pin[0] = 21;
+    c.pin_fan = 22;
+    c.pin_tach = 23;
+    CHECK(ce_cfg_preset(&c, 3));
+    EQ(c.inj_pin[0], 20);
+    EQ(c.ign_pin[0], 21);
+    EQ(c.pin_fan, 22);
+    EQ(c.pin_tach, 23);
+    CHECK(ce_cfg_check(&c) == 0);
 }
 
 void test_engine(void)

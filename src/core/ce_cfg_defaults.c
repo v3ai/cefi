@@ -108,6 +108,19 @@ void ce_cfg_defaults(ce_cfg *c)
     c->displacement_cc = 1597;
     c->cylinders = 4;
     c->trigger_type = CE_TRIG_NA_CAS;
+    /* miata-ecus outputs: 9 IACV, 10 VVT, 11 boost, 12 alternator, 13 fuel pump,
+       14 main relay, 15 A/C, 16 fan, 17 CEL, 18 tach, 19 LS7 (other boards change these) */
+    c->pin_iacv = 9;
+    c->pin_vvt = 10;
+    c->pin_boost = 11;
+    c->pin_alt = 12;
+    c->pin_fp = 13;
+    c->pin_mainrly = 14;
+    c->pin_ac = 15;
+    c->pin_fan = 16;
+    c->pin_cel = 17;
+    c->pin_tach = 18;
+    c->pin_ls7 = 19;
     c->trig_teeth = 36;                   /* used when trigger_type is a wheel */
     c->trig_missing = 1;
     c->trigger_offset = 0;

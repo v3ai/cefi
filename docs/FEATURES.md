@@ -1,6 +1,7 @@
 # cefi and rusEFI, feature by feature
 
-What rusEFI offers, and what cefi does about it on the miata-ecus board. **Done** means
+What rusEFI offers, and what cefi does about it (first written for the miata-ecus board;
+docs/BOARDS.md for the others). **Done** means
 implemented and covered by the tests (host and emulated Cortex-M4). Nothing here has run on
 a real engine yet; see the README's "Before it goes in a car".
 
@@ -128,4 +129,4 @@ any function, as rusEFI's pin assignments do.
 | Multiple tunes / table switching / blending | Not done | |
 | Real-time clock | Not applicable | Log files carry a fixed date |
 | Missing-tooth trigger wheels | Done | N-M on crank or cam, optional one-tooth cam; other shapes (36-2-2-2, GM 24x, Honda, ...) per docs/ROADMAP.md |
-| Other boards | In progress | docs/ROADMAP.md phase 2 |
+| Other boards | Started | miata-ecus and Proteus F4; outputs assigned in the tune; docs/BOARDS.md |

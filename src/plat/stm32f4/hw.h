@@ -1,4 +1,5 @@
-/* hw.h - board hardware for the engine core. Platform code. */
+/* hw.h - board hardware for the engine core (STM32F4 boards; the board itself is
+ * described by src/boards/<name>/board.h, see board_cfg.h). Platform code. */
 #ifndef HW_H
 #define HW_H
 
@@ -7,12 +8,18 @@
 
 void     hw_outputs_safe(void);       /* every output low, driver enable released */
 int      hw_clock_init(void);         /* 168 MHz; returns 0 if the crystal failed (HSI used) */
+unsigned hw_hse_mhz(void);            /* the crystal as measured at start-up, 0 if not */
 void     hw_init(void);               /* GPIO, timer, ADC (after the clock) */
 uint32_t hw_us(void);                 /* free-running microseconds */
 void     hw_adc(uint16_t *out);       /* latest conversion of each analog input, CE_AN_* order */
 void     hw_out(int idx, int on);     /* engine output CE_OUT_* */
 void     hw_engine_outs_off(void);
-void     hw_map_outputs(const uint8_t *inj_pin, const uint8_t *ign_pin, int ncyl);
+struct ce_cfg;
+/* point injector/coil channels, the tach and the aux slots at the tune's board outputs;
+   outputs that lose their job go low. Call with interrupts off. */
+void     hw_map_outputs(const struct ce_cfg *c);
+void     hw_aux_write(uint32_t mask);  /* aux slot levels, bit per CE_AUX_* */
+int      hw_n_outputs(void);           /* the board's output count */
 int      hw_in(int ch);               /* 0 crank, 1 cam pin level */
 void     hw_trigger_start(void);      /* enable the crank/cam and timer interrupts */
 void     hw_timer_arm(void);          /* re-arm the output timer for the queue head */
@@ -25,7 +32,7 @@ void     hw_wdg_feed(void);
 void     hw_periph_init(void);
 void     hw_aux(const p_s32 *duty10, const p_u32 *hz);   /* CE_AUX_* pins, PWM or on/off */
 void     hw_pwm_irq(void);
-uint32_t hw_din(void);                /* CE_DIN_* levels */
+uint32_t hw_din(uint32_t idle);       /* CE_DIN_* levels; inputs the board lacks read as `idle` */
 void     hw_knock_window(int pos, int on);
 void     hw_knock_poll(void);
 int      hw_can_init(void);

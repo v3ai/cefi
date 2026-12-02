@@ -110,6 +110,7 @@ static void test_presets(void)
     static ce_cfg c;
     int p;
 
+    ce_cfg_defaults(&c);                           /* a preset applies on top of a tune */
     for (p = 1; p <= CE_NPRESETS; p++) {
         CHECK(ce_cfg_preset(&c, p));
         EQ(ce_cfg_check(&c), 0);

@@ -18,6 +18,7 @@
  * miata-ecus configuration uses. Nothing here is a calibration: check timing with a
  * light and fuel with the wideband.
  */
+#include <string.h>
 #include "ce_cfg.h"
 
 static void na8(ce_cfg *c)
@@ -64,9 +65,34 @@ static void nb(ce_cfg *c)
 
 int ce_cfg_preset(ce_cfg *c, int preset)
 {
+    /* a preset describes the car, not the board: keep the output assignment and the
+       board's analog scaling */
+    p_u8 inj[CE_MAXCYL], ign[CE_MAXCYL], aux[CE_NAUX_PINS + 1];
+    p_u16 vref = c->vref, an_div = c->an_div, vbat_div = c->vbat_div;
+
     if (preset < 1 || preset > CE_NPRESETS)
         return 0;
+    memcpy(inj, c->inj_pin, sizeof(inj));
+    memcpy(ign, c->ign_pin, sizeof(ign));
+    ce_cfg_aux_pins(c, aux);
+    aux[CE_NAUX_PINS] = c->pin_tach;
     ce_cfg_defaults(c);
+    c->vref = vref;
+    c->an_div = an_div;
+    c->vbat_div = vbat_div;
+    memcpy(c->inj_pin, inj, sizeof(inj));
+    memcpy(c->ign_pin, ign, sizeof(ign));
+    c->pin_iacv = aux[0];
+    c->pin_vvt = aux[1];
+    c->pin_boost = aux[2];
+    c->pin_alt = aux[3];
+    c->pin_fp = aux[4];
+    c->pin_mainrly = aux[5];
+    c->pin_ac = aux[6];
+    c->pin_fan = aux[7];
+    c->pin_cel = aux[8];
+    c->pin_ls7 = aux[9];
+    c->pin_tach = aux[CE_NAUX_PINS];
     switch (preset) {
     case CE_PRESET_NA6:
         break;

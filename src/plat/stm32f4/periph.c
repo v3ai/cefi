@@ -1,7 +1,8 @@
-/* periph.c - the miata-ecus board's other peripherals: auxiliary-pin PWM, switch
- * inputs, knock sampling (ADC3 + DMA), CAN2, the SD card on SPI2, the wideband
- * controller's UART and BOOT0/NRST, reboot and DFU. Platform code (C99), per RM0090. */
-#include "board.h"
+/* periph.c - the other peripherals: auxiliary-output PWM, switch inputs, knock
+ * sampling (ADC3 + DMA), CAN1 or CAN2, the SD card on SPI1/2/3, an on-board
+ * wideband controller's UART and BOOT0/NRST, reboot and DFU. Which ones a board has,
+ * and on which pins, comes from board_cfg.h. Platform code (C99), per RM0090. */
+#include "board_cfg.h"
 #include "hw.h"
 #include "ce_engine.h"
 #include "ce_can.h"
@@ -11,6 +12,8 @@ extern ce_engine eng;      /* main.c */
 static void pin_mode(pin p, uint32_t mode, uint32_t otype, uint32_t pull)
 {
     uint32_t s2 = 2u * p.bit;
+    if (!p.port)
+        return;
     GPIO_OTYPER(p.port) = (GPIO_OTYPER(p.port) & ~(1u << p.bit)) | (otype << p.bit);
     GPIO_PUPDR(p.port) = (GPIO_PUPDR(p.port) & ~(3u << s2)) | (pull << s2);
     GPIO_MODER(p.port) = (GPIO_MODER(p.port) & ~(3u << s2)) | (mode << s2);
@@ -19,6 +22,8 @@ static void pin_mode(pin p, uint32_t mode, uint32_t otype, uint32_t pull)
 static void pin_af(pin p, uint32_t af, uint32_t speed)
 {
     uint32_t s2 = 2u * p.bit, s4 = 4u * (p.bit & 7u);
+    if (!p.port)
+        return;
     if (p.bit < 8u)
         GPIO_AFRL(p.port) = (GPIO_AFRL(p.port) & ~(0xFu << s4)) | (af << s4);
     else
@@ -29,27 +34,26 @@ static void pin_af(pin p, uint32_t af, uint32_t speed)
 
 static void pin_write(pin p, int on)
 {
-    GPIO_BSRR(p.port) = on ? (1u << p.bit) : (1u << (p.bit + 16u));
+    if (p.port)
+        GPIO_BSRR(p.port) = on ? (1u << p.bit) : (1u << (p.bit + 16u));
 }
 
-static int pin_read(pin p)
+/* a missing pin reads as `idle` */
+static int pin_read_or(pin p, int idle)
 {
-    return (int)((GPIO_IDR(p.port) >> p.bit) & 1u);
+    return p.port ? (int)((GPIO_IDR(p.port) >> p.bit) & 1u) : idle;
 }
 
 /* ================================================================ aux PWM (TIM2 CC2) */
 
-static const pin aux_pins[CE_NAUX] = BOARD_AUX_OUTS;
 static ce_pwm pwm;
 
 static void pwm_apply(uint32_t now)
 {
     p_u32 next;
     p_u32 mask = ce_pwm_run(&pwm, now, &next);
-    int i;
 
-    for (i = 0; i < CE_NAUX; i++)
-        pin_write(aux_pins[i], (int)((mask >> i) & 1u));
+    hw_aux_write(mask);                            /* to the outputs the tune assigns */
     TIM2_CCR2 = next;
     TIM2_DIER |= 1u << 2;                          /* CC2IE */
     if (!ce_time_before(TIM2_CNT, next))
@@ -80,10 +84,11 @@ void hw_aux(const p_s32 *duty10, const p_u32 *hz)
 static const pin p_ac = PIN_SW_AC, p_clu = PIN_SW_CLU, p_n2o = PIN_N2O;
 static const pin p_vss = PIN_VSS, p_flex = PIN_FLEX;
 
-uint32_t hw_din(void)
+uint32_t hw_din(uint32_t idle)
 {
-    return (pin_read(p_ac) ? CE_DIN_AC : 0u) | (pin_read(p_clu) ? CE_DIN_CLUTCH : 0u) |
-           (pin_read(p_n2o) ? CE_DIN_N2O : 0u);
+    return (pin_read_or(p_ac, (idle & CE_DIN_AC) != 0u) ? CE_DIN_AC : 0u) |
+           (pin_read_or(p_clu, (idle & CE_DIN_CLUTCH) != 0u) ? CE_DIN_CLUTCH : 0u) |
+           (pin_read_or(p_n2o, (idle & CE_DIN_N2O) != 0u) ? CE_DIN_N2O : 0u);
 }
 
 /* ================================================================ knock (ADC3, DMA2 S1) */
@@ -95,16 +100,24 @@ static volatile int kn_cur, kn_active, kn_pos;
 static volatile int kn_ready[2], kn_rpos[2];
 static volatile uint32_t kn_n[2];
 
+static const pin p_knock = PIN_KNOCK;
+
 static void knock_init(void)
 {
-    pin a = { GPIOA, PIN_KNOCK_ADC };
-    pin_mode(a, 3u, 0u, 0u);
+    uint32_t ch = BOARD_KNOCK_CH;
+
+    if (!p_knock.port)
+        return;
+    pin_mode(p_knock, 3u, 0u, 0u);
     RCC_APB2ENR |= 1u << 10;                       /* ADC3 */
     (void)RCC_APB2ENR;
     ADC3_CR1 = 0;
-    ADC3_SMPR2 = 4u << (3u * PIN_KNOCK_ADC);       /* 84 cycles */
+    if (ch < 10u)                                  /* 84 cycles */
+        ADC3_SMPR2 = 4u << (3u * ch);
+    else
+        ADC3_SMPR1 = 4u << (3u * (ch - 10u));
     ADC3_SQR1 = 0;                                 /* one conversion */
-    ADC3_SQR3 = PIN_KNOCK_ADC;
+    ADC3_SQR3 = ch;
     ADC3_CR2 = 1u;                                 /* ADON, idle */
 }
 
@@ -113,6 +126,8 @@ void hw_knock_window(int pos, int on)
 {
     int b = kn_cur;
 
+    if (!p_knock.port)
+        return;
     if (on) {
         if (kn_active || kn_ready[b])
             return;                                /* still busy with the last one */
@@ -156,7 +171,19 @@ void hw_knock_poll(void)
     }
 }
 
-/* ================================================================ CAN2, 500 kbit/s */
+/* ================================================================ CAN, 500 kbit/s */
+
+#if BOARD_CAN == 2
+#define CAN_FB 14u                 /* CAN2's first filter bank */
+#define CAN_IRQ IRQ_CAN2_RX0
+#define CAN_RCC ((1u << 25) | (1u << 26))   /* CAN1 owns the filters */
+#define CANX   CAN2_BASE
+#else
+#define CAN_FB 0u
+#define CAN_IRQ IRQ_CAN1_RX0
+#define CAN_RCC (1u << 25)
+#define CANX   CAN1_BASE
+#endif
 
 #define CRX 32u
 #define CTX 32u
@@ -167,48 +194,51 @@ static int can_ok;
 
 int hw_can_init(void)
 {
+#if BOARD_CAN
     static const pin rx = PIN_CAN_RX, tx = PIN_CAN_TX;
     uint32_t t;
 
     pin_af(rx, 9u, 2u);
     pin_af(tx, 9u, 2u);
-    RCC_APB1ENR |= (1u << 25) | (1u << 26);        /* CAN1 (owns the filters) and CAN2 */
+    RCC_APB1ENR |= CAN_RCC;
     (void)RCC_APB1ENR;
-    CAN_MCR(CAN2_BASE) = 1u;                       /* INRQ, leave sleep */
-    for (t = 0; !(CAN_MSR(CAN2_BASE) & 1u); t++)
+    CAN_MCR(CANX) = 1u;                       /* INRQ, leave sleep */
+    for (t = 0; !(CAN_MSR(CANX) & 1u); t++)
         if (t > 100000u)
             return 0;
     /* 42 MHz / 6 = 7 MHz, 14 quanta (1 + 11 + 2): 500 kbit/s, sample point 86 % */
-    CAN_BTR(CAN2_BASE) = (0u << 24) | (1u << 20) | (10u << 16) | 5u;
-    CAN_MCR(CAN2_BASE) = 1u | (1u << 6) | (1u << 2);   /* + ABOM, TXFP */
-    /* filter 14 (CAN2's first): accept everything into FIFO 0 */
+    CAN_BTR(CANX) = (0u << 24) | (1u << 20) | (10u << 16) | 5u;
+    CAN_MCR(CANX) = 1u | (1u << 6) | (1u << 2);   /* + ABOM, TXFP */
+    /* one filter (bank 0 for CAN1, 14 for CAN2): accept everything into FIFO 0 */
     CAN_FMR = (CAN_FMR & ~(0x3Fu << 8)) | (14u << 8) | 1u;
-    CAN_FA1R &= ~(1u << 14);
-    CAN_FS1R |= 1u << 14;
-    CAN_FM1R &= ~(1u << 14);
-    CAN_FFA1R &= ~(1u << 14);
-    CAN_FR1(14) = 0;
-    CAN_FR2(14) = 0;
-    CAN_FA1R |= 1u << 14;
+    CAN_FA1R &= ~(1u << CAN_FB);
+    CAN_FS1R |= 1u << CAN_FB;
+    CAN_FM1R &= ~(1u << CAN_FB);
+    CAN_FFA1R &= ~(1u << CAN_FB);
+    CAN_FR1(CAN_FB) = 0;
+    CAN_FR2(CAN_FB) = 0;
+    CAN_FA1R |= 1u << CAN_FB;
     CAN_FMR &= ~1u;
-    CAN_MCR(CAN2_BASE) &= ~1u;
-    for (t = 0; CAN_MSR(CAN2_BASE) & 1u; t++)
+    CAN_MCR(CANX) &= ~1u;
+    for (t = 0; CAN_MSR(CANX) & 1u; t++)
         if (t > 1000000u)
             return 0;                              /* no transceiver / bus stuck */
-    CAN_IER(CAN2_BASE) = 1u << 1;                  /* FMPIE0 */
-    nvic_enable(IRQ_CAN2_RX0, 3u);
+    CAN_IER(CANX) = 1u << 1;                  /* FMPIE0 */
+    nvic_enable(CAN_IRQ, 3u);
     can_ok = 1;
     return 1;
+#else
+    return 0;                                      /* no CAN on this board */
+#endif
 }
 
-void CAN2_RX0_IRQHandler(void);
-void CAN2_RX0_IRQHandler(void)
+static void can_rx_isr(void)
 {
-    while (CAN_RF0R(CAN2_BASE) & 3u) {
-        uint32_t ri = CAN_RI0R(CAN2_BASE), dt = CAN_RDT0R(CAN2_BASE);
-        uint32_t lo = CAN_RDL0R(CAN2_BASE), hi = CAN_RDH0R(CAN2_BASE);
+    while (CAN_RF0R(CANX) & 3u) {
+        uint32_t ri = CAN_RI0R(CANX), dt = CAN_RDT0R(CANX);
+        uint32_t lo = CAN_RDL0R(CANX), hi = CAN_RDH0R(CANX);
         uint32_t h = crx_h, n = (h + 1u) % CRX;
-        CAN_RF0R(CAN2_BASE) = 1u << 5;             /* RFOM0: release */
+        CAN_RF0R(CANX) = 1u << 5;             /* RFOM0: release */
         if (n == crx_t)
             continue;                              /* full: drop */
         ce_can_frame *f = &crx[h];
@@ -222,6 +252,11 @@ void CAN2_RX0_IRQHandler(void)
         crx_h = n;
     }
 }
+
+void CAN1_RX0_IRQHandler(void);
+void CAN2_RX0_IRQHandler(void);
+void CAN1_RX0_IRQHandler(void) { can_rx_isr(); }
+void CAN2_RX0_IRQHandler(void) { can_rx_isr(); }
 
 int hw_can_rx(ce_can_frame *f)
 {
@@ -246,7 +281,7 @@ void hw_can_tx(const ce_can_frame *f)
 void hw_can_poll(void)
 {
     while (can_ok && ctx_t != ctx_h) {
-        uint32_t tsr = CAN_TSR(CAN2_BASE), m;
+        uint32_t tsr = CAN_TSR(CANX), m;
         const ce_can_frame *f = &ctx_q[ctx_t];
         uint32_t lo = 0, hi = 0;
 
@@ -257,34 +292,52 @@ void hw_can_poll(void)
             lo |= (uint32_t)f->d[i] << (8 * i);
             hi |= (uint32_t)f->d[4 + i] << (8 * i);
         }
-        CAN_TDTR(CAN2_BASE, m) = (uint32_t)f->len & 0xFu;
-        CAN_TDLR(CAN2_BASE, m) = lo;
-        CAN_TDHR(CAN2_BASE, m) = hi;
-        CAN_TIR(CAN2_BASE, m) = (f->ext ? (f->id << 3) | (1u << 2) : f->id << 21) | 1u;   /* TXRQ */
+        CAN_TDTR(CANX, m) = (uint32_t)f->len & 0xFu;
+        CAN_TDLR(CANX, m) = lo;
+        CAN_TDHR(CANX, m) = hi;
+        CAN_TIR(CANX, m) = (f->ext ? (f->id << 3) | (1u << 2) : f->id << 21) | 1u;   /* TXRQ */
         ctx_t = (ctx_t + 1u) % CTX;
     }
 }
 
 /* ================================================================ SD card, SPI mode */
 
+#if BOARD_SD_SPI == 1
+#define SPIB    SPI1_BASE          /* APB2 84 MHz */
+#define SPI_AF  5u
+#define SPI_FAST 1u                /* 84 / 4 = 21 MHz */
+#elif BOARD_SD_SPI == 3
+#define SPIB    SPI3_BASE          /* APB1 42 MHz */
+#define SPI_AF  6u
+#define SPI_FAST 0u                /* 42 / 2 = 21 MHz */
+#else
+#define SPIB    SPI2_BASE          /* APB1 42 MHz */
+#define SPI_AF  5u
+#define SPI_FAST 0u
+#endif
+
+#if BOARD_SD_SPI
 static const pin sd_cs = PIN_SD_CS;
+#else
+static const pin sd_cs = PIN_NONE;
+#endif
 static int sd_hc;              /* block addressing (SDHC/SDXC) */
 
 static uint8_t spi(uint8_t b)
 {
     uint32_t t;
-    for (t = 0; !(SPI2_SR & 2u) && t < 100000u; t++)
+    for (t = 0; !(SPI_SR(SPIB) & 2u) && t < 100000u; t++)
         ;
-    SPI2_DR = b;
-    for (t = 0; !(SPI2_SR & 1u) && t < 100000u; t++)
+    SPI_DR(SPIB) = b;
+    for (t = 0; !(SPI_SR(SPIB) & 1u) && t < 100000u; t++)
         ;
-    return (uint8_t)SPI2_DR;
+    return (uint8_t)SPI_DR(SPIB);
 }
 
 static void spi_speed(uint32_t br)
 {
-    SPI2_CR1 = 0;
-    SPI2_CR1 = (1u << 9) | (1u << 8) | (br << 3) | (1u << 2) | (1u << 6);   /* SSM SSI BR MSTR SPE */
+    SPI_CR1(SPIB) = 0;
+    SPI_CR1(SPIB) = (1u << 9) | (1u << 8) | (br << 3) | (1u << 2) | (1u << 6);   /* SSM SSI BR MSTR SPE */
 }
 
 static void sd_deselect(void)
@@ -331,6 +384,7 @@ static uint8_t sd_cmd(uint8_t cmd, uint32_t arg)
 
 int hw_sd_init(void)
 {
+#if BOARD_SD_SPI
     static const pin sck = PIN_SD_SCK, miso = PIN_SD_MISO, mosi = PIN_SD_MOSI;
     uint8_t ocr[4];
     uint32_t t0;
@@ -338,13 +392,19 @@ int hw_sd_init(void)
 
     pin_mode(sd_cs, 1u, 0u, 0u);
     pin_write(sd_cs, 1);
-    pin_af(sck, 5u, 2u);
-    pin_af(miso, 5u, 2u);
-    pin_af(mosi, 5u, 2u);
-    GPIO_PUPDR(GPIOB) = (GPIO_PUPDR(GPIOB) & ~(3u << 28)) | (1u << 28);   /* MISO pull-up */
-    RCC_APB1ENR |= 1u << 14;                       /* SPI2 */
+    pin_af(sck, SPI_AF, 2u);
+    pin_af(miso, SPI_AF, 2u);
+    pin_af(mosi, SPI_AF, 2u);
+    GPIO_PUPDR(miso.port) = (GPIO_PUPDR(miso.port) & ~(3u << (2u * miso.bit))) |
+                            (1u << (2u * miso.bit));   /* MISO pull-up */
+#if BOARD_SD_SPI == 1
+    RCC_APB2ENR |= 1u << 12;                       /* SPI1 */
+    (void)RCC_APB2ENR;
+#else
+    RCC_APB1ENR |= BOARD_SD_SPI == 3 ? 1u << 15 : 1u << 14;   /* SPI3 / SPI2 */
     (void)RCC_APB1ENR;
-    spi_speed(7u);                                 /* 42 MHz / 256 = 164 kHz for start-up */
+#endif
+    spi_speed(7u);                                 /* /256: 164 or 328 kHz for start-up */
     for (int i = 0; i < 10; i++)
         (void)spi(0xFF);
     if (sd_cmd(0u, 0) != 1u) {
@@ -378,8 +438,11 @@ int hw_sd_init(void)
     if (!sd_hc)
         (void)sd_cmd(16u, 512u);
     sd_deselect();
-    spi_speed(0u);                                 /* 42 MHz / 2 = 21 MHz */
+    spi_speed(SPI_FAST);                           /* 21 MHz */
     return 1;
+#else
+    return 0;                                      /* no card slot on this board */
+#endif
 }
 
 int hw_sd_read(void *ctx, p_u32 lba, unsigned char *buf)
@@ -425,6 +488,7 @@ int hw_sd_write(void *ctx, p_u32 lba, const unsigned char *buf)
 
 /* ================================================================ wideband UART + pins */
 
+#if BOARD_HAS_WBO
 static const pin wbo_boot0 = PIN_WBO_BOOT0, wbo_nrst = PIN_WBO_NRST;
 
 void hw_wbo_uart(int on)
@@ -471,6 +535,13 @@ void hw_wbo_pins(int boot0, int nrst)
     pin_write(wbo_nrst, nrst);                     /* open drain: 1 releases reset */
     pin_mode(wbo_nrst, 1u, 1u, 0u);
 }
+#else
+/* no on-board wideband controller: nothing to flash */
+void hw_wbo_uart(int on) { (void)on; }
+int hw_wbo_getc(void) { return -1; }
+void hw_wbo_putc(int c) { (void)c; }
+void hw_wbo_pins(int boot0, int nrst) { (void)boot0; (void)nrst; }
+#endif
 
 /* ================================================================ reset, DFU */
 

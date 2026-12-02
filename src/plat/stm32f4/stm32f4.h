@@ -1,4 +1,4 @@
-/* stm32f4.h - the STM32F405/407 registers this firmware uses, from ST RM0090.
+/* stm32f4.h - the STM32F405/407/427/429 registers this firmware uses, from ST RM0090.
  * Platform code (UNIVERSAL_C.md section 11): C99, not universal. No vendor headers. */
 #ifndef STM32F4_H
 #define STM32F4_H
@@ -23,8 +23,11 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
     NVIC_ISER(irq >> 5) = 1u << (irq & 31u);
 }
 
+#define IRQ_EXTI0      6u    /* EXTI1..4 are 7..10 */
+#define IRQ_CAN1_RX0  20u
 #define IRQ_EXTI9_5   23u
 #define IRQ_TIM2      28u
+#define IRQ_EXTI15_10 40u
 #define IRQ_DMA2_S1   57u
 #define IRQ_CAN2_RX0  64u
 
@@ -62,6 +65,11 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define GPIOC 0x40020800u
 #define GPIOD 0x40020C00u
 #define GPIOE 0x40021000u
+#define GPIOF 0x40021400u
+#define GPIOG 0x40021800u
+#define GPIOH 0x40021C00u
+#define GPIOI 0x40022000u
+#define GPIO_INDEX(p)   (((p) - GPIOA) / 0x400u)   /* A = 0: the EXTICR port code */
 #define GPIO_MODER(p)   REG((p) + 0x00u)
 #define GPIO_OTYPER(p)  REG((p) + 0x04u)
 #define GPIO_OSPEEDR(p) REG((p) + 0x08u)
@@ -146,6 +154,7 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define ADC3_SR         REG(ADC3_BASE + 0x00u)
 #define ADC3_CR1        REG(ADC3_BASE + 0x04u)
 #define ADC3_CR2        REG(ADC3_BASE + 0x08u)
+#define ADC3_SMPR1      REG(ADC3_BASE + 0x0Cu)
 #define ADC3_SMPR2      REG(ADC3_BASE + 0x10u)
 #define ADC3_SQR1       REG(ADC3_BASE + 0x2Cu)
 #define ADC3_SQR3       REG(ADC3_BASE + 0x34u)
@@ -156,12 +165,26 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define DMA2_S1M0AR     REG(DMA2_BASE + 0x34u)
 #define DMA2_S1FCR      REG(DMA2_BASE + 0x3Cu)
 
-/* ---- SPI2 (SD card) ---- */
-#define SPI2_BASE       0x40003800u
-#define SPI2_CR1        REG(SPI2_BASE + 0x00u)
-#define SPI2_CR2        REG(SPI2_BASE + 0x04u)
-#define SPI2_SR         REG(SPI2_BASE + 0x08u)
-#define SPI2_DR         REG(SPI2_BASE + 0x0Cu)
+/* ---- SPI (SD card) ---- */
+#define SPI1_BASE       0x40013000u     /* APB2, 84 MHz */
+#define SPI2_BASE       0x40003800u     /* APB1, 42 MHz */
+#define SPI3_BASE       0x40003C00u     /* APB1, 42 MHz */
+#define SPI_CR1(b)      REG((b) + 0x00u)
+#define SPI_CR2(b)      REG((b) + 0x04u)
+#define SPI_SR(b)       REG((b) + 0x08u)
+#define SPI_DR(b)       REG((b) + 0x0Cu)
+
+/* ---- TIM11: input 1 can be the HSE / RTCPRE clock, to measure the crystal ---- */
+#define TIM11_BASE      0x40014800u
+#define TIM11_CR1       REG(TIM11_BASE + 0x00u)
+#define TIM11_SR        REG(TIM11_BASE + 0x10u)
+#define TIM11_CCMR1     REG(TIM11_BASE + 0x18u)
+#define TIM11_CCER      REG(TIM11_BASE + 0x20u)
+#define TIM11_CNT       REG(TIM11_BASE + 0x24u)
+#define TIM11_PSC       REG(TIM11_BASE + 0x28u)
+#define TIM11_ARR       REG(TIM11_BASE + 0x2Cu)
+#define TIM11_CCR1      REG(TIM11_BASE + 0x34u)
+#define TIM11_OR        REG(TIM11_BASE + 0x50u)
 
 /* ---- bxCAN: CAN2 uses CAN1's filter bank ---- */
 #define CAN1_BASE       0x40006400u

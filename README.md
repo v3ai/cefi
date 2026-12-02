@@ -1,7 +1,10 @@
 # cefi
 
-Engine-control firmware for the [miata-ecus](https://github.com/v3ai/miata-ecus) boards
-(STM32F405VG; STM32F407VG up to rev 0.11), written as a small replacement for rusEFI.
+Engine-control firmware written as a small replacement for rusEFI. Boards so far: the
+[miata-ecus](https://github.com/v3ai/miata-ecus) boards (STM32F405VG; STM32F407VG up to
+rev 0.11) and rusEFI's Proteus (F4). Adding an STM32F4 board means writing one header;
+see [docs/BOARDS.md](docs/BOARDS.md). Engines with 1–12 cylinders, any firing order, on
+the Miata triggers or any missing-tooth wheel.
 
 **Building it needs a POSIX shell and `arm-none-eabi-gcc`. Nothing else.** There is no
 make, no Java, no Python, no RTOS, no vendor HAL, no submodules and no code generator
@@ -16,12 +19,14 @@ follows the [Universal C](https://github.com/v3ai/universal-c) rules (copied int
 ## Building
 
 ```sh
-./build.sh            # firmware: build/fw/cefi.bin and cefi.hex (flash at 0x08000000)
+./build.sh            # firmware for miata-ecus: build/fw/miata-ecus/cefi.bin and .hex
+BOARD=proteus-f4 ./build.sh fw   # firmware for another board (src/boards/<name>)
+./build.sh boards     # firmware for every board
 ./build.sh test       # engine tests on the host (needs a host cc)
 ./build.sh strict     # the tests under gcc and clang at -std=c89 c99 c11 c17 c2x
 ./build.sh armtest    # the same tests on an emulated Cortex-M4 (needs qemu-system-arm)
 ./build.sh ini        # regenerate ini/cefi.ini (needs a host cc)
-./build.sh all        # test, strict, fw and armtest
+./build.sh all        # test, strict, every board's fw and armtest
 ```
 
 `build.sh` finds `arm-none-eabi-gcc` on `PATH`, or in `~/.local/opt/arm-gnu-toolchain-*/bin`
@@ -41,12 +46,16 @@ It is turned into a C array with `od`. The image is not part of cefi.
 
 ## Flashing
 
-This is the same as rusEFI on this board ([miata-ecus BUILD.md §5](https://github.com/v3ai/miata-ecus/blob/main/BUILD.md)):
+This is the same as rusEFI on these boards ([miata-ecus BUILD.md §5](https://github.com/v3ai/miata-ecus/blob/main/BUILD.md)):
 put the board in ST's DFU mode, then run
 
 ```sh
-dfu-util -a 0 -s 0x08000000:leave -D build/fw/cefi.bin
+dfu-util -a 0 -s 0x08000000:leave -D build/fw/miata-ecus/cefi.bin
 ```
+
+(or `build/fw/<board>/cefi.bin` for another board). On a Proteus this replaces rusEFI's
+OpenBLT bootloader as well, so going back to rusEFI means flashing its full image (with
+the bootloader) the same way.
 
 STM32CubeProgrammer also works. The firmware occupies flash sectors 0–10. The tune is kept
 in sector 11 (0x080E0000), which a `dfu-util` flash of `cefi.bin` does not erase. Flashing
@@ -96,11 +105,13 @@ src/core/          the engine, in Universal C (C89, no UB, integers only, no har
   ce_fat, ce_mlg   FAT32 appender, MLG log writer, the SD logger
   ce_wbf           STM32 ROM-bootloader client (wideband firmware update)
   ce_ts            TunerStudio protocol
-src/plat/stm32f4/  the board (C99, platform-specific per UNIVERSAL_C.md §11)
+src/boards/<name>/board.h   one board: pins, peripherals, factory-tune changes
+src/plat/stm32f4/  STM32F405/407/427/429 (C99, platform-specific per UNIVERSAL_C.md §11)
   stm32f4.h        the registers used, from RM0090; no vendor headers
-  board.h          miata-ecus pin map
-  hw.c             clocks, safe outputs, TIM2 timer, EXTI inputs, ADC+DMA, IWDG, tune flash
-  periph.c         aux-pin PWM, switches, knock ADC3, CAN2, SD on SPI2, wideband UART, DFU
+  board_cfg.h      what a board header provides, and the defaults
+  hw.c             clocks (crystal measured), outputs, TIM2 timer, EXTI inputs, ADC+DMA,
+                   IWDG, tune flash
+  periph.c         aux PWM, switches, knock ADC3, CAN1/2, SD on SPI1/2/3, wideband UART, DFU
   usb.c            USB CDC-ACM (polled)
   main.c           start-up, 1 kHz loop, tuner link, CAN, SD log, commands
 src/plat/qemu/     start-up for running the tests on an emulated Cortex-M4

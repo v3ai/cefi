@@ -1,8 +1,8 @@
-/* main.c - cefi on the miata-ecus board: start-up, the 1 kHz loop, the tuner link,
+/* main.c - cefi on an STM32F4 board: start-up, the 1 kHz loop, the tuner link,
  * CAN, the SD log, controller commands and the wideband flasher. Platform code
  * (C99). The engine logic itself is the universal-C core. */
 #include <string.h>
-#include "board.h"
+#include "board_cfg.h"
 #include "hw.h"
 #include "usb.h"
 #include "ce_engine.h"
@@ -73,13 +73,26 @@ static void restart_engine(void)
 
     irq_disable();
     hw_engine_outs_off();
-    hw_map_outputs(cfg.inj_pin, cfg.ign_pin, cfg.cylinders);
+    hw_map_outputs(&cfg);
     ce_engine_init(&eng, &cfg);
     eng.ext_status = ext;
     ce_trig_level(&eng.trig, 0, hw_in(0));
     ce_trig_level(&eng.trig, 1, hw_in(1));
     hw_timer_arm();
     irq_enable();
+}
+
+/* the output assignment differs: the outputs are remapped with the engine restarted */
+static int outputs_changed(const ce_cfg *a, const ce_cfg *b)
+{
+    p_u8 x[CE_NAUX_PINS], y[CE_NAUX_PINS];
+
+    ce_cfg_aux_pins(a, x);
+    ce_cfg_aux_pins(b, y);
+    return a->cylinders != b->cylinders || a->pin_tach != b->pin_tach ||
+           memcmp(a->inj_pin, b->inj_pin, sizeof(a->inj_pin)) != 0 ||
+           memcmp(a->ign_pin, b->ign_pin, sizeof(a->ign_pin)) != 0 ||
+           memcmp(x, y, sizeof(x)) != 0;
 }
 
 /* An edit from the tuner: applied only if the whole tune is valid (TunerStudio
@@ -94,7 +107,9 @@ static void apply_page(void)
     }
     eng.ext_status &= ~(uint32_t)CE_ST_TUNE_BAD;
     if (cand.trigger_type != cfg.trigger_type || cand.trigger_invert != cfg.trigger_invert ||
-        cand.cam_sync_angle != cfg.cam_sync_angle) {
+        cand.cam_sync_angle != cfg.cam_sync_angle || cand.trig_teeth != cfg.trig_teeth ||
+        cand.trig_missing != cfg.trig_missing || cand.trig_on_cam != cfg.trig_on_cam ||
+        cand.trig_cam != cfg.trig_cam || outputs_changed(&cand, &cfg)) {
         cfg = cand;
         restart_engine();                 /* the decoder has to start over */
         return;
@@ -133,8 +148,8 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
         case CE_SYS_WBO:
             if (!engine_stopped() || wbf_on)
                 return CE_TS_BUSY;
-            if (wbo_image_len == 0u)
-                return CE_TS_RANGE;       /* built without a wideband image */
+            if (wbo_image_len == 0u || !BOARD_HAS_WBO)
+                return CE_TS_RANGE;       /* no wideband image, or no wideband on the board */
             hw_wbo_uart(1);
             ce_wbf_start(&wbf, wbo_image, (p_u32)wbo_image_len, ms_now);
             wbf_on = 1;
@@ -230,7 +245,9 @@ static void tick_1ms(void)
     uint32_t st;
 
     hw_adc(adc);
-    eng.din = hw_din();
+    /* inputs the board does not have read as idle (the tune says which level that is) */
+    eng.din = hw_din((cfg.ac_sw_pol ? CE_DIN_AC : 0u) | (cfg.clutch_pol ? CE_DIN_CLUTCH : 0u) |
+                     (cfg.n2o_pol ? CE_DIN_N2O : 0u));
     ce_engine_slow(&eng, ms_now, hw_us(), adc);
     if (wbf_status)
         eng.bench_status = wbf_status;
@@ -278,6 +295,7 @@ int main(void)
     hw_periph_init();
     if (!hw_tune_load(page, sizeof(page))) {
         ce_cfg_defaults(&cfg);
+        BOARD_TUNE_DEFAULTS(&cfg);
         memset(page, 0, sizeof(page));
         ce_cfg_encode(&cfg, page);
         ext |= CE_ST_DEFAULTS;
@@ -285,6 +303,7 @@ int main(void)
     ce_cfg_decode(&cfg, page);
     if (ce_cfg_check(&cfg) != 0) {        /* stored tune unusable: factory tune */
         ce_cfg_defaults(&cfg);
+        BOARD_TUNE_DEFAULTS(&cfg);
         memset(page, 0, sizeof(page));
         ce_cfg_encode(&cfg, page);
         ext |= CE_ST_DEFAULTS | CE_ST_TUNE_BAD;

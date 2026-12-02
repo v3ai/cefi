@@ -27,5 +27,7 @@ void test_ts(void);
 void test_feat(void);
 void test_log(void);
 void test_wbf(void);
+void test_board_miata(void);
+void test_board_proteus(void);
 
 #endif

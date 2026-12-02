@@ -40,24 +40,37 @@ void Default_Handler(void)
         ;
 }
 
+void EXTI0_IRQHandler(void);
+void EXTI1_IRQHandler(void);
+void EXTI2_IRQHandler(void);
+void EXTI3_IRQHandler(void);
+void EXTI4_IRQHandler(void);
+void CAN1_RX0_IRQHandler(void);
 void EXTI9_5_IRQHandler(void);
 void TIM2_IRQHandler(void);
+void EXTI15_10_IRQHandler(void);
 void CAN2_RX0_IRQHandler(void);
 
 #define D Default_Handler
-/* 16 core vectors + 82 interrupts (RM0090 table 61) */
+/* 16 core vectors + 82 interrupts (RM0090 table 61; the F427/429's extra ones are
+   never enabled) */
 __attribute__((section(".isr_vector"), used))
 static void (*const vectors[16 + 82])(void) = {
     (void (*)(void))&_estack, Reset_Handler,
     D, D, D, D, D, 0, 0, 0, 0, D, D, 0, D, D,
-    /* 0..22 */
-    D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D,
+    /* 0..5 */ D, D, D, D, D, D,
+    /* 6..10 EXTI0..4 */
+    EXTI0_IRQHandler, EXTI1_IRQHandler, EXTI2_IRQHandler, EXTI3_IRQHandler, EXTI4_IRQHandler,
+    /* 11..19 */ D, D, D, D, D, D, D, D, D,
+    /* 20 CAN1_RX0 */ CAN1_RX0_IRQHandler,
+    /* 21..22 */ D, D,
     /* 23 EXTI9_5 */ EXTI9_5_IRQHandler,
     /* 24..27 */ D, D, D, D,
     /* 28 TIM2 */ TIM2_IRQHandler,
-    /* 29..63 */
-    D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D,
-    D, D, D, D, D, D, D, D, D,
+    /* 29..39 */ D, D, D, D, D, D, D, D, D, D, D,
+    /* 40 EXTI15_10 */ EXTI15_10_IRQHandler,
+    /* 41..63 */
+    D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D,
     /* 64 CAN2_RX0 */ CAN2_RX0_IRQHandler,
     /* 65..81 */
     D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D

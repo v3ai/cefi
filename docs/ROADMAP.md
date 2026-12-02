@@ -19,12 +19,15 @@ features.
 
 ## Phase 2: boards
 
-4. **Board definitions as data:** which pin is each injector, coil, auxiliary output,
-   input and ADC channel, and which peripheral serves CAN, SD and USB. One header per
-   board, chosen with `BOARD=name ./build.sh fw`. The platform code is shared per MCU
-   family. Output pins are chosen in the tune, as in rusEFI.
-5. **More STM32F4 boards**, then **STM32F7 and STM32H7** (rusEFI's other families):
-   clocks, flash layout and peripheral differences.
+4. **Done (0.3): board definitions as data:** one header per board
+   (`src/boards/<name>/board.h`), chosen with `BOARD=name ./build.sh fw`. The header gives
+   the outputs, inputs, ADC channels, and the CAN, SD, knock and wideband peripherals.
+   The platform code is shared per MCU family. The crystal is measured at start-up.
+   Injector, coil, auxiliary and tach outputs are chosen in the tune, as in rusEFI.
+   Boards: miata-ecus, and Proteus F4 (from rusEFI's pin files; not yet run on one).
+5. **More STM32F4 boards** (Hellen family, uaEFI, Frankenso, ...), then **STM32F7 and
+   STM32H7** (rusEFI's other families): clocks, flash layout and peripheral differences.
+   Also on the list: choosing trigger inputs (VR or Hall) in the tune.
 6. **Per-board .ini**: pin-name lists in the generated `.ini`.
 
 ## Phase 3: the rest of rusEFI

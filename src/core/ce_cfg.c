@@ -102,6 +102,45 @@ static p_bool ascending(const p_s16 *v, int n)
 
 #define CHECK_BINS(arr) if (!ascending(c->arr, (int)P_ARRAY_LEN(c->arr))) return #arr " bins must ascend"
 
+void ce_cfg_aux_pins(const ce_cfg *c, p_u8 *pins)
+{
+    pins[0] = c->pin_iacv;
+    pins[1] = c->pin_vvt;
+    pins[2] = c->pin_boost;
+    pins[3] = c->pin_alt;
+    pins[4] = c->pin_fp;
+    pins[5] = c->pin_mainrly;
+    pins[6] = c->pin_ac;
+    pins[7] = c->pin_fan;
+    pins[8] = c->pin_cel;
+    pins[9] = c->pin_ls7;
+}
+
+/* Two jobs on one output: injectors, coils, each auxiliary slot and the tach are
+   separate jobs (injectors may share an output with each other, as may coils, for
+   wired-together pairs). 0 if none, else the output number. */
+static int pin_clash(const ce_cfg *c)
+{
+    p_u8 owner[33], aux[CE_NAUX_PINS];
+    int k, n = c->cylinders > CE_MAXCYL ? CE_MAXCYL : c->cylinders;
+
+    memset(owner, 0, sizeof(owner));
+    ce_cfg_aux_pins(c, aux);
+#define CLAIM(p, job) do { int p_ = (p), j_ = (job); \
+        if (p_ > 32) return p_; \
+        if (p_ > 0) { if (owner[p_] && owner[p_] != j_) return p_; owner[p_] = (p_u8)j_; } \
+    } while (0)
+    for (k = 0; k < n; k++) {
+        CLAIM(c->inj_pin[k], 1);
+        CLAIM(c->ign_pin[k], 2);
+    }
+    for (k = 0; k < CE_NAUX_PINS; k++)
+        CLAIM(aux[k], 3 + k);
+    CLAIM(c->pin_tach, 3 + CE_NAUX_PINS);
+#undef CLAIM
+    return 0;
+}
+
 const char *ce_cfg_check(const ce_cfg *c)
 {
     ce_cfg_unused();
@@ -185,6 +224,8 @@ const char *ce_cfg_check(const ce_cfg *c)
         if (c->ign_mode == CE_IGN_SINGLE && (72000L % (long)n) != 0)
             return "one coil needs 720 degrees to divide evenly by the cylinder count";
     }
+    if (pin_clash(c))
+        return "one output is assigned to two jobs (or is above 32)";
     if (c->load_mode == CE_LOAD_MAF && !ascending(c->maf_mv, 16))
         return "maf_mv bins must ascend";
     if (c->lambda_src == CE_LAM_ANALOG && c->lam_v1 == c->lam_v0)

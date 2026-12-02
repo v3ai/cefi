@@ -90,6 +90,17 @@ P_BEGIN_DECLS
  X(trig_missing,    U08, 3505, "",      "1",     "1",    "3",     0, "") \
  X(trig_on_cam,     U08, 3506, "",      "",      "",     "",      0, "\"crank (one turn per revolution)\", \"cam (one turn per cycle)\"") \
  X(trig_cam,        U08, 3507, "",      "",      "",     "",      0, "\"none (wasted spark, batch fuel)\", \"one tooth per cycle\"") \
+ X(pin_iacv,        U08, 3584, "",      "1",     "0",    "32",    0, "") \
+ X(pin_vvt,         U08, 3585, "",      "1",     "0",    "32",    0, "") \
+ X(pin_boost,       U08, 3586, "",      "1",     "0",    "32",    0, "") \
+ X(pin_alt,         U08, 3587, "",      "1",     "0",    "32",    0, "") \
+ X(pin_fp,          U08, 3588, "",      "1",     "0",    "32",    0, "") \
+ X(pin_mainrly,     U08, 3589, "",      "1",     "0",    "32",    0, "") \
+ X(pin_ac,          U08, 3590, "",      "1",     "0",    "32",    0, "") \
+ X(pin_fan,         U08, 3591, "",      "1",     "0",    "32",    0, "") \
+ X(pin_cel,         U08, 3592, "",      "1",     "0",    "32",    0, "") \
+ X(pin_ls7,         U08, 3593, "",      "1",     "0",    "32",    0, "") \
+ X(pin_tach,        U08, 3594, "",      "1",     "0",    "32",    0, "") \
  X(trigger_invert,  U08,   6, "",      "",      "",     "",      0, "\"normal\", \"invert crank\", \"invert cam\", \"invert both\"") \
  X(ign_mode,        U08,   7, "",      "",      "",     "",      0, "\"wasted spark\", \"coil on plug\", \"one coil (distributor)\"") \
  X(inj_mode,        U08,   8, "",      "",      "",     "",      0, "\"batch\", \"sequential\", \"simultaneous\"") \
@@ -385,6 +396,11 @@ void ce_cfg_encode(const ce_cfg *c, unsigned char *page);
 void ce_cfg_defaults(ce_cfg *c);
 /* NULL if the tune is usable, else a short reason (bins not ascending, ...) */
 const char *ce_cfg_check(const ce_cfg *c);
+
+/* The board output number (1..32, 0 = none) of each auxiliary slot, in CE_AUX_* order
+   (ce_engine.h): pin_iacv .. pin_ls7. */
+#define CE_NAUX_PINS 10
+void ce_cfg_aux_pins(const ce_cfg *c, p_u8 *pins);
 
 /* Model-year presets (ce_presets.c): the factory tune adjusted for each car. */
 #define CE_PRESET_NA6     1   /* 1989-93 1.6, batch, wasted spark */
