@@ -1,4 +1,9 @@
-<p align="center"><img src="docs/logo.svg" alt="cefi: engine control in universal C" width="520"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-white.svg">
+    <img src="docs/logo-black.svg" alt="cefi" width="420">
+  </picture>
+</p>
 
 # cefi
 
