@@ -407,10 +407,14 @@ static int sdc_step(void)
             break;
         case C_WAIT:
             /* a card that is still busy with a write is polled a few bytes a step,
-               for up to 500 ms, not in a loop */
-            for (n = 0; n < 8 && sdc.st == C_WAIT; n++)
+               for up to 500 ms, not in a loop: at least one byte, then while the
+               tick's budget lasts (at the init clock a byte takes some 50 us) */
+            for (n = 0; n < 8 && sdc.st == C_WAIT; n++) {
                 if (spi(0xFF) == 0xFFu)
                     sdc.st = C_SEND;
+                else if (!sd_time_left())
+                    break;
+            }
             if (sdc.st == C_WAIT) {
                 if (hw_us() - sdc.t0 <= 500000u)
                     return 0;
