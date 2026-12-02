@@ -11,22 +11,30 @@
 
 P_BEGIN_DECLS
 
-/* outputs */
-#define CE_OUT_INJ1 0
-#define CE_OUT_INJ2 1
-#define CE_OUT_INJ3 2
-#define CE_OUT_INJ4 3
-#define CE_OUT_IGN1 4
-#define CE_OUT_IGN2 5
-#define CE_OUT_IGN3 6
-#define CE_OUT_IGN4 7
-#define CE_OUT_TACH 8      /* tachometer pulse */
-#define CE_OUT_KNOCK1 9    /* knock sampling window, firing positions 1..4 (not a pin) */
-#define CE_OUT_KNOCK4 12
-#define CE_NOUT     13
-#define CE_NPIN     9      /* outputs 0..8 are pins */
+/* Logical output channels. Injector k and coil k belong to cylinder k + 1; the
+   platform maps each to a board pin (the tune's inj_pin / ign_pin). */
+#define CE_NCYL_MAX    12
+#define CE_OUT_INJ(k)  (k)
+#define CE_OUT_IGN(k)  (CE_NCYL_MAX + (k))
+#define CE_OUT_TACH    (2 * CE_NCYL_MAX)        /* tachometer pulse */
+#define CE_OUT_KNOCK(k) (2 * CE_NCYL_MAX + 1 + (k))   /* knock window, cylinder k (not a pin) */
+#define CE_NOUT        (3 * CE_NCYL_MAX + 1)
+#define CE_NPIN        (2 * CE_NCYL_MAX + 1)    /* channels below this drive pins */
+#define CE_IS_INJ(o)   ((o) >= 0 && (o) < CE_NCYL_MAX)
+#define CE_IS_IGN(o)   ((o) >= CE_NCYL_MAX && (o) < 2 * CE_NCYL_MAX)
+#define CE_IS_KNOCK(o) ((o) > CE_OUT_TACH && (o) < CE_NOUT)
 
-#define CE_QLEN 64
+/* the first four, by name */
+#define CE_OUT_INJ1 CE_OUT_INJ(0)
+#define CE_OUT_INJ2 CE_OUT_INJ(1)
+#define CE_OUT_INJ3 CE_OUT_INJ(2)
+#define CE_OUT_INJ4 CE_OUT_INJ(3)
+#define CE_OUT_IGN1 CE_OUT_IGN(0)
+#define CE_OUT_IGN2 CE_OUT_IGN(1)
+#define CE_OUT_IGN3 CE_OUT_IGN(2)
+#define CE_OUT_IGN4 CE_OUT_IGN(3)
+
+#define CE_QLEN 128
 
 typedef struct ce_act {
     p_u32 t;

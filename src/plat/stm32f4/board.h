@@ -13,7 +13,8 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 
 #define HSE_HZ 8000000u
 
-/* engine outputs, in the core's CE_OUT_* order: INJ1..4, IGN1..4 (all active high) */
+/* engine outputs 1..8 as the tune's inj_pin / ign_pin number them: INJ1..4, IGN1..4
+   (all active high) */
 #define BOARD_ENGINE_OUTS { \
     { GPIOB, 7 }, { GPIOB, 6 }, { GPIOB, 5 }, { GPIOB, 4 }, \
     { GPIOE, 1 }, { GPIOE, 0 }, { GPIOB, 9 }, { GPIOB, 8 } }

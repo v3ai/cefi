@@ -73,6 +73,7 @@ static void restart_engine(void)
 
     irq_disable();
     hw_engine_outs_off();
+    hw_map_outputs(cfg.inj_pin, cfg.ign_pin, cfg.cylinders);
     ce_engine_init(&eng, &cfg);
     eng.ext_status = ext;
     ce_trig_level(&eng.trig, 0, hw_in(0));

@@ -68,7 +68,12 @@ static const p_s16 maf_gs[16] = {
 static const p_s16 prime[8]       = { 8000, 6000, 4500, 3500, 2500, 1800, 1400, 1200 };
 static const p_s16 coast_rpm[8]   = { 1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000 };
 static const p_s16 coast[8]       = { 360, 340, 320, 310, 300, 290, 280, 280 };
-static const p_s16 cyl_num[4]     = { 1, 2, 3, 4 };      /* the x axis of the per-cylinder trims */
+static const p_s16 cyl_num[12]    = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };  /* trim x axis */
+static const p_u8 fire1342[12]    = { 1, 3, 4, 2 };
+/* miata-ecus: INJ1-4 are board outputs 1-4, IGN1-4 outputs 5-8; the stock harness
+   wires the 2/3 coil to IGN2, so cylinder 3 uses IGN2 and cylinder 2 IGN3 */
+static const p_u8 inj_pin[12]     = { 1, 2, 3, 4 };
+static const p_u8 ign_pin[12]     = { 5, 7, 6, 8 };
 static const p_s16 knock_thr[8]   = { 600, 600, 620, 640, 660, 680, 700, 720 };
 /* VVT target at full load per rpm bin, degrees of advance */
 static const p_s16 vvt_wot[8]     = { 0, 10, 30, 40, 40, 30, 20, 10 };
@@ -358,6 +363,9 @@ void ce_cfg_defaults(ce_cfg *c)
     CP(coast_rpm, coast_rpm);
     CP(coast, coast);
     CP(cyl_num, cyl_num);
+    CP(firing_order, fire1342);
+    CP(inj_pin, inj_pin);
+    CP(ign_pin, ign_pin);
 
     /* coolant-based rev limit: 4000 at -20 C, 4500 at 0 C, 5500 at 40 C, the limit from 70 C */
     c->clt_rev[0] = 4000;

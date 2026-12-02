@@ -105,8 +105,6 @@ static p_bool ascending(const p_s16 *v, int n)
 const char *ce_cfg_check(const ce_cfg *c)
 {
     ce_cfg_unused();
-    if (c->cylinders != 4)
-        return "only 4 cylinders are supported";
     if (c->trigger_type > CE_TRIG_NB)
         return "unknown trigger type";
     if (c->displacement_cc < 100 || c->inj_flow < 50 || c->fuel_density < 500 || c->stoich < 500)
@@ -156,6 +154,28 @@ const char *ce_cfg_check(const ce_cfg *c)
     if (c->load_mode > CE_LOAD_MAF || c->lambda_src > CE_LAM_CAN || c->rev_cut > CE_CUT_BOTH ||
         c->boost_mode > CE_BOOST_CLOSED || c->gp1_axis > CE_AXIS_VSS || c->gp2_axis > CE_AXIS_VSS)
         return "a list setting has an invalid value";
+    {
+        /* the firing order: each of cylinders 1..n exactly once, then zeros */
+        unsigned seen = 0;
+        int k, n = c->cylinders;
+        if (n < 1 || n > CE_MAXCYL)
+            return "cylinders must be 1 to 12";
+        for (k = 0; k < CE_MAXCYL; k++) {
+            int f = c->firing_order[k];
+            if (k < n && (f < 1 || f > n || (seen & (1u << f))))
+                return "the firing order must list each cylinder once";
+            if (k >= n && f != 0)
+                return "the firing order has more entries than cylinders";
+            if (k < n)
+                seen |= 1u << f;
+        }
+        if (c->ign_mode > CE_IGN_SINGLE || c->inj_mode > CE_INJ_SIMUL)
+            return "invalid ignition or injection mode";
+        if (c->ign_mode == CE_IGN_WASTED && (n & 1))
+            return "wasted spark needs an even number of cylinders";
+        if (c->ign_mode == CE_IGN_SINGLE && (72000L % (long)n) != 0)
+            return "one coil needs 720 degrees to divide evenly by the cylinder count";
+    }
     if (c->load_mode == CE_LOAD_MAF && !ascending(c->maf_mv, 16))
         return "maf_mv bins must ascend";
     if (c->lambda_src == CE_LAM_ANALOG && c->lam_v1 == c->lam_v0)

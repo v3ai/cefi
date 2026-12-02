@@ -193,7 +193,7 @@ int ce_engine_bench(ce_engine *e, int out, int count, p_u32 on_ms, p_u32 off_ms)
     if (on_ms > 5000u)
         on_ms = 5000u;
     /* a coil is never held longer than its max dwell */
-    if (out >= CE_OUT_IGN1 && out <= CE_OUT_IGN4 && on_ms * 1000u > (p_u32)e->cfg->max_dwell)
+    if (CE_IS_IGN(out) && on_ms * 1000u > (p_u32)e->cfg->max_dwell)
         on_ms = (p_u32)e->cfg->max_dwell / 1000u;
     if (off_ms < 20u)
         off_ms = 20u;
@@ -305,14 +305,13 @@ void ce_aux_slow(ce_engine *e, p_u32 dt)
 
 int ce_engine_cmd(ce_engine *e, unsigned sub, unsigned idx)
 {
-    static const int inj[4] = { CE_OUT_INJ1, CE_OUT_INJ2, CE_OUT_INJ3, CE_OUT_INJ4 };
-    static const int ign[4] = { CE_OUT_IGN1, CE_OUT_IGN2, CE_OUT_IGN3, CE_OUT_IGN4 };
+    unsigned n = e->cfg->cylinders;
 
     switch (sub) {
     case CE_CMD_INJ:
-        return idx >= 1u && idx <= 4u ? ce_engine_bench(e, inj[idx - 1u], 5, 5u, 100u) : 0;
+        return idx >= 1u && idx <= n ? ce_engine_bench(e, CE_OUT_INJ((int)idx - 1), 5, 5u, 100u) : 0;
     case CE_CMD_COIL:
-        return idx >= 1u && idx <= 4u ? ce_engine_bench(e, ign[idx - 1u], 5, 3u, 500u) : 0;
+        return idx >= 1u && idx <= n ? ce_engine_bench(e, CE_OUT_IGN((int)idx - 1), 5, 3u, 500u) : 0;
     case CE_CMD_AUX:
         if (idx < (unsigned)CE_NAUX)
             return ce_engine_bench(e, 100 + (int)idx, 3, 1000u, 1000u);

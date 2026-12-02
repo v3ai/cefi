@@ -162,8 +162,11 @@ typedef struct ce_targets {
     p_u32 crank_us;      /* cranking squirt, without dead time */
     p_u32 dead_us;
     p_s32 adv;           /* spark advance, cdeg BTDC (before per-cylinder trims) */
-    p_s32 cyl_adv[4];    /* per firing position (cylinders 1 3 4 2): trim - knock retard, cdeg */
-    p_s32 cyl_fuel[4];   /* per firing position: fuel trim, 0.1 % */
+    p_s32 cyl_adv[CE_NCYL_MAX];  /* per cylinder: trim - knock retard, cdeg */
+    p_s32 cyl_fuel[CE_NCYL_MAX]; /* per cylinder: fuel trim, 0.1 % */
+    p_s32 tdc[CE_NCYL_MAX];      /* per cylinder: compression TDC in the cycle, cdeg */
+    int fire[CE_NCYL_MAX];       /* cylinder index at each firing position */
+    int ncyl;
     p_u32 dwell_us;
     p_u32 max_dwell_us;
     p_s32 inj_end;       /* end of injection, cdeg BTDC compression */
@@ -172,8 +175,8 @@ typedef struct ce_targets {
     int cranking;
     int fuel_cut;
     int spark_cut;
-    int ign_cop;         /* config wants coil on plug */
-    int inj_seq;         /* config wants sequential */
+    int ign_mode;        /* CE_IGN_* the tune asks for */
+    int inj_mode;        /* CE_INJ_* */
     int tach;            /* tach pulse with every spark */
     int knock;           /* schedule knock windows */
 } ce_targets;
@@ -239,7 +242,7 @@ typedef struct ce_engine {
     int gp_on[2];
 
     /* knock (per firing position) */
-    p_s32 knock_ret[4];  /* cdeg */
+    p_s32 knock_ret[CE_NCYL_MAX];  /* per cylinder, cdeg */
     p_s32 knock_db10;
     p_u32 knock_count, knock_ms;
     p_s32 knock_frac;    /* recovery remainder */
@@ -262,12 +265,12 @@ typedef struct ce_engine {
     unsigned char log_status, bench_status;
 
     /* interrupt-side state */
-    unsigned armed;      /* coil dwell scheduled, bit per IGN output */
-    p_u32 coil_on[4], coil_fire[4];
-    p_u32 inj_last[4];
-    unsigned inj_seen;
-    p_u32 knock_last[4];
-    unsigned knock_seen;
+    p_u32 armed;         /* coil dwell scheduled, bit per coil */
+    p_u32 coil_on[CE_NCYL_MAX], coil_fire[CE_NCYL_MAX];
+    p_u32 inj_last[CE_NCYL_MAX];
+    p_u32 inj_seen;
+    p_u32 knock_last[CE_NCYL_MAX];
+    p_u32 knock_seen;
     p_u32 squirt_us;     /* last scheduled pulse incl. dead time (for display) */
 } ce_engine;
 

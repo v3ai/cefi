@@ -44,7 +44,7 @@ a gap someone could fill.
 | Knock retard per cylinder | Done | See Knock |
 | Fixed timing (for a timing light) | Done | `timing_mode` |
 | Soft rev limit (retard below the limit) | Done | |
-| Wasted spark / coil on plug | Done | COP after 720° sync |
+| Wasted spark / coil on plug / distributor | Done | 1–12 cylinders, any firing order; COP after 720° sync |
 | Multispark | Not done | |
 | Dwell vs. rpm table | Not done | Dwell vs. battery only |
 

@@ -5,13 +5,10 @@
 #include "ce_engine.h"
 #include "p_util.h"
 
-/* firing order 1-3-4-2: cylinder TDCs at 0, 180, 360, 540 deg are cylinders 1, 3, 4, 2
-   ("firing positions" 0..3). Coil on plug: cyl 1 IGN1, cyl 3 IGN2, cyl 4 IGN4, cyl 2
-   IGN3 (wasted spark uses IGN1 for 1&4 and IGN2 for 2&3, so the COP wiring keeps
-   those). Injector n = cylinder n. */
-static const int cop_out[4] = { CE_OUT_IGN1, CE_OUT_IGN2, CE_OUT_IGN4, CE_OUT_IGN3 };
-static const int seq_inj[4] = { CE_OUT_INJ1, CE_OUT_INJ3, CE_OUT_INJ4, CE_OUT_INJ2 };
-static const int pos_cyl[4] = { 0, 2, 3, 1 };     /* firing position -> cylinder index */
+/* Cylinders are indexed 0..n-1 (cylinder 1 is index 0). Injector and coil channel k
+   belong to cylinder k; the platform maps channels to pins. The firing order gives
+   each cylinder's compression TDC: the i-th cylinder to fire is at i * 720 / n
+   degrees after cylinder 1's (even fire). */
 
 #define CE_X_OCHFIELD(name, type, off, u, sc, dg) { #name, #type, off, u, sc, dg },
 const ce_och_field ce_och_fields[] = {
@@ -387,8 +384,19 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     g->crank_us = (p_u32)fuel;
     g->dead_us = (p_u32)ce_clamp(ce_interp1(c->dead_bins, c->dead, 8, e->vbat), 0L, 10000L);
     g->inj_end = ce_interp2(c->phase_rpm, 8, c->phase_map, 8, c->inj_phase, (p_s32)rpm, load) * 10L;
-    for (i = 0; i < 4; i++)
-        g->cyl_fuel[i] = c->cyl_fuel[pos_cyl[i]];
+    g->ncyl = c->cylinders >= 1 && c->cylinders <= CE_NCYL_MAX ? c->cylinders : 0;
+    for (i = 0; i < CE_NCYL_MAX; i++) {
+        g->cyl_fuel[i] = c->cyl_fuel[i];
+        g->fire[i] = 0;
+        g->tdc[i] = 0;
+    }
+    for (i = 0; i < g->ncyl; i++) {
+        int cyl = c->firing_order[i] - 1;
+        if (cyl < 0 || cyl >= g->ncyl)
+            cyl = i;                      /* the tune check refuses this; stay safe */
+        g->fire[i] = cyl;
+        g->tdc[cyl] = (p_s32)(((p_s32)i * CE_CYCLE) / (p_s32)g->ncyl);
+    }
 
     /* rev limits: the coolant curve, a soft retard below it, launch and no-lift shift */
     limit = (p_s32)c->rev_limit;
@@ -424,17 +432,17 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     if (c->timing_mode == 1)
         adv = (p_s32)c->fixed_adv * 10L;  /* timing light check: everything else off */
     g->adv = ce_clamp(adv, -2000L, 6000L);
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < CE_NCYL_MAX; i++)
         g->cyl_adv[i] = c->timing_mode == 1 ? 0
-            : (p_s32)c->cyl_adv[pos_cyl[i]] * (p_s32)10 - e->knock_ret[i];
+            : (p_s32)c->cyl_adv[i] * (p_s32)10 - e->knock_ret[i];
     g->max_dwell_us = c->max_dwell;
     if (g->cranking)
         g->dwell_us = c->crank_dwell;
     else
         g->dwell_us = (p_u32)ce_clamp(ce_interp1(c->dwell_bins, c->dwell, 8, e->vbat), 500L,
                                       (p_s32)c->max_dwell);
-    g->ign_cop = c->ign_mode == CE_IGN_COP;
-    g->inj_seq = c->inj_mode == CE_INJ_SEQ;
+    g->ign_mode = c->ign_mode;
+    g->inj_mode = c->inj_mode;
     g->tach = c->tach_on != 0;
     g->knock = c->knock_on != 0 && rpm > 0u;
     g->knock_start = (p_s32)c->knock_start * 10L;
@@ -538,7 +546,7 @@ static void schedule_coil(ce_engine *e, int out, p_s32 tdc, p_s32 adv, p_s32 evp
 {
     const ce_targets *g = &e->cur;
     int k = out - CE_OUT_IGN1;
-    unsigned bit = 1u << k;
+    p_u32 bit = (p_u32)1 << k;
     p_s32 fire = ce_wrap(tdc - adv, evp);
     p_s32 dw = us_ang(g->dwell_us, rev), d;
     p_u32 tf;
@@ -598,29 +606,30 @@ static void schedule_inj(ce_engine *e, int out, p_s32 tdc, p_s32 evp, p_s32 a, p
         return;
     ton = t0 + ang_us(d, rev);
     /* one squirt per event period, whatever the angle did between teeth */
-    if ((e->inj_seen & (1u << k)) && ce_time_since(ton, e->inj_last[k]) < evp_us / 2u)
+    if ((e->inj_seen & ((p_u32)1 << k)) && ce_time_since(ton, e->inj_last[k]) < evp_us / 2u)
         return;
-    e->inj_seen |= 1u << k;
+    e->inj_seen |= (p_u32)1 << k;
     e->inj_last[k] = ton;
     ce_q_add(&e->q, ton, out, 1);
     ce_q_add(&e->q, ton + pw, out, 0);
 }
 
-static void schedule_knock(ce_engine *e, int pos, p_s32 a, p_s32 win, p_u32 t0, p_u32 rev)
+static void schedule_knock(ce_engine *e, int cyl, p_s32 a, p_s32 win, p_u32 t0, p_u32 rev)
 {
     const ce_targets *g = &e->cur;
-    p_s32 d = ce_wrap((p_s32)pos * (p_s32)18000 + g->knock_start - a, CE_CYCLE);
+    p_s32 d = ce_wrap(g->tdc[cyl] + g->knock_start - a, CE_CYCLE);
     p_u32 ton;
+    p_u32 bit = (p_u32)1 << cyl;
 
     if (d >= win)
         return;
     ton = t0 + ang_us(d, rev);
-    if ((e->knock_seen & (1u << pos)) && ce_time_since(ton, e->knock_last[pos]) < ang_us(CE_REV, rev))
+    if ((e->knock_seen & bit) && ce_time_since(ton, e->knock_last[cyl]) < ang_us(CE_REV, rev))
         return;
-    e->knock_seen |= 1u << pos;
-    e->knock_last[pos] = ton;
-    ce_q_add(&e->q, ton, CE_OUT_KNOCK1 + pos, 1);
-    ce_q_add(&e->q, ton + ang_us(g->knock_len, rev), CE_OUT_KNOCK1 + pos, 0);
+    e->knock_seen |= bit;
+    e->knock_last[cyl] = ton;
+    ce_q_add(&e->q, ton, CE_OUT_KNOCK(cyl), 1);
+    ce_q_add(&e->q, ton + ang_us(g->knock_len, rev), CE_OUT_KNOCK(cyl), 0);
 }
 
 static p_s32 smin(p_s32 a, p_s32 b)
@@ -635,42 +644,68 @@ static p_u32 trim_pw(p_u32 base, p_s32 trim10, p_u32 dead)
     return (p_u32)ce_muldiv((p_s32)base, 1000L + trim10, 1000L) + dead;
 }
 
+/* Ignition. Coil on plug: each cylinder's coil once per cycle (needs 720-degree sync).
+   Wasted spark: the coil of the cylinder that fires first in each pair 360 degrees
+   apart, once per turn, at the most retarded trim of the pair. One coil (distributor):
+   coil 1 at every cylinder's TDC. */
+static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, p_u32 rev)
+{
+    const ce_targets *g = &e->cur;
+    const ce_trig *t = &e->trig;
+    int n = g->ncyl, i, c, mode = g->ign_mode;
+    p_s32 evp, a, trim;
+
+    if (mode == CE_IGN_COP && !full)
+        mode = CE_IGN_WASTED;             /* until the cam has been seen */
+    if (mode == CE_IGN_SINGLE) {
+        if (!full && (n & 1))
+            return;
+        evp = CE_CYCLE / n;
+        trim = g->cyl_adv[0];
+        for (i = 1; i < n; i++)
+            trim = smin(trim, g->cyl_adv[i]);
+        schedule_coil(e, CE_OUT_IGN(0), 0, g->adv + trim, evp, ce_wrap(t->angle, evp), win, t0, rev);
+    } else if (mode == CE_IGN_COP) {
+        a = ce_wrap(t->angle, CE_CYCLE);
+        for (c = 0; c < n; c++)
+            schedule_coil(e, CE_OUT_IGN(c), g->tdc[c], g->adv + g->cyl_adv[c], CE_CYCLE, a, win, t0, rev);
+    } else if (!(n & 1)) {
+        a = ce_wrap(t->angle, CE_REV);
+        for (i = 0; i < n / 2; i++) {
+            c = g->fire[i];
+            schedule_coil(e, CE_OUT_IGN(c), ce_wrap(g->tdc[c], CE_REV),
+                          g->adv + smin(g->cyl_adv[c], g->cyl_adv[g->fire[i + n / 2]]), CE_REV, a, win,
+                          t0, rev);
+        }
+    }
+}
+
 static void schedule(ce_engine *e)
 {
     const ce_trig *t = &e->trig;
     const ce_targets *g = &e->cur;
     p_u32 rev = t->rev_us, t0 = t->t_tooth, base, evp_us, cap;
     p_s32 win = t->next - t->angle, evp, a;
-    int full = t->sync == CE_SYNC_FULL, i;
+    int full = t->sync == CE_SYNC_FULL, c, n = g->ncyl;
 
-    if (rev == 0u || win <= 0)
+    if (rev == 0u || win <= 0 || n < 1)
         return;
 
-    /* ignition: the most retarded trim of the two cylinders a wasted-spark coil serves */
-    if (g->ign_cop && full) {
-        evp = CE_CYCLE;
-        a = ce_wrap(t->angle, evp);
-        for (i = 0; i < 4; i++)
-            schedule_coil(e, cop_out[i], (p_s32)i * 18000L, g->adv + g->cyl_adv[i], evp, a, win, t0, rev);
-    } else {
-        evp = CE_REV;
-        a = ce_wrap(t->angle, evp);
-        schedule_coil(e, CE_OUT_IGN1, 0, g->adv + smin(g->cyl_adv[0], g->cyl_adv[2]), evp, a, win, t0, rev);
-        schedule_coil(e, CE_OUT_IGN2, 18000L, g->adv + smin(g->cyl_adv[1], g->cyl_adv[3]), evp, a, win,
-                      t0, rev);
-    }
+    schedule_spark(e, full, win, t0, rev);
 
-    /* knock windows, per firing position (needs the 720-degree position) */
+    /* knock windows, per cylinder (needs the 720-degree position) */
     if (g->knock && full) {
         a = ce_wrap(t->angle, CE_CYCLE);
-        for (i = 0; i < 4; i++)
-            schedule_knock(e, i, a, win, t0, rev);
+        for (c = 0; c < n; c++)
+            schedule_knock(e, c, a, win, t0, rev);
     }
 
-    /* fuel */
+    /* fuel: sequential once per cycle at each cylinder's own phase; batch once per
+       turn at each cylinder's phase; simultaneous all at once per turn. Cranking and
+       half sync always batch. */
     if (g->fuel_cut)
         return;
-    if (g->inj_seq && full && !g->cranking) {
+    if (g->inj_mode == CE_INJ_SEQ && full && !g->cranking) {
         evp = CE_CYCLE;
         base = g->fuel_us;
     } else {
@@ -685,16 +720,10 @@ static void schedule(ce_engine *e)
         return;
     e->squirt_us = base + g->dead_us;
     a = ce_wrap(t->angle, evp);
-    if (evp == CE_CYCLE) {
-        for (i = 0; i < 4; i++)
-            schedule_inj(e, seq_inj[i], (p_s32)i * 18000L, evp, a, win, t0, rev,
-                         trim_pw(base, g->cyl_fuel[i], g->dead_us));
-    } else {
-        /* batch: each output once per turn, paired with the cylinder 360 deg away */
-        schedule_inj(e, CE_OUT_INJ1, 0, evp, a, win, t0, rev, trim_pw(base, g->cyl_fuel[0], g->dead_us));
-        schedule_inj(e, CE_OUT_INJ4, 0, evp, a, win, t0, rev, trim_pw(base, g->cyl_fuel[2], g->dead_us));
-        schedule_inj(e, CE_OUT_INJ3, 18000L, evp, a, win, t0, rev, trim_pw(base, g->cyl_fuel[1], g->dead_us));
-        schedule_inj(e, CE_OUT_INJ2, 18000L, evp, a, win, t0, rev, trim_pw(base, g->cyl_fuel[3], g->dead_us));
+    for (c = 0; c < n; c++) {
+        p_s32 tdc = g->inj_mode == CE_INJ_SIMUL && evp == CE_REV ? 0 : ce_wrap(g->tdc[c], evp);
+        schedule_inj(e, CE_OUT_INJ(c), tdc, evp, a, win, t0, rev,
+                     trim_pw(base, g->cyl_fuel[c], g->dead_us));
     }
 }
 
@@ -737,7 +766,6 @@ static p_s32 sat16u(p_u32 v)
 void ce_engine_och(const ce_engine *e, unsigned char *b)
 {
     int i;
-    static const int cyl_pos[4] = { 0, 3, 1, 2 };   /* cylinder index -> firing position */
 
     for (i = 0; i < CE_OCH_SIZE; i++)
         b[i] = 0;
@@ -777,7 +805,7 @@ void ce_engine_och(const ce_engine *e, unsigned char *b)
     put16(b, 68, e->gp10[1]);
     put16(b, 70, e->knock_db10);
     for (i = 0; i < 4; i++)
-        put16(b, 72 + 2 * i, ce_muldiv(e->knock_ret[cyl_pos[i]], 1L, 10L));
+        put16(b, 72 + 2 * i, ce_muldiv(e->knock_ret[i], 1L, 10L));
     put16(b, 80, (p_s32)(e->knock_count & 0xFFFFu));
     put16(b, 82, e->aux[0]);
     put16(b, 84, e->aux[1]);

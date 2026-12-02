@@ -123,7 +123,7 @@ void ce_knock_window(ce_engine *e, int pos, const p_u16 *samples, int n, p_u32 f
     const ce_cfg *c = e->cfg;
     p_s32 db, thr;
 
-    if (pos < 0 || pos > 3 || n < 16 || fs_hz == 0u || !c->knock_on)
+    if (pos < 0 || pos >= CE_NCYL_MAX || n < 16 || fs_hz == 0u || !c->knock_on)
         return;
     if (e->knock_coeff_hz != c->knock_hz || e->knock_coeff_fs != fs_hz) {
         e->knock_coeff = 2L * ce_cos_q14(c->knock_hz, fs_hz);
@@ -148,7 +148,7 @@ void ce_knock_slow(ce_engine *e, p_u32 dt)
     p_s32 dec;
 
     if (!c->knock_on) {
-        for (i = 0; i < 4; i++)
+        for (i = 0; i < CE_NCYL_MAX; i++)
             e->knock_ret[i] = 0;
         e->knock_frac = 0;
         return;
@@ -158,7 +158,7 @@ void ce_knock_slow(ce_engine *e, p_u32 dt)
     dec = e->knock_frac / 100L;
     e->knock_frac -= dec * (p_s32)100;
     if (dec > 0)
-        for (i = 0; i < 4; i++)
+        for (i = 0; i < CE_NCYL_MAX; i++)
             e->knock_ret[i] = e->knock_ret[i] > dec ? e->knock_ret[i] - dec : 0;
     if (e->knock_ms != 0u && ce_time_age(e->ms, e->knock_ms) < 1000u)
         e->status |= CE_ST_KNOCK;

@@ -70,7 +70,8 @@ list, with what is missing and why, is in [docs/FEATURES.md](docs/FEATURES.md).
 
 | | |
 |---|---|
-| Triggers | Miata NA CAS (1990–97, 4 SGT + 2 SGC windows) and NB (1999–2005, 4-tooth crank + 3-tooth cam, cam phase measured for VVT). Wasted spark / batch fuel after 360° sync, coil-on-plug / sequential after 720° sync. |
+| Engines | 1–12 cylinders, any even-fire firing order. Ignition: coil on plug, wasted spark (even counts) or one coil through a distributor. Injection: sequential, batch or simultaneous. Each cylinder's injector and coil can go to any engine output (tune: `inj_pin`, `ign_pin`). Coil on plug and sequential need 720° sync; until then cefi runs wasted spark and batch fuel. |
+| Triggers | Miata NA CAS (1990–97, 4 SGT + 2 SGC windows) and NB (1999–2005, 4-tooth crank + 3-tooth cam, cam phase measured for VVT). |
 | Fuel | Speed density, alpha-N or MAF. VE 16×16, lambda target 8×8, injection-phase table, warm-up, after-start, cranking (with flood clear), priming pulse, TPS-rate acceleration enrichment, per-cylinder trim, closed-loop short-term trim (idle/cruise/power), overrun cut, flex fuel, returnless-rail compensation. |
 | Spark | Advance 16×16 with IAT, coolant, flex and idle corrections, per-cylinder trim, per-cylinder knock retard, soft rev-limit retard, fixed timing for a timing light, dwell vs. battery with a max-dwell cut-off. |
 | Air and actuators | Idle valve (open or closed loop, A/C and fan bumps, cranking taper, coasting minimum), NB2 VVT (PID on cam phase), boost (open or closed loop), NB alternator (PID), fans 1 and 2, A/C, fuel pump, main relay with key sense, O2 heater, nitrous, tach, two generic PWM tables (VICS, purge…). Each auxiliary pin takes any function. |
@@ -119,7 +120,8 @@ computes the next targets and swaps them in with interrupts masked.
   against a hand calculation, and the protocol (split frames, CRC errors, range errors,
   two commands in one chunk, timeouts). The engine simulator runs NA and NB patterns
   through cranking, 1000↔6000 rpm ramps, a noise glitch and resync, the rev limiter, a
-  stall, COP/sequential at 6000–7000 rpm, and NB cam phases of +25° and −30°. It checks
+  stall, COP/sequential at 6000–7000 rpm, NB cam phases of +25° and −30°, and 1, 2, 3,
+  5, 6, 8 and 12-cylinder layouts in every ignition and injection mode. It checks
   every spark angle (±0.15°), dwell (±3 µs), pulse width (±1 µs) and injector-end angle.
 - The rest is tested in pieces:
   - PID limits; PWM edges and mid-period duty changes; frequency inputs across the clock

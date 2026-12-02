@@ -155,7 +155,7 @@ void ce_can_bcast(const ce_engine *e, int k, ce_can_frame *f)
         w16(d + 2, ce_muldiv(e->cur.adv, 50L, 100L), 1);
         /* duty: pulse per cycle (sequential) over the cycle time, x2 */
         cyc = 2u * rev;
-        d[4] = cyc ? u8c((p_s32)ce_udiv_round((p_u64)e->squirt_us * (e->cur.inj_seq ? 200u : 400u),
+        d[4] = cyc ? u8c((p_s32)ce_udiv_round((p_u64)e->squirt_us * (e->cur.inj_mode == CE_INJ_SEQ ? 200u : 400u),
                                                (p_u64)cyc)) : 0u;
         d[5] = cyc ? u8c((p_s32)ce_udiv_round((p_u64)e->cur.dwell_us * 400u, (p_u64)cyc)) : 0u;
         d[6] = u8c(ce_muldiv(e->speed10, 1L, 10L));
@@ -191,7 +191,7 @@ void ce_can_bcast(const ce_engine *e, int k, ce_can_frame *f)
         d[0] = s8c(ce_muldiv(e->vvt_pos10, 1L, 10L));
         break;
     case 10:                                     /* knock retard per cylinder, deg */
-        for (i = 0; i < 4; i++)
+        for (i = 0; i < 8; i++)                  /* cylinders 1-8 */
             d[i] = s8c(ce_muldiv(e->knock_ret[i], 1L, 100L));
         break;
     default:                                     /* EGTs and the rest: not fitted */

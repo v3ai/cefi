@@ -12,6 +12,7 @@ uint32_t hw_us(void);                 /* free-running microseconds */
 void     hw_adc(uint16_t *out);       /* latest conversion of each analog input, CE_AN_* order */
 void     hw_out(int idx, int on);     /* engine output CE_OUT_* */
 void     hw_engine_outs_off(void);
+void     hw_map_outputs(const uint8_t *inj_pin, const uint8_t *ign_pin, int ncyl);
 int      hw_in(int ch);               /* 0 crank, 1 cam pin level */
 void     hw_trigger_start(void);      /* enable the crank/cam and timer interrupts */
 void     hw_timer_arm(void);          /* re-arm the output timer for the queue head */

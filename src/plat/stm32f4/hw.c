@@ -6,7 +6,10 @@
 
 extern ce_engine eng;      /* main.c */
 
-static const pin engine_outs[8] = BOARD_ENGINE_OUTS;   /* INJ1..4, IGN1..4 */
+static const pin engine_outs[] = BOARD_ENGINE_OUTS;   /* board outputs 1..n */
+#define N_ENGINE_OUTS ((int)(sizeof(engine_outs) / sizeof(engine_outs[0])))
+/* logical channel (CE_OUT_INJ/IGN) -> board output 1..n, 0 none; set from the tune */
+static volatile uint8_t chan_pin[2 * CE_NCYL_MAX];
 static const pin p_tach = PIN_TACH;
 static const pin other_outs[] = {
     PIN_IACV, PIN_VVT, PIN_BOOST, PIN_ALT, PIN_FP, PIN_MAINRLY, PIN_AC, PIN_FAN,
@@ -158,20 +161,37 @@ void hw_adc(uint16_t *out)
         out[i] = adc_buf[i];
 }
 
+/* Map injector and coil channels to board outputs (the tune's inj_pin / ign_pin;
+   1-based, 0 = not connected). Call with the engine outputs off. */
+void hw_map_outputs(const uint8_t *inj_pin, const uint8_t *ign_pin, int ncyl)
+{
+    int k;
+    for (k = 0; k < CE_NCYL_MAX; k++) {
+        uint8_t a = k < ncyl ? inj_pin[k] : 0u, b = k < ncyl ? ign_pin[k] : 0u;
+        chan_pin[CE_OUT_INJ(k)] = a <= N_ENGINE_OUTS ? a : 0u;
+        chan_pin[CE_OUT_IGN(k)] = b <= N_ENGINE_OUTS ? b : 0u;
+    }
+}
+
 void hw_out(int idx, int on)
 {
-    if (idx >= 0 && idx < 8)
-        pin_write(engine_outs[idx], on);
-    else if (idx == CE_OUT_TACH)
+    if (idx >= 0 && idx < 2 * CE_NCYL_MAX) {
+        unsigned p = chan_pin[idx];
+        if (p != 0u)
+            pin_write(engine_outs[p - 1u], on);
+    } else if (idx == CE_OUT_TACH) {
         pin_write(p_tach, on);
-    else if (idx >= CE_OUT_KNOCK1 && idx <= CE_OUT_KNOCK4)
-        hw_knock_window(idx - CE_OUT_KNOCK1, on);   /* not a pin: a sampling window */
+    } else if (CE_IS_KNOCK(idx)) {
+        hw_knock_window(idx - CE_OUT_KNOCK(0), on);   /* not a pin: a sampling window */
+    }
 }
 
 void hw_engine_outs_off(void)
 {
     int i;
-    for (i = 0; i < CE_NOUT; i++)
+    for (i = 0; i < N_ENGINE_OUTS; i++)
+        pin_write(engine_outs[i], 0);
+    for (i = CE_OUT_TACH; i < CE_NOUT; i++)
         hw_out(i, 0);
 }
 

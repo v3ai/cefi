@@ -254,6 +254,16 @@ static void ramp(sim *s, p_u32 from, p_u32 to)
     }
 }
 
+/* expected compression TDC of cylinder k from the tune's firing order (even fire) */
+static p_s32 want_tdc(const ce_cfg *c, int k)
+{
+    int i;
+    for (i = 0; i < c->cylinders; i++)
+        if (c->firing_order[i] == k + 1)
+            return (p_s32)i * CE_CYCLE / (p_s32)c->cylinders;
+    return -1;
+}
+
 /* check every action logged after log index `from` against the expected angles */
 static void analyze(sim *s, int from, int cop, int seq, const char *what)
 {
@@ -263,16 +273,16 @@ static void analyze(sim *s, int from, int cop, int seq, const char *what)
 
     for (i = from; i < s->n; i++) {
         int o = s->lo[i];
-        if (s->lon[i] || o > CE_OUT_IGN4)
+        if (s->lon[i] || !(CE_IS_INJ(o) || CE_IS_IGN(o)))
             continue;                   /* tach and knock windows are checked elsewhere */
         for (j = i - 1; j >= 0 && !(s->lo[j] == o && s->lon[j]); j--)
             ;
         if (j < from)
             continue;
-        if (o >= CE_OUT_IGN1) {
-            static const p_s32 cop_tdc[4] = { 0L, 18000L, 54000L, 36000L };   /* IGN1..4 */
-            evp = cop ? CE_CYCLE : CE_REV;
-            tdc = cop ? cop_tdc[o - CE_OUT_IGN1] : (o == CE_OUT_IGN1 ? 0L : 18000L);
+        if (CE_IS_IGN(o)) {
+            /* cop: 0 wasted spark, 1 coil on plug, 2 one coil at every TDC */
+            evp = cop == 2 ? CE_CYCLE / (p_s32)s->c.cylinders : cop ? CE_CYCLE : CE_REV;
+            tdc = cop == 2 ? 0 : want_tdc(&s->c, o - CE_OUT_IGN1);
             want = ce_wrap(tdc - g->adv, evp);
             got = ce_wrap(s->la[i], evp);
             d = ce_wrap(got - want + evp / 2, evp) - evp / 2;
@@ -292,7 +302,6 @@ static void analyze(sim *s, int from, int cop, int seq, const char *what)
             fires++;
         } else {
             /* injector: width and end angle */
-            static const p_s32 seq_tdc[4] = { 0L, 54000L, 18000L, 36000L };   /* INJ1..4 */
             d = (p_s32)ce_time_since(s->lt[i], s->lt[j]) - (p_s32)s->e.squirt_us;
             if (d > 1 || d < -1) {
                 if (!bad_pw)
@@ -301,7 +310,7 @@ static void analyze(sim *s, int from, int cop, int seq, const char *what)
                 bad_pw++;
             }
             evp = seq ? CE_CYCLE : CE_REV;
-            tdc = seq ? seq_tdc[o] : ((o == CE_OUT_INJ1 || o == CE_OUT_INJ4) ? 0L : 18000L);
+            tdc = s->c.inj_mode == CE_INJ_SIMUL && !seq ? 0 : want_tdc(&s->c, o);
             want = ce_wrap(tdc - g->inj_end, evp);
             got = ce_wrap(s->la[i], evp);
             d = ce_wrap(got - want + evp / 2, evp) - evp / 2;
@@ -314,8 +323,10 @@ static void analyze(sim *s, int from, int cop, int seq, const char *what)
             squirts++;
         }
     }
-    CHECK(fires > 10);
-    CHECK(squirts > 10);
+    if (fires < 9 || squirts < 9)
+        printf("  %s: %d sparks, %d squirts\n", what, fires, squirts);
+    CHECK(fires >= 9);
+    CHECK(squirts >= 9);
     EQ(bad_ang, 0);
     EQ(bad_dwell, 0);
     EQ(bad_pw, 0);
@@ -362,6 +373,98 @@ void test_trig(void)
     }
     EQ(t.sync, CE_SYNC_NONE);
     EQ(ce_trig_timeout(&t, now + 600000UL), 1);
+}
+
+/* one engine layout on the NA trigger (any even-fire layout runs on any wheel that
+   gives 720-degree sync): run up to rpm, then check every spark and squirt */
+static void layout(int n, const char *order, int ign, int inj, p_u32 rpm, const char *what)
+{
+    sim *s = &S;
+    int mark, k, coils = 0, want;
+
+    sim_init(s, 0);
+    pat_na(s);
+    s->c.cylinders = (p_u8)n;
+    memset(s->c.firing_order, 0, sizeof(s->c.firing_order));
+    for (k = 0; k < n; k++)
+        s->c.firing_order[k] = (p_u8)(order[k] - (order[k] <= '9' ? '0' : 'A' - 10));
+    s->c.ign_mode = (p_u8)ign;
+    s->c.inj_mode = (p_u8)inj;
+    if (ce_cfg_check(&s->c)) {
+        printf("  %s: tune refused: %s\n", what, ce_cfg_check(&s->c));
+        CHECK(0);
+        return;
+    }
+    sim_start(s);
+    run(s, 250, 3);
+    ramp(s, 250, rpm);
+    run(s, rpm, 10);
+    mark = s->n;
+    run(s, rpm, 10);
+    analyze(s, mark, ign == CE_IGN_SINGLE ? 2 : ign == CE_IGN_COP, inj == CE_INJ_SEQ, what);
+    /* sparks per coil over 10 cycles */
+    for (k = 0; k < CE_NCYL_MAX; k++) {
+        int got = count_out(s, mark, CE_OUT_IGN(k), 0);
+        if (ign == CE_IGN_COP)
+            want = k < n ? 10 : 0;
+        else if (ign == CE_IGN_SINGLE)
+            want = k == 0 ? 10 * n : 0;
+        else
+            want = -1;                    /* wasted: checked below */
+        if (want >= 0 && (got < want - 1 || got > want + 1)) {
+            printf("  %s: IGN%d fired %d times, want %d\n", what, k + 1, got, want);
+            CHECK(0);
+        }
+        if (got)
+            coils++;
+        /* every cylinder's injector, nothing past the last cylinder */
+        got = count_out(s, mark, CE_OUT_INJ(k), 0);
+        want = k >= n ? 0 : inj == CE_INJ_SEQ ? 10 : 20;
+        if (got < want - 1 || got > want + 1) {
+            printf("  %s: INJ%d squirted %d times, want %d\n", what, k + 1, got, want);
+            CHECK(0);
+        }
+    }
+    if (ign == CE_IGN_WASTED)
+        EQ(coils, n / 2);
+    EQ(s->e.trig.errors, 0);
+    EQ(s->e.q.dropped, 0);
+    CHECK(s->max_coil_on <= (p_u32)s->c.max_dwell);
+}
+
+static void test_layouts(void)
+{
+    ce_cfg c;
+
+    layout(1, "1", CE_IGN_COP, CE_INJ_SEQ, 3000, "1 cyl COP/seq");
+    layout(2, "12", CE_IGN_WASTED, CE_INJ_BATCH, 3000, "2 cyl wasted/batch");
+    layout(3, "123", CE_IGN_COP, CE_INJ_SEQ, 5000, "3 cyl COP/seq");
+    layout(5, "12453", CE_IGN_SINGLE, CE_INJ_BATCH, 2000, "5 cyl distributor/batch");
+    layout(6, "153624", CE_IGN_COP, CE_INJ_SEQ, 4000, "I6 COP/seq");
+    layout(6, "153624", CE_IGN_WASTED, CE_INJ_BATCH, 3000, "I6 wasted/batch");
+    layout(6, "123456", CE_IGN_SINGLE, CE_INJ_SIMUL, 1500, "V6 distributor/simultaneous");
+    layout(8, "18436572", CE_IGN_COP, CE_INJ_SEQ, 6000, "V8 COP/seq");
+    layout(8, "18436572", CE_IGN_WASTED, CE_INJ_BATCH, 4000, "V8 wasted/batch");
+    layout(8, "18436572", CE_IGN_SINGLE, CE_INJ_SIMUL, 1500, "V8 distributor/simultaneous");
+    layout(12, "175B396C284A", CE_IGN_COP, CE_INJ_SEQ, 6000, "V12 COP/seq");
+
+    /* the tune check */
+    ce_cfg_defaults(&c);
+    CHECK(ce_cfg_check(&c) == 0);
+    c.firing_order[1] = 1;                /* cylinder 1 twice */
+    CHECK(ce_cfg_check(&c) != 0);
+    ce_cfg_defaults(&c);
+    c.firing_order[4] = 5;                /* five entries for four cylinders */
+    CHECK(ce_cfg_check(&c) != 0);
+    ce_cfg_defaults(&c);
+    c.cylinders = 3;
+    c.firing_order[3] = 0;
+    c.firing_order[0] = 1; c.firing_order[1] = 3; c.firing_order[2] = 2;
+    CHECK(ce_cfg_check(&c) != 0);         /* wasted spark on 3 cylinders */
+    c.ign_mode = CE_IGN_COP;
+    CHECK(ce_cfg_check(&c) == 0);
+    c.cylinders = 13;
+    CHECK(ce_cfg_check(&c) != 0);
 }
 
 void test_engine(void)
@@ -473,4 +576,6 @@ void test_engine(void)
     EQ(s->e.trig.errors, 0);
     CHECK(s->max_coil_on <= (p_u32)s->c.max_dwell);
     EQ(s->e.q.dropped, 0);
+
+    test_layouts();
 }

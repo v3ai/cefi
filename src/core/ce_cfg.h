@@ -29,6 +29,9 @@ P_BEGIN_DECLS
 #define CE_IGN_COP     1
 #define CE_INJ_BATCH   0
 #define CE_INJ_SEQ     1
+#define CE_IGN_SINGLE  2     /* one coil through a distributor */
+#define CE_INJ_SIMUL   2     /* all injectors together, once per turn */
+#define CE_MAXCYL     12
 /* load_mode */
 #define CE_LOAD_SD     0
 #define CE_LOAD_ALPHAN 1
@@ -79,12 +82,12 @@ P_BEGIN_DECLS
 
 #define CE_CFG_SCALARS(X) \
  X(displacement_cc, U16,   0, "cc",    "1",     "100",  "8000",  0, "") \
- X(cylinders,       U08,   2, "",      "1",     "4",    "4",     0, "") \
+ X(cylinders,       U08,   2, "",      "1",     "1",    "12",    0, "") \
  X(trigger_type,    U08,   3, "",      "",      "",     "",      0, "\"Miata NA CAS (1990-97)\", \"Miata NB crank+cam (1999-2005)\"") \
  X(trigger_offset,  S16,   4, "deg",   "0.1",   "-90",  "90",    1, "") \
  X(trigger_invert,  U08,   6, "",      "",      "",     "",      0, "\"normal\", \"invert crank\", \"invert cam\", \"invert both\"") \
- X(ign_mode,        U08,   7, "",      "",      "",     "",      0, "\"wasted spark\", \"coil on plug\"") \
- X(inj_mode,        U08,   8, "",      "",      "",     "",      0, "\"batch\", \"sequential\"") \
+ X(ign_mode,        U08,   7, "",      "",      "",     "",      0, "\"wasted spark\", \"coil on plug\", \"one coil (distributor)\"") \
+ X(inj_mode,        U08,   8, "",      "",      "",     "",      0, "\"batch\", \"sequential\", \"simultaneous\"") \
  X(cam_sync_angle,  S16,  10, "deg",   "0.1",   "-180", "720",   1, "") \
  X(inj_flow,        U16,  12, "cc/min","1",     "50",   "3000",  0, "") \
  X(fuel_density,    U16,  14, "g/L",   "1",     "500",  "1000",  0, "") \
@@ -328,13 +331,16 @@ P_BEGIN_DECLS
  X(inj_phase,       S16, 3344,   8,  8, "deg", "0.1",   "0",    "720",   1) \
  X(knock_rpm,       S16, 3472,   8,  1, "rpm", "1",     "0",    "12000", 0) \
  X(knock_thr,       S16, 3488,   8,  1, "dB",  "0.1",   "0",    "100",   1) \
- X(cyl_fuel,        S16, 3504,   4,  1, "%",   "0.1",   "-20",  "20",    1) \
- X(cyl_adv,         S16, 3512,   4,  1, "deg", "0.1",   "-10",  "10",    1) \
  X(prime_bins,      S16, 3520,   8,  1, "C",   "0.1",   "-40",  "150",   1) \
  X(prime,           S16, 3536,   8,  1, "ms",  "0.001", "0",    "30",    2) \
  X(coast_rpm,       S16, 3552,   8,  1, "rpm", "1",     "0",    "12000", 0) \
  X(coast,           S16, 3568,   8,  1, "%",   "0.1",   "0",    "100",   1) \
- X(cyl_num,         S16, 3584,   4,  1, "",    "1",     "1",    "4",     0)
+ X(cyl_fuel,        S16, 3600,  12,  1, "%",   "0.1",   "-20",  "20",    1) \
+ X(cyl_adv,         S16, 3624,  12,  1, "deg", "0.1",   "-10",  "10",    1) \
+ X(cyl_num,         S16, 3648,  12,  1, "",    "1",     "1",    "12",    0) \
+ X(firing_order,    U08, 3672,  12,  1, "",    "1",     "0",    "12",    0) \
+ X(inj_pin,         U08, 3684,  12,  1, "",    "1",     "0",    "32",    0) \
+ X(ign_pin,         U08, 3696,  12,  1, "",    "1",     "0",    "32",    0)
 
 /* C types per page type */
 typedef p_u8  ce_t_U08;
