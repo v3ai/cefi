@@ -42,7 +42,9 @@ P_BEGIN_DECLS
 #define CE_ST_AE        0x0040u
 #define CE_ST_CLT_FAIL  0x0080u
 #define CE_ST_MAP_FAIL  0x0100u
-#define CE_ST_TUNE_BAD  0x0200u
+#define CE_ST_TUNE_BAD  0x0200u   /* stored tune invalid, or an edit was not applied */
+#define CE_ST_DEFAULTS  0x0400u   /* running on the factory tune */
+#define CE_ST_HSE_FAIL  0x0800u   /* crystal did not start: internal oscillator, no USB */
 
 #define CE_OCH_SIZE 40
 
@@ -74,6 +76,7 @@ typedef struct ce_engine {
     p_u32 rpm;
     p_u32 ms;            /* main-loop clock, ms */
     p_u32 status;
+    p_u32 ext_status;    /* CE_ST_* bits the platform adds */
     int revlim;
     p_s32 tps_last10;
     p_u32 tps_last_ms;

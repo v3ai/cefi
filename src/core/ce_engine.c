@@ -74,7 +74,7 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, const p_u16 *adc)
     for (i = 0; i < CE_NAN; i++)
         e->mv[i] = pin_mv(adc[i], c->vref, i <= CE_AN_VIGN ? c->vbat_div : c->an_div);
     e->vbat = ema(e->vbat, e->mv[CE_AN_VBAT], 2, first);
-    e->status = 0;
+    e->status = e->ext_status;
 
     /* MAP: linear sensor */
     mv = e->mv[CE_AN_MAP];

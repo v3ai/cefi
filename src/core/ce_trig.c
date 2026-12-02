@@ -285,6 +285,12 @@ static void nb_cam_rise(ce_trig *t, p_u32 now)
     t->cam_seen = 1;
 }
 
+void ce_trig_level(ce_trig *t, int ch, int level)
+{
+    if (ch >= 0 && ch <= 1)
+        t->lvl[ch] = (level ? 1 : 0) ^ t->invert[ch];
+}
+
 int ce_trig_edge(ce_trig *t, int ch, int level, p_u32 now)
 {
     int lv;

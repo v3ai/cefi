@@ -37,6 +37,7 @@ P_BEGIN_DECLS
  X(trigger_invert,  U08,   6, "",      "",      "",     "",      0, "\"normal\", \"invert crank\", \"invert cam\", \"invert both\"") \
  X(ign_mode,        U08,   7, "",      "",      "",     "",      0, "\"wasted spark\", \"coil on plug\"") \
  X(inj_mode,        U08,   8, "",      "",      "",     "",      0, "\"batch\", \"sequential\"") \
+ X(main_relay,      U08,   9, "",      "",      "",     "",      0, "\"not driven\", \"held on while powered (2003-05)\"") \
  X(cam_sync_angle,  S16,  10, "deg",   "0.1",   "-180", "720",   1, "") \
  X(inj_flow,        U16,  12, "cc/min","1",     "50",   "3000",  0, "") \
  X(fuel_density,    U16,  14, "g/L",   "1",     "500",  "1000",  0, "") \

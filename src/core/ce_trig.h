@@ -54,6 +54,8 @@ typedef struct ce_trig {
 
 void ce_trig_init(ce_trig *t, int type, p_s32 offset_cdeg, p_s32 cam_sync_cdeg,
                   int invert_crank, int invert_cam);
+/* Tell the decoder a channel's present level (at start-up), without an edge. */
+void ce_trig_level(ce_trig *t, int ch, int level);
 /* level: the channel's new level (0/1) after the edge, before inversion. */
 int  ce_trig_edge(ce_trig *t, int ch, int level, p_u32 now);
 /* Call every few ms: drops sync when the engine has stopped. Returns 1 if it did. */
