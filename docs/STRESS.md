@@ -38,15 +38,37 @@ reproduced before it was fixed. Each fix comes with a test in the host suite.
 
 ## Open
 
-- **Interrupt cost.** With 12 cylinders on coil-on-plug and sequential fuel and a 60-2
-  wheel, one tooth costs about 5,600 instructions, roughly 35–50 µs at 168 MHz. That is
-  30–40 % of the 125 µs tooth period at 8000 rpm. It also adds up to about 2° of output
-  jitter, because the trigger and timer interrupts share a priority. Measured in QEMU,
-  not on silicon. Precomputing the per-cylinder angle-to-time conversions once per tooth
-  would remove most of it.
-- **SD card waits block the 1 ms loop** (up to about 1 s when a card is busy). The
-  output interrupts keep running from the last targets, but the rev limiter, fuel cut
-  and stall check are not refreshed meanwhile. Logging should become a state machine.
+- **Interrupt cost** (mostly fixed). With 12 cylinders on coil-on-plug and sequential fuel
+  and a 60-2 wheel at 8000 rpm, one tooth cost about 5,400 instructions (`./build.sh
+  bench`: tools/bench.c on the Cortex-M4 in QEMU, SysTick under `-icount shift=0`,
+  calibrated on a block of nops; 5,840 at `-Os`). The scheduler converted angles to
+  times with a 64-bit division each, about 40 of them per tooth. Now it computes two
+  factors once per tooth (microseconds per centidegree and the inverse, one 32-bit
+  division each) and every conversion is a multiply and a shift; the sums of angles
+  are wrapped once instead of three times, the dwell and pulse angles are converted
+  once and shared by the cylinders without trim, and the per-tooth speed in the
+  decoder uses a 32-bit division. Result: about 1,940 instructions per tooth (2,040 at
+  `-Os`), roughly 12 µs at 168 MHz, a quarter of the tooth period at 8000 rpm instead
+  of a third. The factors' rounding adds at most 0.04 µs to a conversion across a whole
+  cycle and 6e-5 relative to an angle at 200 rpm (the comment above `tscale` in
+  ce_engine.c has the bounds); every spark still lands within ±0.15° and every pulse
+  within ±1 µs in the tests. What is left is about 600 instructions in the decoder and
+  about 50 per cylinder per tooth in the loops. The roadmap's "under 1,000" would need
+  the loops to skip cylinders whose event cannot fall in this tooth (a list sorted by
+  angle), which is not done. The trigger and timer interrupts still share a priority,
+  so a tooth still delays an output by up to its run time. Measured in QEMU
+  instruction counts, not on silicon.
+- **SD logging** (fixed). The card is no longer waited for. The card start-up and each
+  sector transfer are state machines in periph.c that get about 100 µs of SPI work per
+  1 ms tick (`hw_sd_tick`) and keep their place when the budget ends; the wait for a
+  card that is busy writing polls one byte per tick. The core block interface became
+  asynchronous in a simple way: a callback may answer `CE_FAT_BUSY`, and the caller
+  repeats the same call; `ce_fat_*` and the logger (`ce_log_start/poll/stop`) are
+  resumable the same way, so with a card that is never busy they behave as before. The
+  tests run the same file operations and the logger on a RAM disk that answers busy 0–3
+  times per transfer and check that the card ends up bit for bit as with a fast one.
+  The one place that still waits is a reboot or DFU command: up to 1.5 s for the log to
+  close, with the watchdog fed. Not run against a real card (QEMU has none).
 - **Heavy trigger noise** (about one stray pulse per crank turn) still costs sync on the
   wheel decoder and timing on NA. Real boards filter in hardware; input capture with a
   timer would make the timestamps independent of interrupt latency.

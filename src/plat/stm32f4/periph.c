@@ -323,6 +323,25 @@ static const pin sd_cs = PIN_NONE;
 #endif
 static int sd_hc;              /* block addressing (SDHC/SDXC) */
 
+/* The card is never waited for in a loop. Everything below is a state machine that is
+   stepped from the 1 ms main loop: hw_sd_tick() opens a budget of SD_BUDGET_US of SPI
+   work for the tick, and a step sends or reads bytes only while the budget lasts. An
+   operation that is not finished keeps its place and answers "busy". The timeouts
+   count real time, so they hold across ticks. */
+#define SD_BUDGET_US 100u
+
+static uint32_t sd_end;        /* the budget of this tick ends here (hw_us) */
+
+void hw_sd_tick(void)
+{
+    sd_end = hw_us() + SD_BUDGET_US;
+}
+
+static int sd_time_left(void)
+{
+    return (int32_t)(sd_end - hw_us()) > 0;
+}
+
 static uint8_t spi(uint8_t b)
 {
     uint32_t t;
@@ -346,144 +365,368 @@ static void sd_deselect(void)
     (void)spi(0xFF);
 }
 
-static int sd_wait_ready(uint32_t us)
+/* ---- one command: select, wait until the card is ready, send, wait for R1 ---- */
+
+enum { C_IDLE, C_SEL, C_WAIT, C_SEND, C_RESP };
+
+static struct {
+    uint8_t st, cmd, app, i, r;
+    uint32_t arg, app_arg, t0;
+} sdc;
+
+/* start a command; 0x80 | n is an application command (CMD55 first) */
+static void sdc_begin(uint8_t cmd, uint32_t arg)
 {
-    uint32_t t0 = hw_us();
-    while (spi(0xFF) != 0xFFu) {
-        if (hw_us() - t0 > us)
-            return 0;
-        hw_wdg_feed();         /* a card may stay busy a few hundred ms; bounded here */
+    sdc.app = 0;
+    sdc.cmd = cmd;
+    sdc.arg = arg;
+    if (cmd & 0x80u) {
+        sdc.app = (uint8_t)(cmd & 0x7Fu);
+        sdc.app_arg = arg;
+        sdc.cmd = 55u;
+        sdc.arg = 0;
     }
-    return 1;
+    sdc.st = C_SEL;
 }
 
-static uint8_t sd_cmd(uint8_t cmd, uint32_t arg)
+/* 1 when finished: sdc.r is R1 (0xFF: no answer) and the card is still selected; 0 while
+   it goes on */
+static int sdc_step(void)
 {
-    uint8_t r = 0xFF, crc = cmd == 0u ? 0x95u : (cmd == 8u ? 0x87u : 0x01u);
+    uint8_t frame[6];
+    int n;
 
-    if (cmd & 0x80u) {                              /* ACMD: CMD55 first */
-        r = sd_cmd(55u, 0);
-        if (r > 1u)
-            return r;
-        cmd &= 0x7Fu;
+    for (;;) {
+        switch (sdc.st) {
+        case C_SEL:
+            sd_deselect();
+            pin_write(sd_cs, 0);
+            sdc.t0 = hw_us();
+            sdc.i = 0;
+            sdc.st = sdc.cmd != 0u ? C_WAIT : C_SEND;
+            break;
+        case C_WAIT:
+            /* a card that is still busy with a write is polled a few bytes a step,
+               for up to 500 ms, not in a loop */
+            for (n = 0; n < 8 && sdc.st == C_WAIT; n++)
+                if (spi(0xFF) == 0xFFu)
+                    sdc.st = C_SEND;
+            if (sdc.st == C_WAIT) {
+                if (hw_us() - sdc.t0 <= 500000u)
+                    return 0;
+                sdc.r = 0xFF;
+                sdc.st = C_IDLE;
+                return 1;
+            }
+            break;
+        case C_SEND:
+            frame[0] = (uint8_t)(0x40u | sdc.cmd);
+            frame[1] = (uint8_t)(sdc.arg >> 24);
+            frame[2] = (uint8_t)(sdc.arg >> 16);
+            frame[3] = (uint8_t)(sdc.arg >> 8);
+            frame[4] = (uint8_t)sdc.arg;
+            frame[5] = sdc.cmd == 0u ? 0x95u : (sdc.cmd == 8u ? 0x87u : 0x01u);
+            while (sdc.i < 6u) {
+                if (!sd_time_left())
+                    return 0;
+                (void)spi(frame[sdc.i++]);
+            }
+            sdc.i = 0;
+            sdc.r = 0xFF;
+            sdc.st = C_RESP;
+            break;
+        case C_RESP:
+            while (sdc.i < 10u && (sdc.r & 0x80u)) {
+                if (!sd_time_left())
+                    return 0;
+                sdc.r = spi(0xFF);
+                sdc.i++;
+            }
+            if (sdc.app && sdc.r <= 1u) {          /* CMD55 accepted: now the command */
+                sdc.cmd = sdc.app;
+                sdc.arg = sdc.app_arg;
+                sdc.app = 0;
+                sdc.st = C_SEL;
+                break;
+            }
+            sdc.app = 0;
+            sdc.st = C_IDLE;
+            return 1;
+        default:
+            return 1;
+        }
     }
-    sd_deselect();
-    pin_write(sd_cs, 0);
-    if (cmd != 0u && !sd_wait_ready(500000u))
-        return 0xFF;
-    (void)spi((uint8_t)(0x40u | cmd));
-    (void)spi((uint8_t)(arg >> 24));
-    (void)spi((uint8_t)(arg >> 16));
-    (void)spi((uint8_t)(arg >> 8));
-    (void)spi((uint8_t)arg);
-    (void)spi(crc);
-    for (int i = 0; i < 10 && ((r = spi(0xFF)) & 0x80u); i++)
-        ;
-    return r;
 }
 
-int hw_sd_init(void)
+/* ---- start-up: pins, clock, reset, voltage check, ACMD41 until ready ---- */
+
+enum { I_PINS, I_CLK, I_CMD0, I_CMD8, I_R7, I_ACMD41, I_CMD58, I_OCR, I_CMD16, I_DONE };
+
+static struct {
+    uint8_t st, i, v2, ocr[4];
+    uint32_t t0;
+} sdi;
+
+/* 1: card ready, -1: no card (or not a usable one), 0: not finished; call every tick */
+int hw_sd_init_step(void)
 {
 #if BOARD_SD_SPI
     static const pin sck = PIN_SD_SCK, miso = PIN_SD_MISO, mosi = PIN_SD_MOSI;
-    uint8_t ocr[4];
-    uint32_t t0;
-    int v2;
 
-    pin_mode(sd_cs, 1u, 0u, 0u);
-    pin_write(sd_cs, 1);
-    pin_af(sck, SPI_AF, 2u);
-    pin_af(miso, SPI_AF, 2u);
-    pin_af(mosi, SPI_AF, 2u);
-    GPIO_PUPDR(miso.port) = (GPIO_PUPDR(miso.port) & ~(3u << (2u * miso.bit))) |
-                            (1u << (2u * miso.bit));   /* MISO pull-up */
+    for (;;) {
+        switch (sdi.st) {
+        case I_PINS:
+            pin_mode(sd_cs, 1u, 0u, 0u);
+            pin_write(sd_cs, 1);
+            pin_af(sck, SPI_AF, 2u);
+            pin_af(miso, SPI_AF, 2u);
+            pin_af(mosi, SPI_AF, 2u);
+            GPIO_PUPDR(miso.port) = (GPIO_PUPDR(miso.port) & ~(3u << (2u * miso.bit))) |
+                                    (1u << (2u * miso.bit));   /* MISO pull-up */
 #if BOARD_SD_SPI == 1
-    RCC_APB2ENR |= 1u << 12;                       /* SPI1 */
-    (void)RCC_APB2ENR;
+            RCC_APB2ENR |= 1u << 12;                       /* SPI1 */
+            (void)RCC_APB2ENR;
 #else
-    RCC_APB1ENR |= BOARD_SD_SPI == 3 ? 1u << 15 : 1u << 14;   /* SPI3 / SPI2 */
-    (void)RCC_APB1ENR;
+            RCC_APB1ENR |= BOARD_SD_SPI == 3 ? 1u << 15 : 1u << 14;   /* SPI3 / SPI2 */
+            (void)RCC_APB1ENR;
 #endif
-    spi_speed(7u);                                 /* /256: 164 or 328 kHz for start-up */
-    for (int i = 0; i < 10; i++)
-        (void)spi(0xFF);
-    if (sd_cmd(0u, 0) != 1u) {
-        sd_deselect();
-        return 0;                                  /* no card */
-    }
-    v2 = 0;
-    if (sd_cmd(8u, 0x1AAu) == 1u) {
-        for (int i = 0; i < 4; i++)
-            ocr[i] = spi(0xFF);
-        if (ocr[2] != 1u || ocr[3] != 0xAAu) {
+            spi_speed(7u);                                 /* /256: 164 or 328 kHz for start-up */
+            sdi.i = 0;
+            sdi.st = I_CLK;
+            break;
+        case I_CLK:
+            while (sdi.i < 10u) {                          /* 80 clocks with the card unselected */
+                if (!sd_time_left())
+                    return 0;
+                (void)spi(0xFF);
+                sdi.i++;
+            }
+            sdc_begin(0u, 0);
+            sdi.st = I_CMD0;
+            break;
+        case I_CMD0:
+            if (!sdc_step())
+                return 0;
+            if (sdc.r != 1u)
+                goto fail;                                 /* no card */
+            sdc_begin(8u, 0x1AAu);
+            sdi.st = I_CMD8;
+            break;
+        case I_CMD8:
+            if (!sdc_step())
+                return 0;
+            sdi.v2 = 0;
+            sdi.i = 0;
+            if (sdc.r == 1u) {
+                sdi.st = I_R7;
+            } else {
+                sdi.t0 = hw_us();
+                sdc_begin(0x80u | 41u, 0);
+                sdi.st = I_ACMD41;
+            }
+            break;
+        case I_R7:
+            while (sdi.i < 4u) {
+                if (!sd_time_left())
+                    return 0;
+                sdi.ocr[sdi.i++] = spi(0xFF);
+            }
+            if (sdi.ocr[2] != 1u || sdi.ocr[3] != 0xAAu)
+                goto fail;
+            sdi.v2 = 1;
+            sdi.t0 = hw_us();
+            sdc_begin(0x80u | 41u, 0x40000000u);
+            sdi.st = I_ACMD41;
+            break;
+        case I_ACMD41:
+            if (!sdc_step())
+                return 0;
+            if (sdc.r != 0u) {                             /* still starting up: try again */
+                if (hw_us() - sdi.t0 > 1000000u)
+                    goto fail;
+                sdc_begin(0x80u | 41u, sdi.v2 ? 0x40000000u : 0u);
+                return 0;                                  /* next tick */
+            }
+            sd_hc = 0;
+            if (sdi.v2) {
+                sdc_begin(58u, 0);
+                sdi.st = I_CMD58;
+            } else {
+                sdc_begin(16u, 512u);
+                sdi.st = I_CMD16;
+            }
+            break;
+        case I_CMD58:
+            if (!sdc_step())
+                return 0;
+            if (sdc.r == 0u) {
+                sdi.i = 0;
+                sdi.st = I_OCR;
+            } else {
+                sdc_begin(16u, 512u);
+                sdi.st = I_CMD16;
+            }
+            break;
+        case I_OCR:
+            while (sdi.i < 4u) {
+                if (!sd_time_left())
+                    return 0;
+                sdi.ocr[sdi.i++] = spi(0xFF);
+            }
+            sd_hc = (sdi.ocr[0] & 0x40u) != 0u;
+            if (sd_hc) {
+                sdi.st = I_DONE;
+            } else {
+                sdc_begin(16u, 512u);
+                sdi.st = I_CMD16;
+            }
+            break;
+        case I_CMD16:
+            if (!sdc_step())
+                return 0;
+            sdi.st = I_DONE;
+            break;
+        case I_DONE:
             sd_deselect();
-            return 0;
+            spi_speed(SPI_FAST);                           /* 21 MHz */
+            return 1;
+        default:
+            return -1;
         }
-        v2 = 1;
     }
-    t0 = hw_us();
-    while (sd_cmd(0x80u | 41u, v2 ? 0x40000000u : 0u) != 0u) {
-        if (hw_us() - t0 > 1000000u) {
-            sd_deselect();
-            return 0;
-        }
-        hw_wdg_feed();
-    }
-    sd_hc = 0;
-    if (v2 && sd_cmd(58u, 0) == 0u) {
-        for (int i = 0; i < 4; i++)
-            ocr[i] = spi(0xFF);
-        sd_hc = (ocr[0] & 0x40u) != 0u;
-    }
-    if (!sd_hc)
-        (void)sd_cmd(16u, 512u);
+fail:
     sd_deselect();
-    spi_speed(SPI_FAST);                           /* 21 MHz */
-    return 1;
+    sdi.st = I_PINS;                                       /* a new attempt starts over */
+    return -1;
 #else
-    return 0;                                      /* no card slot on this board */
+    return -1;                                             /* no card slot on this board */
 #endif
+}
+
+/* ---- sector transfers: one request at a time, repeated until it answers ---- */
+
+enum { R_NONE, R_RD, R_WR };
+enum { T_CMD, T_TOKEN, T_DATA, T_RESP, T_BUSY };
+
+static struct {
+    uint8_t op, st;
+    uint16_t i;
+    uint32_t lba, t0;
+    void *buf;
+} sdt;
+
+/* 1 done, -1 failed, 0 going on */
+static int sdt_step(void)
+{
+    uint8_t tok;
+    int n;
+
+    for (;;) {
+        switch (sdt.st) {
+        case T_CMD:
+            if (!sdc_step())
+                return 0;
+            if (sdc.r != 0u)
+                return -1;
+            sdt.i = 0;
+            sdt.t0 = hw_us();
+            sdt.st = sdt.op == R_RD ? T_TOKEN : T_DATA;
+            break;
+        case T_TOKEN:                                      /* read: wait for the data token */
+            for (n = 0; n < 8; n++) {
+                tok = spi(0xFF);
+                if (tok == 0xFEu) {
+                    sdt.i = 0;
+                    sdt.st = T_DATA;
+                    break;
+                }
+                if (tok != 0xFFu)
+                    return -1;
+            }
+            if (sdt.st == T_TOKEN) {
+                if (hw_us() - sdt.t0 > 200000u)
+                    return -1;
+                return 0;
+            }
+            break;
+        case T_DATA:
+            if (sdt.op == R_RD) {
+                while (sdt.i < 514u) {                     /* 512 bytes and the CRC */
+                    if (!sd_time_left())
+                        return 0;
+                    tok = spi(0xFF);
+                    if (sdt.i < 512u)
+                        ((uint8_t *)sdt.buf)[sdt.i] = tok;
+                    sdt.i++;
+                }
+                return 1;
+            }
+            /* write: 0xFF, the token, 512 bytes, two CRC bytes */
+            while (sdt.i < 516u) {
+                if (!sd_time_left())
+                    return 0;
+                if (sdt.i == 0u)
+                    (void)spi(0xFF);
+                else if (sdt.i == 1u)
+                    (void)spi(0xFE);
+                else if (sdt.i < 514u)
+                    (void)spi(((const uint8_t *)sdt.buf)[sdt.i - 2u]);
+                else
+                    (void)spi(0xFF);
+                sdt.i++;
+            }
+            sdt.st = T_RESP;
+            break;
+        case T_RESP:
+            if (!sd_time_left())
+                return 0;
+            if ((spi(0xFF) & 0x1Fu) != 0x05u)
+                return -1;                                 /* data not accepted */
+            sdt.t0 = hw_us();
+            sdt.st = T_BUSY;
+            break;
+        case T_BUSY:                                       /* the card is programming: one poll a tick */
+            if (spi(0xFF) == 0xFFu)
+                return 1;
+            return hw_us() - sdt.t0 > 500000u ? -1 : 0;
+        default:
+            return -1;
+        }
+    }
+}
+
+/* 0 done, 1 busy (call again with the same arguments), -1 failed */
+static int sd_xfer(uint8_t op, p_u32 lba, void *buf)
+{
+    int r;
+
+    if (sdt.op == R_NONE) {
+        sdt.op = op;
+        sdt.lba = lba;
+        sdt.buf = buf;
+        sdt.st = T_CMD;
+        sdc_begin(op == R_RD ? 17u : 24u, sd_hc ? lba : lba * 512u);
+    } else if (sdt.op != op || sdt.lba != lba || sdt.buf != buf) {
+        return -1;                                         /* not the request in progress */
+    }
+    r = sdt_step();
+    if (r == 0)
+        return 1;
+    sdt.op = R_NONE;
+    sd_deselect();
+    return r > 0 ? 0 : -1;
 }
 
 int hw_sd_read(void *ctx, p_u32 lba, unsigned char *buf)
 {
-    uint32_t t0;
-    uint8_t tok;
-    int ok = 0;
-
     (void)ctx;
-    if (sd_cmd(17u, sd_hc ? lba : lba * 512u) == 0u) {
-        t0 = hw_us();
-        while ((tok = spi(0xFF)) == 0xFFu && hw_us() - t0 < 200000u)
-            ;
-        if (tok == 0xFEu) {
-            for (int i = 0; i < 512; i++)
-                buf[i] = spi(0xFF);
-            (void)spi(0xFF);                       /* CRC */
-            (void)spi(0xFF);
-            ok = 1;
-        }
-    }
-    sd_deselect();
-    return ok ? 0 : -1;
+    return sd_xfer(R_RD, lba, buf);
 }
 
 int hw_sd_write(void *ctx, p_u32 lba, const unsigned char *buf)
 {
-    int ok = 0;
-
     (void)ctx;
-    if (sd_cmd(24u, sd_hc ? lba : lba * 512u) == 0u) {
-        (void)spi(0xFF);
-        (void)spi(0xFE);
-        for (int i = 0; i < 512; i++)
-            (void)spi(buf[i]);
-        (void)spi(0xFF);
-        (void)spi(0xFF);
-        ok = (spi(0xFF) & 0x1Fu) == 0x05u && sd_wait_ready(500000u);
-    }
-    sd_deselect();
-    return ok ? 0 : -1;
+    return sd_xfer(R_WR, lba, (void *)(uintptr_t)buf);
 }
 
 /* ================================================================ wideband UART + pins */

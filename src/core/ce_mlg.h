@@ -36,17 +36,29 @@ int   ce_mlg_record(unsigned char *out, const unsigned char *och, unsigned count
 
 typedef struct ce_log {
     ce_fat fat;
-    int state;
+    int state;                  /* CE_LOG_*, as published in e->log_status */
     unsigned counter;
     p_u32 next_ms, sync_ms;
+    /* the state machine (see ce_mlg.c); zero the struct before the first ce_log_start */
+    int phase, hdr_i, pend, do_sync, want_stop, n;
+    ce_blk_rd rd;
+    ce_blk_wr wr;
+    void *ctx;
+    unsigned char buf[CE_OCH_SIZE + 8 > CE_MLG_FIELD ? CE_OCH_SIZE + 8 : CE_MLG_FIELD];
 } ce_log;
 
-/* mount the card and open a new log; sets e->log_status */
+/* Mount the card and open a new log; sets e->log_status. With a block device that
+   answers CE_FAT_BUSY (ce_fat.h) this only starts: it returns 0 and the rest happens in
+   ce_log_poll, which reports ON when the file is open. Returns 1 if the log is open. */
 int  ce_log_start(ce_log *l, ce_engine *e, ce_blk_rd rd, ce_blk_wr wr, void *ctx);
-/* call every main-loop pass: a record every 50 ms (20 Hz), a sync every second */
+/* Call every main-loop pass: a record every 50 ms (20 Hz), a sync every second. A busy
+   card is waited for across calls; each call does only what the card lets it. */
 void ce_log_poll(ce_log *l, ce_engine *e, p_u32 ms, p_u32 now_us);
-/* sync and close (before the main relay drops) */
+/* Sync and close (before the main relay drops). Like start, it finishes in the call on
+   a card that is never busy, otherwise in the ce_log_poll calls that follow. */
 void ce_log_stop(ce_log *l, ce_engine *e);
+/* 1 when nothing is going on and ce_log_start may be called: off, failed, or closed */
+int  ce_log_idle(const ce_log *l);
 
 P_END_DECLS
 

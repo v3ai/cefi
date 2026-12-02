@@ -55,9 +55,12 @@ Nothing else counts until a car runs on cefi.
    version of the test suite.
 2. **Robustness items from the stress test:**
    - timestamp trigger edges with timer input capture;
-   - precompute the angle-to-time conversions once per tooth (about 5,600 → under
-     1,000 instructions);
-   - make SD logging non-blocking.
+   - ~~precompute the angle-to-time conversions once per tooth~~ done: about 5,400 → 1,940
+     instructions per tooth (12 cylinders, 60-2, 8000 rpm; `./build.sh bench`). Under 1,000
+     needs the cylinder loops to skip cylinders that cannot fire in this tooth and a
+     cheaper wheel decoder (about 600 of the 1,940 are the decoder);
+   - ~~make SD logging non-blocking~~ done: a per-tick SPI budget and resumable FAT and
+     logger code (see docs/STRESS.md); still to do on hardware: run it with real cards.
 3. **miata-ecus bench → car.** Confirm USB, tune flash, the ADC readings and both trigger
    types against the stimulator, then use a timing light and drive. Log 100 km.
 4. **Proteus F4 bench**, with the same stimulator run.

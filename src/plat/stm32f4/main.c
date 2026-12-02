@@ -265,24 +265,43 @@ static void wbf_service(void)
     }
 }
 
+/* Nothing here waits for the card: each tick hands the card its budget (hw_sd_tick) and
+   the start-up and the logger carry on from where the last tick left them. */
 static void log_service(void)
 {
-    /* one attempt per power-up (or per "new log"), once the supply has settled */
-    if (!log_tried && ms_now > 1000u) {
-        log_tried = 1;
-        if (!sd_card)
-            sd_card = hw_sd_init();
-        if (sd_card)
-            ce_log_start(&logger, &eng, hw_sd_read, hw_sd_write, 0);
-        else if (cfg.sd_log)
-            eng.log_status = CE_LOG_NOCARD;
+    int r;
+
+    hw_sd_tick();
+    /* one attempt per power-up (or per "new log"), once the supply has settled and the
+       last log is closed */
+    if (!log_tried && ms_now > 1000u && ce_log_idle(&logger)) {
+        r = sd_card ? 1 : hw_sd_init_step();
+        if (r != 0) {
+            log_tried = 1;
+            sd_card = r > 0;
+            if (sd_card)
+                ce_log_start(&logger, &eng, hw_sd_read, hw_sd_write, 0);
+            else if (cfg.sd_log)
+                eng.log_status = CE_LOG_NOCARD;
+        }
     }
     /* key off (2003-05 hold the main relay): close the file before the power goes */
-    if (cfg.ign_sense && !eng.key_on && logger.state == CE_LOG_ON) {
+    if (cfg.ign_sense && !eng.key_on && logger.state == CE_LOG_ON)
         ce_log_stop(&logger, &eng);
-        return;
-    }
     ce_log_poll(&logger, &eng, ms_now, hw_us());
+}
+
+/* before a reboot: let the log close, for at most 1.5 s (the one place that waits) */
+static void log_close(void)
+{
+    uint32_t t0 = hw_us();
+
+    ce_log_stop(&logger, &eng);
+    while (!ce_log_idle(&logger) && hw_us() - t0 < 1500000u) {
+        hw_sd_tick();
+        ce_log_poll(&logger, &eng, ms_now, hw_us());
+        hw_wdg_feed();
+    }
 }
 
 static void tick_1ms(void)
@@ -326,7 +345,7 @@ static void tick_1ms(void)
     if (comm_blink)
         comm_blink--;
     if (sys_cmd && !ce_time_before(ms_now, sys_at)) {
-        ce_log_stop(&logger, &eng);
+        log_close();
         hw_reboot(sys_cmd == CE_SYS_DFU);
     }
     hw_wdg_feed();

@@ -148,57 +148,186 @@ static void set_state(ce_log *l, ce_engine *e, int st)
         e->ext_status &= ~(p_u32)CE_ST_LOGGING;
 }
 
+/* The logger is a state machine (phase) that does one block transfer at a time, so a slow
+   card never holds the caller: every ce_fat call that answers CE_FAT_BUSY is repeated
+   at the next ce_log_poll. With a card that is never busy, ce_log_start and ce_log_stop
+   finish in one call. */
+#define LP_OFF    0
+#define LP_MOUNT  1
+#define LP_CREATE 2
+#define LP_HDR    3                /* writing the header, field hdr_i */
+#define LP_SYNC0  4                /* the first sync, after the header */
+#define LP_ON     5
+#define LP_STOP   6                /* finish the record, sync, close */
+
+static void fail(ce_log *l, ce_engine *e, int r)
+{
+    set_state(l, e, r == CE_FAT_EIO && !l->fat.mounted ? CE_LOG_NOCARD : fat_state(r));
+    l->phase = LP_OFF;
+    l->pend = 0;
+}
+
+/* finish the record in hand: pend 1 writing it, 2 syncing after it */
+static int rec_step(ce_log *l)
+{
+    int r;
+
+    if (l->pend == 1) {
+        r = ce_fat_write(&l->fat, l->buf, (p_u32)l->n);
+        if (r)
+            return r;
+        l->pend = l->do_sync ? 2 : 0;
+    }
+    if (l->pend == 2) {
+        r = ce_fat_sync(&l->fat);
+        if (r)
+            return r;
+        l->pend = 0;
+    }
+    return CE_FAT_OK;
+}
+
+/* run the logger until it has to wait for the card, has nothing to do, or is off */
+static void log_step(ce_log *l, ce_engine *e, p_u32 ms, p_u32 now_us, int start_only)
+{
+    unsigned char och[CE_OCH_SIZE];
+    int r;
+
+    for (;;) {
+        switch (l->phase) {
+        case LP_MOUNT:
+            r = ce_fat_mount(&l->fat, l->rd, l->wr, l->ctx);
+            if (r == CE_FAT_BUSY)
+                return;
+            if (r != CE_FAT_OK) {
+                fail(l, e, r);
+                return;
+            }
+            l->phase = LP_CREATE;
+            break;
+        case LP_CREATE:
+            r = ce_fat_create(&l->fat);
+            if (r == CE_FAT_BUSY)
+                return;
+            if (r != CE_FAT_OK) {
+                fail(l, e, r);
+                return;
+            }
+            l->phase = LP_HDR;
+            l->hdr_i = -1;
+            l->pend = 0;
+            break;
+        case LP_HDR:
+            if (!l->pend) {
+                if (l->hdr_i >= ce_och_nfields) {
+                    l->phase = LP_SYNC0;
+                    break;
+                }
+                l->n = ce_mlg_hdr(l->hdr_i, l->buf);
+                l->pend = 1;
+                l->do_sync = 0;
+            }
+            r = rec_step(l);
+            if (r == CE_FAT_BUSY)
+                return;
+            if (r != CE_FAT_OK) {
+                fail(l, e, r);
+                return;
+            }
+            l->hdr_i++;
+            break;
+        case LP_SYNC0:
+            r = ce_fat_sync(&l->fat);
+            if (r == CE_FAT_BUSY)
+                return;
+            if (r != CE_FAT_OK) {
+                fail(l, e, r);
+                return;
+            }
+            set_state(l, e, CE_LOG_ON);
+            l->phase = l->want_stop ? LP_STOP : LP_ON;
+            break;
+        case LP_ON:
+            if (start_only)
+                return;                 /* the first record is for ce_log_poll */
+            if (!l->pend) {
+                if (ce_time_before(ms, l->next_ms))
+                    return;
+                l->next_ms = ms + 50u;
+                ce_engine_och(e, och);
+                l->n = ce_mlg_record(l->buf, och, l->counter++, now_us);
+                l->do_sync = !ce_time_before(ms, l->sync_ms);
+                if (l->do_sync)
+                    l->sync_ms = ms + 1000u;
+                l->pend = 1;
+            }
+            r = rec_step(l);
+            if (r == CE_FAT_BUSY)
+                return;
+            if (r != CE_FAT_OK) {
+                set_state(l, e, fat_state(r));
+                l->phase = LP_OFF;
+                l->pend = 0;
+            }
+            return;                     /* one record a call */
+        case LP_STOP:
+            if (l->pend) {
+                r = rec_step(l);
+                if (r == CE_FAT_BUSY)
+                    return;
+                l->pend = 0;            /* a failed record is dropped; the sync follows */
+            }
+            r = ce_fat_sync(&l->fat);
+            if (r == CE_FAT_BUSY)
+                return;
+            set_state(l, e, CE_LOG_OFF);
+            l->phase = LP_OFF;
+            return;
+        default:
+            return;
+        }
+    }
+}
+
 int ce_log_start(ce_log *l, ce_engine *e, ce_blk_rd rd, ce_blk_wr wr, void *ctx)
 {
-    unsigned char b[CE_MLG_FIELD];
-    int r, i, n;
-
     l->counter = 0;
     l->next_ms = 0;
     l->sync_ms = 0;
+    l->pend = 0;
+    l->want_stop = 0;
     if (!e->cfg->sd_log) {
+        l->phase = LP_OFF;
         set_state(l, e, CE_LOG_OFF);
         return 0;
     }
-    r = ce_fat_mount(&l->fat, rd, wr, ctx);
-    if (r == CE_FAT_OK)
-        r = ce_fat_create(&l->fat);
-    for (i = -1; r == CE_FAT_OK && i < ce_och_nfields; i++) {
-        n = ce_mlg_hdr(i, b);
-        r = ce_fat_write(&l->fat, b, (p_u32)n);
-    }
-    if (r == CE_FAT_OK)
-        r = ce_fat_sync(&l->fat);
-    if (r != CE_FAT_OK) {
-        set_state(l, e, r == CE_FAT_EIO && !l->fat.mounted ? CE_LOG_NOCARD : fat_state(r));
-        return 0;
-    }
-    set_state(l, e, CE_LOG_ON);
-    return 1;
+    l->rd = rd;
+    l->wr = wr;
+    l->ctx = ctx;
+    l->phase = LP_MOUNT;
+    /* up to the file being open and the header written; records wait for ce_log_poll */
+    log_step(l, e, 0u, 0u, 1);
+    return l->phase == LP_ON;
 }
 
 void ce_log_poll(ce_log *l, ce_engine *e, p_u32 ms, p_u32 now_us)
 {
-    unsigned char och[CE_OCH_SIZE], rec[CE_OCH_SIZE + 8];
-    int r, n;
-
-    if (l->state != CE_LOG_ON || ce_time_before(ms, l->next_ms))
-        return;
-    l->next_ms = ms + 50u;
-    ce_engine_och(e, och);
-    n = ce_mlg_record(rec, och, l->counter++, now_us);
-    r = ce_fat_write(&l->fat, rec, (p_u32)n);
-    if (r == CE_FAT_OK && !ce_time_before(ms, l->sync_ms)) {
-        l->sync_ms = ms + 1000u;
-        r = ce_fat_sync(&l->fat);
-    }
-    if (r != CE_FAT_OK)
-        set_state(l, e, fat_state(r));
+    if (l->phase != LP_OFF)
+        log_step(l, e, ms, now_us, 0);
 }
 
 void ce_log_stop(ce_log *l, ce_engine *e)
 {
-    if (l->state == CE_LOG_ON)
-        (void)ce_fat_sync(&l->fat);
-    set_state(l, e, CE_LOG_OFF);
+    if (l->phase == LP_OFF)
+        return;
+    if (l->phase == LP_ON)
+        l->phase = LP_STOP;
+    else if (l->phase != LP_STOP)
+        l->want_stop = 1;               /* the start is finished first */
+    log_step(l, e, 0u, 0u, 1);
+}
+
+int ce_log_idle(const ce_log *l)
+{
+    return l->phase == LP_OFF;
 }

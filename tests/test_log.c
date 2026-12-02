@@ -229,9 +229,162 @@ static void test_logger(void)
     EQ(e.log_status, CE_LOG_NOFS);
 }
 
+
+/* ---------------------------------------------------------------- a slow card */
+
+/* A block device that answers CE_FAT_BUSY a few times before it completes each transfer,
+   and checks the contract: the same request is repeated, and a write buffer does not
+   change meanwhile. */
+static int req_active, req_op, bad_contract, busy_left;
+static p_u32 req_lba, busy_total, lcg_state = 12345u;
+static const void *req_buf;
+static unsigned char req_copy[512];
+
+static p_u32 lcg(void)
+{
+    lcg_state = (lcg_state * (p_u32)1103515245UL + (p_u32)12345UL) & (p_u32)0xFFFFFFFFUL;
+    return (lcg_state >> 16) & 0x7FFFu;
+}
+
+/* 1 while the transfer is still going */
+static int slow(int op, p_u32 lba, const void *buf)
+{
+    if (!req_active) {
+        req_active = 1;
+        req_op = op;
+        req_lba = lba;
+        req_buf = buf;
+        busy_left = (int)(lcg() % 4u);
+        if (op)
+            memcpy(req_copy, buf, 512);
+    } else if (op != req_op || lba != req_lba || buf != req_buf) {
+        bad_contract++;
+    }
+    if (busy_left > 0) {
+        busy_left--;
+        busy_total++;
+        return 1;
+    }
+    if (op && memcmp(req_copy, buf, 512) != 0)
+        bad_contract++;
+    req_active = 0;
+    return 0;
+}
+
+static int slow_rd(void *ctx, p_u32 lba, unsigned char *b)
+{
+    return slow(0, lba, b) ? CE_FAT_BUSY : rd(ctx, lba, b);
+}
+
+static int slow_wr(void *ctx, p_u32 lba, const unsigned char *b)
+{
+    return slow(1, lba, b) ? CE_FAT_BUSY : wr(ctx, lba, b);
+}
+
+#define SPIN(call) do { int g_ = 0; while ((r = (call)) == CE_FAT_BUSY && ++g_ < 100000) ; } while (0)
+
+/* mount, create, write and sync, many files, on a fresh card; with the slow device each
+   call is repeated until it is done */
+static int fat_script(int is_slow)
+{
+    static ce_fat f;
+    ce_blk_rd frd = is_slow ? slow_rd : rd;
+    ce_blk_wr fwr = is_slow ? slow_wr : wr;
+    p_u32 i;
+    int r, bad = 0;
+
+    memset(&f, 0, sizeof(f));
+    mkfs(PART, 1);
+    SPIN(ce_fat_mount(&f, frd, fwr, 0));
+    bad += r != CE_FAT_OK;
+    for (i = 1; i <= 20u; i++) {
+        p_u32 k;
+        SPIN(ce_fat_create(&f));
+        bad += r != CE_FAT_OK;
+        for (k = 0; k < i * 150u; k += 100u) {
+            SPIN(ce_fat_write(&f, src + k % 2000u, 100u));
+            bad += r != CE_FAT_OK;
+            if (k % 700u == 0u) {
+                SPIN(ce_fat_sync(&f));
+                bad += r != CE_FAT_OK;
+            }
+        }
+        SPIN(ce_fat_sync(&f));
+        bad += r != CE_FAT_OK;
+    }
+    return bad;
+}
+
+static unsigned char disk_sync[NSEC][512];
+
+static void test_slow_fat(void)
+{
+    EQ(fat_script(0), 0);
+    memcpy(disk_sync, disk, sizeof(disk));
+    EQ(fat_script(1), 0);
+    CHECK(memcmp(disk_sync, disk, sizeof(disk)) == 0);   /* the same card, bit for bit */
+    EQ(bad_contract, 0);
+    CHECK(busy_total > 100u);
+}
+
+static void test_slow_logger(void)
+{
+    static ce_cfg c;
+    static ce_engine e;
+    static ce_log l;
+    static unsigned char out[40000];
+    p_u32 ms, size, recs, hdr, k;
+    int started;
+    const unsigned char *ent;
+
+    ce_cfg_defaults(&c);
+    ce_engine_init(&e, &c);
+    mkfs(PART, 1);
+    memset(&l, 0, sizeof(l));
+    busy_total = 0;
+    started = ce_log_start(&l, &e, slow_rd, slow_wr, 0);
+    CHECK(!ce_log_idle(&l));
+    for (ms = 1; ms <= 3000u; ms++) {
+        ce_log_poll(&l, &e, ms, ms * 1000u);
+        if (ms == 1500u && !started)
+            CHECK(l.phase != 0);
+    }
+    EQ(e.log_status, CE_LOG_ON);
+    ce_log_stop(&l, &e);
+    for (ms = 3001; ms < 3100u && !ce_log_idle(&l); ms++)
+        ce_log_poll(&l, &e, ms, ms * 1000u);
+    CHECK(ce_log_idle(&l));
+    EQ(e.log_status, CE_LOG_OFF);
+    EQ(bad_contract, 0);
+    CHECK(busy_total > 20u);
+    ent = disk[PART + 40u];
+    size = p_load_u32le(ent + 28);
+    hdr = (p_u32)(24 + 89 * ce_och_nfields);
+    recs = (size - hdr) / (p_u32)(ce_mlg_rec_len() + 5);
+    EQ((size - hdr) % (p_u32)(ce_mlg_rec_len() + 5), 0);
+    CHECK(recs >= 55u && recs <= 60u);                 /* 20 Hz for 3 s, a few late */
+    EQ(read_back(PART, 1, ent, out, sizeof(out)), (long)size);
+    for (k = 0; k < recs; k++)
+        EQ(out[hdr + k * (p_u32)(ce_mlg_rec_len() + 5) + 1], (long)(k & 0xFFu));   /* counter */
+
+    /* a stop asked while the card is still starting waits for the start, then closes */
+    mkfs(PART, 1);
+    started = ce_log_start(&l, &e, slow_rd, slow_wr, 0);
+    ce_log_stop(&l, &e);
+    for (ms = 1; ms < 2000u && !ce_log_idle(&l); ms++)
+        ce_log_poll(&l, &e, ms, ms * 1000u);
+    CHECK(ce_log_idle(&l));
+    EQ(e.log_status, CE_LOG_OFF);
+    EQ(bad_contract, 0);
+    CHECK(memcmp(disk[PART + 40u], "LOG00001MLG", 11) == 0);
+    (void)started;
+}
+
 void test_log(void)
 {
     test_fat();
     test_mlg();
     test_logger();
+    test_slow_fat();
+    test_slow_logger();
 }

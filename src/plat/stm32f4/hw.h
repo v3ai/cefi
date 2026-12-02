@@ -39,7 +39,13 @@ int      hw_can_init(void);
 int      hw_can_rx(ce_can_frame *f);
 void     hw_can_tx(const ce_can_frame *f);
 void     hw_can_poll(void);
-int      hw_sd_init(void);
+/* The SD card is never waited for: each of these does at most the SPI work the tick's
+   budget allows (hw_sd_tick opens it, about 100 us) and keeps its place.
+   hw_sd_init_step: 1 card ready, -1 no usable card, 0 not yet (call every tick).
+   hw_sd_read/write: the ce_fat block callbacks; 1 (CE_FAT_BUSY) means call again with the
+   same arguments, 0 done, -1 failed. */
+void     hw_sd_tick(void);
+int      hw_sd_init_step(void);
 int      hw_sd_read(void *ctx, p_u32 lba, unsigned char *buf);
 int      hw_sd_write(void *ctx, p_u32 lba, const unsigned char *buf);
 void     hw_wbo_uart(int on);

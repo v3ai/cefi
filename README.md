@@ -32,6 +32,7 @@ BOARD=proteus-f4 ./build.sh fw   # firmware for another board (src/boards/<name>
 ./build.sh test       # engine tests on the host (needs a host cc)
 ./build.sh strict     # the tests under gcc and clang at -std=c89 c99 c11 c17 c2x
 ./build.sh armtest    # the same tests on an emulated Cortex-M4 (needs qemu-system-arm)
+./build.sh bench      # instructions per trigger tooth on the emulated Cortex-M4 (tools/bench.c)
 ./build.sh ini        # regenerate ini/cefi.ini (needs a host cc)
 ./build.sh all        # test, strict, every board's fw and armtest
 ```
@@ -139,7 +140,7 @@ computes the next targets and swaps them in with interrupts masked.
 
 ## Verified
 
-- 931 host tests pass, and a stress test is recorded in
+- 1016 host tests pass, and a stress test is recorded in
   [docs/STRESS.md](docs/STRESS.md).
 - The host tests cover the math, the tune layout (every field in bounds,
   aligned and non-overlapping, with a round trip through the codec), the fuel equation
