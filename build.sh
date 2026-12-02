@@ -137,6 +137,16 @@ firmware() {
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
         -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
         "$FW"/*.o -o "$FW/cefi.elf"
+    # startup.c gives these handlers weak defaults (the stim firmware needs none of
+    # them); the engine firmware must define each, or an edge would hang it there
+    dh=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "Default_Handler" { print $1 }')
+    for h in EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 CAN1_RX0 CAN2_RX0; do
+        a=$(${CROSS}nm "$FW/cefi.elf" | awk -v n="${h}_IRQHandler" '$3 == n { print $1 }')
+        if [ -z "$a" ] || [ "$a" = "$dh" ]; then
+            echo "build.sh: ${h}_IRQHandler is not defined in the engine firmware" >&2
+            exit 1
+        fi
+    done
     ${CROSS}objcopy -O binary "$FW/cefi.elf" "$FW/cefi.bin"
     ${CROSS}objcopy -O ihex "$FW/cefi.elf" "$FW/cefi.hex"
     ${CROSS}size "$FW/cefi.elf"
