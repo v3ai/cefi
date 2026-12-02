@@ -1,56 +1,237 @@
-# Roadmap: cefi as a general rusEFI replacement
+# Roadmap: serving most rusEFI users
 
-Goal: any board rusEFI runs on can run cefi, built from a POSIX shell and a cross compiler
-only, with the engine logic in Universal C. 0.2 covered the miata-ecus board. What follows
-removes the Miata assumptions, then widens hardware support, then fills the remaining
-features.
+Goal: most people who run rusEFI today could switch to cefi without new hardware, and
+without re-tuning from nothing. cefi is still built from a POSIX shell and a cross
+compiler, with the engine logic in Universal C.
 
-## Phase 1: the engine, not the Miata (core, testable on the host)
+## Where things stand (0.3)
 
-1. **Done (0.3):** **Any cylinder count (1–12) and firing order.** Even-fire spacing from the cylinder
-   count. Each cylinder gets its own logical injector and coil channel. Ignition modes:
-   individual coils, wasted spark and one coil (distributor). Injection modes:
-   sequential, batch and simultaneous. Per-cylinder trims and knock for all 12.
-2. **Generic trigger wheels.** Done (0.3): missing-tooth wheels (36-1, 60-2, 24-1, 12-1,
-   any N-M) on the crank or the cam, with optional one-tooth cam sync. Later:
-   36-2-2-2, GM 24x/7x, Honda, Nissan, Mitsubishi, Ford EDIS and the rest of rusEFI's
-   list. Each comes with a simulator pattern in the tests.
-3. **Odd-fire and V engines** (per-cylinder TDC table).
+Done:
+- 1–12 cylinders with any firing order;
+- coil-on-plug, wasted spark and single-coil ignition;
+- sequential, batch and simultaneous injection;
+- the Miata NA and NB triggers, and any missing-tooth wheel (with an optional cam
+  tooth);
+- boards defined by one header, with outputs assigned in the tune;
+- the Miata-relevant rusEFI feature set (docs/FEATURES.md).
 
-## Phase 2: boards
+It has been stress-tested in simulation (docs/STRESS.md), but **never run on hardware**.
 
-4. **Done (0.3): board definitions as data:** one header per board
-   (`src/boards/<name>/board.h`), chosen with `BOARD=name ./build.sh fw`. The header gives
-   the outputs, inputs, ADC channels, and the CAN, SD, knock and wideband peripherals.
-   The platform code is shared per MCU family. The crystal is measured at start-up.
-   Injector, coil, auxiliary and tach outputs are chosen in the tune, as in rusEFI.
-   Boards: miata-ecus, and Proteus F4 (from rusEFI's pin files; not yet run on one).
-5. **More STM32F4 boards** (Hellen family, uaEFI, Frankenso, ...), then **STM32F7 and
-   STM32H7** (rusEFI's other families): clocks, flash layout and peripheral differences.
-   Also on the list: choosing trigger inputs (VR or Hall) in the tune.
-6. **Per-board .ini**: pin-name lists in the generated `.ini`.
+## Who the users are
 
-## Phase 3: the rest of rusEFI
+rusEFI publishes no user counts, so the shares below are estimates; treat them as
+guesses. rusEFI's tree (checked 2026-12) has:
+- 26 board folders, plus 31 boards in the Hellen family: Hellen, uaEFI and AlphaX;
+- 101 trigger types.
 
-7. **Electronic throttle:** pedal, two TPS sensors with plausibility checks, a DC motor
-   on an H-bridge, PID with feed-forward, idle through the throttle, and the safety
-   cut-offs.
-8. **Stepper idle valves**, multispark, dwell vs. rpm, long-term fuel trim, narrowband
-   closed loop, oil/fuel pressure protection, 4 GPPWM channels, MAP-based acceleration
-   enrichment and wall wetting.
-9. **Tooth and composite loggers**, and the TunerStudio trigger scope.
-10. **GDI and the high-pressure pump**, for the boards that drive them.
-11. **SD over USB (mass storage)**, a USB bootloader, and CAN-bus extras (DBC export,
-    CAN sensors and outputs).
-12. **Lua**: still out. It needs a full interpreter and allocator, against the "minimum
-    external software" rule. If it is wanted, the plan is a small, separately built
-    module that boards can leave out.
+Most current boards build for STM32F4 or STM32F7, and Proteus also for H7.
 
-## Robustness (from the 0.3 stress test, docs/STRESS.md)
+| Group | Rough share | What they need from cefi |
+|---|---|---|
+| Hellen-family plug-and-play boards (VAG, Nissan, BMW, Hyundai, Honda, GM, Miata, ...) | 25–30 % | The Hellen MCU modules on F4 and F7, carmaker triggers, often an electronic throttle, CAN integration with the car |
+| uaEFI family | 15–20 % | F4/F7, dual electronic throttle, missing-tooth or carmaker triggers |
+| Proteus | 15–20 % | F4, F7 or H7, up to 12 cylinders, often an electronic throttle |
+| microRusEFI, Frankenso, older F4 boards | 10–15 % | F4, one electronic throttle on microRusEFI |
+| AlphaX and others | 5–10 % | Like Hellen; the 4K-GDI board needs GDI |
+| Across all groups | — | Their existing tune, and a tooth logger to diagnose sync |
 
-13. **Cheaper tooth interrupt**: precompute the per-cylinder angle-to-time conversions
-    once per tooth, and timestamp trigger edges with timer input capture.
-14. **Non-blocking SD logging**, so a busy card never holds up the 1 ms loop.
+"Most users" therefore means: STM32F4 **and** F7, the Hellen module, the common
+carmaker triggers, an electronic throttle, a rusEFI tune import, and CAN integration
+with the car. It also needs proof on hardware first.
 
-Each step lands with tests: the host suite, the strict compiler matrix, the same digest
-on an emulated Cortex-M4, and a QEMU boot of every board that has a QEMU machine.
+## Milestones
+
+Ordered by how many users each unblocks and by what depends on what. Sizes are rough,
+in person-months of focused work. Each milestone ends with a test you can run.
+
+### M0. Proof on hardware (everyone; 1–2 months plus parts)
+
+Nothing else counts until a car runs on cefi.
+
+1. **Stimulator build.** A second STM32F4 board (any Discovery or Nucleo) runs a cefi
+   build that plays the simulator's trigger patterns out of real pins. A cheap logic
+   analyzer captures the ECU's injector and coil outputs. A script compares the capture
+   with the host simulator's expected timings, which gives a hardware-in-the-loop
+   version of the test suite.
+2. **Robustness items from the stress test:**
+   - timestamp trigger edges with timer input capture;
+   - precompute the angle-to-time conversions once per tooth (about 5,600 → under
+     1,000 instructions);
+   - make SD logging non-blocking.
+3. **miata-ecus bench → car.** Confirm USB, tune flash, the ADC readings and both trigger
+   types against the stimulator, then use a timing light and drive. Log 100 km.
+4. **Proteus F4 bench**, with the same stimulator run.
+
+*Exit:* a Miata driven on cefi. The hardware-in-the-loop run matches the host digest for
+NA, NB, 36-1 and 60-2. Coverage: about 5 % of users, plus anyone happy to bench-test.
+
+### M1. Make switching cheap (everyone; about 1 month)
+
+1. **Import a rusEFI tune.** A host tool reads a TunerStudio `.msq` saved from rusEFI and
+   writes a cefi `.msq`:
+   - VE, ignition, AFR target, injector and dead-time data;
+   - sensor calibrations;
+   - cylinder count, firing order, the trigger (where cefi has it) and the output
+     assignment;
+   - idle and warm-up settings.
+
+   It lists every setting it could not carry over. `.msq` is plain XML with named
+   constants, so this is a mapping table, not reverse engineering.
+2. **Tooth logger and trigger scope** in TunerStudio. You can't support new engines
+   without seeing their trigger.
+3. **VR or Hall trigger inputs chosen in the tune**, using each board's VR conditioners.
+
+*Exit:* the `.msq` files from rusEFI's own example tunes import and run in the simulator.
+The tooth log of a stimulated 36-2-2-2 is readable.
+
+### M2. Trigger library as data (about 60 % of users need a non-generic trigger; about 2 months)
+
+rusEFI implements each trigger as its own code. cefi should describe a trigger as a
+**table**:
+- the tooth angles on the crank and on the cam (edges included);
+- the sync rule: missing-tooth gap, gap ratios, or the cam pattern.
+
+One generic decoder then reads the table, much as the missing-tooth decoder already
+works from N and M. Adding a trigger means adding a table and its simulator pattern.
+
+Order, by how common the engines are on rusEFI's boards:
+1. 36-2-2-2 (Subaru, some Mazda);
+2. VAG 60-2 with a cam;
+3. Nissan (VQ, QR, SR);
+4. Honda (K, D/B, J);
+5. GM (24x/58x, 7x);
+6. Ford (EDIS, Coyote);
+7. BMW;
+8. Hyundai/Kia;
+9. Mitsubishi (4G);
+10. Toyota (36-2, 2JZ);
+11. Mazda (MZR, Skyactiv);
+12. Dodge.
+
+Also:
+- **odd-fire and V engines** (a per-cylinder TDC table);
+- **dual-cam VVT** (intake and exhaust per bank, four cams).
+
+*Exit:* every listed trigger passes the simulator suite, including the stress harness's
+noise, step and stall scenarios. The tooth angles come from manufacturer documentation
+or measurement (see "Licence" below).
+
+### M3. STM32F7 and H7, the Hellen module, more boards (about 50 % of users; 2–3 months)
+
+1. **STM32F7 platform**:
+   - clock tree;
+   - flash sectors (the 2 MB parts, dual bank);
+   - the caches;
+   - ADC, USB and CAN differences;
+   - the same QEMU and hardware-in-the-loop checks.
+2. **Hellen MCU modules** (the original module and mega-module 100/144). Most Hellen,
+   uaEFI and AlphaX boards plug a module into a car-specific base board. A module header
+   plus a small base-board header covers many boards at once, so the board layer grows
+   an "MCU module" level.
+3. **Board headers**, in this order:
+   - uaEFI, uaEFI121, super-uaEFI;
+   - Hellen 121vag, 121nissan, 128, 154hyundai, 88bmw, 81 and the Miata NA6/NA96/NB1/NB2
+     boards;
+   - AlphaX 2/4/8-channel;
+   - microRusEFI;
+   - Proteus F7.
+
+   Pin maps come from each board's connector files, as Proteus F4's did. Each board gets
+   its board test.
+4. **STM32H7** (Proteus H7 and newer modules) after the F7 port. H7 has a different
+   peripheral set (FDCAN, new ADC), so it is closer to a new platform.
+5. **Per-board .ini** with the board's pin names, so the tune shows "Injector 1 (pin
+   A12)" rather than "output 1".
+
+*Exit:*
+- every board builds and passes its board test;
+- uaEFI and one Hellen board pass the stimulator run on the bench;
+- one of them runs a car.
+
+Coverage with M0–M3, cable-throttle installs only: about 30–40 %.
+
+### M4. Electronic throttle (about 35–50 % of users; 2–3 months)
+
+This is what turns "some" into "most". Each piece is checked against rusEFI's behaviour
+and the usual drive-by-wire safety practice:
+- pedal and two throttle-position sensors with plausibility checks;
+- the H-bridge drivers the boards use;
+- PID with feed-forward and an autotune;
+- idle through the throttle, and rev limit and traction requests through the throttle;
+- a limp mode, and a hard cut when the sensors disagree or the motor current is out of
+  range.
+
+Verification:
+1. a throttle-body model in the simulator, including the failure cases;
+2. a real throttle body on the bench, on its own;
+3. a car.
+
+*Exit:* every failure case ends in the safe state in simulation and on the bench.
+Coverage after M4: most users, around 60–70 %.
+
+### M5. The features most installs touch (about 1–2 months)
+
+- stepper idle valves;
+- dwell vs. rpm;
+- multispark;
+- long-term fuel trim;
+- narrowband closed loop;
+- oil and fuel pressure protection;
+- 4 GPPWM channels;
+- wall wetting;
+- staged injection, on boards with more injector drivers than cylinders.
+
+*Exit:* each feature has a simulator test, and its TunerStudio page matches rusEFI's
+closely enough that the importer can map it.
+
+### M6. CAN integration without Lua (about 20–40 % of plug-and-play installs; 1–2 months)
+
+Most Lua scripts on plug-and-play cars do a few jobs:
+- drive the stock instrument cluster;
+- answer the body computer;
+- read A/C and cruise requests;
+- send to a dash.
+
+cefi can cover these with data instead of an interpreter:
+1. **CAN messages defined in the tune:** a transmit list and a receive list, each with
+   the signals' position, scale and source or target channel. It works like a small DBC
+   held in the tune.
+2. **Built-in profiles** for the clusters of the cars the Hellen boards plug into: VAG
+   PQ35/MQB, BMW E46/E90, Nissan, Hyundai, Honda, GM.
+3. A DBC file exported for dashes and loggers.
+
+Whether to add **Lua** (a small optional module) is a decision for later, made with
+the M6 profiles in hand. The remaining users are those whose scripts do something the
+tables can't.
+
+### M7. GDI (about 3–8 %; 2 months)
+
+The high-pressure pump control and the GDI injector drivers (the PT2001 chip on the
+Power4GDI and 4K-GDI boards). Last, because it serves the fewest users and needs the
+most hardware.
+
+## Total
+
+Roughly **12–17 person-months** to M6. Most users are served after **M4**, about 9–11
+months in. Hardware to budget for:
+- two STM32F4 dev boards and a logic analyzer;
+- a uaEFI and a Hellen board;
+- an F7 module;
+- an electronic throttle body and pedal;
+- the cars the boards plug into, or a friend's.
+
+## Licence
+
+rusEFI is GPL version 3 with added terms (its `license.txt`); cefi is MIT. Pin numbers, tooth angles and CAN message layouts are
+facts about hardware and cars, and are taken from rusEFI's board files and from
+manufacturer documentation with the source named, as the Proteus header does. rusEFI's
+code is not copied. Its trigger and drive-by-wire implementations are read only to
+understand behaviour, and cefi's versions are written and tested independently.
+
+## How each step lands
+
+Each step lands with:
+- the host suite and the strict compiler matrix;
+- the same digest on an emulated Cortex-M4;
+- a QEMU boot of every board that has a QEMU machine;
+- from M0 on, the hardware-in-the-loop comparison.
