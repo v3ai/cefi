@@ -5,14 +5,16 @@
 #                        default miata-ecus; boards are src/boards/<name>/board.h
 #                        -> build/fw/<board>/cefi.elf .bin .hex
 #   ./build.sh boards    firmware for every board
-#   ./build.sh test      engine core + tests on this computer (cc), run them
+#   ./build.sh test      engine core + tests on this computer (cc), run them, then
+#                        build the tools and run their tests (tests/msq2cefi_test.sh)
 #   ./build.sh strict    the universal-C check: core + tests under gcc and clang,
 #                        -std=c89 c99 c11 c17 c2x, every warning an error
 #   ./build.sh armtest   the same tests built for the Cortex-M4 and run in QEMU
 #                        (qemu-system-arm, semihosting); the output digest must
 #                        match the host run
 #   ./build.sh ini       regenerate ini/cefi.ini from the tune layout (cc)
-#   ./build.sh all       test, strict, every board's fw, armtest
+#   ./build.sh tools     host tools (cc): build/msq2cefi, the rusEFI .msq importer
+#   ./build.sh all       test, tools and their tests, strict, every board's fw, armtest
 #   ./build.sh clean
 #
 # Env: CC (host compiler, default cc), CROSS (default arm-none-eabi-), JOBS, BOARD,
@@ -173,14 +175,28 @@ ini() {
     echo "ini: ini/cefi.ini"
 }
 
+tools() {
+    mkdir -p build
+    # C99 host tool: standard library only, plus the tune layout from the core
+    # shellcheck disable=SC2086
+    $CC -std=c99 -O2 -g $WARN -Isrc/core tools/msq2cefi.c $CORE -o build/msq2cefi -lm
+    echo "tools: build/msq2cefi"
+}
+
+tools_test() {
+    tools
+    CC=$CC sh tests/msq2cefi_test.sh
+}
+
 case ${1:-fw} in
     fw)      firmware ;;
     boards)  all_boards ;;
-    test)    host_test ;;
+    test)    host_test; tools_test ;;
     strict)  strict ;;
     armtest) armtest ;;
     ini)     ini ;;
-    all)     host_test; strict; all_boards; armtest ;;
+    tools)   tools ;;
+    all)     host_test; tools_test; strict; all_boards; armtest ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,20p' "$0"; exit 1 ;;
+    *)       sed -n '2,22p' "$0"; exit 1 ;;
 esac

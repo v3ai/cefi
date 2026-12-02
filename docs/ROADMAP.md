@@ -46,5 +46,17 @@ features.
     external software" rule. If it is wanted, the plan is a small, separately built
     module that boards can leave out.
 
+## Milestone 1: moving a rusEFI car over
+
+1. **Done: importing a rusEFI tune** (`tools/msq2cefi.c`, see README, Tuning). Carried
+   over: VE, ignition and lambda tables with axes (resampled), injector flow and dead time,
+   engine basics, trigger, CLT/IAT/MAP/TPS calibration, cranking, warm-up, dwell, idle,
+   rev limits, fans. Not yet: after-start enrichment (rusEFI's post-cranking table),
+   acceleration enrichment, 2-D timing corrections (IAT/CLT), the injection phase table,
+   boost/VVT/launch settings, pin assignments, MAF curve units beyond kg/h, rusEFI's
+   built-in MAP sensor types other than MPX4250/MPX4100, trigger types cefi cannot decode,
+   and trigger edge polarity. `trigger_offset` is carried over for wheels only, with the
+   sign reversed, and must be checked with a timing light.
+
 Each step lands with tests: the host suite, the strict compiler matrix, the same digest
 on an emulated Cortex-M4, and a QEMU boot of every board that has a QEMU machine.
