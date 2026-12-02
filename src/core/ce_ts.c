@@ -126,6 +126,13 @@ static void command(ce_ts *s, const unsigned char *p, size_t n)
         tx_bytes(s, buf, 4);
         tx_end(s);
         return;
+    case 'Z':
+        if (n < 5 || !s->h.command) {
+            tx_status(s, n < 5 ? CE_TS_RANGE : CE_TS_UNKNOWN);
+            return;
+        }
+        tx_status(s, s->h.command(s->h.ctx, (unsigned)ce_rd16be(p + 1), (unsigned)ce_rd16be(p + 3)));
+        return;
     default:
         tx_status(s, CE_TS_UNKNOWN);
         return;

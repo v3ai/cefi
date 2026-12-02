@@ -227,3 +227,8 @@ void ce_wr16be(unsigned char *p, p_u32 v)
     p[0] = (unsigned char)((v >> 8) & 0xFFu);
     p[1] = (unsigned char)(v & 0xFFu);
 }
+
+p_u32 ce_time_age(p_u32 now, p_u32 then)
+{
+    return ce_time_before(now, then) ? 0u : ce_time_since(now, then);
+}

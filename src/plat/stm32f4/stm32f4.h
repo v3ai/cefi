@@ -25,6 +25,8 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 
 #define IRQ_EXTI9_5   23u
 #define IRQ_TIM2      28u
+#define IRQ_DMA2_S1   57u
+#define IRQ_CAN2_RX0  64u
 
 /* ---- RCC ---- */
 #define RCC_BASE        0x40023800u
@@ -88,6 +90,7 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define TIM2_PSC        REG(TIM2_BASE + 0x28u)
 #define TIM2_ARR        REG(TIM2_BASE + 0x2Cu)
 #define TIM2_CCR1       REG(TIM2_BASE + 0x34u)
+#define TIM2_CCR2       REG(TIM2_BASE + 0x38u)
 
 /* ---- ADC1 + DMA2 ---- */
 #define ADC1_BASE       0x40012000u
@@ -137,5 +140,60 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define OTG_DOEPTSIZ(n) REG(OTG + 0xB10u + 0x20u * (n))
 #define OTG_PCGCCTL     REG(OTG + 0xE00u)
 #define OTG_FIFO(n)     REG(OTG + 0x1000u * ((n) + 1u))
+
+/* ---- ADC3 (knock) on DMA2 stream 1, channel 2 ---- */
+#define ADC3_BASE       0x40012200u
+#define ADC3_SR         REG(ADC3_BASE + 0x00u)
+#define ADC3_CR1        REG(ADC3_BASE + 0x04u)
+#define ADC3_CR2        REG(ADC3_BASE + 0x08u)
+#define ADC3_SMPR2      REG(ADC3_BASE + 0x10u)
+#define ADC3_SQR1       REG(ADC3_BASE + 0x2Cu)
+#define ADC3_SQR3       REG(ADC3_BASE + 0x34u)
+#define ADC3_DR_ADDR    (ADC3_BASE + 0x4Cu)
+#define DMA2_S1CR       REG(DMA2_BASE + 0x28u)
+#define DMA2_S1NDTR     REG(DMA2_BASE + 0x2Cu)
+#define DMA2_S1PAR      REG(DMA2_BASE + 0x30u)
+#define DMA2_S1M0AR     REG(DMA2_BASE + 0x34u)
+#define DMA2_S1FCR      REG(DMA2_BASE + 0x3Cu)
+
+/* ---- SPI2 (SD card) ---- */
+#define SPI2_BASE       0x40003800u
+#define SPI2_CR1        REG(SPI2_BASE + 0x00u)
+#define SPI2_CR2        REG(SPI2_BASE + 0x04u)
+#define SPI2_SR         REG(SPI2_BASE + 0x08u)
+#define SPI2_DR         REG(SPI2_BASE + 0x0Cu)
+
+/* ---- bxCAN: CAN2 uses CAN1's filter bank ---- */
+#define CAN1_BASE       0x40006400u
+#define CAN2_BASE       0x40006800u
+#define CAN_MCR(b)      REG((b) + 0x000u)
+#define CAN_MSR(b)      REG((b) + 0x004u)
+#define CAN_TSR(b)      REG((b) + 0x008u)
+#define CAN_RF0R(b)     REG((b) + 0x00Cu)
+#define CAN_IER(b)      REG((b) + 0x014u)
+#define CAN_ESR(b)      REG((b) + 0x018u)
+#define CAN_BTR(b)      REG((b) + 0x01Cu)
+#define CAN_TIR(b, m)   REG((b) + 0x180u + 0x10u * (m))
+#define CAN_TDTR(b, m)  REG((b) + 0x184u + 0x10u * (m))
+#define CAN_TDLR(b, m)  REG((b) + 0x188u + 0x10u * (m))
+#define CAN_TDHR(b, m)  REG((b) + 0x18Cu + 0x10u * (m))
+#define CAN_RI0R(b)     REG((b) + 0x1B0u)
+#define CAN_RDT0R(b)    REG((b) + 0x1B4u)
+#define CAN_RDL0R(b)    REG((b) + 0x1B8u)
+#define CAN_RDH0R(b)    REG((b) + 0x1BCu)
+#define CAN_FMR         REG(CAN1_BASE + 0x200u)
+#define CAN_FM1R        REG(CAN1_BASE + 0x204u)
+#define CAN_FS1R        REG(CAN1_BASE + 0x20Cu)
+#define CAN_FFA1R       REG(CAN1_BASE + 0x214u)
+#define CAN_FA1R        REG(CAN1_BASE + 0x21Cu)
+#define CAN_FR1(i)      REG(CAN1_BASE + 0x240u + 8u * (i))
+#define CAN_FR2(i)      REG(CAN1_BASE + 0x244u + 8u * (i))
+
+/* ---- USART3 (the wideband controller's bootloader) ---- */
+#define USART3_BASE     0x40004800u
+#define USART3_SR       REG(USART3_BASE + 0x00u)
+#define USART3_DR       REG(USART3_BASE + 0x04u)
+#define USART3_BRR      REG(USART3_BASE + 0x08u)
+#define USART3_CR1      REG(USART3_BASE + 0x0Cu)
 
 #endif

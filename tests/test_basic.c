@@ -70,7 +70,7 @@ void test_cfg(void)
         }
     }
     CHECK(ok);
-    EQ(ce_cfg_nfields, 55);
+    EQ(ce_cfg_nfields, 255);
 
     ce_cfg_defaults(&c);
     CHECK(ce_cfg_check(&c) == 0);
@@ -138,6 +138,15 @@ static int ts_burn(void *ctx)
     P_UNUSED(ctx);
     ts_burns++;
     return CE_TS_BURN_OK;
+}
+
+static long ts_last_cmd;
+
+static int ts_cmd(void *ctx, unsigned sub, unsigned idx)
+{
+    P_UNUSED(ctx);
+    ts_last_cmd = (long)sub * 65536L + (long)idx;
+    return CE_TS_OK;
 }
 
 /* frame `cmd` into buf; returns the length */
@@ -266,4 +275,18 @@ void test_ts(void)
     ce_ts_rx(&s, buf, 3, 10);
     ce_ts_tick(&s, 300);
     EQ(s.rxn, 0);
+
+    /* controller command: 'Z' sub idx, big-endian */
+    h.command = ts_cmd;
+    ce_ts_init(&s, &h);
+    cmd[0] = 'Z';
+    ce_wr16be(cmd + 1, 3u);
+    ce_wr16be(cmd + 3, 0x0102u);
+    n = frame(buf, cmd, 5);
+    EQ(ce_ts_rx(&s, buf, n, 400), n);
+    EQ(reply(&s, 0, 0), CE_TS_OK);
+    EQ(ts_last_cmd, 0x00030102L);
+    n = frame(buf, cmd, 3);
+    ce_ts_rx(&s, buf, n, 401);
+    EQ(reply(&s, 0, 0), CE_TS_RANGE);
 }

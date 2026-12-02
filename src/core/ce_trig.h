@@ -50,6 +50,8 @@ typedef struct ce_trig {
     p_s32 nb_abs;          /* NB: unwrapped crank angle of the last tooth, cdeg */
     p_s32 cam_abs;         /* NB: unwrapped crank angle of the previous cam rise */
     int cam_seen;
+    p_s32 cam_dev;         /* NB: cam pair edge minus its nominal angle, cdeg (+ = later) */
+    p_u32 cam_n;           /* NB: cam phase measurements so far */
 } ce_trig;
 
 void ce_trig_init(ce_trig *t, int type, p_s32 offset_cdeg, p_s32 cam_sync_cdeg,

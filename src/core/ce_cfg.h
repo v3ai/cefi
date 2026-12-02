@@ -9,7 +9,8 @@
  * Scalar:  X(name, type, offset, "units", "scale", "lo", "hi", digits, "bit options")
  * Array:   X(name, type, offset, rows, cols, "units", "scale", "lo", "hi", digits)
  * type is U08 S08 U16 S16 or U32. "bit options" non-empty makes the field a list.
- * Offsets are explicit and checked by tests/test_cfg.c (no overlap, in bounds).
+ * Offsets are explicit and checked by tests/test_basic.c (no overlap, aligned, in bounds).
+ * A table's z values are stored row by row: z[row (y, load)][column (x, rpm)].
  */
 #ifndef CE_CFG_H
 #define CE_CFG_H
@@ -18,16 +19,63 @@
 
 P_BEGIN_DECLS
 
-#define CE_PAGE_SIZE 1664
+#define CE_PAGE_SIZE 4096
 
 /* trigger_type */
-#define CE_TRIG_NA_CAS 0     /* 1990-97: CAS with 4 SGT windows + 2 SGC windows per cam turn */
+#define CE_TRIG_NA_CAS 0     /* 1990-97: CAS with 4 SGT + 2 SGC windows per cam turn */
 #define CE_TRIG_NB     1     /* 1999-2005: 4-tooth crank (70/110 deg) + 3-tooth cam */
 /* ign_mode / inj_mode */
 #define CE_IGN_WASTED  0
 #define CE_IGN_COP     1
 #define CE_INJ_BATCH   0
 #define CE_INJ_SEQ     1
+/* load_mode */
+#define CE_LOAD_SD     0
+#define CE_LOAD_ALPHAN 1
+#define CE_LOAD_MAF    2
+/* lambda_src */
+#define CE_LAM_NONE    0
+#define CE_LAM_ANALOG  1
+#define CE_LAM_CAN     2
+/* rev_cut */
+#define CE_CUT_FUEL    0
+#define CE_CUT_SPARK   1
+#define CE_CUT_BOTH    2
+/* boost_mode */
+#define CE_BOOST_OFF    0
+#define CE_BOOST_OPEN   1
+#define CE_BOOST_CLOSED 2
+/* gp*_axis */
+#define CE_AXIS_MAP    0
+#define CE_AXIS_TPS    1
+#define CE_AXIS_CLT    2
+#define CE_AXIS_IAT    3
+#define CE_AXIS_VSS    4
+
+/* What each low-side output pin does (out_* fields). */
+#define CE_FN_OFF      0
+#define CE_FN_IDLE     1     /* idle air valve, PWM */
+#define CE_FN_VVT      2     /* NB2 oil control valve, PWM */
+#define CE_FN_BOOST    3     /* boost solenoid, PWM */
+#define CE_FN_ALT      4     /* NB alternator regulator input, PWM */
+#define CE_FN_O2H      5     /* front O2 sensor heater: on while the engine turns */
+#define CE_FN_PUMP     6     /* fuel pump relay */
+#define CE_FN_MAIN     7     /* main relay held by the ECU (2003-05) */
+#define CE_FN_AC       8     /* A/C compressor relay */
+#define CE_FN_FAN1     9
+#define CE_FN_FAN2     10
+#define CE_FN_CEL      11    /* check engine lamp */
+#define CE_FN_GP1      12    /* generic table-driven PWM 1 (e.g. VICS, purge) */
+#define CE_FN_GP2      13
+#define CE_FN_N2O      14    /* nitrous solenoid relay */
+#define CE_FN_RUN      15    /* on while the engine turns */
+#define CE_NFN         16
+#define CE_FN_OPTS "\"off\", \"idle valve\", \"VVT valve\", \"boost solenoid\", \"alternator\", " \
+    "\"O2 heater\", \"fuel pump\", \"main relay\", \"A/C relay\", \"fan 1\", \"fan 2\", " \
+    "\"check engine lamp\", \"generic PWM 1\", \"generic PWM 2\", \"nitrous relay\", \"on while running\""
+#define CE_ONOFF "\"off\", \"on\""
+#define CE_POL   "\"active high\", \"active low\""
+#define CE_AXES  "\"MAP\", \"TPS\", \"coolant\", \"intake air\", \"vehicle speed\""
 
 #define CE_CFG_SCALARS(X) \
  X(displacement_cc, U16,   0, "cc",    "1",     "100",  "8000",  0, "") \
@@ -37,12 +85,10 @@ P_BEGIN_DECLS
  X(trigger_invert,  U08,   6, "",      "",      "",     "",      0, "\"normal\", \"invert crank\", \"invert cam\", \"invert both\"") \
  X(ign_mode,        U08,   7, "",      "",      "",     "",      0, "\"wasted spark\", \"coil on plug\"") \
  X(inj_mode,        U08,   8, "",      "",      "",     "",      0, "\"batch\", \"sequential\"") \
- X(main_relay,      U08,   9, "",      "",      "",     "",      0, "\"not driven\", \"held on while powered (2003-05)\"") \
  X(cam_sync_angle,  S16,  10, "deg",   "0.1",   "-180", "720",   1, "") \
  X(inj_flow,        U16,  12, "cc/min","1",     "50",   "3000",  0, "") \
  X(fuel_density,    U16,  14, "g/L",   "1",     "500",  "1000",  0, "") \
  X(stoich,          U16,  16, "AFR",   "0.01",  "5",    "20",    2, "") \
- X(inj_end_angle,   S16,  18, "deg",   "0.1",   "0",    "720",   1, "") \
  X(rev_limit,       U16,  20, "rpm",   "1",     "1000", "12000", 0, "") \
  X(rev_hyst,        U16,  22, "rpm",   "1",     "0",    "1000",  0, "") \
  X(crank_rpm,       U16,  24, "rpm",   "1",     "100",  "1000",  0, "") \
@@ -58,35 +104,237 @@ P_BEGIN_DECLS
  X(an_div,          U16,  44, "",      "0.001", "1",    "10",    3, "") \
  X(vbat_div,        U16,  46, "",      "0.001", "1",    "20",    3, "") \
  X(ae_rate,         U16,  48, "%/s",   "1",     "10",   "5000",  0, "") \
- X(ae_amount,       U16,  50, "%",     "0.1",   "0",    "200",   1, "") \
  X(ae_time,         U16,  52, "ms",    "1",     "0",    "2000",  0, "") \
  X(fan_on,          S16,  54, "C",     "0.1",   "0",    "130",   1, "") \
  X(fan_off,         S16,  56, "C",     "0.1",   "0",    "130",   1, "") \
  X(fp_prime,        U08,  58, "s",     "1",     "0",    "10",    0, "") \
- X(drv_delay,       U08,  59, "ms",    "10",    "100",  "2550",  0, "")
+ X(drv_delay,       U08,  59, "ms",    "10",    "100",  "2550",  0, "") \
+ X(load_mode,       U08, 1664, "",     "",      "",     "",      0, "\"speed density (MAP)\", \"alpha-N (TPS)\", \"MAF\"") \
+ X(lambda_src,      U08, 1665, "",     "",      "",     "",      0, "\"none\", \"analog 0-5 V (AFR input)\", \"CAN wideband (on-board)\"") \
+ X(stft_on,         U08, 1666, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(rev_cut,         U08, 1667, "",     "",      "",     "",      0, "\"fuel\", \"spark\", \"fuel and spark\"") \
+ X(timing_mode,     U08, 1668, "",     "",      "",     "",      0, "\"tables\", \"fixed (timing light check)\"") \
+ X(tach_on,         U08, 1669, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(idle_mode,       U08, 1670, "",     "",      "",     "",      0, "\"open loop\", \"closed loop\"") \
+ X(idle_timing_on,  U08, 1671, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(vvt_on,          U08, 1672, "",     "",      "",     "",      0, "\"off (valve parked)\", \"closed loop\"") \
+ X(boost_mode,      U08, 1673, "",     "",      "",     "",      0, "\"off\", \"open loop\", \"closed loop\"") \
+ X(alt_on,          U08, 1674, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(knock_on,        U08, 1675, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(flex_on,         U08, 1676, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(launch_on,       U08, 1677, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(n2o_on,          U08, 1678, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(ign_sense,       U08, 1679, "",     "",      "",     "",      0, "\"off\", \"key sense on VIGN (2003-05)\"") \
+ X(can_on,          U08, 1680, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(can_bcast,       U08, 1681, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(sd_log,          U08, 1682, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(lam_prot_on,     U08, 1683, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(ac_sw_pol,       U08, 1684, "",     "",      "",     "",      0, CE_POL) \
+ X(clutch_pol,      U08, 1685, "",     "",      "",     "",      0, CE_POL) \
+ X(n2o_pol,         U08, 1686, "",     "",      "",     "",      0, CE_POL) \
+ X(fps_comp,        U08, 1687, "",     "",      "",     "",      0, "\"off\", \"fixed rail pressure (returnless)\"") \
+ X(out_iacv,        U08, 1688, "",     "",      "",     "",      0, CE_FN_OPTS) \
+ X(out_vvt,         U08, 1689, "",     "",      "",     "",      0, CE_FN_OPTS) \
+ X(out_boost,       U08, 1690, "",     "",      "",     "",      0, CE_FN_OPTS) \
+ X(out_alt,         U08, 1691, "",     "",      "",     "",      0, CE_FN_OPTS) \
+ X(out_fp,          U08, 1692, "",     "",      "",     "",      0, CE_FN_OPTS) \
+ X(out_mainrly,     U08, 1693, "",     "",      "",     "",      0, CE_FN_OPTS) \
+ X(out_ac,          U08, 1694, "",     "",      "",     "",      0, CE_FN_OPTS) \
+ X(out_fan,         U08, 1695, "",     "",      "",     "",      0, CE_FN_OPTS) \
+ X(out_cel,         U08, 1696, "",     "",      "",     "",      0, CE_FN_OPTS) \
+ X(out_ls7,         U08, 1697, "",     "",      "",     "",      0, CE_FN_OPTS) \
+ X(gp1_axis,        U08, 1698, "",     "",      "",     "",      0, CE_AXES) \
+ X(gp2_axis,        U08, 1699, "",     "",      "",     "",      0, CE_AXES) \
+ X(wbo_idx,         U08, 1700, "",     "1",     "0",    "7",     0, "") \
+ X(dfco_on,         U08, 1701, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(idle_hz,         U16, 1728, "Hz",   "1",     "0",    "1000",  0, "") \
+ X(idle_tps,        S16, 1730, "%",    "0.1",   "0",    "50",    1, "") \
+ X(idle_p,          U16, 1732, "%/rpm","0.0001","0",    "6",     4, "") \
+ X(idle_i,          U16, 1734, "%/rpm/s","0.0001","0",  "6",     4, "") \
+ X(idle_d,          U16, 1736, "%s/rpm","0.0001","0",   "6",     4, "") \
+ X(idle_min,        S16, 1738, "%",    "0.1",   "-100", "100",   1, "") \
+ X(idle_max,        S16, 1740, "%",    "0.1",   "-100", "100",   1, "") \
+ X(idle_ac_add,     S16, 1742, "%",    "0.1",   "0",    "50",    1, "") \
+ X(idle_fan_add,    S16, 1744, "%",    "0.1",   "0",    "50",    1, "") \
+ X(idle_taper,      U16, 1746, "ms",   "1",     "0",    "20000", 0, "") \
+ X(idle_tmg_gain,   U16, 1748, "deg/100rpm","0.01","0", "20",    2, "") \
+ X(idle_tmg_max,    S16, 1750, "deg",  "0.1",   "0",    "20",    1, "") \
+ X(idle_window,     U16, 1752, "rpm",  "1",     "0",    "2000",  0, "") \
+ X(vvt_hz,          U16, 1754, "Hz",   "1",     "0",    "1000",  0, "") \
+ X(vvt_p,           U16, 1756, "%/deg","0.001", "0",    "60",    3, "") \
+ X(vvt_i,           U16, 1758, "%/deg/s","0.001","0",   "60",    3, "") \
+ X(vvt_d,           U16, 1760, "%s/deg","0.001","0",    "60",    3, "") \
+ X(vvt_min,         S16, 1762, "%",    "0.1",   "0",    "100",   1, "") \
+ X(vvt_max,         S16, 1764, "%",    "0.1",   "0",    "100",   1, "") \
+ X(vvt_offset,      S16, 1766, "deg",  "0.1",   "-360", "360",   1, "") \
+ X(vvt_min_clt,     S16, 1768, "C",    "0.1",   "-40",  "120",   1, "") \
+ X(vvt_min_rpm,     U16, 1770, "rpm",  "1",     "0",    "5000",  0, "") \
+ X(boost_hz,        U16, 1772, "Hz",   "1",     "0",    "1000",  0, "") \
+ X(boost_p,         U16, 1774, "%/kPa","0.001", "0",    "60",    3, "") \
+ X(boost_i,         U16, 1776, "%/kPa/s","0.001","0",   "60",    3, "") \
+ X(boost_d,         U16, 1778, "%s/kPa","0.001","0",    "60",    3, "") \
+ X(boost_min,       S16, 1780, "%",    "0.1",   "-100", "100",   1, "") \
+ X(boost_max,       S16, 1782, "%",    "0.1",   "-100", "100",   1, "") \
+ X(boost_cut,       U16, 1784, "kPa",  "0.1",   "0",    "600",   1, "") \
+ X(alt_hz,          U16, 1786, "Hz",   "1",     "0",    "1000",  0, "") \
+ X(alt_target,      U16, 1788, "V",    "0.001", "12",   "15.5",  2, "") \
+ X(alt_p,           U16, 1790, "%/V",  "0.1",   "0",    "500",   1, "") \
+ X(alt_i,           U16, 1792, "%/V/s","0.1",   "0",    "500",   1, "") \
+ X(alt_d,           U16, 1794, "%s/V", "0.1",   "0",    "500",   1, "") \
+ X(alt_min,         S16, 1796, "%",    "0.1",   "0",    "100",   1, "") \
+ X(alt_max,         S16, 1798, "%",    "0.1",   "0",    "100",   1, "") \
+ X(alt_base,        S16, 1800, "%",    "0.1",   "0",    "100",   1, "") \
+ X(vvt_base,        S16, 1802, "%",    "0.1",   "0",    "100",   1, "") \
+ X(fan2_on,         S16, 1804, "C",    "0.1",   "0",    "130",   1, "") \
+ X(fan2_off,        S16, 1806, "C",    "0.1",   "0",    "130",   1, "") \
+ X(ac_min_rpm,      U16, 1808, "rpm",  "1",     "0",    "2000",  0, "") \
+ X(ac_max_tps,      S16, 1810, "%",    "0.1",   "0",    "100",   1, "") \
+ X(ac_max_clt,      S16, 1812, "C",    "0.1",   "0",    "130",   1, "") \
+ X(ac_delay,        U16, 1814, "ms",   "1",     "0",    "5000",  0, "") \
+ X(stft_min_clt,    S16, 1816, "C",    "0.1",   "-40",  "120",   1, "") \
+ X(stft_delay,      U16, 1818, "s",    "1",     "0",    "600",   0, "") \
+ X(stft_gain,       U16, 1820, "1/s",  "0.01",  "0",    "10",    2, "") \
+ X(stft_idle_add,   S16, 1822, "%",    "0.1",   "0",    "25",    1, "") \
+ X(stft_idle_rem,   S16, 1824, "%",    "0.1",   "0",    "25",    1, "") \
+ X(stft_cruise_add, S16, 1826, "%",    "0.1",   "0",    "25",    1, "") \
+ X(stft_cruise_rem, S16, 1828, "%",    "0.1",   "0",    "25",    1, "") \
+ X(stft_power_add,  S16, 1830, "%",    "0.1",   "0",    "25",    1, "") \
+ X(stft_power_rem,  S16, 1832, "%",    "0.1",   "0",    "25",    1, "") \
+ X(stft_power_map,  U16, 1834, "kPa",  "0.1",   "0",    "400",   1, "") \
+ X(lam_v0,          U16, 1836, "V",    "0.001", "0",    "5",     3, "") \
+ X(lam_v1,          U16, 1838, "V",    "0.001", "0",    "5",     3, "") \
+ X(lam_l0,          U16, 1840, "lambda","0.001","0.5",  "2",     3, "") \
+ X(lam_l1,          U16, 1842, "lambda","0.001","0.5",  "2",     3, "") \
+ X(lamp_rpm,        U16, 1844, "rpm",  "1",     "0",    "12000", 0, "") \
+ X(lamp_map,        U16, 1846, "kPa",  "0.1",   "0",    "400",   1, "") \
+ X(lamp_tps,        S16, 1848, "%",    "0.1",   "0",    "100",   1, "") \
+ X(lamp_dev,        U16, 1850, "lambda","0.001","0",    "0.5",   3, "") \
+ X(lamp_time,       U16, 1852, "ms",   "1",     "0",    "10000", 0, "") \
+ X(lamp_restore_tps,S16, 1854, "%",    "0.1",   "0",    "100",   1, "") \
+ X(dfco_rpm,        U16, 1856, "rpm",  "1",     "0",    "8000",  0, "") \
+ X(dfco_resume,     U16, 1858, "rpm",  "1",     "0",    "8000",  0, "") \
+ X(dfco_tps,        S16, 1860, "%",    "0.1",   "0",    "20",    1, "") \
+ X(dfco_map,        U16, 1862, "kPa",  "0.1",   "0",    "100",   1, "") \
+ X(dfco_clt,        S16, 1864, "C",    "0.1",   "-40",  "120",   1, "") \
+ X(dfco_delay,      U16, 1866, "ms",   "1",     "0",    "10000", 0, "") \
+ X(ase_time,        U16, 1868, "ms",   "1",     "0",    "60000", 0, "") \
+ X(soft_window,     U16, 1870, "rpm",  "1",     "0",    "2000",  0, "") \
+ X(soft_retard,     S16, 1872, "deg",  "0.1",   "0",    "30",    1, "") \
+ X(fixed_adv,       S16, 1874, "deg",  "0.1",   "-10",  "40",    1, "") \
+ X(fps_ref,         U16, 1876, "kPa",  "0.1",   "100",  "800",   1, "") \
+ X(fps_rail,        U16, 1878, "kPa",  "0.1",   "100",  "800",   1, "") \
+ X(crank_dwell,     U16, 1880, "ms",   "0.001", "1",    "10",    2, "") \
+ X(flood_tps,       S16, 1882, "%",    "0.1",   "50",   "100",   1, "") \
+ X(flex_stoich,     U16, 1884, "AFR",  "0.01",  "5",    "20",    2, "") \
+ X(launch_rpm,      U16, 1886, "rpm",  "1",     "1000", "9000",  0, "") \
+ X(launch_speed,    U16, 1888, "km/h", "0.1",   "0",    "50",    1, "") \
+ X(launch_tps,      S16, 1890, "%",    "0.1",   "0",    "100",   1, "") \
+ X(launch_adv,      S16, 1892, "deg",  "0.1",   "-20",  "40",    1, "") \
+ X(nls_rpm,         U16, 1894, "rpm",  "1",     "0",    "9000",  0, "") \
+ X(n2o_tps,         S16, 1896, "%",    "0.1",   "0",    "100",   1, "") \
+ X(n2o_min_rpm,     U16, 1898, "rpm",  "1",     "0",    "9000",  0, "") \
+ X(n2o_max_rpm,     U16, 1900, "rpm",  "1",     "0",    "9000",  0, "") \
+ X(n2o_min_clt,     S16, 1902, "C",    "0.1",   "-40",  "120",   1, "") \
+ X(n2o_fuel,        S16, 1904, "%",    "0.1",   "0",    "100",   1, "") \
+ X(n2o_retard,      S16, 1906, "deg",  "0.1",   "0",    "20",    1, "") \
+ X(vss_ppkm,        U16, 1908, "pulses/km","1", "0",    "60000", 0, "") \
+ X(knock_hz,        U16, 1910, "Hz",   "1",     "3000", "20000", 0, "") \
+ X(knock_start,     S16, 1912, "deg ATDC","0.1","0",    "90",    1, "") \
+ X(knock_len,       U16, 1914, "deg",  "0.1",   "10",   "120",   1, "") \
+ X(knock_step,      S16, 1916, "deg",  "0.1",   "0",    "10",    1, "") \
+ X(knock_max,       S16, 1918, "deg",  "0.1",   "0",    "20",    1, "") \
+ X(knock_recover,   U16, 1920, "deg/s","0.1",   "0",    "20",    1, "") \
+ X(gp1_hz,          U16, 1922, "Hz",   "1",     "0",    "1000",  0, "") \
+ X(gp1_on,          S16, 1924, "%",    "0.1",   "0",    "100",   1, "") \
+ X(gp1_off,         S16, 1926, "%",    "0.1",   "0",    "100",   1, "") \
+ X(gp2_hz,          U16, 1928, "Hz",   "1",     "0",    "1000",  0, "") \
+ X(gp2_on,          S16, 1930, "%",    "0.1",   "0",    "100",   1, "") \
+ X(gp2_off,         S16, 1932, "%",    "0.1",   "0",    "100",   1, "") \
+ X(aux1_v0,         U16, 1934, "V",    "0.001", "0",    "5",     3, "") \
+ X(aux1_v1,         U16, 1936, "V",    "0.001", "0",    "5",     3, "") \
+ X(aux1_y0,         S16, 1938, "",     "0.1",   "-1000","3000",  1, "") \
+ X(aux1_y1,         S16, 1940, "",     "0.1",   "-1000","3000",  1, "") \
+ X(aux2_v0,         U16, 1942, "V",    "0.001", "0",    "5",     3, "") \
+ X(aux2_v1,         U16, 1944, "V",    "0.001", "0",    "5",     3, "") \
+ X(aux2_y0,         S16, 1946, "",     "0.1",   "-1000","3000",  1, "") \
+ X(aux2_y1,         S16, 1948, "",     "0.1",   "-1000","3000",  1, "") \
+ X(aux3_v0,         U16, 1950, "V",    "0.001", "0",    "5",     3, "") \
+ X(aux3_v1,         U16, 1952, "V",    "0.001", "0",    "5",     3, "") \
+ X(aux3_y0,         S16, 1954, "",     "0.1",   "-1000","3000",  1, "") \
+ X(aux3_y1,         S16, 1956, "",     "0.1",   "-1000","3000",  1, "") \
+ X(can_base,        U16, 1958, "",     "1",     "0",    "2047",  0, "") \
+ X(main_off_delay,  U16, 1960, "ms",   "1",     "0",    "30000", 0, "") \
+ X(idle_ac_rpm,     U16, 1962, "rpm",  "1",     "0",    "500",   0, "")
 
 #define CE_CFG_ARRAYS(X) \
- X(clt_mv,          S16,  64,  16,  1, "V",   "0.001", "0",    "5",     3) \
- X(clt_t,           S16,  96,  16,  1, "C",   "0.1",   "-40",  "150",   1) \
- X(iat_mv,          S16, 128,  16,  1, "V",   "0.001", "0",    "5",     3) \
- X(iat_t,           S16, 160,  16,  1, "C",   "0.1",   "-40",  "150",   1) \
- X(wue_bins,        S16, 192,   8,  1, "C",   "0.1",   "-40",  "150",   1) \
- X(wue,             S16, 208,   8,  1, "%",   "0.1",   "100",  "300",   1) \
- X(crank_bins,      S16, 224,   8,  1, "C",   "0.1",   "-40",  "150",   1) \
- X(crank_pw,        S16, 240,   8,  1, "ms",  "0.001", "0",    "30",    2) \
- X(dead_bins,       S16, 256,   8,  1, "V",   "0.001", "6",    "18",    2) \
- X(dead,            S16, 272,   8,  1, "ms",  "0.001", "0",    "5",     3) \
- X(dwell_bins,      S16, 288,   8,  1, "V",   "0.001", "6",    "18",    2) \
- X(dwell,           S16, 304,   8,  1, "ms",  "0.001", "0",    "10",    2) \
- X(ve_rpm,          S16, 320,  16,  1, "rpm", "1",     "0",    "12000", 0) \
- X(ve_map,          S16, 352,  16,  1, "kPa", "0.1",   "0",    "400",   1) \
- X(ve,              S16, 384,  16, 16, "%",   "0.1",   "0",    "200",   1) \
- X(ign_rpm,         S16, 896,  16,  1, "rpm", "1",     "0",    "12000", 0) \
- X(ign_map,         S16, 928,  16,  1, "kPa", "0.1",   "0",    "400",   1) \
- X(ign,             S16, 960,  16, 16, "deg", "0.1",   "-20",  "60",    1) \
- X(lam_rpm,         S16, 1472,  8,  1, "rpm", "1",     "0",    "12000", 0) \
- X(lam_map,         S16, 1488,  8,  1, "kPa", "0.1",   "0",    "400",   1) \
- X(lambda,          S16, 1504,  8,  8, "",    "0.001", "0.6",  "1.5",   3)
+ X(clt_mv,          S16,   64,  16,  1, "V",   "0.001", "0",    "5",     3) \
+ X(clt_t,           S16,   96,  16,  1, "C",   "0.1",   "-40",  "150",   1) \
+ X(iat_mv,          S16,  128,  16,  1, "V",   "0.001", "0",    "5",     3) \
+ X(iat_t,           S16,  160,  16,  1, "C",   "0.1",   "-40",  "150",   1) \
+ X(wue_bins,        S16,  192,   8,  1, "C",   "0.1",   "-40",  "150",   1) \
+ X(wue,             S16,  208,   8,  1, "%",   "0.1",   "100",  "300",   1) \
+ X(crank_bins,      S16,  224,   8,  1, "C",   "0.1",   "-40",  "150",   1) \
+ X(crank_pw,        S16,  240,   8,  1, "ms",  "0.001", "0",    "30",    2) \
+ X(dead_bins,       S16,  256,   8,  1, "V",   "0.001", "6",    "18",    2) \
+ X(dead,            S16,  272,   8,  1, "ms",  "0.001", "0",    "5",     3) \
+ X(dwell_bins,      S16,  288,   8,  1, "V",   "0.001", "6",    "18",    2) \
+ X(dwell,           S16,  304,   8,  1, "ms",  "0.001", "0",    "10",    2) \
+ X(ve_rpm,          S16,  320,  16,  1, "rpm", "1",     "0",    "12000", 0) \
+ X(ve_map,          S16,  352,  16,  1, "kPa", "0.1",   "0",    "400",   1) \
+ X(ve,              S16,  384,  16, 16, "%",   "0.1",   "0",    "200",   1) \
+ X(ign_rpm,         S16,  896,  16,  1, "rpm", "1",     "0",    "12000", 0) \
+ X(ign_map,         S16,  928,  16,  1, "kPa", "0.1",   "0",    "400",   1) \
+ X(ign,             S16,  960,  16, 16, "deg", "0.1",   "-20",  "60",    1) \
+ X(lam_rpm,         S16, 1472,   8,  1, "rpm", "1",     "0",    "12000", 0) \
+ X(lam_map,         S16, 1488,   8,  1, "kPa", "0.1",   "0",    "400",   1) \
+ X(lambda,          S16, 1504,   8,  8, "",    "0.001", "0.6",  "1.5",   3) \
+ X(idle_bins,       S16, 2048,   8,  1, "C",   "0.1",   "-40",  "150",   1) \
+ X(idle_open,       S16, 2064,   8,  1, "%",   "0.1",   "0",    "100",   1) \
+ X(idle_target,     S16, 2080,   8,  1, "rpm", "1",     "500",  "2500",  0) \
+ X(idle_crank,      S16, 2096,   8,  1, "%",   "0.1",   "0",    "100",   1) \
+ X(iat_adv_bins,    S16, 2112,   8,  1, "C",   "0.1",   "-40",  "150",   1) \
+ X(iat_adv,         S16, 2128,   8,  1, "deg", "0.1",   "-20",  "20",    1) \
+ X(clt_adv_bins,    S16, 2144,   8,  1, "C",   "0.1",   "-40",  "150",   1) \
+ X(clt_adv,         S16, 2160,   8,  1, "deg", "0.1",   "-20",  "20",    1) \
+ X(ase_bins,        S16, 2176,   8,  1, "C",   "0.1",   "-40",  "150",   1) \
+ X(ase,             S16, 2192,   8,  1, "%",   "0.1",   "0",    "200",   1) \
+ X(clt_rev_bins,    S16, 2208,   8,  1, "C",   "0.1",   "-40",  "150",   1) \
+ X(clt_rev,         S16, 2224,   8,  1, "rpm", "1",     "1000", "12000", 0) \
+ X(ae_bins,         S16, 2240,   8,  1, "%/s", "1",     "0",    "5000",  0) \
+ X(ae_amt,          S16, 2256,   8,  1, "%",   "0.1",   "0",    "200",   1) \
+ X(flex_bins,       S16, 2272,   8,  1, "%",   "1",     "0",    "100",   0) \
+ X(flex_adv,        S16, 2288,   8,  1, "deg", "0.1",   "-10",  "20",    1) \
+ X(flex_crank,      S16, 2304,   8,  1, "%",   "0.1",   "50",   "300",   1) \
+ X(maf_mv,          S16, 2320,  16,  1, "V",   "0.001", "0",    "5",     3) \
+ X(maf_gs,          S16, 2352,  16,  1, "g/s", "0.1",   "0",    "1000",  1) \
+ X(mest_tps,        S16, 2384,   8,  1, "%",   "0.1",   "0",    "100",   1) \
+ X(mest_rpm,        S16, 2400,   8,  1, "rpm", "1",     "0",    "12000", 0) \
+ X(mest,            S16, 2416,   8,  8, "kPa", "0.1",   "0",    "400",   1) \
+ X(boost_rpm,       S16, 2544,   8,  1, "rpm", "1",     "0",    "12000", 0) \
+ X(boost_tps,       S16, 2560,   8,  1, "%",   "0.1",   "0",    "100",   1) \
+ X(boost_duty,      S16, 2576,   8,  8, "%",   "0.1",   "0",    "100",   1) \
+ X(boost_target,    S16, 2704,   8,  8, "kPa", "0.1",   "0",    "400",   1) \
+ X(vvt_rpm,         S16, 2832,   8,  1, "rpm", "1",     "0",    "12000", 0) \
+ X(vvt_map,         S16, 2848,   8,  1, "kPa", "0.1",   "0",    "400",   1) \
+ X(vvt_target,      S16, 2864,   8,  8, "deg", "0.1",   "0",    "70",    1) \
+ X(gp1_rpm,         S16, 2992,   8,  1, "rpm", "1",     "0",    "12000", 0) \
+ X(gp1_load,        S16, 3008,   8,  1, "",    "0.1",   "-400", "3000",  1) \
+ X(gp1,             S16, 3024,   8,  8, "%",   "0.1",   "0",    "100",   1) \
+ X(gp2_rpm,         S16, 3152,   8,  1, "rpm", "1",     "0",    "12000", 0) \
+ X(gp2_load,        S16, 3168,   8,  1, "",    "0.1",   "-400", "3000",  1) \
+ X(gp2,             S16, 3184,   8,  8, "%",   "0.1",   "0",    "100",   1) \
+ X(phase_rpm,       S16, 3312,   8,  1, "rpm", "1",     "0",    "12000", 0) \
+ X(phase_map,       S16, 3328,   8,  1, "kPa", "0.1",   "0",    "400",   1) \
+ X(inj_phase,       S16, 3344,   8,  8, "deg", "0.1",   "0",    "720",   1) \
+ X(knock_rpm,       S16, 3472,   8,  1, "rpm", "1",     "0",    "12000", 0) \
+ X(knock_thr,       S16, 3488,   8,  1, "dB",  "0.1",   "0",    "100",   1) \
+ X(cyl_fuel,        S16, 3504,   4,  1, "%",   "0.1",   "-20",  "20",    1) \
+ X(cyl_adv,         S16, 3512,   4,  1, "deg", "0.1",   "-10",  "10",    1) \
+ X(prime_bins,      S16, 3520,   8,  1, "C",   "0.1",   "-40",  "150",   1) \
+ X(prime,           S16, 3536,   8,  1, "ms",  "0.001", "0",    "30",    2) \
+ X(coast_rpm,       S16, 3552,   8,  1, "rpm", "1",     "0",    "12000", 0) \
+ X(coast,           S16, 3568,   8,  1, "%",   "0.1",   "0",    "100",   1) \
+ X(cyl_num,         S16, 3584,   4,  1, "",    "1",     "1",    "4",     0)
 
 /* C types per page type */
 typedef p_u8  ce_t_U08;
@@ -122,10 +370,21 @@ int  ce_type_size(const char *type);
 void ce_cfg_decode(ce_cfg *c, const unsigned char *page);
 /* struct -> page (bytes outside any field are left as they are) */
 void ce_cfg_encode(const ce_cfg *c, unsigned char *page);
-/* factory tune for the miata-ecus board, 1990-97 NA (see ce_cfg_defaults.c) */
+/* factory tune for the miata-ecus board, 1990-93 NA6 (see ce_cfg_defaults.c) */
 void ce_cfg_defaults(ce_cfg *c);
 /* NULL if the tune is usable, else a short reason (bins not ascending, ...) */
 const char *ce_cfg_check(const ce_cfg *c);
+
+/* Model-year presets (ce_presets.c): the factory tune adjusted for each car. */
+#define CE_PRESET_NA6     1   /* 1989-93 1.6, batch, wasted spark */
+#define CE_PRESET_NA8_94  2   /* 1994-95 1.8, sequential */
+#define CE_PRESET_NA8_96  3   /* 1996-97 1.8, OBD-II, O2 heater */
+#define CE_PRESET_NB1     4   /* 1999-2000 */
+#define CE_PRESET_NB2_EARLY 5 /* 2001-02 VVT, key-switched main relay */
+#define CE_PRESET_NB2     6   /* 2003-05 VVT, ECU-held main relay, key sense */
+#define CE_NPRESETS       6
+/* returns 0 if `preset` is unknown (the tune is left unchanged) */
+int  ce_cfg_preset(ce_cfg *c, int preset);
 
 P_END_DECLS
 

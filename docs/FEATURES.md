@@ -1,0 +1,130 @@
+# cefi and rusEFI, feature by feature
+
+What rusEFI offers, and what cefi does about it on the miata-ecus board. **Done** means
+implemented and covered by the tests (host and emulated Cortex-M4). Nothing here has run on
+a real engine yet; see the README's "Before it goes in a car".
+
+**Not applicable** means the board or the cars have no hardware for it. **Not done** is
+a gap someone could fill.
+
+## Fuel
+
+| rusEFI | cefi | Notes |
+|---|---|---|
+| Speed density | Done | VE(rpm, load) 16×16, IAT, displacement, injector flow |
+| Alpha-N | Done | `load_mode`: TPS is the load axis; air at barometric pressure |
+| MAF | Done | 16-point voltage→g/s curve on AUX3 |
+| Lambda target table | Done | 8×8 |
+| Warm-up, after-start, cranking fuel | Done | ASE fades out over `ase_time` |
+| Flood clear | Done | No cranking fuel above `flood_tps` |
+| Priming pulse at key-on | Done | Pulse length vs. coolant |
+| Acceleration enrichment | Done (TPS) | TPS-rate curve, decaying over `ae_time`. rusEFI's MAP-based AE and its wall-wetting (tau/beta) model are **not done** |
+| Injector dead time vs. battery | Done | |
+| Injector phase (end angle) table | Done | 8×8 |
+| Per-cylinder fuel trim | Done | |
+| Closed-loop short-term trim | Done | Idle / cruise / power regions, each with its own limits |
+| Long-term fuel trim | Not done | |
+| Overrun fuel cut (DFCO) | Done | Delay, rpm hysteresis, TPS/MAP/coolant conditions |
+| Flex fuel | Done | Stoichiometry blend, extra timing, cranking fuel vs. ethanol |
+| Returnless-rail compensation | Done | Assumes a fixed regulator pressure, since there is no fuel-pressure sensor input |
+| Fuel pressure sensor | Not done | An AUX input can read one, but no logic uses it |
+| MAP sensor failure fallback | Done | MAP estimated from TPS and rpm (8×8 table) |
+| Barometric correction | Done | Barometer from the MAP sensor with the engine stopped |
+| Staged / secondary injectors | Not applicable | Four injector drivers only |
+
+## Ignition
+
+| rusEFI | cefi | Notes |
+|---|---|---|
+| Advance table | Done | 16×16 |
+| IAT and coolant timing corrections | Done | |
+| Idle timing control | Done | Proportional, clamped |
+| Dwell vs. battery, cranking dwell, max dwell | Done | |
+| Per-cylinder timing trim | Done | |
+| Knock retard per cylinder | Done | See Knock |
+| Fixed timing (for a timing light) | Done | `timing_mode` |
+| Soft rev limit (retard below the limit) | Done | |
+| Wasted spark / coil on plug | Done | COP after 720° sync |
+| Multispark | Not done | |
+| Dwell vs. rpm table | Not done | Dwell vs. battery only |
+
+## Limits and protections
+
+| rusEFI | cefi | Notes |
+|---|---|---|
+| Rev limiter: fuel, spark or both | Done | |
+| Coolant-based rev limit | Done | 8-point curve |
+| Overboost cut | Done | |
+| Lean protection | Done | Cut above an rpm/MAP/TPS window when lambda is too lean for too long; resets when the throttle closes |
+| Launch control | Done | Clutch + speed + TPS; spark cut above the launch rpm; fixed launch timing |
+| Flat shift / no-lift shift | Done | Spark cut above `nls_rpm` with the clutch in at speed |
+| Oil pressure protection | Not done | No oil-pressure input on the board (an AUX input could read one) |
+| Watchdog, safe outputs on fault | Done | |
+
+## Idle
+
+| rusEFI | cefi | Notes |
+|---|---|---|
+| Open-loop position vs. coolant | Done | |
+| Closed-loop PID on rpm | Done | Within a window above target; with integral clamp |
+| Cranking position and taper to running | Done | |
+| A/C and fan bumps (air and target rpm) | Done | |
+| Coasting (dashpot) minimum position | Done | |
+| Stepper idle valves | Not applicable | Miatas use a PWM valve |
+
+## Actuators and outputs
+
+Each auxiliary pin (IACV, VVT, BOOST, ALT, FP, MAINRLY, AC, FAN, CEL, LS7) can be assigned
+any function, as rusEFI's pin assignments do.
+
+| rusEFI | cefi | Notes |
+|---|---|---|
+| VVT closed loop | Done | NB2 OCV: PID on the measured cam phase (from the NB cam pattern) |
+| Boost control | Done | Open loop (duty table) or closed loop (target table + PID) |
+| Alternator control | Done | PID on battery voltage (NB) |
+| Fans 1 and 2 | Done | With hysteresis; both on with the A/C; fan 1 on if the coolant sensor fails |
+| A/C compressor | Done | Delay, rpm/TPS/coolant cut-outs |
+| Fuel pump, main relay, check-engine lamp | Done | Main relay held after key-off on 2003–05 (ignition sense) |
+| Tachometer output | Done | A pulse per spark |
+| O2 heater | Done | On while the engine turns |
+| Generic PWM (GPPWM) | Done (2 channels) | rusEFI has 4. Table vs. rpm and MAP/TPS/coolant/IAT/speed. Use them for VICS, purge and the like |
+| Nitrous | Done | Arming input, TPS/rpm/coolant window, fuel enrichment, retard |
+| Bench test | Done | Injectors, coils, tach and every auxiliary pin, from TunerStudio |
+| Electronic throttle (ETB) | Not applicable | Cable throttle; no H-bridge on the board |
+| GDI / high-pressure pump | Not applicable | |
+| Starter control, water/aux injection | Not applicable | No outputs for them |
+
+## Sensors and inputs
+
+| rusEFI | cefi | Notes |
+|---|---|---|
+| Coolant / IAT | Done | 16-point voltage→temperature curves (rusEFI uses Steinhart–Hart from three points) |
+| MAP, TPS, battery, ignition feed | Done | |
+| Vehicle speed | Done | |
+| Flex fuel sensor | Done | 50–150 Hz; out-of-range flagged, last good value kept |
+| On-board wideband over CAN (rusEFI wideband protocol) | Done | Lambda, temperature, status; the ECU sends battery voltage and heater permission |
+| Analog wideband (0–5 V) | Done | Linear calibration |
+| Narrowband O2 for closed loop | Not done | |
+| Knock sensor | Done | ADC3 window per cylinder, Goertzel at the knock frequency, per-rpm threshold |
+| A/C switch, clutch switch, nitrous arming | Done | Configurable polarity |
+| NB cam phase | Done | Measured for VVT |
+| Three AUX linear inputs | Done | Logged and shown; no logic uses them |
+
+## Communication and tools
+
+| rusEFI | cefi | Notes |
+|---|---|---|
+| TunerStudio (msEnvelope protocol) | Done | Live edits only once the whole tune checks out |
+| Presets for each car | Done | NA6, NA8 94–95, NA8 96–97, NB1, NB2 01–02, NB2 03–05 |
+| Reboot / reboot to DFU from TunerStudio | Done | |
+| SD card logging (MLG) | Done | 20 Hz, every output channel; FAT32 card; new file per power-up |
+| CAN broadcast | Done | rusEFI's "verbose" frames from `can_base` (0x200): 12 frames at 20 Hz |
+| OBD-II mode 01 | Done | Load, coolant, trim, MAP, rpm, speed, timing, IAT, TPS, voltage, ethanol |
+| Wideband firmware update | Done | Over the board's UART to the F103's ROM bootloader, with read-back verify; the image is built in with `WBO_IMAGE=` |
+| Tooth / composite logger | Not done | |
+| USB mass storage (read the SD card over USB) | Not done | Take the card out |
+| Lua scripting | **Excluded on purpose** | Needs an embedded Lua interpreter (~20k lines of non-universal C plus an allocator), against the "minimum external software" goal |
+| Text console, engine sniffer, trigger simulator | Not done | |
+| Multiple tunes / table switching / blending | Not done | |
+| Real-time clock | Not applicable | Log files carry a fixed date |
+| Other boards and trigger wheels | Not applicable | cefi is for this board and the NA/NB triggers |

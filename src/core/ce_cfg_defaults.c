@@ -9,9 +9,15 @@
  * front end, as the voltage at the connector pin.
  *
  * Engine numbers are for a 1990-93 1.6 (1597 cc, 212 cc/min injectors, stock harness:
- * batch injection, wasted spark). The VE and ignition tables are a smooth generic
- * shape made by the formulas below, NOT a tune: they exist so the engine can be
- * started and tuned with a wideband. Check base timing with a timing light first.
+ * batch injection, wasted spark); ce_presets.c adjusts them for the other years.
+ * The VE, ignition, idle and VVT tables are a smooth generic shape made by the
+ * formulas below, NOT a tune: they exist so the engine can be started and tuned with
+ * a wideband. Check base timing with a timing light first.
+ *
+ * Board-level choices follow the miata-ecus rusEFI configuration: closed-loop fuel
+ * from the on-board CAN wideband (may add 10 %, remove 10 %, 5 % under load), lambda
+ * protection, a coolant-based rev limit, a TPS x rpm MAP fallback, overboost cut at
+ * 170 kPa, CAN broadcast and SD logging on, the A/C and clutch switches active low.
  */
 #include <string.h>
 #include "ce_cfg.h"
@@ -22,7 +28,7 @@ static const p_s16 therm_mv[16] = {
 static const p_s16 therm_t[16] = {
     1500, 1300, 1150, 1000, 900, 800, 700, 600, 500, 400, 300, 200, 100, 0, -200, -400
 };
-static const p_s16 wue_bins[8] = { -400, -200, 0, 200, 400, 600, 700, 800 };
+static const p_s16 clt8[8]     = { -400, -200, 0, 200, 400, 600, 700, 800 };
 static const p_s16 wue[8]      = { 1800, 1600, 1400, 1250, 1150, 1050, 1020, 1000 };
 static const p_s16 crank_pw[8] = { 20000, 15000, 10000, 7000, 5500, 4500, 4000, 3500 };
 static const p_s16 volt_bins[8] = { 6000, 8000, 10000, 12000, 13000, 14000, 15000, 16000 };
@@ -38,9 +44,56 @@ static const p_s16 map_bins[16] = {
 static const p_s16 ve_wot[16] = { 50, 55, 60, 64, 68, 72, 76, 80, 84, 87, 89, 90, 89, 87, 84, 80 };
 /* advance at 100 kPa per rpm bin, degrees */
 static const p_s16 adv_wot[16] = { 10, 12, 15, 18, 20, 22, 25, 27, 28, 29, 30, 30, 30, 30, 30, 30 };
-static const p_s16 lam_rpm[8] = { 800, 1500, 2500, 3500, 4500, 5500, 6500, 7500 };
-static const p_s16 lam_map[8] = { 200, 400, 600, 800, 1000, 1200, 1500, 2000 };
+static const p_s16 rpm8[8] = { 800, 1500, 2500, 3500, 4500, 5500, 6500, 7500 };
+static const p_s16 map8[8] = { 200, 400, 600, 800, 1000, 1200, 1500, 2000 };
+static const p_s16 tps8[8] = { 0, 20, 50, 100, 200, 400, 700, 1000 };
 static const p_s16 lam_by_map[8] = { 1000, 1000, 1000, 960, 900, 850, 800, 800 };
+
+static const p_s16 idle_open[8]   = { 450, 420, 390, 360, 330, 300, 290, 280 };
+static const p_s16 idle_target[8] = { 1500, 1400, 1300, 1200, 1050, 950, 900, 850 };
+static const p_s16 idle_crank[8]  = { 600, 560, 520, 480, 440, 400, 380, 360 };
+static const p_s16 iat_adv_bins[8] = { -200, 0, 200, 400, 500, 600, 700, 800 };
+static const p_s16 iat_adv[8]     = { 0, 0, 0, 0, -10, -20, -30, -40 };
+static const p_s16 clt_adv[8]     = { 60, 40, 20, 10, 0, 0, 0, 0 };
+static const p_s16 ase[8]         = { 400, 350, 300, 250, 200, 150, 100, 80 };
+static const p_s16 clt_rev_bins[8] = { -200, 0, 400, 700, 800, 900, 1000, 1100 };
+static const p_s16 ae_bins[8]     = { 50, 100, 200, 400, 600, 800, 1000, 1500 };
+static const p_s16 ae_amt[8]      = { 100, 150, 250, 350, 450, 550, 600, 650 };
+static const p_s16 flex_bins[8]   = { 0, 10, 20, 30, 50, 70, 85, 100 };
+static const p_s16 flex_adv[8]    = { 0, 10, 20, 30, 40, 50, 60, 60 };
+static const p_s16 flex_crank[8]  = { 1000, 1050, 1100, 1150, 1250, 1350, 1450, 1500 };
+static const p_s16 maf_gs[16] = {
+    0, 0, 30, 80, 160, 280, 450, 680, 980, 1350, 1800, 2350, 3000, 3750, 4600, 5600
+};
+static const p_s16 prime[8]       = { 8000, 6000, 4500, 3500, 2500, 1800, 1400, 1200 };
+static const p_s16 coast_rpm[8]   = { 1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000 };
+static const p_s16 coast[8]       = { 360, 340, 320, 310, 300, 290, 280, 280 };
+static const p_s16 cyl_num[4]     = { 1, 2, 3, 4 };      /* the x axis of the per-cylinder trims */
+static const p_s16 knock_thr[8]   = { 600, 600, 620, 640, 660, 680, 700, 720 };
+/* VVT target at full load per rpm bin, degrees of advance */
+static const p_s16 vvt_wot[8]     = { 0, 10, 30, 40, 40, 30, 20, 10 };
+
+/* e^-x for x >= 0, both in Q16 (1.0 = 65536), integer only */
+static p_s32 exp_neg_q16(p_s32 x)
+{
+    p_s32 r = 65536L, term, f;
+    int k;
+
+    while (x >= 65536L) {             /* e^-1 = 0.367879 */
+        r = ce_muldiv(r, 24109L, 65536L);
+        x -= 65536L;
+    }
+    /* e^-f = sum (-f)^k / k! for f in [0, 1): 8 terms are plenty */
+    f = 65536L;
+    term = 65536L;
+    for (k = 1; k < 9; k++) {
+        term = ce_muldiv(term, -x, 65536L * (p_s32)k);
+        f += term;
+    }
+    return ce_muldiv(r, f, 65536L);
+}
+
+#define CP(dst, src) memcpy(c->dst, src, sizeof(c->dst))
 
 void ce_cfg_defaults(ce_cfg *c)
 {
@@ -58,7 +111,6 @@ void ce_cfg_defaults(ce_cfg *c)
     c->inj_flow = 212;
     c->fuel_density = 740;
     c->stoich = 1470;
-    c->inj_end_angle = 3600;           /* injection ends at intake TDC */
     c->rev_limit = 7200;
     c->rev_hyst = 200;
     c->crank_rpm = 400;
@@ -74,31 +126,247 @@ void ce_cfg_defaults(ce_cfg *c)
     c->an_div = 1560;
     c->vbat_div = 5853;
     c->ae_rate = 50;
-    c->ae_amount = 300;
     c->ae_time = 300;
     c->fan_on = 950;
     c->fan_off = 900;
     c->fp_prime = 2;
     c->drv_delay = 20;
 
-    memcpy(c->clt_mv, therm_mv, sizeof(c->clt_mv));
-    memcpy(c->clt_t, therm_t, sizeof(c->clt_t));
-    memcpy(c->iat_mv, therm_mv, sizeof(c->iat_mv));
-    memcpy(c->iat_t, therm_t, sizeof(c->iat_t));
-    memcpy(c->wue_bins, wue_bins, sizeof(c->wue_bins));
-    memcpy(c->wue, wue, sizeof(c->wue));
-    memcpy(c->crank_bins, wue_bins, sizeof(c->crank_bins));
-    memcpy(c->crank_pw, crank_pw, sizeof(c->crank_pw));
-    memcpy(c->dead_bins, volt_bins, sizeof(c->dead_bins));
-    memcpy(c->dead, dead, sizeof(c->dead));
-    memcpy(c->dwell_bins, volt_bins, sizeof(c->dwell_bins));
-    memcpy(c->dwell, dwell, sizeof(c->dwell));
-    memcpy(c->ve_rpm, rpm_bins, sizeof(c->ve_rpm));
-    memcpy(c->ve_map, map_bins, sizeof(c->ve_map));
-    memcpy(c->ign_rpm, rpm_bins, sizeof(c->ign_rpm));
-    memcpy(c->ign_map, map_bins, sizeof(c->ign_map));
-    memcpy(c->lam_rpm, lam_rpm, sizeof(c->lam_rpm));
-    memcpy(c->lam_map, lam_map, sizeof(c->lam_map));
+    /* strategies */
+    c->load_mode = CE_LOAD_SD;
+    c->lambda_src = CE_LAM_CAN;
+    c->stft_on = 1;
+    c->rev_cut = CE_CUT_FUEL;
+    c->timing_mode = 0;
+    c->tach_on = 0;                    /* 1989-95: the igniter drives the tach */
+    c->idle_mode = 1;
+    c->idle_timing_on = 0;
+    c->vvt_on = 0;
+    c->boost_mode = CE_BOOST_OFF;
+    c->alt_on = 0;
+    c->knock_on = 0;
+    c->flex_on = 0;
+    c->launch_on = 0;
+    c->n2o_on = 0;
+    c->ign_sense = 0;
+    c->can_on = 1;
+    c->can_bcast = 1;
+    c->sd_log = 1;
+    c->lam_prot_on = 1;
+    c->ac_sw_pol = 1;                  /* the switches pull the wire to ground */
+    c->clutch_pol = 1;
+    c->n2o_pol = 0;                    /* the arming switch goes to 12 V */
+    c->fps_comp = 0;
+    c->dfco_on = 1;
+
+    /* what each output pin does */
+    c->out_iacv = CE_FN_IDLE;
+    c->out_vvt = CE_FN_OFF;            /* 1989-93: purge; 1996-97 and NB1: O2 heater; NB2: VVT */
+    c->out_boost = CE_FN_BOOST;
+    c->out_alt = CE_FN_OFF;            /* NB: alternator */
+    c->out_fp = CE_FN_PUMP;
+    c->out_mainrly = CE_FN_OFF;        /* 2003-05: main relay */
+    c->out_ac = CE_FN_AC;
+    c->out_fan = CE_FN_FAN1;
+    c->out_cel = CE_FN_CEL;
+    c->out_ls7 = CE_FN_FAN2;
+    c->gp1_axis = CE_AXIS_MAP;
+    c->gp2_axis = CE_AXIS_MAP;
+    c->wbo_idx = 0;
+
+    /* idle */
+    c->idle_hz = 200;
+    c->idle_tps = 30;
+    c->idle_p = 65;                    /* 0.0065 %/rpm */
+    c->idle_i = 200;                   /* 0.02 %/rpm/s */
+    c->idle_d = 20;
+    c->idle_min = -200;
+    c->idle_max = 200;
+    c->idle_ac_add = 150;
+    c->idle_fan_add = 50;
+    c->idle_taper = 3000;
+    c->idle_tmg_gain = 200;            /* 2 deg per 100 rpm below target */
+    c->idle_tmg_max = 80;
+    c->idle_window = 350;
+    c->idle_ac_rpm = 100;
+
+    /* VVT (NB2), boost, alternator (NB) */
+    c->vvt_hz = 300;
+    c->vvt_p = 2000;
+    c->vvt_i = 5;
+    c->vvt_d = 2;
+    c->vvt_min = 200;
+    c->vvt_max = 900;
+    c->vvt_base = 330;
+    c->vvt_offset = 0;
+    c->vvt_min_clt = 400;
+    c->vvt_min_rpm = 1200;
+    c->boost_hz = 33;
+    c->boost_p = 500;
+    c->boost_i = 200;
+    c->boost_d = 0;
+    c->boost_min = 0;
+    c->boost_max = 900;
+    c->boost_cut = 1700;
+    c->alt_hz = 250;
+    c->alt_target = 14000;
+    c->alt_p = 160;
+    c->alt_i = 80;
+    c->alt_d = 1;
+    c->alt_min = 0;
+    c->alt_max = 900;
+    c->alt_base = 200;
+
+    /* fans, A/C */
+    c->fan2_on = 1000;
+    c->fan2_off = 950;
+    c->ac_min_rpm = 600;
+    c->ac_max_tps = 900;
+    c->ac_max_clt = 1150;
+    c->ac_delay = 500;
+
+    /* closed-loop fuel and lambda */
+    c->stft_min_clt = 600;
+    c->stft_delay = 60;
+    c->stft_gain = 50;
+    c->stft_idle_add = 100;
+    c->stft_idle_rem = 100;
+    c->stft_cruise_add = 100;
+    c->stft_cruise_rem = 100;
+    c->stft_power_add = 100;
+    c->stft_power_rem = 50;
+    c->stft_power_map = 900;
+    c->lam_v0 = 0;                     /* 0-5 V = AFR 10-20, the usual controller output */
+    c->lam_v1 = 5000;
+    c->lam_l0 = 680;
+    c->lam_l1 = 1361;
+
+    /* protections */
+    c->lamp_rpm = 2500;
+    c->lamp_map = 600;
+    c->lamp_tps = 500;
+    c->lamp_dev = 150;
+    c->lamp_time = 500;
+    c->lamp_restore_tps = 200;
+    c->soft_window = 200;
+    c->soft_retard = 50;
+
+    /* fuel cut on overrun, after-start enrichment, cranking */
+    c->dfco_rpm = 1600;
+    c->dfco_resume = 1200;
+    c->dfco_tps = 10;
+    c->dfco_map = 300;
+    c->dfco_clt = 600;
+    c->dfco_delay = 1000;
+    c->ase_time = 10000;
+    c->crank_dwell = 4000;
+    c->flood_tps = 900;
+    c->fixed_adv = 100;
+    c->fps_ref = 3000;
+    c->fps_rail = 3000;
+
+    /* flex, launch, nitrous, speed */
+    c->flex_stoich = 900;
+    c->launch_rpm = 4000;
+    c->launch_speed = 50;
+    c->launch_tps = 800;
+    c->launch_adv = 0;
+    c->nls_rpm = 0;
+    c->n2o_tps = 900;
+    c->n2o_min_rpm = 3000;
+    c->n2o_max_rpm = 6800;
+    c->n2o_min_clt = 700;
+    c->n2o_fuel = 100;
+    c->n2o_retard = 30;
+    c->vss_ppkm = 2548;                /* 4 pulses per speedometer turn, 637 turns per km */
+
+    /* knock: bore 78 mm, 900 / (pi * 39) kHz */
+    c->knock_hz = 7350;
+    c->knock_start = 100;
+    c->knock_len = 600;
+    c->knock_step = 20;
+    c->knock_max = 80;
+    c->knock_recover = 10;
+
+    /* generic PWM, AUX inputs (volts by default), CAN, main relay */
+    c->gp1_hz = 0;
+    c->gp1_on = 500;
+    c->gp1_off = 400;
+    c->gp2_hz = 0;
+    c->gp2_on = 500;
+    c->gp2_off = 400;
+    c->aux1_v1 = 5000;
+    c->aux1_y1 = 50;
+    c->aux2_v1 = 5000;
+    c->aux2_y1 = 50;
+    c->aux3_v1 = 5000;
+    c->aux3_y1 = 50;
+    c->can_base = 0x200;
+    c->main_off_delay = 2000;
+
+    CP(clt_mv, therm_mv);
+    CP(clt_t, therm_t);
+    CP(iat_mv, therm_mv);
+    CP(iat_t, therm_t);
+    CP(wue_bins, clt8);
+    CP(wue, wue);
+    CP(crank_bins, clt8);
+    CP(crank_pw, crank_pw);
+    CP(dead_bins, volt_bins);
+    CP(dead, dead);
+    CP(dwell_bins, volt_bins);
+    CP(dwell, dwell);
+    CP(ve_rpm, rpm_bins);
+    CP(ve_map, map_bins);
+    CP(ign_rpm, rpm_bins);
+    CP(ign_map, map_bins);
+    CP(lam_rpm, rpm8);
+    CP(lam_map, map8);
+    CP(idle_bins, clt8);
+    CP(idle_open, idle_open);
+    CP(idle_target, idle_target);
+    CP(idle_crank, idle_crank);
+    CP(iat_adv_bins, iat_adv_bins);
+    CP(iat_adv, iat_adv);
+    CP(clt_adv_bins, clt8);
+    CP(clt_adv, clt_adv);
+    CP(ase_bins, clt8);
+    CP(ase, ase);
+    CP(clt_rev_bins, clt_rev_bins);
+    CP(ae_bins, ae_bins);
+    CP(ae_amt, ae_amt);
+    CP(flex_bins, flex_bins);
+    CP(flex_adv, flex_adv);
+    CP(flex_crank, flex_crank);
+    CP(maf_gs, maf_gs);
+    CP(mest_tps, tps8);
+    CP(mest_rpm, rpm8);
+    CP(boost_rpm, rpm8);
+    CP(boost_tps, tps8);
+    CP(vvt_rpm, rpm8);
+    CP(vvt_map, map8);
+    CP(gp1_rpm, rpm8);
+    CP(gp1_load, map8);
+    CP(gp2_rpm, rpm8);
+    CP(gp2_load, map8);
+    CP(phase_rpm, rpm8);
+    CP(phase_map, map8);
+    CP(knock_rpm, rpm8);
+    CP(knock_thr, knock_thr);
+    CP(prime_bins, clt8);
+    CP(prime, prime);
+    CP(coast_rpm, coast_rpm);
+    CP(coast, coast);
+    CP(cyl_num, cyl_num);
+
+    /* coolant-based rev limit: 4000 at -20 C, 4500 at 0 C, 5500 at 40 C, the limit from 70 C */
+    c->clt_rev[0] = 4000;
+    c->clt_rev[1] = 4500;
+    c->clt_rev[2] = 5500;
+    for (r = 3; r < 8; r++)
+        c->clt_rev[r] = (p_s16)c->rev_limit;
+    for (r = 0; r < 16; r++)
+        c->maf_mv[r] = (p_s16)(r * 5000 / 15);
 
     for (m = 0; m < 16; m++) {
         p_s32 kpa10 = map_bins[m];
@@ -120,7 +388,25 @@ void ce_cfg_defaults(ce_cfg *c)
             c->ign[m * 16 + r] = (p_s16)ce_clamp(adv10, -100L, 450L);
         }
     }
-    for (m = 0; m < 8; m++)
-        for (r = 0; r < 8; r++)
+    for (m = 0; m < 8; m++) {
+        for (r = 0; r < 8; r++) {
+            p_s32 rp = rpm8[r] < 500 ? 500L : (p_s32)rpm8[r];
+            p_s32 x;
             c->lambda[m * 8 + r] = lam_by_map[m];
+            /* injection ends at intake TDC (360 deg BTDC compression) */
+            c->inj_phase[m * 8 + r] = 3600;
+            /* MAP fallback: about 30 kPa closed, towards 100 kPa open, never above it:
+               100 - 70 e^(-0.125 tps% / krpm) kPa */
+            x = ce_muldiv((p_s32)tps8[m], 819200L, rp);
+            c->mest[m * 8 + r] = (p_s16)(1000L - ce_muldiv(700L, exp_neg_q16(x), 65536L));
+            /* boost (when fitted): no target above atmosphere until it is tuned */
+            c->boost_target[m * 8 + r] = 1000;
+            c->boost_duty[m * 8 + r] = 0;
+            /* VVT: the full-load shape, scaled down below 80 kPa */
+            c->vvt_target[m * 8 + r] = (p_s16)ce_muldiv((p_s32)vvt_wot[r] * 10L,
+                                                       ce_clamp(map8[m], 0L, 800L), 800L);
+            c->gp1[m * 8 + r] = 0;
+            c->gp2[m * 8 + r] = 0;
+        }
+    }
 }

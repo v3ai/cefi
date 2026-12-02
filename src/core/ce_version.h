@@ -3,7 +3,7 @@
 #ifndef CE_VERSION_H
 #define CE_VERSION_H
 
-#define CE_VERSION   "0.1.0"
-#define CE_SIGNATURE "cefi 0.1.0 page1664 och40"
+#define CE_VERSION   "0.2.0"
+#define CE_SIGNATURE "cefi 0.2.0 page4096 och100"
 
 #endif

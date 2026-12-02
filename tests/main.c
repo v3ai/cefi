@@ -60,6 +60,9 @@ int main(void)
     test_trig();
     test_engine();
     test_ts();
+    test_feat();
+    test_log();
+    test_wbf();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);
     return t_fail ? 1 : 0;

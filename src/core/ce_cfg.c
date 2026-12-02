@@ -131,5 +131,43 @@ const char *ce_cfg_check(const ce_cfg *c)
     CHECK_BINS(ign_map);
     CHECK_BINS(lam_rpm);
     CHECK_BINS(lam_map);
+    CHECK_BINS(idle_bins);
+    CHECK_BINS(iat_adv_bins);
+    CHECK_BINS(clt_adv_bins);
+    CHECK_BINS(ase_bins);
+    CHECK_BINS(clt_rev_bins);
+    CHECK_BINS(ae_bins);
+    CHECK_BINS(flex_bins);
+    CHECK_BINS(mest_tps);
+    CHECK_BINS(mest_rpm);
+    CHECK_BINS(boost_rpm);
+    CHECK_BINS(boost_tps);
+    CHECK_BINS(vvt_rpm);
+    CHECK_BINS(vvt_map);
+    CHECK_BINS(gp1_rpm);
+    CHECK_BINS(gp1_load);
+    CHECK_BINS(gp2_rpm);
+    CHECK_BINS(gp2_load);
+    CHECK_BINS(phase_rpm);
+    CHECK_BINS(phase_map);
+    CHECK_BINS(knock_rpm);
+    CHECK_BINS(prime_bins);
+    CHECK_BINS(coast_rpm);
+    if (c->load_mode > CE_LOAD_MAF || c->lambda_src > CE_LAM_CAN || c->rev_cut > CE_CUT_BOTH ||
+        c->boost_mode > CE_BOOST_CLOSED || c->gp1_axis > CE_AXIS_VSS || c->gp2_axis > CE_AXIS_VSS)
+        return "a list setting has an invalid value";
+    if (c->load_mode == CE_LOAD_MAF && !ascending(c->maf_mv, 16))
+        return "maf_mv bins must ascend";
+    if (c->lambda_src == CE_LAM_ANALOG && c->lam_v1 == c->lam_v0)
+        return "analog lambda calibration voltages are equal";
+    if (c->fps_comp && (c->fps_ref < 1000 || c->fps_rail < 1000))
+        return "fuel pressure compensation needs reference and rail pressures";
+    if (c->fan_off > c->fan_on || c->fan2_off > c->fan2_on)
+        return "fan off temperature must be below the on temperature";
+    if (c->idle_min > c->idle_max || c->vvt_min > c->vvt_max || c->boost_min > c->boost_max ||
+        c->alt_min > c->alt_max)
+        return "a controller's minimum is above its maximum";
+    if (c->crank_dwell < 1000 || c->crank_dwell > c->max_dwell)
+        return "cranking dwell must be 1 ms to the max dwell";
     return 0;
 }

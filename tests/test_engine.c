@@ -108,6 +108,7 @@ static void sim_init(sim *s, int nb)
     ce_cfg_defaults(&s->c);
     if (nb)
         s->c.trigger_type = CE_TRIG_NB;
+    s->c.ase_time = 0;                  /* steady fuel, so every pulse can be checked */
     s->now = 1000000UL;                 /* not 0, to exercise the clock */
     s->next_slow = s->now;
     s->t_ang0 = s->now;
@@ -157,7 +158,7 @@ static void do_action(sim *s, const ce_act *a)
 
     if (s->on[o] && a->on)
         s->bad_order++;                 /* switched on twice */
-    if (s->on[o] && !a->on && o >= CE_OUT_IGN1) {
+    if (s->on[o] && !a->on && o >= CE_OUT_IGN1 && o <= CE_OUT_IGN4) {
         p_u32 d = ce_time_since(a->t, s->on_since[o]);
         if (d > s->max_coil_on)
             s->max_coil_on = d;
@@ -201,8 +202,8 @@ static void run_until(sim *s, p_u32 until, int edges)
                 do_action(s, &a);
             } else if (!ce_time_before(te, s->next_slow)) {
                 s->now = s->next_slow;
-                ce_engine_slow(&s->e, (p_u32)((s->now - 1000000UL) / 1000u), s->adc);
-                ce_engine_publish(&s->e);
+                ce_engine_slow(&s->e, (p_u32)((s->now - 1000000UL) / 1000u), s->now, s->adc);
+                ce_engine_publish(&s->e, s->now);
                 if (ce_engine_stall(&s->e, s->now))
                     t_mix_u32(0xDEADu);
                 s->next_slow += 1000u;
@@ -262,8 +263,8 @@ static void analyze(sim *s, int from, int cop, int seq, const char *what)
 
     for (i = from; i < s->n; i++) {
         int o = s->lo[i];
-        if (s->lon[i])
-            continue;
+        if (s->lon[i] || o > CE_OUT_IGN4)
+            continue;                   /* tach and knock windows are checked elsewhere */
         for (j = i - 1; j >= 0 && !(s->lo[j] == o && s->lon[j]); j--)
             ;
         if (j < from)

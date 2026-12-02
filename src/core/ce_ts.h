@@ -8,6 +8,7 @@
  *   O off cnt     output channels          R page off cnt       read tune
  *   C page off cnt data   write tune       B page               burn to flash
  *   k page off cnt        CRC-32 of a range of the tune (big-endian)
+ *   Z sub idx     controller command (sub, idx: u16 big-endian, as rusEFI)
  * Unframed single-byte 'Q', 'S' and 'F' are answered unframed, for probes.
  */
 #ifndef CE_TS_H
@@ -39,6 +40,8 @@ typedef struct ce_ts_hooks {
     void (*changed)(void *ctx, size_t off, size_t n);
     /* write the page to flash: returns CE_TS_BURN_OK or CE_TS_BUSY */
     int (*burn)(void *ctx);
+    /* a controller command: returns CE_TS_OK, CE_TS_RANGE or CE_TS_BUSY */
+    int (*command)(void *ctx, unsigned sub, unsigned idx);
 } ce_ts_hooks;
 
 typedef struct ce_ts {

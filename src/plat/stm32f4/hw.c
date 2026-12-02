@@ -6,12 +6,13 @@
 
 extern ce_engine eng;      /* main.c */
 
-static const pin engine_outs[CE_NOUT] = BOARD_ENGINE_OUTS;
+static const pin engine_outs[8] = BOARD_ENGINE_OUTS;   /* INJ1..4, IGN1..4 */
+static const pin p_tach = PIN_TACH;
 static const pin other_outs[] = {
     PIN_IACV, PIN_VVT, PIN_BOOST, PIN_ALT, PIN_FP, PIN_MAINRLY, PIN_AC, PIN_FAN,
     PIN_CEL, PIN_TACH, PIN_LS7, PIN_LED_RUN, PIN_LED_COMM, PIN_LED_WARN, PIN_LED_ERR
 };
-static const pin p_fp = PIN_FP, p_fan = PIN_FAN, p_main = PIN_MAINRLY, p_cel = PIN_CEL;
+
 static const pin p_drv = PIN_DRV_EN;
 static const pin p_led[4] = { PIN_LED_RUN, PIN_LED_COMM, PIN_LED_WARN, PIN_LED_ERR };
 static const uint8_t adc_ch[CE_NAN] = BOARD_ADC_CH;
@@ -42,7 +43,7 @@ void hw_outputs_safe(void)
     /* driver enable: open drain, released (high-Z) = shifters disabled */
     GPIO_BSRR(p_drv.port) = 1u << p_drv.bit;
     pin_mode(p_drv, 1u, 1u, 0u);
-    for (i = 0; i < CE_NOUT; i++) {
+    for (i = 0; i < sizeof(engine_outs) / sizeof(engine_outs[0]); i++) {
         pin_write(engine_outs[i], 0);
         pin_mode(engine_outs[i], 1u, 0u, 0u);
     }
@@ -159,15 +160,19 @@ void hw_adc(uint16_t *out)
 
 void hw_out(int idx, int on)
 {
-    if (idx >= 0 && idx < CE_NOUT)
+    if (idx >= 0 && idx < 8)
         pin_write(engine_outs[idx], on);
+    else if (idx == CE_OUT_TACH)
+        pin_write(p_tach, on);
+    else if (idx >= CE_OUT_KNOCK1 && idx <= CE_OUT_KNOCK4)
+        hw_knock_window(idx - CE_OUT_KNOCK1, on);   /* not a pin: a sampling window */
 }
 
 void hw_engine_outs_off(void)
 {
     int i;
     for (i = 0; i < CE_NOUT; i++)
-        pin_write(engine_outs[i], 0);
+        hw_out(i, 0);
 }
 
 int hw_in(int ch)
@@ -198,21 +203,32 @@ void TIM2_IRQHandler(void);
 void TIM2_IRQHandler(void)
 {
     ce_act a;
+    uint32_t sr = TIM2_SR;
 
-    TIM2_SR = ~(1u << 1);
-    while (ce_q_pop_due(&eng.q, TIM2_CNT, &a))
-        hw_out(a.out, a.on);
-    hw_timer_arm();
+    if (sr & (1u << 2)) {                          /* CC2: auxiliary PWM edges */
+        TIM2_SR = ~(1u << 2);
+        hw_pwm_irq();
+    }
+    if (sr & (1u << 1)) {                          /* CC1: the engine output queue */
+        TIM2_SR = ~(1u << 1);
+        while (ce_q_pop_due(&eng.q, TIM2_CNT, &a))
+            hw_out(a.out, a.on);
+        hw_timer_arm();
+    }
 }
 
 void EXTI9_5_IRQHandler(void);
 void EXTI9_5_IRQHandler(void)
 {
     uint32_t now = TIM2_CNT;
-    uint32_t pr = EXTI_PR & ((1u << 7) | (1u << 8));
+    uint32_t pr = EXTI_PR & ((1u << 6) | (1u << 7) | (1u << 8) | (1u << 9));
     uint32_t idr;
 
     EXTI_PR = pr;
+    if (pr & (1u << 9))                            /* vehicle speed (rising edges) */
+        ce_freq_edge(&eng.vss, now);
+    if (pr & (1u << 6))                            /* flex fuel sensor */
+        ce_freq_edge(&eng.flex, now);
     idr = GPIO_IDR(GPIOE);
     if (pr & (1u << 8))                            /* cam first: its level qualifies crank edges */
         ce_engine_edge(&eng, 1, (int)((idr >> 8) & 1u), now);
@@ -232,18 +248,22 @@ void hw_trigger_start(void)
     EXTI_FTSR |= (1u << 7) | (1u << 8);
     EXTI_PR = (1u << 7) | (1u << 8);
     EXTI_IMR |= (1u << 7) | (1u << 8);
+    /* EXTI9 <- PE9 (vehicle speed, EXTICR3 bits 7:4), EXTI6 <- PC6 (flex, EXTICR2
+       bits 11:8, port C = 2): rising edges only */
+    SYSCFG_EXTICR(2) = (SYSCFG_EXTICR(2) & ~(0xFu << 4)) | (4u << 4);
+    SYSCFG_EXTICR(1) = (SYSCFG_EXTICR(1) & ~(0xFu << 8)) | (2u << 8);
+    EXTI_RTSR |= (1u << 6) | (1u << 9);
+    EXTI_FTSR &= ~((1u << 6) | (1u << 9));
+    EXTI_PR = (1u << 6) | (1u << 9);
+    EXTI_IMR |= (1u << 6) | (1u << 9);
     nvic_enable(IRQ_EXTI9_5, 2u);
     nvic_enable(IRQ_TIM2, 2u);
 }
 
-void hw_relays(int pump, int fan, int main_relay, int cel, int drivers)
+void hw_drivers(int on)
 {
-    pin_write(p_fp, pump);
-    pin_write(p_fan, fan);
-    pin_write(p_main, main_relay);
-    pin_write(p_cel, cel);
     /* open drain: writing 0 pulls the enable low = drivers on; 1 releases it */
-    pin_write(p_drv, !drivers);
+    pin_write(p_drv, !on);
 }
 
 void hw_leds(int run, int comm, int warn, int err)

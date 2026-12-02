@@ -1,19 +1,33 @@
-/* main.c - cefi on the miata-ecus board: start-up, the 1 kHz loop, the tuner link.
- * Platform code (C99). The engine logic itself is the universal-C core. */
+/* main.c - cefi on the miata-ecus board: start-up, the 1 kHz loop, the tuner link,
+ * CAN, the SD log, controller commands and the wideband flasher. Platform code
+ * (C99). The engine logic itself is the universal-C core. */
 #include <string.h>
 #include "board.h"
 #include "hw.h"
 #include "usb.h"
 #include "ce_engine.h"
+#include "ce_can.h"
+#include "ce_mlg.h"
 #include "ce_ts.h"
+#include "ce_wbf.h"
 #include "ce_version.h"
+
+/* the wideband controller's firmware, built in when WBO_IMAGE is given to build.sh */
+extern const unsigned char wbo_image[];
+extern const unsigned long wbo_image_len;
 
 ce_engine eng;                      /* shared with the interrupt handlers in hw.c */
 static ce_cfg cfg;                  /* the tune the engine runs on */
 static ce_cfg cand;                 /* an edited tune being checked */
 static unsigned char page[CE_PAGE_SIZE];
 static ce_ts ts;
-static int page_dirty;
+static ce_can can;
+static ce_log logger;
+static ce_wbf wbf;
+static int page_dirty, sd_card, log_tried, wbf_on, can_up;
+static unsigned char wbf_status;    /* shown as benchStatus: 2 flashing, 3 done, 4 failed */
+static unsigned sys_cmd;            /* reboot / DFU, done once the reply has gone */
+static uint32_t sys_at;
 static uint32_t ms_now, us_last;
 static unsigned comm_blink;
 static int usb_on;
@@ -37,12 +51,17 @@ static void ts_changed(void *ctx, size_t off, size_t n)
     page_dirty = 1;
 }
 
+static int engine_stopped(void)
+{
+    return eng.rpm == 0u && eng.trig.sync == CE_SYNC_NONE;
+}
+
 /* Writing flash stalls the CPU (an erase for a second or two), so only with the
    engine stopped. */
 static int ts_burn(void *ctx)
 {
     (void)ctx;
-    if (eng.rpm != 0u || eng.trig.sync != CE_SYNC_NONE)
+    if (!engine_stopped())
         return CE_TS_BUSY;
     return hw_tune_save(page, sizeof(page)) ? CE_TS_BURN_OK : CE_TS_BUSY;
 }
@@ -86,6 +105,51 @@ static void apply_page(void)
     irq_enable();
 }
 
+/* 'Z' sub idx from TunerStudio's buttons */
+static int ts_command(void *ctx, unsigned sub, unsigned idx)
+{
+    int r;
+
+    (void)ctx;
+    if (sub == CE_CMD_PRESET) {
+        if (!engine_stopped())
+            return CE_TS_BUSY;
+        if (!ce_cfg_preset(&cand, (int)idx))
+            return CE_TS_RANGE;
+        ce_cfg_encode(&cand, page);       /* in RAM; "burn" keeps it */
+        page_dirty = 1;
+        return CE_TS_OK;
+    }
+    if (sub == CE_CMD_SYS) {
+        switch (idx) {
+        case CE_SYS_REBOOT:
+        case CE_SYS_DFU:
+            if (!engine_stopped())
+                return CE_TS_BUSY;
+            sys_cmd = idx;
+            sys_at = ms_now + 100u;       /* after the reply is out */
+            return CE_TS_OK;
+        case CE_SYS_WBO:
+            if (!engine_stopped() || wbf_on)
+                return CE_TS_BUSY;
+            if (wbo_image_len == 0u)
+                return CE_TS_RANGE;       /* built without a wideband image */
+            hw_wbo_uart(1);
+            ce_wbf_start(&wbf, wbo_image, (p_u32)wbo_image_len, ms_now);
+            wbf_on = 1;
+            return CE_TS_OK;
+        case CE_SYS_LOG_NEW:
+            ce_log_stop(&logger, &eng);
+            log_tried = 0;
+            return CE_TS_OK;
+        default:
+            return CE_TS_RANGE;
+        }
+    }
+    r = ce_engine_cmd(&eng, sub, idx);
+    return r > 0 ? CE_TS_OK : (r == 0 ? CE_TS_BUSY : CE_TS_RANGE);
+}
+
 static void ts_service(void)
 {
     const uint8_t *p;
@@ -106,34 +170,99 @@ static void ts_service(void)
         ts.txn = 0;
 }
 
+static void can_service(void)
+{
+    ce_can_frame f, r, out[16];
+    int i, n;
+
+    while (hw_can_rx(&f))
+        if (ce_can_rx(&can, &eng, &f, &r))
+            hw_can_tx(&r);
+    n = ce_can_tx(&can, &eng, ms_now, out, 16);
+    for (i = 0; i < n; i++)
+        hw_can_tx(&out[i]);
+    hw_can_poll();
+}
+
+static void wbf_service(void)
+{
+    int c, i;
+
+    while ((c = hw_wbo_getc()) >= 0)
+        ce_wbf_poll(&wbf, c, ms_now);
+    ce_wbf_poll(&wbf, -1, ms_now);
+    for (i = 0; i < wbf.outn; i++)
+        hw_wbo_putc(wbf.out[i]);
+    wbf.outn = 0;
+    hw_wbo_pins(wbf.boot0, wbf.nrst);
+    wbf_status = (unsigned char)(wbf.result == CE_WBF_BUSY ? 2 :
+                                 (wbf.result == CE_WBF_DONE ? 3 : 4));
+    if (wbf.result != CE_WBF_BUSY) {
+        hw_wbo_uart(0);
+        wbf_on = 0;
+    }
+}
+
+static void log_service(void)
+{
+    /* one attempt per power-up (or per "new log"), once the supply has settled */
+    if (!log_tried && ms_now > 1000u) {
+        log_tried = 1;
+        if (!sd_card)
+            sd_card = hw_sd_init();
+        if (sd_card)
+            ce_log_start(&logger, &eng, hw_sd_read, hw_sd_write, 0);
+        else if (cfg.sd_log)
+            eng.log_status = CE_LOG_NOCARD;
+    }
+    /* key off (2003-05 hold the main relay): close the file before the power goes */
+    if (cfg.ign_sense && !eng.key_on && logger.state == CE_LOG_ON) {
+        ce_log_stop(&logger, &eng);
+        return;
+    }
+    ce_log_poll(&logger, &eng, ms_now, hw_us());
+}
+
 static void tick_1ms(void)
 {
     uint16_t adc[CE_NAN];
     uint32_t st;
-    int cel;
 
     hw_adc(adc);
-    ce_engine_slow(&eng, ms_now, adc);
+    eng.din = hw_din();
+    ce_engine_slow(&eng, ms_now, hw_us(), adc);
+    if (wbf_status)
+        eng.bench_status = wbf_status;
     irq_disable();
-    ce_engine_publish(&eng);
-    if (ce_engine_stall(&eng, hw_us()))
-        hw_timer_arm();
+    (void)ce_engine_publish(&eng, hw_us());   /* bench and priming pulses join the queue */
+    (void)ce_engine_stall(&eng, hw_us());
+    hw_timer_arm();
     irq_enable();
+    hw_aux(eng.aux_duty, eng.aux_hz);
+    hw_drivers(eng.drivers);
+    hw_knock_poll();
     if (page_dirty)
         apply_page();
     ce_ts_tick(&ts, ms_now);
+    if (can_up && cfg.can_on)
+        can_service();
+    if (wbf_on)
+        wbf_service();
+    else
+        log_service();
 
     st = eng.status;
-    /* check engine lamp: 2 s bulb check at key on, then sensor / tune / clock faults */
-    cel = (ms_now < 2000u && eng.rpm == 0u) ||
-          (st & (CE_ST_MAP_FAIL | CE_ST_CLT_FAIL | CE_ST_TUNE_BAD | CE_ST_HSE_FAIL)) != 0u;
-    hw_relays(eng.pump, eng.fan, cfg.main_relay == 1u, cel, eng.drivers);
     hw_leds(eng.rpm ? 1 : (int)((ms_now / 500u) & 1u),
             comm_blink > 0u,
-            (st & (CE_ST_MAP_FAIL | CE_ST_CLT_FAIL | CE_ST_DEFAULTS)) != 0u,
-            (st & (CE_ST_HSE_FAIL | CE_ST_TUNE_BAD)) != 0u);
+            (st & (CE_ST_MAP_FAIL | CE_ST_CLT_FAIL | CE_ST_IAT_FAIL | CE_ST_TPS_FAIL |
+                   CE_ST_DEFAULTS | CE_ST_KNOCK)) != 0u,
+            (st & (CE_ST_HSE_FAIL | CE_ST_TUNE_BAD | CE_ST_LAM_CUT | CE_ST_OVERBOOST)) != 0u);
     if (comm_blink)
         comm_blink--;
+    if (sys_cmd && !ce_time_before(ms_now, sys_at)) {
+        ce_log_stop(&logger, &eng);
+        hw_reboot(sys_cmd == CE_SYS_DFU);
+    }
     hw_wdg_feed();
 }
 
@@ -145,6 +274,7 @@ int main(void)
 
     hse = hw_clock_init();
     hw_init();
+    hw_periph_init();
     if (!hw_tune_load(page, sizeof(page))) {
         ce_cfg_defaults(&cfg);
         memset(page, 0, sizeof(page));
@@ -162,6 +292,10 @@ int main(void)
         ext |= CE_ST_HSE_FAIL;
     eng.ext_status = ext;
     restart_engine();
+    ce_can_init(&can);
+    ce_wbf_init(&wbf);
+    if (cfg.can_on)
+        can_up = hw_can_init();       /* no transceiver or bus: CAN stays off */
 
     memset(&h, 0, sizeof(h));
     h.page = page;
@@ -170,6 +304,7 @@ int main(void)
     h.och = ts_och;
     h.changed = ts_changed;
     h.burn = ts_burn;
+    h.command = ts_command;
     ce_ts_init(&ts, &h);
     usb_on = hse;                         /* USB needs the crystal's accurate 48 MHz */
     if (usb_on)
@@ -183,7 +318,7 @@ int main(void)
         if (d >= 1000u) {
             us_last += 1000u;
             ms_now++;
-            if (d > 100000u)              /* fell far behind (flash write): catch up */
+            if (d > 100000u)              /* fell far behind (flash or SD write): catch up */
                 us_last = hw_us();
             tick_1ms();
         }

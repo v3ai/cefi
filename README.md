@@ -5,7 +5,7 @@ Engine-control firmware for the [miata-ecus](https://github.com/v3ai/miata-ecus)
 
 **Building it needs a POSIX shell and `arm-none-eabi-gcc`. Nothing else.** There is no
 make, no Java, no Python, no RTOS, no vendor HAL, no submodules and no code generator
-apart from one ~100-line C program that writes the TunerStudio `.ini`. The engine logic
+apart from one ~250-line C program that writes the TunerStudio `.ini`. The engine logic
 follows the [Universal C](https://github.com/v3ai/universal-c) rules (copied into
 [docs/UNIVERSAL_C.md](docs/UNIVERSAL_C.md)).
 
@@ -29,6 +29,15 @@ follows the [Universal C](https://github.com/v3ai/universal-c) rules (copied int
 prefix to override it. It was tested with Arm GNU Toolchain 14.2.Rel1, the same version
 rusEFI's CI pins. Only the `fw` target needs the cross compiler. The other targets need a
 host C compiler. The generated `ini/cefi.ini` is committed, so a host compiler is optional.
+
+To build in the on-board wideband controller's firmware, so the "Flash the wideband
+controller" button in TunerStudio works, name the binary:
+
+```sh
+WBO_IMAGE=path/to/wideband.bin ./build.sh fw
+```
+
+It is turned into a C array with `od`. The image is not part of cefi.
 
 ## Flashing
 
@@ -56,14 +65,18 @@ payload, CRC32).
 
 ## What it does
 
+Every rusEFI feature this board has hardware for, except Lua and a few tools. The full
+list, with what is missing and why, is in [docs/FEATURES.md](docs/FEATURES.md).
+
 | | |
 |---|---|
-| Triggers | Miata NA CAS (1990–97, 4 SGT + 2 SGC windows) and NB (1999–2005, 4-tooth crank + 3-tooth cam). Wasted spark / batch fuel after 360° sync, coil-on-plug / sequential after 720° sync. |
-| Fuel | Speed density: VE(rpm, MAP) 16×16, lambda target 8×8, IAT and displacement, injector flow and dead time vs. battery, warm-up, cranking pulse vs. coolant, TPS-rate acceleration enrichment. |
-| Spark | Advance(rpm, MAP) 16×16, dwell vs. battery with a max-dwell cut-off, fixed cranking advance. |
-| Protection | Rev limiter with hysteresis (fuel cut), stall detection (all outputs off within 500 ms), coolant-sensor failure treated as warm with the fan on, MAP-sensor failure flagged on the check-engine lamp (no fallback load yet), watchdog, every output forced low on any fault. |
-| Outputs | Fuel pump (prime, then while turning), fan (coolant thermostat, or on if the sensor fails), main relay (optional, 2003–05), check-engine lamp, LEDs. |
-| Not done (rusEFI has these) | Idle air control, closed-loop lambda, the on-board wideband (CAN / its UART), knock, VVT control, boost, CAN, SD logging, Lua, launch control, flex fuel, A/C. The pins are defined in `board.h` and held low. |
+| Triggers | Miata NA CAS (1990–97, 4 SGT + 2 SGC windows) and NB (1999–2005, 4-tooth crank + 3-tooth cam, cam phase measured for VVT). Wasted spark / batch fuel after 360° sync, coil-on-plug / sequential after 720° sync. |
+| Fuel | Speed density, alpha-N or MAF. VE 16×16, lambda target 8×8, injection-phase table, warm-up, after-start, cranking (with flood clear), priming pulse, TPS-rate acceleration enrichment, per-cylinder trim, closed-loop short-term trim (idle/cruise/power), overrun cut, flex fuel, returnless-rail compensation. |
+| Spark | Advance 16×16 with IAT, coolant, flex and idle corrections, per-cylinder trim, per-cylinder knock retard, soft rev-limit retard, fixed timing for a timing light, dwell vs. battery with a max-dwell cut-off. |
+| Air and actuators | Idle valve (open or closed loop, A/C and fan bumps, cranking taper, coasting minimum), NB2 VVT (PID on cam phase), boost (open or closed loop), NB alternator (PID), fans 1 and 2, A/C, fuel pump, main relay with key sense, O2 heater, nitrous, tach, two generic PWM tables (VICS, purge…). Each auxiliary pin takes any function. |
+| Protection | Rev limit (fuel, spark or both) with a coolant curve, overboost cut, lean cut, launch control and no-lift shift, MAP fallback from TPS and rpm, sensor-failure flags on the check-engine lamp, stall detection, watchdog, every output low on any fault. |
+| Communication | TunerStudio over USB with presets for every NA/NB, a bench test and reboot/DFU buttons. CAN: the on-board wideband (lambda in, heater control out), rusEFI-compatible broadcast, OBD-II mode 01. SD-card logs in MLG format. Wideband firmware update over its UART. |
+| Not done | Lua (excluded on purpose), tooth logger, long-term trim, multispark, USB access to the SD card. See [docs/FEATURES.md](docs/FEATURES.md). |
 
 ## Layout
 
@@ -71,16 +84,24 @@ payload, CRC32).
 src/core/          the engine, in Universal C (C89, no UB, integers only, no hardware)
   ce_math          fixed-point helpers, interpolation, CRC32
   ce_cfg           the tune page: one X-macro list -> struct, LE codec, field table
-  ce_trig          NA / NB trigger decoders
+  ce_presets       starting tunes for each NA / NB
+  ce_trig          NA / NB trigger decoders, NB cam phase
   ce_sched         sorted output-event queue
-  ce_engine        sensors, fuel and spark, per-tooth scheduling, output channels
+  ce_engine        sensors, fuel and spark, cuts, per-tooth scheduling, output channels
+  ce_aux           idle, VVT, boost, alternator, fans, A/C, relays, GPPWM, nitrous, bench test
+  ce_ctl           PID, software PWM, frequency inputs
+  ce_knock         Goertzel filter, dB, per-cylinder retard
+  ce_can           wideband, rusEFI broadcast, OBD-II
+  ce_fat, ce_mlg   FAT32 appender, MLG log writer, the SD logger
+  ce_wbf           STM32 ROM-bootloader client (wideband firmware update)
   ce_ts            TunerStudio protocol
 src/plat/stm32f4/  the board (C99, platform-specific per UNIVERSAL_C.md §11)
   stm32f4.h        the registers used, from RM0090; no vendor headers
   board.h          miata-ecus pin map
-  hw.c             clocks, safe outputs, TIM2 timer, EXTI trigger inputs, ADC+DMA, IWDG, tune flash
+  hw.c             clocks, safe outputs, TIM2 timer, EXTI inputs, ADC+DMA, IWDG, tune flash
+  periph.c         aux-pin PWM, switches, knock ADC3, CAN2, SD on SPI2, wideband UART, DFU
   usb.c            USB CDC-ACM (polled)
-  main.c           start-up, 1 kHz loop, tuner link
+  main.c           start-up, 1 kHz loop, tuner link, CAN, SD log, commands
 src/plat/qemu/     start-up for running the tests on an emulated Cortex-M4
 tests/             unit tests and an engine simulator
 tools/mkini.c      writes ini/cefi.ini from tools/cefi.ini.in and the tune layout
@@ -93,13 +114,31 @@ computes the next targets and swaps them in with interrupts masked.
 
 ## Verified
 
-- 141 host tests pass. They cover the math, the tune layout (every field in bounds,
+- 484 host tests pass. They cover the math, the tune layout (every field in bounds,
   aligned and non-overlapping, with a round trip through the codec), the fuel equation
   against a hand calculation, and the protocol (split frames, CRC errors, range errors,
   two commands in one chunk, timeouts). The engine simulator runs NA and NB patterns
   through cranking, 1000↔6000 rpm ramps, a noise glitch and resync, the rev limiter, a
   stall, COP/sequential at 6000–7000 rpm, and NB cam phases of +25° and −30°. It checks
   every spark angle (±0.15°), dwell (±3 µs), pulse width (±1 µs) and injector-end angle.
+- The rest is tested in pieces:
+  - PID limits; PWM edges and mid-period duty changes; frequency inputs across the clock
+    wrap; the cosine, dB and Goertzel maths.
+  - Every preset passes the tune check.
+  - Engine features:
+    - overrun cut and its resume;
+    - closed-loop trim walking to ±10 % and the fuel following;
+    - a knock tone retarding one cylinder, its limit and recovery;
+    - A/C delay, fan and idle bump;
+    - bench pulses and the key-on prime;
+    - the output-channel table.
+  - CAN: wideband frames in (and going stale), OBD-II answers and support bitmaps, broadcast
+    timing.
+  - FAT32 on a RAM disk, with and without an MBR, multi-cluster files, a root directory
+    that grows, remount, write errors.
+  - MLG: header, field descriptors and exact float encodings; the logger end to end.
+  - The wideband flasher against a simulated F103 bootloader: retries, extended erase,
+    corrupted flash caught by read-back, a dead bootloader.
 - The tests compile with zero warnings under gcc and clang at C89, C99, C11, C17 and
   C2x with `-Wall -Wextra -pedantic-errors -Werror -Wconversion -Wsign-conversion` and
   friends. They pass under ASan and UBSan.
@@ -109,6 +148,14 @@ computes the next targets and swaps them in with interrupts masked.
   1 kHz loop. It loads the factory tune, enables the drivers after the delay and ends
   the pump prime. It also takes the "no crystal" path, which QEMU forces, and leaves USB
   off as intended. The interrupt vectors were checked in the ELF.
+  - Read from QEMU's monitor with no sensors connected, the engine state was as
+    expected: failed-sensor flags, the 80 °C coolant fallback, fan and check-engine lamp
+    on, idle valve at its cranking position, drivers enabled, the prime pulse fired, and
+    the SD log reporting "no card".
+  - CAN stays off when the controller does not start (QEMU has no CAN model).
+- `./build.sh ini` output was cross-checked by script: every table, curve, gauge,
+  indicator, menu and button refers to something defined, and no name is both a constant
+  and a channel. It has not been opened in TunerStudio yet.
 
 ## Before it goes in a car
 
@@ -125,10 +172,23 @@ None of this is verified, and some of it cannot be checked without hardware:
    `trigger_offset` until the light agrees with the Advance gauge.
 4. **Injector data** (flow, dead time), the **VE table**, and the **dwell** for your
    coils. The factory tune is a generic starting point for a 1.6 NA, not a calibration.
-   Set `displacement_cc` for a 1.8.
+   For other cars, load a preset (Settings → Start from a car), then Burn.
 5. Watch the outputs with a scope or LEDs before connecting coils. A coil held on
    overheats; the max-dwell cut-off and stall timeout exist to prevent that, but they
    have only been tested in simulation.
+6. **The peripherals added in 0.2 have only been compile-checked and booted in QEMU**,
+   which models none of them: CAN2, the SD card on SPI2, knock sampling on ADC3, the
+   auxiliary-pin PWM, the VSS/flex inputs, the wideband UART and its BOOT0/NRST, and
+   reboot to DFU. Check each on the bench. For CAN, see wideband frames arrive and the
+   lambda gauge move. Format a card FAT32, log, and open the MLG file in MegaLogViewer.
+   Read the PWM frequencies on a scope. Spin the speedometer cable.
+7. **Gains and thresholds are starting guesses.** Set the knock threshold curve from logs
+   of a healthy engine (`knockLevel`) before trusting knock retard. Tune the idle, VVT
+   and alternator PID gains on the car. Measure the VVT cam offset (`vvt_offset`) with
+   the valve off. The boost and nitrous controls have no safe default for your hardware.
+8. **The wideband flasher** writes whatever image `WBO_IMAGE` points at to the F103.
+   Build that image for this board (rusEFI's wideband project) and keep the board's SWD
+   header reachable in case a flash goes wrong.
 
 ## Fact-check of the earlier answer
 

@@ -37,6 +37,7 @@ p_s32 ce_wrap(p_s32 a, p_s32 period);
 /* Time comparisons on the wrapping microsecond clock (valid for spans < 35 min). */
 p_bool ce_time_before(p_u32 a, p_u32 b);         /* a strictly before b */
 p_u32  ce_time_since(p_u32 now, p_u32 then);     /* now - then, modulo 2^32 */
+p_u32  ce_time_age(p_u32 now, p_u32 then);       /* now - then, or 0 if then is after now */
 
 /* Piecewise-linear lookup. xs must ascend; x outside the bins clamps to the ends. */
 p_s32 ce_interp1(const p_s16 *xs, const p_s16 *ys, int n, p_s32 x);

@@ -279,6 +279,10 @@ static void nb_cam_rise(ce_trig *t, p_u32 now)
                 t->syncs++;
             t->idx = best;
             t->sync = CE_SYNC_FULL;
+            /* cam phase: where the edge came, against where cam_sync says it belongs
+               (positive = later = cam retarded) */
+            t->cam_dev = ce_wrap(nb_tab[best] + since_tooth - t->cam_sync + CE_REV, CE_CYCLE) - CE_REV;
+            t->cam_n++;
         }
     }
     t->cam_abs = cam_abs;

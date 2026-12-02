@@ -1,12 +1,24 @@
-/* ce_engine.c - engine control (universal C). See ce_engine.h for the call pattern. */
+/* ce_engine.c - engine control (universal C): sensors, fuel, spark, cuts, the
+ * per-tooth scheduling and the output channels. The auxiliary controls (idle, VVT,
+ * boost, alternator, fans, A/C, generic PWM, relays, bench test) are in ce_aux.c,
+ * knock processing in ce_knock.c. See ce_engine.h for the call pattern. */
 #include "ce_engine.h"
 #include "p_util.h"
 
-/* firing order 1-3-4-2: cylinder TDCs at 0, 180, 360, 540 deg are cylinders 1, 3, 4, 2.
-   Coil on plug: cyl 1 IGN1, cyl 3 IGN2, cyl 4 IGN4, cyl 2 IGN3 (wasted spark uses IGN1
-   for 1&4 and IGN2 for 2&3, so the COP wiring keeps those). Injector n = cylinder n. */
+/* firing order 1-3-4-2: cylinder TDCs at 0, 180, 360, 540 deg are cylinders 1, 3, 4, 2
+   ("firing positions" 0..3). Coil on plug: cyl 1 IGN1, cyl 3 IGN2, cyl 4 IGN4, cyl 2
+   IGN3 (wasted spark uses IGN1 for 1&4 and IGN2 for 2&3, so the COP wiring keeps
+   those). Injector n = cylinder n. */
 static const int cop_out[4] = { CE_OUT_IGN1, CE_OUT_IGN2, CE_OUT_IGN4, CE_OUT_IGN3 };
 static const int seq_inj[4] = { CE_OUT_INJ1, CE_OUT_INJ3, CE_OUT_INJ4, CE_OUT_INJ2 };
+static const int pos_cyl[4] = { 0, 2, 3, 1 };     /* firing position -> cylinder index */
+
+#define CE_X_OCHFIELD(name, type, off, u, sc, dg) { #name, #type, off, u, sc, dg },
+const ce_och_field ce_och_fields[] = {
+    CE_OCH_FIELDS(CE_X_OCHFIELD)
+    { 0, 0, 0, 0, 0, 0 }
+};
+const int ce_och_nfields = (int)(sizeof(ce_och_fields) / sizeof(ce_och_fields[0])) - 1;
 
 void ce_engine_init(ce_engine *e, const ce_cfg *cfg)
 {
@@ -21,29 +33,67 @@ void ce_engine_init(ce_engine *e, const ce_cfg *cfg)
                  (p_s32)cfg->cam_sync_angle * 10L,
                  cfg->trigger_invert & 1, (cfg->trigger_invert >> 1) & 1);
     e->tune_ok = ce_cfg_check(cfg) == 0;
+    e->baro10 = 1013;
+    e->bench.out = -1;
+    e->key_on = 1;
+    /* inputs start at their idle (inactive) levels until the platform reads them */
+    e->din = (cfg->ac_sw_pol ? CE_DIN_AC : 0u) | (cfg->clutch_pol ? CE_DIN_CLUTCH : 0u) |
+             (cfg->n2o_pol ? CE_DIN_N2O : 0u);
 }
 
 /* ---------------------------------------------------------------- fuel model */
 
 /* Speed density. Air mass per cylinder in micrograms:
  *   m = VE * P * Vcyl / (R_air * T),  R_air = 287.05 J/(kg K)
- *     = 100000 * ve10 * map10 * disp / (28705 * T10 * ncyl)   [0.1 % / 0.1 kPa / cc / 0.1 K]
- * Fuel mass = m / (stoich * lambda); pulse = fuel / flow,
- *   flow [ug/us] = cc/min * g/L / 60000.
+ *     = 100000 * ve10 * kpa10 * disp / (28705 * T10 * ncyl)   [0.1 % / 0.1 kPa / cc / 0.1 K]
  * Inputs are clamped so the 64-bit products cannot overflow. */
-p_u32 ce_fuel_us(const ce_cfg *c, p_s32 ve10, p_s32 map10, p_s32 iat10, p_s32 lam1000)
+static p_u64 sd_air_ug(const ce_cfg *c, p_s32 ve10, p_s32 kpa10, p_s32 iat10)
 {
-    p_u64 num, den, air_ug, fuel_ug;
+    p_u64 num, den;
     p_s32 t10 = ce_clamp(iat10, -400L, 1500L) + 2732L;
 
     ve10 = ce_clamp(ve10, 0L, 3000L);
-    map10 = ce_clamp(map10, 0L, 4000L);
-    lam1000 = ce_clamp(lam1000, 500L, 2000L);
-    num = (p_u64)100000UL * (p_u64)ve10 * (p_u64)map10 * (p_u64)c->displacement_cc;
+    kpa10 = ce_clamp(kpa10, 0L, 4000L);
+    num = (p_u64)100000UL * (p_u64)ve10 * (p_u64)kpa10 * (p_u64)c->displacement_cc;
     den = (p_u64)28705UL * (p_u64)t10 * (p_u64)(c->cylinders ? c->cylinders : 4u);
-    air_ug = num / den;
-    fuel_ug = air_ug * 100000u / ((p_u64)c->stoich * (p_u64)lam1000);
+    return num / den;
+}
+
+/* Fuel mass = air / (stoich * lambda); pulse = fuel / flow, flow [ug/us] = cc/min * g/L / 60000 */
+p_u32 ce_fuel_air_us(const ce_cfg *c, p_u64 air_ug, p_s32 stoich100, p_s32 lam1000)
+{
+    p_u64 fuel_ug;
+
+    stoich100 = ce_clamp(stoich100, 300L, 3000L);
+    lam1000 = ce_clamp(lam1000, 500L, 2000L);
+    if (air_ug > (p_u64)100000000UL)
+        air_ug = (p_u64)100000000UL;
+    fuel_ug = air_ug * 100000u / ((p_u64)stoich100 * (p_u64)lam1000);
     return ce_udiv_round(fuel_ug * 60000u, (p_u64)c->inj_flow * (p_u64)c->fuel_density);
+}
+
+p_u32 ce_fuel_us(const ce_cfg *c, p_s32 ve10, p_s32 map10, p_s32 iat10, p_s32 lam1000)
+{
+    return ce_fuel_air_us(c, sd_air_ug(c, ve10, map10, iat10), (p_s32)c->stoich, lam1000);
+}
+
+/* integer square root, floor */
+p_u32 ce_isqrt64(p_u64 v)
+{
+    p_u64 r = 0, bit = (p_u64)1 << 62;
+
+    while (bit > v)
+        bit >>= 2;
+    while (bit != 0u) {
+        if (v >= r + bit) {
+            v -= r + bit;
+            r = (r >> 1) + bit;
+        } else {
+            r >>= 1;
+        }
+        bit >>= 2;
+    }
+    return (p_u32)r;
 }
 
 static p_s32 pin_mv(p_u16 counts, p_s32 vref, p_s32 div)
@@ -62,34 +112,68 @@ static p_s32 ema(p_s32 old, p_s32 v, int shift, int first)
     return old - (p_s32)(((p_u32)(old - v)) >> shift);
 }
 
-void ce_engine_slow(ce_engine *e, p_u32 ms, const p_u16 *adc)
+static p_s32 linear(p_s32 x, p_s32 x0, p_s32 x1, p_s32 y0, p_s32 y1)
+{
+    if (x1 == x0)
+        return y0;
+    return y0 + ce_muldiv(x - x0, y1 - y0, x1 - x0);
+}
+
+static int din(const ce_engine *e, p_u32 bit, int active_low)
+{
+    int raw = (e->din & bit) != 0u;
+    return active_low ? !raw : raw;
+}
+
+/* ---------------------------------------------------------------- sensors */
+
+static void sensors(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc, int first)
 {
     const ce_cfg *c = e->cfg;
-    ce_targets *g = &e->next;
-    int i, first = e->ms == 0u && e->vbat == 0;
-    p_s32 mv, v, tps, fuel;
-    p_u32 rpm, rev_us;
+    p_s32 mv, v, tps;
+    p_u32 hz100;
+    int i;
 
-    e->ms = ms;
     for (i = 0; i < CE_NAN; i++)
         e->mv[i] = pin_mv(adc[i], c->vref, i <= CE_AN_VIGN ? c->vbat_div : c->an_div);
     e->vbat = ema(e->vbat, e->mv[CE_AN_VBAT], 2, first);
-    e->status = e->ext_status;
+    e->vign = ema(e->vign, e->mv[CE_AN_VIGN], 2, first);
 
-    /* MAP: linear sensor */
-    mv = e->mv[CE_AN_MAP];
-    if (mv < 50 || mv > 4950)
-        e->status |= CE_ST_MAP_FAIL;
-    v = (p_s32)c->map_p0 + ce_muldiv(mv - (p_s32)c->map_v0, (p_s32)c->map_p1 - (p_s32)c->map_p0,
-                                     (p_s32)c->map_v1 - (p_s32)c->map_v0);
-    e->map10 = ema(e->map10, ce_clamp(v, 0L, 10000L), 1, first);
+    /* key sense (2003-05: the ECU holds the main relay, so the key is read on VIGN) */
+    if (c->ign_sense) {
+        int on = e->vign > 6000;
+        if (e->key_on && !on)
+            e->key_off_ms = ms;
+        e->key_on = on;
+    } else {
+        e->key_on = 1;
+    }
+    if (e->key_on)
+        e->status |= CE_ST_KEY_ON;
 
     /* TPS 0-100 % */
+    mv = e->mv[CE_AN_TPS];
+    if (mv < 50 || mv > 4950)
+        e->status |= CE_ST_TPS_FAIL;
     if (c->tps_v1 > c->tps_v0)
-        tps = ce_muldiv(e->mv[CE_AN_TPS] - (p_s32)c->tps_v0, 1000L, (p_s32)c->tps_v1 - (p_s32)c->tps_v0);
+        tps = ce_muldiv(mv - (p_s32)c->tps_v0, 1000L, (p_s32)c->tps_v1 - (p_s32)c->tps_v0);
     else
-        tps = ce_muldiv((p_s32)c->tps_v0 - e->mv[CE_AN_TPS], 1000L, (p_s32)c->tps_v0 - (p_s32)c->tps_v1);
-    e->tps10 = ce_clamp(tps, 0L, 1000L);
+        tps = ce_muldiv((p_s32)c->tps_v0 - mv, 1000L, (p_s32)c->tps_v0 - (p_s32)c->tps_v1);
+    e->tps10 = (e->status & CE_ST_TPS_FAIL) ? 0 : ce_clamp(tps, 0L, 1000L);
+
+    /* MAP: linear sensor; when it fails, an estimate from TPS and rpm (mest table) */
+    mv = e->mv[CE_AN_MAP];
+    if (mv < 50 || mv > 4950) {
+        e->status |= CE_ST_MAP_FAIL;
+        v = ce_interp2(c->mest_rpm, 8, c->mest_tps, 8, c->mest, (p_s32)e->rpm, e->tps10);
+    } else {
+        v = (p_s32)c->map_p0 + ce_muldiv(mv - (p_s32)c->map_v0, (p_s32)c->map_p1 - (p_s32)c->map_p0,
+                                         (p_s32)c->map_v1 - (p_s32)c->map_v0);
+    }
+    e->map10 = ema(e->map10, ce_clamp(v, 0L, 10000L), 1, first);
+    /* barometer: the MAP reading with the engine stopped */
+    if (e->rpm == 0u && !(e->status & CE_ST_MAP_FAIL))
+        e->baro10 = ce_clamp(ema(e->baro10, e->map10, 4, first), 500L, 1100L);
 
     /* temperatures: thermistor curves (voltage at the pin -> 0.1 C) */
     mv = e->mv[CE_AN_CLT];
@@ -99,7 +183,105 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, const p_u16 *adc)
     } else {
         e->clt10 = ema(e->clt10, ce_interp1(c->clt_mv, c->clt_t, 16, mv), 3, first);
     }
-    e->iat10 = ema(e->iat10, ce_interp1(c->iat_mv, c->iat_t, 16, e->mv[CE_AN_IAT]), 3, first);
+    mv = e->mv[CE_AN_IAT];
+    if (mv < 50 || mv > 4900) {
+        e->status |= CE_ST_IAT_FAIL;
+        e->iat10 = ema(e->iat10, 200L, 3, first);   /* failed: assume 20 C */
+    } else {
+        e->iat10 = ema(e->iat10, ce_interp1(c->iat_mv, c->iat_t, 16, mv), 3, first);
+    }
+
+    /* AUX inputs: linear */
+    e->aux[0] = linear(e->mv[CE_AN_AUX1], c->aux1_v0, c->aux1_v1, c->aux1_y0, c->aux1_y1);
+    e->aux[1] = linear(e->mv[CE_AN_AUX2], c->aux2_v0, c->aux2_v1, c->aux2_y0, c->aux2_y1);
+    e->aux[2] = linear(e->mv[CE_AN_AUX3], c->aux3_v0, c->aux3_v1, c->aux3_y0, c->aux3_y1);
+    /* MAF on AUX3 (the airflow-meter signal) */
+    e->maf10 = c->load_mode == CE_LOAD_MAF
+        ? ce_clamp(ce_interp1(c->maf_mv, c->maf_gs, 16, e->mv[CE_AN_AUX3]), 0L, 30000L) : 0;
+
+    /* vehicle speed: pulses/s * 3600 / pulses per km, in 0.1 km/h */
+    hz100 = ce_freq_hz100(&e->vss, now_us, 1000000UL);
+    v = c->vss_ppkm ? (p_s32)ce_udiv_round((p_u64)hz100 * 360u, (p_u64)c->vss_ppkm) : 0;
+    e->speed10 = ema(e->speed10, ce_clamp(v, 0L, 4000L), 2, first);
+
+    /* flex sensor: 50 Hz = E0 .. 150 Hz = E100 */
+    if (c->flex_on) {
+        hz100 = ce_freq_hz100(&e->flex, now_us, 200000UL);
+        if (hz100 < 4500u || hz100 > 15500u) {
+            e->status |= CE_ST_FLEX_FAIL;      /* keep the last good reading */
+        } else {
+            v = ce_clamp((p_s32)hz100 - 5000L, 0L, 10000L);
+            e->eth = ema(e->eth, ce_muldiv(v, 1L, 100L), 3, first || e->flex.n < 4u);
+        }
+    } else {
+        e->eth = 0;
+    }
+
+    /* measured lambda */
+    e->lam_ok = 0;
+    if (c->lambda_src == CE_LAM_ANALOG) {
+        mv = e->mv[CE_AN_AFR];
+        if (mv >= 50 && mv <= 4950) {
+            e->lam_meas = linear(mv, c->lam_v0, c->lam_v1, c->lam_l0, c->lam_l1);
+            e->lam_ok = 1;
+        }
+    } else if (c->lambda_src == CE_LAM_CAN) {
+        if (e->wbo_seen && e->wbo_valid && ce_time_since(ms, e->wbo_ms) < 500u && e->wbo_lam > 0) {
+            e->lam_meas = e->wbo_lam;
+            e->lam_ok = 1;
+        }
+    }
+    if (e->lam_ok)
+        e->status |= CE_ST_LAMBDA_OK;
+}
+
+/* ---------------------------------------------------------------- closed-loop fuel */
+
+static void stft(ce_engine *e, p_u32 dt_ms, int active)
+{
+    const ce_cfg *c = e->cfg;
+    p_s32 err, add, rem, *t;
+    int r;
+
+    if (e->tps10 < (p_s32)c->idle_tps && (p_s32)e->rpm < e->idle_tgt + (p_s32)c->idle_window)
+        r = 0;
+    else if (e->map10 > (p_s32)c->stft_power_map)
+        r = 2;
+    else
+        r = 1;
+    e->stft_region = r;
+    if (!active) {
+        e->stft10 = 0;
+        return;
+    }
+    add = r == 0 ? c->stft_idle_add : (r == 1 ? c->stft_cruise_add : c->stft_power_add);
+    rem = r == 0 ? c->stft_idle_rem : (r == 1 ? c->stft_cruise_rem : c->stft_power_rem);
+    /* error in 0.1 %: positive = leaner than the target = add fuel */
+    err = ce_muldiv(e->lam_meas, 1000L, e->lam1000) - 1000L;
+    err = ce_clamp(err, -300L, 300L);
+    t = &e->stft[r];
+    *t += ce_muldiv(err * (p_s32)dt_ms, (p_s32)c->stft_gain, 100L);
+    *t = ce_clamp(*t, -(p_s32)rem * (p_s32)1000, (p_s32)add * (p_s32)1000);
+    e->stft10 = ce_muldiv(*t, 1L, 1000L);
+    e->status |= CE_ST_STFT;
+}
+
+/* ---------------------------------------------------------------- the slow loop */
+
+void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
+{
+    const ce_cfg *c = e->cfg;
+    ce_targets *g = &e->next;
+    int i, first = e->ms == 0u && e->vbat == 0, clutch, cut_fuel, cut_spark;
+    p_s32 fuel, adv, rate, limit, stoich, amt, load;
+    p_u32 rpm, rev_us, dt = first ? 1u : ce_time_since(ms, e->ms);
+    p_u64 air;
+
+    if (dt == 0u)
+        dt = 1u;
+    e->ms = ms;
+    e->status = e->ext_status;
+    sensors(e, ms, now_us, adc, first);
 
     /* engine speed as the interrupt side last saw it */
     rev_us = e->trig.rev_us;
@@ -111,59 +293,183 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, const p_u16 *adc)
     if (ce_time_since(ms, e->last_tooth_ms) > 500u)
         rpm = 0;
     e->rpm = rpm;
+    g->cranking = rpm > 0u && rpm < (p_u32)c->crank_rpm;
+    if (rpm == 0u) {
+        e->run_ms = 0;
+    } else if (!g->cranking && e->run_ms == 0u) {
+        e->run_ms = ms ? ms : 1u;         /* just started (or caught running) */
+    }
 
-    /* acceleration enrichment from the throttle rate, sampled every 10 ms */
+    /* load: MAP, or TPS for alpha-N */
+    load = c->load_mode == CE_LOAD_ALPHAN ? e->tps10 : e->map10;
+    e->load10 = load;
+
+    /* acceleration enrichment from the throttle rate, sampled every 10 ms: the
+       amount for the rate, decaying to nothing over ae_time */
     if (ce_time_since(ms, e->tps_last_ms) >= 10u) {
-        p_u32 dt = ce_time_since(ms, e->tps_last_ms);
-        p_s32 rate = e->tps10 > e->tps_last10
-            ? ce_muldiv(e->tps10 - e->tps_last10, 100L, (p_s32)dt) : 0;   /* %/s */
-        if (e->tps_last_ms != 0u && rate >= (p_s32)c->ae_rate)
-            e->ae_end_ms = ms + c->ae_time;
+        p_u32 d = ce_time_since(ms, e->tps_last_ms);
+        rate = e->tps10 > e->tps_last10 ? ce_muldiv(e->tps10 - e->tps_last10, 100L, (p_s32)d) : 0;
+        if (e->tps_last_ms != 0u && rate >= (p_s32)c->ae_rate && c->ae_time > 0u) {
+            amt = ce_interp1(c->ae_bins, c->ae_amt, 8, rate);
+            if (amt >= e->ae10) {
+                e->ae_peak10 = amt;
+                e->ae_end_ms = ms + c->ae_time;
+            }
+        }
         e->tps_last10 = e->tps10;
         e->tps_last_ms = ms;
     }
-    e->ae10 = ce_time_before(ms, e->ae_end_ms) ? (p_s32)c->ae_amount : 0;
+    e->ae10 = ce_time_before(ms, e->ae_end_ms) && c->ae_time > 0u
+        ? ce_muldiv(e->ae_peak10, (p_s32)ce_time_since(e->ae_end_ms, ms), (p_s32)c->ae_time) : 0;
 
-    /* fuel */
-    e->ve10 = ce_interp2(c->ve_rpm, 16, c->ve_map, 16, c->ve, (p_s32)rpm, e->map10);
-    e->lam1000 = ce_interp2(c->lam_rpm, 8, c->lam_map, 8, c->lambda, (p_s32)rpm, e->map10);
+    /* after-start enrichment, fading out over ase_time */
+    if (e->run_ms != 0u && c->ase_time > 0u && ce_time_age(ms, e->run_ms) < (p_u32)c->ase_time)
+        e->ase10 = ce_muldiv(ce_interp1(c->ase_bins, c->ase, 8, e->clt10),
+                             (p_s32)c->ase_time - (p_s32)ce_time_age(ms, e->run_ms), (p_s32)c->ase_time);
+    else
+        e->ase10 = 0;
+
+    /* air */
+    e->ve10 = ce_interp2(c->ve_rpm, 16, c->ve_map, 16, c->ve, (p_s32)rpm, load);
+    e->lam1000 = ce_interp2(c->lam_rpm, 8, c->lam_map, 8, c->lambda, (p_s32)rpm, load);
     e->wue10 = ce_interp1(c->wue_bins, c->wue, 8, e->clt10);
-    fuel = (p_s32)ce_fuel_us(c, e->ve10, e->map10, e->iat10, e->lam1000);
+    if (c->load_mode == CE_LOAD_MAF)
+        air = rpm ? (p_u64)e->maf10 * 100000u * 120u / ((p_u64)rpm * (p_u64)(c->cylinders ? c->cylinders : 4u)) : 0u;
+    else if (c->load_mode == CE_LOAD_ALPHAN)
+        air = sd_air_ug(c, e->ve10, e->baro10, e->iat10);
+    else
+        air = sd_air_ug(c, e->ve10, e->map10, e->iat10);
+
+    e->air_ug = air > (p_u64)0xFFFFFFFFUL ? 0xFFFFFFFFUL : (p_u32)air;
+
+    /* fuel: stoichiometry blended for ethanol, then the corrections */
+    stoich = (p_s32)c->stoich;
+    if (c->flex_on)
+        stoich += ce_muldiv((p_s32)c->flex_stoich - stoich, e->eth, 100L);
+    fuel = (p_s32)ce_fuel_air_us(c, air, stoich, e->lam1000);
     fuel = ce_muldiv(fuel, ce_clamp(e->wue10, 500L, 5000L), 1000L);
-    fuel = ce_muldiv(fuel, 1000L + e->ae10, 1000L);
+    fuel = ce_muldiv(fuel, (p_s32)1000 + e->ae10 + e->ase10, 1000L);
+
+    /* overrun fuel cut */
+    if (c->dfco_on && !g->cranking && rpm > (p_u32)c->dfco_rpm && e->tps10 < (p_s32)c->dfco_tps &&
+        e->map10 < (p_s32)c->dfco_map && e->clt10 > (p_s32)c->dfco_clt) {
+        if (e->dfco_since == 0u)
+            e->dfco_since = ms ? ms : 1u;
+        if (ce_time_age(ms, e->dfco_since) >= (p_u32)c->dfco_delay)
+            e->dfco = 1;
+    } else if (!e->dfco || rpm < (p_u32)c->dfco_resume || e->tps10 >= (p_s32)c->dfco_tps ||
+               e->map10 >= (p_s32)c->dfco_map || !c->dfco_on) {
+        e->dfco = 0;
+        e->dfco_since = 0;
+    }
+
+    /* closed-loop fuel trim */
+    stft(e, dt, c->stft_on && e->lam_ok && !g->cranking && e->run_ms != 0u &&
+                ce_time_age(ms, e->run_ms) >= (p_u32)c->stft_delay * 1000u &&
+                e->clt10 >= (p_s32)c->stft_min_clt && e->ae10 == 0 && !e->dfco &&
+                !e->revlim && !e->lam_cut && e->tune_ok);
+    fuel = ce_muldiv(fuel, 1000L + e->stft10, 1000L);
+    if (e->n2o)
+        fuel = ce_muldiv(fuel, 1000L + (p_s32)c->n2o_fuel, 1000L);
+    /* returnless rail: the injector sees rail + baro - MAP; flow goes with its square root */
+    if (c->fps_comp) {
+        p_s32 dp = (p_s32)c->fps_rail + e->baro10 - e->map10;
+        dp = ce_clamp(dp, 500L, 10000L);
+        fuel = (p_s32)ce_udiv_round((p_u64)fuel * ce_isqrt64((p_u64)c->fps_ref * 1000000u / (p_u64)dp),
+                                    (p_u64)1000u);
+    }
     g->fuel_us = (p_u32)ce_clamp(fuel, 0L, 100000L);
-    g->crank_us = (p_u32)ce_clamp(ce_interp1(c->crank_bins, c->crank_pw, 8, e->clt10), 0L, 50000L);
+    fuel = ce_clamp(ce_interp1(c->crank_bins, c->crank_pw, 8, e->clt10), 0L, 50000L);
+    if (c->flex_on)
+        fuel = ce_muldiv(fuel, ce_interp1(c->flex_bins, c->flex_crank, 8, e->eth), 1000L);
+    if (e->tps10 >= (p_s32)c->flood_tps)
+        fuel = 0;                         /* flood clear: throttle open while cranking */
+    g->crank_us = (p_u32)fuel;
     g->dead_us = (p_u32)ce_clamp(ce_interp1(c->dead_bins, c->dead, 8, e->vbat), 0L, 10000L);
+    g->inj_end = ce_interp2(c->phase_rpm, 8, c->phase_map, 8, c->inj_phase, (p_s32)rpm, load) * 10L;
+    for (i = 0; i < 4; i++)
+        g->cyl_fuel[i] = c->cyl_fuel[pos_cyl[i]];
+
+    /* rev limits: the coolant curve, a soft retard below it, launch and no-lift shift */
+    limit = (p_s32)c->rev_limit;
+    if (!(e->status & CE_ST_CLT_FAIL))
+        limit = ce_clamp(ce_interp1(c->clt_rev_bins, c->clt_rev, 8, e->clt10), 500L, limit);
+    if ((p_s32)rpm > limit)
+        e->revlim = 1;
+    else if ((p_s32)rpm + (p_s32)c->rev_hyst < limit)
+        e->revlim = 0;
+    clutch = din(e, CE_DIN_CLUTCH, c->clutch_pol);
+    e->launch = c->launch_on && clutch && e->speed10 < (p_s32)c->launch_speed &&
+                e->tps10 >= (p_s32)c->launch_tps;
 
     /* spark */
-    g->cranking = rpm > 0u && rpm < (p_u32)c->crank_rpm;
-    if (g->cranking)
-        g->adv = (p_s32)c->crank_advance * 10L;
-    else
-        g->adv = ce_interp2(c->ign_rpm, 16, c->ign_map, 16, c->ign, (p_s32)rpm, e->map10) * 10L;
-    g->adv = ce_clamp(g->adv, -2000L, 6000L);
+    if (g->cranking) {
+        adv = (p_s32)c->crank_advance * 10L;
+    } else {
+        adv = ce_interp2(c->ign_rpm, 16, c->ign_map, 16, c->ign, (p_s32)rpm, load) * 10L;
+        adv += ce_interp1(c->iat_adv_bins, c->iat_adv, 8, e->iat10) * (p_s32)10;
+        adv += ce_interp1(c->clt_adv_bins, c->clt_adv, 8, e->clt10) * (p_s32)10;
+        if (c->flex_on)
+            adv += ce_interp1(c->flex_bins, c->flex_adv, 8, e->eth) * (p_s32)10;
+        adv += e->idle_adv;
+        if (e->n2o)
+            adv -= (p_s32)c->n2o_retard * (p_s32)10;
+        if (c->soft_window > 0u && (p_s32)rpm > limit - (p_s32)c->soft_window)
+            adv -= ce_muldiv((p_s32)c->soft_retard * 10L,
+                             ce_clamp((p_s32)rpm - (limit - (p_s32)c->soft_window), 0L, (p_s32)c->soft_window),
+                             (p_s32)c->soft_window);
+        if (e->launch)
+            adv = (p_s32)c->launch_adv * 10L;
+    }
+    if (c->timing_mode == 1)
+        adv = (p_s32)c->fixed_adv * 10L;  /* timing light check: everything else off */
+    g->adv = ce_clamp(adv, -2000L, 6000L);
+    for (i = 0; i < 4; i++)
+        g->cyl_adv[i] = c->timing_mode == 1 ? 0
+            : (p_s32)c->cyl_adv[pos_cyl[i]] * (p_s32)10 - e->knock_ret[i];
     g->max_dwell_us = c->max_dwell;
-    g->dwell_us = (p_u32)ce_clamp(ce_interp1(c->dwell_bins, c->dwell, 8, e->vbat), 500L,
-                                  (p_s32)c->max_dwell);
-    g->inj_end = (p_s32)c->inj_end_angle * 10L;
+    if (g->cranking)
+        g->dwell_us = c->crank_dwell;
+    else
+        g->dwell_us = (p_u32)ce_clamp(ce_interp1(c->dwell_bins, c->dwell, 8, e->vbat), 500L,
+                                      (p_s32)c->max_dwell);
     g->ign_cop = c->ign_mode == CE_IGN_COP;
     g->inj_seq = c->inj_mode == CE_INJ_SEQ;
+    g->tach = c->tach_on != 0;
+    g->knock = c->knock_on != 0 && rpm > 0u;
+    g->knock_start = (p_s32)c->knock_start * 10L;
+    g->knock_len = (p_s32)c->knock_len * 10L;
 
-    /* rev limiter (fuel cut with hysteresis) */
-    if (rpm > (p_u32)c->rev_limit)
-        e->revlim = 1;
-    else if (rpm + (p_u32)c->rev_hyst < (p_u32)c->rev_limit)
-        e->revlim = 0;
-    g->fuel_cut = e->revlim || !e->tune_ok;
+    /* protections */
+    if (c->boost_cut > 0u && e->map10 > (p_s32)c->boost_cut)
+        e->ob_cut = 1;
+    else if (e->map10 < (p_s32)c->boost_cut - 100L)
+        e->ob_cut = 0;
+    if (c->lam_prot_on && e->lam_ok && rpm > (p_u32)c->lamp_rpm && e->map10 > (p_s32)c->lamp_map &&
+        e->tps10 > (p_s32)c->lamp_tps && e->lam_meas > e->lam1000 + (p_s32)c->lamp_dev) {
+        if (e->lamp_since == 0u)
+            e->lamp_since = ms ? ms : 1u;
+        if (ce_time_age(ms, e->lamp_since) >= (p_u32)c->lamp_time)
+            e->lam_cut = 1;
+    } else {
+        e->lamp_since = 0;
+    }
+    if (e->lam_cut && e->tps10 < (p_s32)c->lamp_restore_tps)
+        e->lam_cut = 0;
 
-    /* relays */
-    if (e->clt10 >= (p_s32)c->fan_on || (e->status & CE_ST_CLT_FAIL))
-        e->fan = 1;
-    else if (e->clt10 <= (p_s32)c->fan_off)
-        e->fan = 0;
-    e->pump = (ms < (p_u32)c->fp_prime * 1000u) || rpm > 0u;
+    cut_fuel = (e->revlim && c->rev_cut != CE_CUT_SPARK) || !e->tune_ok || e->ob_cut ||
+               e->lam_cut || e->dfco || !e->key_on;
+    cut_spark = (e->revlim && c->rev_cut != CE_CUT_FUEL) || !e->key_on ||
+                (e->launch && (p_s32)rpm > (p_s32)c->launch_rpm) ||
+                (c->nls_rpm > 0u && clutch && e->speed10 >= (p_s32)c->launch_speed &&
+                 e->tps10 >= (p_s32)c->launch_tps && rpm > (p_u32)c->nls_rpm);
+    g->fuel_cut = cut_fuel;
+    g->spark_cut = cut_spark;
+
+    /* everything else: idle, VVT, boost, alternator, fans, relays, PWM outputs */
     e->drivers = e->tune_ok && ms >= (p_u32)c->drv_delay * 10u;
-
+    ce_aux_slow(e, dt);
+    ce_knock_slow(e, dt);
     if (g->cranking)
         e->status |= CE_ST_CRANKING;
     else if (rpm > 0u)
@@ -172,6 +478,8 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, const p_u16 *adc)
         e->status |= CE_ST_REVLIMIT;
     if (e->fan)
         e->status |= CE_ST_FAN;
+    if (e->fan2)
+        e->status |= CE_ST_FAN2;
     if (e->pump)
         e->status |= CE_ST_PUMP;
     if (e->drivers)
@@ -180,11 +488,36 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, const p_u16 *adc)
         e->status |= CE_ST_AE;
     if (!e->tune_ok)
         e->status |= CE_ST_TUNE_BAD;
+    if (e->dfco)
+        e->status |= CE_ST_DFCO;
+    if (e->launch)
+        e->status |= CE_ST_LAUNCH;
+    if (e->lam_cut)
+        e->status |= CE_ST_LAM_CUT;
+    if (e->ob_cut)
+        e->status |= CE_ST_OVERBOOST;
+    if (cut_spark)
+        e->status |= CE_ST_SPARK_CUT;
 }
 
-void ce_engine_publish(ce_engine *e)
+int ce_engine_publish(ce_engine *e, p_u32 now_us)
 {
+    int i, did = 0;
+    ce_bench *b = &e->bench;
+
     e->cur = e->next;
+    if (b->pending) {
+        p_u32 t = now_us + 100u;
+        b->pending = 0;
+        for (i = 0; i < CE_NPIN; i++) {
+            if (b->pend_mask & (1u << i)) {
+                ce_q_add(&e->q, t, i, 1);
+                ce_q_add(&e->q, t + b->pend_us, i, 0);
+                did = 1;
+            }
+        }
+    }
+    return did;
 }
 
 /* ---------------------------------------------------------------- scheduling */
@@ -200,13 +533,13 @@ static p_s32 us_ang(p_u32 us, p_u32 rev_us)
     return a > 1000000UL ? 1000000L : (p_s32)a;
 }
 
-static void schedule_coil(ce_engine *e, int out, p_s32 tdc, p_s32 evp, p_s32 a, p_s32 win,
-                          p_u32 t0, p_u32 rev)
+static void schedule_coil(ce_engine *e, int out, p_s32 tdc, p_s32 adv, p_s32 evp, p_s32 a,
+                          p_s32 win, p_u32 t0, p_u32 rev)
 {
     const ce_targets *g = &e->cur;
     int k = out - CE_OUT_IGN1;
     unsigned bit = 1u << k;
-    p_s32 fire = ce_wrap(tdc - g->adv, evp);
+    p_s32 fire = ce_wrap(tdc - adv, evp);
     p_s32 dw = us_ang(g->dwell_us, rev), d;
     p_u32 tf;
 
@@ -215,7 +548,7 @@ static void schedule_coil(ce_engine *e, int out, p_s32 tdc, p_s32 evp, p_s32 a, 
     /* a coil whose fire time (estimate or refined) has passed is free again */
     if ((e->armed & bit) && !ce_time_before(t0, e->coil_fire[k]))
         e->armed &= ~bit;
-    if (!(e->armed & bit)) {
+    if (!(e->armed & bit) && !g->spark_cut) {
         d = ce_wrap(fire - dw - a, evp);
         if (d < win) {
             p_u32 ton = t0 + ang_us(d, rev);
@@ -226,6 +559,11 @@ static void schedule_coil(ce_engine *e, int out, p_s32 tdc, p_s32 evp, p_s32 a, 
             e->coil_fire[k] = ton + dwell;
             ce_q_add(&e->q, e->coil_fire[k], out, 0);
             e->armed |= bit;
+            if (g->tach) {
+                /* a tach pulse with every spark: 90 degrees long */
+                ce_q_add(&e->q, e->coil_fire[k], CE_OUT_TACH, 1);
+                ce_q_add(&e->q, e->coil_fire[k] + ang_us(9000L, rev), CE_OUT_TACH, 0);
+            }
         }
     }
     if (e->armed & bit) {
@@ -268,28 +606,65 @@ static void schedule_inj(ce_engine *e, int out, p_s32 tdc, p_s32 evp, p_s32 a, p
     ce_q_add(&e->q, ton + pw, out, 0);
 }
 
+static void schedule_knock(ce_engine *e, int pos, p_s32 a, p_s32 win, p_u32 t0, p_u32 rev)
+{
+    const ce_targets *g = &e->cur;
+    p_s32 d = ce_wrap((p_s32)pos * (p_s32)18000 + g->knock_start - a, CE_CYCLE);
+    p_u32 ton;
+
+    if (d >= win)
+        return;
+    ton = t0 + ang_us(d, rev);
+    if ((e->knock_seen & (1u << pos)) && ce_time_since(ton, e->knock_last[pos]) < ang_us(CE_REV, rev))
+        return;
+    e->knock_seen |= 1u << pos;
+    e->knock_last[pos] = ton;
+    ce_q_add(&e->q, ton, CE_OUT_KNOCK1 + pos, 1);
+    ce_q_add(&e->q, ton + ang_us(g->knock_len, rev), CE_OUT_KNOCK1 + pos, 0);
+}
+
+static p_s32 smin(p_s32 a, p_s32 b)
+{
+    return a < b ? a : b;
+}
+
+static p_u32 trim_pw(p_u32 base, p_s32 trim10, p_u32 dead)
+{
+    if (trim10 == 0)
+        return base + dead;
+    return (p_u32)ce_muldiv((p_s32)base, 1000L + trim10, 1000L) + dead;
+}
+
 static void schedule(ce_engine *e)
 {
     const ce_trig *t = &e->trig;
     const ce_targets *g = &e->cur;
-    p_u32 rev = t->rev_us, t0 = t->t_tooth, pw, evp_us;
+    p_u32 rev = t->rev_us, t0 = t->t_tooth, base, evp_us, cap;
     p_s32 win = t->next - t->angle, evp, a;
     int full = t->sync == CE_SYNC_FULL, i;
 
     if (rev == 0u || win <= 0)
         return;
 
-    /* ignition */
+    /* ignition: the most retarded trim of the two cylinders a wasted-spark coil serves */
     if (g->ign_cop && full) {
         evp = CE_CYCLE;
         a = ce_wrap(t->angle, evp);
         for (i = 0; i < 4; i++)
-            schedule_coil(e, cop_out[i], (p_s32)i * 18000L, evp, a, win, t0, rev);
+            schedule_coil(e, cop_out[i], (p_s32)i * 18000L, g->adv + g->cyl_adv[i], evp, a, win, t0, rev);
     } else {
         evp = CE_REV;
         a = ce_wrap(t->angle, evp);
-        schedule_coil(e, CE_OUT_IGN1, 0, evp, a, win, t0, rev);
-        schedule_coil(e, CE_OUT_IGN2, 18000L, evp, a, win, t0, rev);
+        schedule_coil(e, CE_OUT_IGN1, 0, g->adv + smin(g->cyl_adv[0], g->cyl_adv[2]), evp, a, win, t0, rev);
+        schedule_coil(e, CE_OUT_IGN2, 18000L, g->adv + smin(g->cyl_adv[1], g->cyl_adv[3]), evp, a, win,
+                      t0, rev);
+    }
+
+    /* knock windows, per firing position (needs the 720-degree position) */
+    if (g->knock && full) {
+        a = ce_wrap(t->angle, CE_CYCLE);
+        for (i = 0; i < 4; i++)
+            schedule_knock(e, i, a, win, t0, rev);
     }
 
     /* fuel */
@@ -297,27 +672,29 @@ static void schedule(ce_engine *e)
         return;
     if (g->inj_seq && full && !g->cranking) {
         evp = CE_CYCLE;
-        pw = g->fuel_us + g->dead_us;
+        base = g->fuel_us;
     } else {
         evp = CE_REV;
-        pw = (g->cranking ? g->crank_us : (g->fuel_us + 1u) / 2u) + g->dead_us;
+        base = g->cranking ? g->crank_us : (g->fuel_us + 1u) / 2u;
     }
     evp_us = ang_us(evp, rev);
-    if (pw > evp_us * 9u / 10u)
-        pw = evp_us * 9u / 10u;          /* 90 % duty at most */
-    if (pw <= g->dead_us)
+    cap = evp_us * 9u / 10u;             /* 90 % duty at most */
+    if (base + g->dead_us > cap)
+        base = cap > g->dead_us ? cap - g->dead_us : 0u;
+    if (base == 0u)
         return;
-    e->squirt_us = pw;
+    e->squirt_us = base + g->dead_us;
     a = ce_wrap(t->angle, evp);
     if (evp == CE_CYCLE) {
         for (i = 0; i < 4; i++)
-            schedule_inj(e, seq_inj[i], (p_s32)i * 18000L, evp, a, win, t0, rev, pw);
+            schedule_inj(e, seq_inj[i], (p_s32)i * 18000L, evp, a, win, t0, rev,
+                         trim_pw(base, g->cyl_fuel[i], g->dead_us));
     } else {
         /* batch: each output once per turn, paired with the cylinder 360 deg away */
-        schedule_inj(e, CE_OUT_INJ1, 0, evp, a, win, t0, rev, pw);
-        schedule_inj(e, CE_OUT_INJ4, 0, evp, a, win, t0, rev, pw);
-        schedule_inj(e, CE_OUT_INJ3, 18000L, evp, a, win, t0, rev, pw);
-        schedule_inj(e, CE_OUT_INJ2, 18000L, evp, a, win, t0, rev, pw);
+        schedule_inj(e, CE_OUT_INJ1, 0, evp, a, win, t0, rev, trim_pw(base, g->cyl_fuel[0], g->dead_us));
+        schedule_inj(e, CE_OUT_INJ4, 0, evp, a, win, t0, rev, trim_pw(base, g->cyl_fuel[2], g->dead_us));
+        schedule_inj(e, CE_OUT_INJ3, 18000L, evp, a, win, t0, rev, trim_pw(base, g->cyl_fuel[1], g->dead_us));
+        schedule_inj(e, CE_OUT_INJ2, 18000L, evp, a, win, t0, rev, trim_pw(base, g->cyl_fuel[3], g->dead_us));
     }
 }
 
@@ -340,6 +717,7 @@ int ce_engine_stall(ce_engine *e, p_u32 now_us)
         ce_q_add(&e->q, now_us, i, 0);
     e->armed = 0;
     e->inj_seen = 0;
+    e->knock_seen = 0;
     return 1;
 }
 
@@ -351,29 +729,65 @@ static void put16(unsigned char *b, int off, p_s32 v)
     ce_wr16le(b + off, v < 0 ? (p_u32)(v + 65536L) : (p_u32)v);
 }
 
+static p_s32 sat16u(p_u32 v)
+{
+    return (p_s32)(v > 65535u ? 65535u : v);
+}
+
 void ce_engine_och(const ce_engine *e, unsigned char *b)
 {
     int i;
+    static const int cyl_pos[4] = { 0, 3, 1, 2 };   /* cylinder index -> firing position */
 
     for (i = 0; i < CE_OCH_SIZE; i++)
         b[i] = 0;
-    put16(b, 0, (p_s32)(e->rpm > 65535u ? 65535u : e->rpm));
+    put16(b, 0, sat16u(e->rpm));
     put16(b, 2, e->map10);
     put16(b, 4, e->clt10);
     put16(b, 6, e->iat10);
     put16(b, 8, e->tps10);
     put16(b, 10, e->vbat);
-    put16(b, 12, (p_s32)(e->squirt_us > 65535u ? 65535u : e->squirt_us));
+    put16(b, 12, sat16u(e->squirt_us));
     put16(b, 14, ce_muldiv(e->cur.adv, 1L, 10L));
-    put16(b, 16, (p_s32)e->cur.dwell_us);
+    put16(b, 16, sat16u(e->cur.dwell_us));
     put16(b, 18, e->ve10);
     put16(b, 20, e->lam1000);
     put16(b, 22, e->wue10);
     b[24] = (unsigned char)e->trig.sync;
-    put16(b, 26, (p_s32)(e->status & 0xFFFFu));
-    put16(b, 28, (p_s32)(e->trig.errors & 0xFFFFu));
-    p_store_u32le(b + 30, e->ms);
-    put16(b, 34, (p_s32)(e->cur.fuel_us > 65535u ? 65535u : e->cur.fuel_us));
-    put16(b, 36, e->ae10);
-    put16(b, 38, (p_s32)(e->q.dropped & 0xFFFFu));
+    b[25] = (unsigned char)ce_clamp(e->eth, 0L, 100L);
+    put16(b, 26, (p_s32)(e->trig.errors & 0xFFFFu));
+    p_store_u32le(b + 28, e->status);
+    p_store_u32le(b + 32, e->ms);
+    put16(b, 36, sat16u(e->cur.fuel_us));
+    put16(b, 38, e->ae10 + e->ase10);
+    put16(b, 40, (p_s32)(e->q.dropped & 0xFFFFu));
+    put16(b, 42, e->lam_ok ? e->lam_meas : 0);
+    put16(b, 44, e->stft10);
+    put16(b, 46, e->baro10);
+    put16(b, 48, e->speed10);
+    put16(b, 50, e->idle_pos10);
+    put16(b, 52, e->idle_tgt);
+    put16(b, 54, e->vvt_pos10);
+    put16(b, 56, e->vvt_tgt10);
+    put16(b, 58, e->vvt_duty10);
+    put16(b, 60, e->boost_tgt10);
+    put16(b, 62, e->boost_duty10);
+    put16(b, 64, e->alt_duty10);
+    put16(b, 66, e->gp10[0]);
+    put16(b, 68, e->gp10[1]);
+    put16(b, 70, e->knock_db10);
+    for (i = 0; i < 4; i++)
+        put16(b, 72 + 2 * i, ce_muldiv(e->knock_ret[cyl_pos[i]], 1L, 10L));
+    put16(b, 80, (p_s32)(e->knock_count & 0xFFFFu));
+    put16(b, 82, e->aux[0]);
+    put16(b, 84, e->aux[1]);
+    put16(b, 86, e->aux[2]);
+    put16(b, 88, e->wbo_temp);
+    b[90] = (unsigned char)(e->wbo_status & 0xFF);
+    b[91] = (unsigned char)(e->din & 0xFFu);
+    put16(b, 92, e->vign);
+    put16(b, 94, e->maf10);
+    put16(b, 96, e->load10);
+    b[98] = e->log_status;
+    b[99] = e->bench_status;
 }

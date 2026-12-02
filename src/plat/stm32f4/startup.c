@@ -19,6 +19,7 @@ void Reset_Handler(void)
     /* outputs safe before anything else (they reset as inputs; the driver enable is
        pulled up on the board, so the low sides are off already) */
     hw_outputs_safe();
+    hw_dfu_check();                 /* "reboot to DFU" asked for: ST's ROM bootloader */
     while (dst < &_edata)
         *dst++ = *src++;
     for (dst = &_sbss; dst < &_ebss; dst++)
@@ -41,6 +42,7 @@ void Default_Handler(void)
 
 void EXTI9_5_IRQHandler(void);
 void TIM2_IRQHandler(void);
+void CAN2_RX0_IRQHandler(void);
 
 #define D Default_Handler
 /* 16 core vectors + 82 interrupts (RM0090 table 61) */
@@ -53,7 +55,10 @@ static void (*const vectors[16 + 82])(void) = {
     /* 23 EXTI9_5 */ EXTI9_5_IRQHandler,
     /* 24..27 */ D, D, D, D,
     /* 28 TIM2 */ TIM2_IRQHandler,
-    /* 29..81 */
+    /* 29..63 */
     D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D,
-    D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D
+    D, D, D, D, D, D, D, D, D,
+    /* 64 CAN2_RX0 */ CAN2_RX0_IRQHandler,
+    /* 65..81 */
+    D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D
 };

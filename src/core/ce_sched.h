@@ -20,9 +20,13 @@ P_BEGIN_DECLS
 #define CE_OUT_IGN2 5
 #define CE_OUT_IGN3 6
 #define CE_OUT_IGN4 7
-#define CE_NOUT     8
+#define CE_OUT_TACH 8      /* tachometer pulse */
+#define CE_OUT_KNOCK1 9    /* knock sampling window, firing positions 1..4 (not a pin) */
+#define CE_OUT_KNOCK4 12
+#define CE_NOUT     13
+#define CE_NPIN     9      /* outputs 0..8 are pins */
 
-#define CE_QLEN 48
+#define CE_QLEN 64
 
 typedef struct ce_act {
     p_u32 t;

@@ -24,5 +24,8 @@ void test_fuel(void);
 void test_trig(void);
 void test_engine(void);
 void test_ts(void);
+void test_feat(void);
+void test_log(void);
+void test_wbf(void);
 
 #endif

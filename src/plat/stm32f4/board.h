@@ -32,9 +32,31 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #define PIN_LS7     { GPIOE, 2 }
 #define PIN_DRV_EN  { GPIOA, 8 }    /* open drain, low = drivers enabled */
 
+/* the auxiliary pins in the core's CE_AUX_* order */
+#define BOARD_AUX_OUTS { PIN_IACV, PIN_VVT, PIN_BOOST, PIN_ALT, PIN_FP, PIN_MAINRLY, \
+                         PIN_AC, PIN_FAN, PIN_CEL, PIN_LS7 }
+
 /* inputs */
 #define PIN_CRANK   { GPIOE, 7 }    /* HALL1: NA CAS SGT / NB CKP, EXTI7 */
 #define PIN_CAM     { GPIOE, 8 }    /* HALL2: NA CAS SGC / NB CMP, EXTI8 */
+#define PIN_VSS     { GPIOE, 9 }    /* SW1: vehicle speed, EXTI9 */
+#define PIN_SW_AC   { GPIOE, 10 }   /* SW2: A/C request, low = on (pull-up R21, rev 0.12+) */
+#define PIN_SW_CLU  { GPIOE, 11 }   /* SW3: clutch switch, low = pressed (R22) */
+#define PIN_FLEX    { GPIOC, 6 }    /* flex fuel sensor, EXTI6 */
+#define PIN_N2O     { GPIOC, 7 }    /* nitrous arming switch, high = armed */
+#define PIN_KNOCK_ADC 3u            /* PA3, ADC123_IN3, after the board's knock amplifier */
+
+/* SD card on SPI2 (AF5); CAN2 (AF9) 500 kbit/s; wideband F103 on USART3 (AF7) */
+#define PIN_SD_SCK  { GPIOB, 10 }
+#define PIN_SD_MISO { GPIOB, 14 }
+#define PIN_SD_MOSI { GPIOB, 15 }
+#define PIN_SD_CS   { GPIOD, 13 }
+#define PIN_CAN_RX  { GPIOB, 12 }
+#define PIN_CAN_TX  { GPIOB, 13 }
+#define PIN_WBO_TX  { GPIOD, 8 }
+#define PIN_WBO_RX  { GPIOD, 9 }
+#define PIN_WBO_BOOT0 { GPIOD, 10 }
+#define PIN_WBO_NRST  { GPIOD, 11 }
 
 /* LEDs, active high */
 #define PIN_LED_RUN  { GPIOD, 12 }
