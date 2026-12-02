@@ -48,11 +48,13 @@ in person-months of focused work. Each milestone ends with a test you can run.
 
 Nothing else counts until a car runs on cefi.
 
-1. **Stimulator build.** A second STM32F4 board (any Discovery or Nucleo) runs a cefi
-   build that plays the simulator's trigger patterns out of real pins. A cheap logic
-   analyzer captures the ECU's injector and coil outputs. A script compares the capture
-   with the host simulator's expected timings, which gives a hardware-in-the-loop
-   version of the test suite.
+1. **Stimulator build.** Done in software: `./build.sh stim` builds firmware for an
+   STM32F407 Discovery that plays the Miata NA, NB and N-M wheel patterns (optional cam
+   tooth, cam phase, rpm ramps) out of two pins, driven over USB serial. The pattern
+   geometry is shared with the tests' simulator (`src/core/ce_stim.c`); see
+   [BENCH.md](BENCH.md). Still to do: run it on a Discovery against an ECU, the script
+   that compares a logic-analyzer capture with the simulator, a UART command path for
+   Nucleo boards, VR-level output, and the table-driven shapes from M2.
 2. **Robustness items from the stress test:**
    - timestamp trigger edges with timer input capture;
    - ~~precompute the angle-to-time conversions once per tooth~~ done: about 5,400 → 1,940

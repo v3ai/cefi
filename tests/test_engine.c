@@ -5,21 +5,13 @@
 #include <string.h>
 #include "t.h"
 #include "ce_engine.h"
+#include "ce_stim.h"
 
-typedef struct pat_edge {
-    p_s32 ang;
-    int ch, lvl;
-} pat_edge;
-
-/* NA CAS in the TDC-1 frame (see ce_trig.c) */
-static const pat_edge na_pat[12] = {
-    {   865L, 0, 0 }, { 11845L, 0, 1 }, { 18882L, 0, 0 }, { 28304L, 1, 1 },
-    { 29888L, 0, 1 }, { 36890L, 0, 0 }, { 42600L, 1, 0 }, { 47896L, 0, 1 },
-    { 54864L, 0, 0 }, { 64290L, 1, 1 }, { 65864L, 0, 1 }, { 71482L, 1, 0 }
-};
+/* the patterns are the shared ones in ce_stim.c, which the bench firmware plays too */
+typedef ce_stim_edge pat_edge;
 
 #define MAXLOG 6000
-#define MAXPAT 260
+#define MAXPAT CE_STIM_MAXEDGE
 
 typedef struct sim {
     ce_cfg c;
@@ -51,85 +43,38 @@ static p_u16 counts(p_s32 mv, p_s32 div)
     return (p_u16)ce_udiv_round((p_u64)mv * 4095000UL, (p_u64)3300UL * (p_u64)div);
 }
 
-static void sort_pat(sim *s)
+static void take(sim *s, const ce_stim_pat *p)
 {
-    int i, j;
-    for (i = 1; i < s->npat; i++) {
-        pat_edge x = s->pat[i];
-        j = i;
-        while (j > 0 && s->pat[j - 1].ang > x.ang) {
-            s->pat[j] = s->pat[j - 1];
-            j--;
-        }
-        s->pat[j] = x;
-    }
+    int i;
+
+    for (i = 0; i < p->n; i++)
+        s->pat[i] = p->e[i];
+    s->npat = p->n;
 }
 
 static void pat_na(sim *s)
 {
-    memcpy(s->pat, na_pat, sizeof(na_pat));
-    s->npat = 12;
+    ce_stim_pat p;
+
+    ce_stim_pat_na(&p);
+    take(s, &p);
 }
 
-/* NB: crank teeth 4 deg low pulses ending at 100/170 deg after each TDC; cam pair at
-   cam_sync - 38 and cam_sync, single at cam_sync + 360, each 20 deg high; vvt shifts the cam */
 static void pat_nb(sim *s, p_s32 cam_sync, p_s32 vvt)
 {
-    static const p_s32 teeth[8] = { 10000L, 17000L, 28000L, 35000L, 46000L, 53000L, 64000L, 71000L };
-    p_s32 cam[3];
-    int i, n = 0;
+    ce_stim_pat p;
 
-    for (i = 0; i < 8; i++) {
-        s->pat[n].ang = teeth[i] - 400;
-        s->pat[n].ch = 0;
-        s->pat[n++].lvl = 0;
-        s->pat[n].ang = teeth[i];
-        s->pat[n].ch = 0;
-        s->pat[n++].lvl = 1;
-    }
-    cam[0] = cam_sync - 3800 + vvt;
-    cam[1] = cam_sync + vvt;
-    cam[2] = cam_sync + CE_REV + vvt;
-    for (i = 0; i < 3; i++) {
-        s->pat[n].ang = ce_wrap(cam[i], CE_CYCLE);
-        s->pat[n].ch = 1;
-        s->pat[n++].lvl = 1;
-        s->pat[n].ang = ce_wrap(cam[i] + 2000, CE_CYCLE);
-        s->pat[n].ch = 1;
-        s->pat[n++].lvl = 0;
-    }
-    s->npat = n;
-    sort_pat(s);
+    ce_stim_pat_nb(&p, cam_sync, vvt);
+    take(s, &p);
 }
 
-/* missing-tooth wheel: teeth rising at off + k * turn / n (k = 0 first after the gap),
-   half a tooth high; on the crank repeated each turn. cam >= 0: one cam tooth rising at
-   cam + vvt, 20 deg high. */
+/* cam < 0: no cam tooth */
 static void pat_wheel(sim *s, int n, int m, int on_cam, p_s32 off, p_s32 cam, p_s32 vvt)
 {
-    p_s32 turn = on_cam ? CE_CYCLE : CE_REV, a;
-    int k, r, cnt = 0;
+    ce_stim_pat p;
 
-    for (r = 0; r < (on_cam ? 1 : 2); r++)
-        for (k = 0; k < n - m; k++) {
-            a = off + (p_s32)k * turn / (p_s32)n + (p_s32)r * CE_REV;
-            s->pat[cnt].ang = ce_wrap(a, CE_CYCLE);
-            s->pat[cnt].ch = 0;
-            s->pat[cnt++].lvl = 1;
-            s->pat[cnt].ang = ce_wrap(a + turn / (p_s32)n / 2, CE_CYCLE);
-            s->pat[cnt].ch = 0;
-            s->pat[cnt++].lvl = 0;
-        }
-    if (cam >= 0) {
-        s->pat[cnt].ang = ce_wrap(cam + vvt, CE_CYCLE);
-        s->pat[cnt].ch = 1;
-        s->pat[cnt++].lvl = 1;
-        s->pat[cnt].ang = ce_wrap(cam + vvt + 2000, CE_CYCLE);
-        s->pat[cnt].ch = 1;
-        s->pat[cnt++].lvl = 0;
-    }
-    s->npat = cnt;
-    sort_pat(s);
+    EQ(ce_stim_pat_wheel(&p, n, m, on_cam, off, cam, vvt), 0);
+    take(s, &p);
 }
 
 static void sim_init(sim *s, int nb)
