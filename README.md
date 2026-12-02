@@ -86,6 +86,39 @@ payload, CRC32).
   (a bench test, the priming squirt) is still running, because a sector erase stalls the
   CPU for 1–2 s.
 
+### Importing a rusEFI tune
+
+`tools/msq2cefi.c` converts a TunerStudio `.msq` saved from rusEFI into a cefi `.msq`:
+
+```
+./build.sh tools
+build/msq2cefi my-rusefi-tune.msq my-cefi-tune.msq      # --pullup 3.3 for a 3.3 V divider
+```
+
+In TunerStudio, open a project made with `ini/cefi.ini`, use File → Load tune (.msq), pick
+the result, check it, then Burn. The tool starts from cefi's factory tune and carries over
+what has a cefi counterpart: VE, ignition and lambda/AFR target tables with their axes
+(resampled by interpolation to cefi's 16×16 and 8×8, AFR divided by the stoichiometric
+ratio), injector flow and dead time, displacement, cylinder count, firing order, ignition
+and injection mode, load mode, the trigger (Miata NA and NB, 60-2, 36-1, 36-2, 32-2 and
+custom toothed wheels), CLT and IAT thermistors (Steinhart-Hart through rusEFI's three
+points, voltages for a 5 V pull-up), MAP and TPS calibration, cranking fuel and dwell,
+warm-up, coolant timing and rev-limit curves, idle targets and PID, fans and rev limit.
+
+It prints a report: every constant mapped (rusEFI name to cefi name), every value clamped to
+cefi's limits, what could not be carried over, and what is missing from the file. The exit
+status is 0, or 2 if the result is written but cefi's tune check would refuse it or a
+setting such as the firing order had to be guessed (the report says which). The tool
+refuses to write over its input. Treat the result as a starting point: check timing with a light
+(`trigger_offset`, edge polarity), the sensor curves against a meter, and everything the
+report lists as not carried over (acceleration enrichment, after-start enrichment, boost,
+VVT, launch, pin assignments). rusEFI's names and units are taken from its public
+`rusefi_config.txt` and `tunerstudio.template.ini`.
+
+`./build.sh test` builds the tool and runs `tests/msq2cefi_test.sh` (a rusEFI-style
+fixture in `tests/fixtures/`, axis rescaling, clamping, and damaged input under the address
+and undefined-behaviour sanitizers).
+
 ## What it does
 
 Every rusEFI feature this board has hardware for, except Lua and a few tools. The full
@@ -131,6 +164,7 @@ src/plat/stm32f4/  STM32F405/407/427/429 (C99, platform-specific per UNIVERSAL_C
 src/plat/qemu/     start-up for running the tests on an emulated Cortex-M4
 tests/             unit tests and an engine simulator
 tools/mkini.c      writes ini/cefi.ini from tools/cefi.ini.in and the tune layout
+tools/msq2cefi.c   host tool: rusEFI .msq -> cefi .msq (see Tuning)
 ```
 
 All times are 32-bit microseconds and all angles are centidegrees from cylinder 1

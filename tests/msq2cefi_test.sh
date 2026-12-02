@@ -1,0 +1,354 @@
+#!/bin/sh
+# msq2cefi_test.sh - tests for tools/msq2cefi.c (run by ./build.sh test).
+# Converts tests/fixtures/rusefi_small.msq and a few inline cases, checks key values in
+# the cefi .msq and the report, and feeds the tool damaged input (also under the address
+# and undefined-behaviour sanitizers when gcc is available).
+cd "$(dirname "$0")/.." || exit 1
+
+TOOL=build/msq2cefi
+SAN=build/msq2cefi_san
+T=build/msq2cefi_test
+FIX=tests/fixtures/rusefi_small.msq
+CORE=$(ls src/core/*.c)
+pass=0
+fail=0
+
+[ -x "$TOOL" ] || { echo "msq2cefi_test: $TOOL not built (./build.sh tools)" >&2; exit 1; }
+rm -rf "$T"
+mkdir -p "$T"
+
+ok() { pass=$((pass + 1)); }
+bad() { fail=$((fail + 1)); echo "FAIL msq2cefi: $1"; }
+
+eq() {  # label got want
+    if [ "$2" = "$3" ]; then ok; else bad "$1: got '$2', want '$3'"; fi
+}
+
+# the text of constant $2 in msq $1 (a scalar or a bit option, quotes removed)
+val() {
+    sed -n "s|.*<constant [^>]*name=\"$2\"[^>]*>\(.*\)</constant>.*|\1|p" "$1" | head -1 | tr -d '"'
+}
+
+# element $3 (0-based) of the array constant $2 in msq $1
+elem() {
+    awk -v n="name=\"$2\"" -v i="$3" '
+        index($0, n) { f = 1; next }
+        f && /<\/constant>/ { exit }
+        f { for (k = 1; k <= NF; k++) a[c++] = $k }
+        END { print a[i] }' "$1"
+}
+
+# the array constant, all values on one line
+arr() {
+    awk -v n="name=\"$2\"" '
+        index($0, n) { f = 1; next }
+        f && /<\/constant>/ { exit }
+        f { for (k = 1; k <= NF; k++) printf "%s ", $k }' "$1" | sed 's/ $//'
+}
+
+report_has() {  # label file pattern
+    if grep -q -- "$3" "$2"; then ok; else bad "$1: report lacks '$3'"; fi
+}
+
+run() {  # in out rep -> status in $rc
+    "$TOOL" "$1" "$2" > "$3" 2>&1
+    rc=$?
+}
+
+# ---------------------------------------------------------------- the main fixture
+
+run $FIX $T/small.msq $T/small.rep
+eq "fixture status" "$rc" 0
+M=$T/small.msq
+
+# every constant of ini/cefi.ini's page, and nothing else, with the ini's signature
+sed -n '/^page = 1/,/^\[/p' ini/cefi.ini | sed -n 's/^   \([a-z0-9_]*\) *= *\(scalar\|array\|bits\).*/\1/p' | sort > $T/ini.names
+sed -n 's/.*<constant [^>]*name="\([^"]*\)".*/\1/p' $M | sort > $T/out.names
+if cmp -s $T/ini.names $T/out.names; then ok; else bad "the .msq constants differ from ini/cefi.ini"; fi
+[ -s $T/ini.names ] && ok || bad "no constants read from ini/cefi.ini"
+sig=$(sed -n 's/^   signature *= *"\(.*\)"/\1/p' ini/cefi.ini | head -1)
+eq "signature" "$(sed -n 's/.*signature="\([^"]*\)".*/\1/p' $M)" "$sig"
+
+# scalars
+eq displacement_cc "$(val $M displacement_cc)" 1800
+eq cylinders "$(val $M cylinders)" 4
+eq trigger_type "$(val $M trigger_type)" "missing-tooth wheel (N-M)"
+eq trig_teeth "$(val $M trig_teeth)" 36
+eq trig_missing "$(val $M trig_missing)" 1
+eq trigger_offset "$(val $M trigger_offset)" -20.0
+eq ign_mode "$(val $M ign_mode)" "coil on plug"
+eq inj_mode "$(val $M inj_mode)" sequential
+eq inj_flow "$(val $M inj_flow)" 330
+eq stoich "$(val $M stoich)" 14.70
+eq rev_limit_clamped "$(val $M rev_limit)" 12000
+eq rev_hyst "$(val $M rev_hyst)" 100
+eq crank_rpm "$(val $M crank_rpm)" 400
+eq crank_advance "$(val $M crank_advance)" 8.0
+eq crank_dwell "$(val $M crank_dwell)" 5.00
+eq map_p0 "$(val $M map_p0)" 10.0
+eq map_p1 "$(val $M map_p1)" 260.0
+eq map_v1 "$(val $M map_v1)" 5.000
+eq tps_v0 "$(val $M tps_v0)" 0.489
+eq tps_v1 "$(val $M tps_v1)" 4.399
+eq fan_on "$(val $M fan_on)" 95.0
+eq fan_off "$(val $M fan_off)" 90.0
+eq idle_mode "$(val $M idle_mode)" "closed loop"
+eq idle_hz "$(val $M idle_hz)" 200
+eq idle_window "$(val $M idle_window)" 250
+eq load_mode "$(val $M load_mode)" "speed density (MAP)"
+
+# lists
+eq firing_order "$(arr $M firing_order)" "1 3 4 2 0 0 0 0 0 0 0 0"
+eq dead_first "$(elem $M dead 0)" 3.000
+eq dead_bins_first "$(elem $M dead_bins 0)" 6.00
+eq dead_bins_last "$(elem $M dead_bins 7)" 16.00
+eq clt_rev_off "$(arr $M clt_rev)" "12000 12000 12000 12000 12000 12000 12000 12000"
+
+# VE: a 4 (rpm) x 3 (load) table becomes 16 x 16 by interpolation; 250 % is clamped to 200
+eq ve_rpm_first "$(elem $M ve_rpm 0)" 1000
+eq ve_rpm_5 "$(elem $M ve_rpm 5)" 2000
+eq ve_rpm_last "$(elem $M ve_rpm 15)" 4000
+eq ve_map_first "$(elem $M ve_map 0)" 20.0
+eq ve_map_last "$(elem $M ve_map 15)" 100.0
+eq ve_0_0 "$(elem $M ve 0)" 40.0
+eq ve_0_1 "$(elem $M ve 1)" 42.0
+eq ve_0_5 "$(elem $M ve 5)" 50.0
+eq ve_0_15 "$(elem $M ve 15)" 70.0
+eq ve_15_0 "$(elem $M ve 240)" 50.0
+eq ve_15_5 "$(elem $M ve 245)" 60.0
+eq ve_15_15 "$(elem $M ve 255)" 200.0
+
+# ignition 2 x 2 -> 16 x 16
+eq ign_rpm_last "$(elem $M ign_rpm 15)" 6000
+eq ign_map_first "$(elem $M ign_map 0)" 30.0
+eq ign_0_0 "$(elem $M ign 0)" 10.0
+eq ign_0_15 "$(elem $M ign 15)" 30.0
+eq ign_15_0 "$(elem $M ign 240)" 5.0
+eq ign_15_15 "$(elem $M ign 255)" 25.0
+
+# AFR table -> lambda by the stoichiometric ratio, 2 x 2 -> 8 x 8
+eq lam_rpm_last "$(elem $M lam_rpm 7)" 6000
+eq lambda_0 "$(elem $M lambda 0)" 1.000
+eq lambda_63 "$(elem $M lambda 63)" 0.800
+
+# thermistor: the curve passes through the three given points (5 V pull-up)
+eq clt_t_20C "$(elem $M clt_t 11)" 20.0
+eq clt_mv_20C "$(elem $M clt_mv 11)" 2.505
+eq clt_mv_m20C "$(elem $M clt_mv 14)" 4.392
+
+# warm-up ratio -> percent, 4 points -> 8
+eq wue_bins_first "$(elem $M wue_bins 0)" -40.0
+eq wue_bins_last "$(elem $M wue_bins 7)" 80.0
+eq wue_first "$(elem $M wue 0)" 180.0
+eq wue_last "$(elem $M wue 7)" 100.0
+
+# cranking: 20 mg x 2.0 at 330 cc/min and 740 g/L -> 9.83 ms
+eq crank_bins_first "$(elem $M crank_bins 0)" -20.0
+eq crank_pw_first "$(elem $M crank_pw 0)" 9.83
+
+# dwell: 3 ms times the battery correction at cefi's bins (6, 12 and 16 V)
+eq dwell_6V "$(elem $M dwell 0)" 4.50
+eq dwell_12V "$(elem $M dwell 3)" 3.00
+eq dwell_16V "$(elem $M dwell 7)" 1.50
+
+# the report
+report_has report "$T/small.rep" "MAPPED"
+report_has report "$T/small.rep" "veTable\[4x3\] *-> ve\[16x16\]"
+report_has report "$T/small.rep" "CLAMPED"
+report_has report "$T/small.rep" "rev_limit: 25000 -> 12000"
+report_has report "$T/small.rep" "ve\[[0-9]*\]: .* -> 200"
+report_has report "$T/small.rep" "wall-wetting"
+report_has report "$T/small.rep" "pin assignments"
+report_has report "$T/small.rep" "tune check accepts"
+
+# ---------------------------------------------------------------- other cases
+
+# an unsupported trigger, 6 cylinders, alpha-N, mass-flow injectors, a MAP table whose
+# axis does not match, a fixed MAP sensor
+cat > $T/other.msq <<'EOF'
+<msq><page number="0">
+<constant name="cylindersCount">6.0</constant>
+<constant name="firingOrder">"1-5-3-6-2-4"</constant>
+<constant name="trigger_type">"Honda K 12+1"</constant>
+<constant name="fuelAlgorithm">"Alpha-N"</constant>
+<constant name="ignOverrideMode">"MAP"</constant>
+<constant name="injectorFlowAsMassFlow">"grams per second"</constant>
+<constant name="injector_flow">5.0</constant>
+<constant name="map_sensor_type">"MPX4100"</constant>
+<constant cols="1" name="veRpmBins" rows="2">1000 5000</constant>
+<constant cols="1" name="veLoadBins" rows="2">0 100</constant>
+<constant cols="2" name="veTable" rows="2">50 60 70 80</constant>
+<constant cols="1" name="ignitionRpmBins" rows="2">1000 5000</constant>
+<constant cols="1" name="ignitionLoadBins" rows="2">0 100</constant>
+<constant cols="2" name="ignitionTable" rows="2">10 12 14 16</constant>
+</page></msq>
+EOF
+run $T/other.msq $T/other.out $T/other.rep
+eq "other status" "$rc" 0
+O=$T/other.out
+eq other_cylinders "$(val $O cylinders)" 6
+eq other_firing "$(arr $O firing_order)" "1 5 3 6 2 4 0 0 0 0 0 0"
+eq other_trigger "$(val $O trigger_type)" "Miata NA CAS (1990-97)"
+eq other_load "$(val $O load_mode)" "alpha-N (TPS)"
+eq other_flow "$(val $O inj_flow)" 405
+eq other_map_p0 "$(val $O map_p0)" 14.3
+eq other_ve_first "$(elem $O ve 0)" 50.0
+eq other_ve_last "$(elem $O ve 255)" 80.0
+report_has other "$T/other.rep" "honda k 12+1"
+report_has other "$T/other.rep" 'ignitionTable: its load axis is MAP'
+report_has other "$T/other.rep" 'cylinders 5..6 have no injector'
+
+# a tune cefi's own check rejects: written anyway, status 2
+cat > $T/bad.msq <<'EOF'
+<msq><page><constant name="cylindersCount">3.0</constant>
+<constant name="firingOrder">"1-2-3"</constant>
+<constant name="ignitionMode">"Wasted Spark"</constant></page></msq>
+EOF
+run $T/bad.msq $T/bad.out $T/bad.rep
+eq "rejected tune status" "$rc" 2
+[ -s $T/bad.out ] && ok || bad "rejected tune was not written"
+report_has rejected "$T/bad.rep" 'wasted spark needs an even number'
+
+# firing order that does not fit the cylinder count
+cat > $T/fo.msq <<'EOF'
+<msq><page><constant name="cylindersCount">4.0</constant>
+<constant name="firingOrder">"1-2-3-4-5-6"</constant></page></msq>
+EOF
+run $T/fo.msq $T/fo.out $T/fo.rep
+eq "firing mismatch status" "$rc" 2
+eq fo_kept "$(arr $T/fo.out firing_order)" "1 3 4 2 0 0 0 0 0 0 0 0"
+report_has firing "$T/fo.rep" 'lists 6 cylinders for a 4-cylinder'
+report_has firing_check "$T/fo.rep" 'CHECK: firing_order had to be guessed'
+
+# no usable order for 6 cylinders: one is written, flagged with status 2
+cat > $T/fo6.msq <<'EOF'
+<msq><page><constant name="cylindersCount">6.0</constant>
+<constant name="firingOrder">"1-3-4-2"</constant></page></msq>
+EOF
+run $T/fo6.msq $T/fo6.out $T/fo6.rep
+eq "firing guessed status" "$rc" 2
+eq fo6_written "$(arr $T/fo6.out firing_order)" "1 2 3 4 5 6 0 0 0 0 0 0"
+
+# a flow that is not a flow is not carried over (cefi's factory flow is 212 cc/min)
+cat > $T/flow.msq <<'EOF'
+<msq><page><constant name="injector_flow">-5</constant></page></msq>
+EOF
+run $T/flow.msq $T/flow.out $T/flow.rep
+eq "bad flow status" "$rc" 0
+eq flow_kept "$(val $T/flow.out inj_flow)" 212
+report_has flow "$T/flow.rep" 'is not a flow'
+
+# the output never overwrites the input
+cp $FIX $T/same.msq
+"$TOOL" $T/same.msq $T/same.msq > $T/same.rep 2>&1
+eq "same path status" "$?" 64
+cmp -s $FIX $T/same.msq && ok || bad "input was overwritten"
+
+# non-numbers and entities are tolerated; defaults stay
+cat > $T/nan.msq <<'EOF'
+<msq><page><constant name="rpmHardLimit">abc</constant>
+<constant name="rpmHardLimitHyst">nan</constant>
+<constant name="cranking_rpm">inf</constant>
+<constant name="map_sensor_type">&quot;Custom&quot;</constant>
+<constant name="displacement">&#49;.&#x38;</constant></page></msq>
+EOF
+run $T/nan.msq $T/nan.out $T/nan.rep
+eq "non-number status" "$rc" 0
+eq nan_rev_limit "$(val $T/nan.out rev_limit)" 7200
+eq nan_crank_rpm "$(val $T/nan.out crank_rpm)" 400
+eq nan_displacement "$(val $T/nan.out displacement_cc)" 1800
+
+# output to stdout, report to stderr
+"$TOOL" $FIX - > $T/stdout.msq 2> $T/stdout.rep
+eq "stdout status" "$?" 0
+eq "stdout starts with xml" "$(head -c 5 $T/stdout.msq)" "<?xml"
+report_has stdout "$T/stdout.rep" 'MAPPED'
+
+# usage and file errors
+"$TOOL" > /dev/null 2>&1
+eq "no arguments" "$?" 64
+"$TOOL" $FIX > /dev/null 2>&1
+eq "one argument" "$?" 64
+"$TOOL" --pullup 99 $FIX $T/x.msq > /dev/null 2>&1
+eq "bad pullup" "$?" 64
+"$TOOL" $T/does-not-exist.msq $T/x.msq > /dev/null 2>&1
+eq "missing input" "$?" 1
+"$TOOL" $FIX $T/no-such-dir/x.msq > /dev/null 2>&1
+eq "unwritable output" "$?" 1
+
+# 3.3 V pull-up changes the thermistor curve
+"$TOOL" --pullup 3.3 $FIX $T/p33.msq > /dev/null 2>&1
+eq "pullup 3.3 clt_mv at 20 C" "$(elem $T/p33.msq clt_mv 11)" 1.653
+
+# ---------------------------------------------------------------- damaged input
+
+BIN=$TOOL
+if command -v gcc > /dev/null 2>&1; then
+    # shellcheck disable=SC2086
+    if gcc -std=c99 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc/core \
+        tools/msq2cefi.c $CORE -o $SAN -lm 2> $T/san.log; then
+        BIN=$SAN
+    else
+        echo "msq2cefi_test: sanitizer build failed, using the plain tool"
+        cat $T/san.log
+    fi
+fi
+
+D=$T/damaged
+mkdir -p $D
+: > $D/empty.msq
+printf 'not xml at all\n' > $D/text.msq
+printf '<msq></msq>' > $D/noconst.msq
+printf '<msq><constant name="veTable' > $D/cut-attr.msq
+printf '<msq><constant name="veTable" rows="3" cols="3">1 2 3' > $D/cut-text.msq
+printf '<msq><!-- never closed <constant name="a">1</constant>' > $D/cut-comment.msq
+printf '<msq><![CDATA[ never closed <constant name="a">1</constant>' > $D/cut-cdata.msq
+printf '<msq><constant name="a">1</constant><constant' > $D/cut-tag.msq
+printf '<msq><constant name="a"><constant name="b">1</constant></constant></msq>' > $D/nested.msq
+printf '<msq><constant name=a>1</constant><constant name="b" rows=>2</constant></msq>' > $D/noquote.msq
+printf '<msq><constant name="veTable" rows="99999999999" cols="-1">1 2 3</constant></msq>' > $D/bigdims.msq
+printf '<msq><constant name="veTable" rows="99999" cols="99999">1 2 3</constant></msq>' > $D/bigdims2.msq
+printf '<msq><constant name="veTable" rows="2" cols="2">1 2 x 4</constant><constant name="veRpmBins" rows="2" cols="1">1 nan</constant></msq>' > $D/nonnum.msq
+printf '<msq><constant name="a">&#99999999999;&bogus;&&#;&#x;&amp</constant></msq>' > $D/entity.msq
+printf '<msq><constant name="veRpmBins" rows="2" cols="1">5 5</constant><constant name="veLoadBins" rows="2" cols="1">9 1</constant><constant name="veTable" rows="2" cols="2">1 2 3 4</constant></msq>' > $D/unsorted.msq
+printf '<msq><constant name="veRpmBins" rows="1" cols="1">500</constant><constant name="veLoadBins" rows="1" cols="1">50</constant><constant name="veTable" rows="1" cols="1">80</constant></msq>' > $D/onepoint.msq
+printf '<msq><constant name="cylindersCount">1e999</constant><constant name="displacement">-1e308</constant><constant name="rpmHardLimit">99999999999999999999</constant></msq>' > $D/huge.msq
+printf '<msq><constant name="clt_tempC_1">1</constant><constant name="clt_tempC_2">1</constant><constant name="clt_tempC_3">1</constant><constant name="clt_resistance_1">5</constant><constant name="clt_resistance_2">5</constant><constant name="clt_resistance_3">5</constant><constant name="clt_bias_resistor">1</constant></msq>' > $D/thermdeg.msq
+awk 'BEGIN { printf "<msq><constant name=\""; for (i = 0; i < 300000; i++) printf "a"; print "\">1</constant></msq>" }' > $D/longname.msq
+awk 'BEGIN { for (i = 0; i < 200000; i++) printf "<"; print "" }' > $D/lt.msq
+awk 'BEGIN { printf "<msq>"; for (i = 0; i < 30000; i++) printf "<constant name=\"c%d\">1</constant>", i; print "</msq>" }' > $D/many.msq
+awk 'BEGIN { printf "<msq><constant name=\"veTable\" rows=\"300\" cols=\"300\">"; for (i = 0; i < 90000; i++) printf "%d ", i; print "</constant></msq>" }' > $D/bigtable.msq
+head -c 20000 /dev/urandom > $D/random.msq 2> /dev/null
+# the fixture cut at assorted places
+for n in 1 9 60 400 1500 2500 4000 5200; do
+    head -c $n $FIX > $D/trunc$n.msq
+done
+# the fixture with one byte after another replaced
+sed 's/</\&/g' $FIX > $D/noangle.msq
+sed 's/"/ /g' $FIX > $D/noquotes.msq
+sed 's/>/ /g' $FIX > $D/nogt.msq
+
+for f in $D/*.msq; do
+    timeout 60 "$BIN" "$f" $T/dam.out > $T/dam.log 2>&1
+    rc=$?
+    case $rc in
+        0|1|2) ok ;;
+        *) bad "damaged input $(basename "$f"): status $rc"; tail -3 $T/dam.log ;;
+    esac
+done
+for f in empty text noconst; do
+    "$BIN" $D/$f.msq $T/dam.out > /dev/null 2>&1
+    eq "no constants ($f)" "$?" 1
+done
+# the sanitizer build must also pass every fixture case above
+for f in $FIX $T/other.msq $T/bad.msq $T/fo.msq $T/nan.msq; do
+    "$BIN" "$f" $T/dam.out > $T/dam.log 2>&1
+    rc=$?
+    case $rc in
+        0|2) ok ;;
+        *) bad "$(basename "$f") under $(basename "$BIN"): status $rc"; tail -5 $T/dam.log ;;
+    esac
+done
+
+echo "msq2cefi: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

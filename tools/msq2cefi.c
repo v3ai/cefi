@@ -1,0 +1,1979 @@
+/* msq2cefi.c - converts a TunerStudio .msq saved from rusEFI into a cefi .msq.
+ *
+ *   msq2cefi [--pullup V] in.msq out.msq      (out.msq "-" writes to stdout)
+ *
+ * The cefi tune is built on the factory tune (ce_cfg_defaults); every rusEFI constant
+ * that has a cefi counterpart is converted into it, clamped to cefi's limits, and the
+ * result is written as an .msq by cefi's constant names (ini/cefi.ini). A report on
+ * stdout lists what was mapped, what was clamped and what could not be carried over.
+ * Exit status: 0 done, 1 unusable input or output, 2 written but cefi's own tune check
+ * rejects the result or a setting had to be guessed (the report says which), 64 bad
+ * usage.
+ *
+ * rusEFI names, units and enum labels come from rusEFI's public rusefi_config.txt and
+ * tunerstudio.template.ini (github.com/rusefi/rusefi, firmware/integration and
+ * firmware/tunerstudio); no rusEFI code is used. MPX4250 / MPX4100 transfer functions are
+ * from the NXP data sheets.
+ *
+ * Tables are resampled by index: a source axis of n points becomes m points at the
+ * fractional indices i*(n-1)/(m-1), the values are interpolated (bilinear) in the
+ * source's own axis units. Same size means the axes and values are copied unchanged.
+ *
+ * Host tool: C99, standard library, plus the tune layout from src/core. */
+#include <ctype.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "ce_cfg.h"
+#include "ce_version.h"
+
+#define MAX_FILE   (64L * 1024L * 1024L)
+#define MAX_CONST  20000
+#define MAX_ATTR   64
+#define MAX_VALUES (1L << 20)
+
+#if defined(__GNUC__)
+#  define PRINTF_LIKE __attribute__((format(printf, 2, 3)))
+#else
+#  define PRINTF_LIKE
+#endif
+
+/* ================================================================ report */
+
+typedef struct lines {
+    char **v;
+    int n, cap;
+} lines;
+
+static lines r_mapped, r_clamped, r_notes, r_missing, r_skipped;
+static const char *guessed;      /* a setting that had to be guessed: exit 2 */
+
+static void add_line(lines *l, const char *s)
+{
+    if (l->n == l->cap) {
+        int nc = l->cap ? l->cap * 2 : 64;
+        char **nv = (char **)realloc(l->v, (size_t)nc * sizeof(char *));
+        if (!nv)
+            return;
+        l->v = nv;
+        l->cap = nc;
+    }
+    l->v[l->n] = (char *)malloc(strlen(s) + 1);
+    if (l->v[l->n]) {
+        strcpy(l->v[l->n], s);
+        l->n++;
+    }
+}
+
+static void rpt(lines *l, const char *fmt, ...) PRINTF_LIKE;
+static void rpt(lines *l, const char *fmt, ...)
+{
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    add_line(l, buf);
+}
+
+static void free_lines(lines *l)
+{
+    int i;
+    for (i = 0; i < l->n; i++)
+        free(l->v[i]);
+    free(l->v);
+    l->v = NULL;
+    l->n = l->cap = 0;
+}
+
+/* ================================================================ msq reader */
+
+typedef struct kv {
+    char *name, *units, *text;
+    int rows, cols;              /* 0 when the attribute is absent */
+} kv;
+
+static kv *consts;
+static int nconst, capconst;
+static char sig_in[128];
+static int bad_tags;             /* tags that could not be read */
+
+static char *dup_n(const char *s, size_t n)
+{
+    char *p = (char *)malloc(n + 1);
+    if (p) {
+        memcpy(p, s, n);
+        p[n] = 0;
+    }
+    return p;
+}
+
+/* XML text -> plain text: the five named entities and numeric references */
+static char *xml_decode(const char *s, size_t n)
+{
+    char *o = (char *)malloc(n + 1);
+    size_t i = 0, k = 0;
+    if (!o)
+        return NULL;
+    while (i < n) {
+        if (s[i] == '&') {
+            size_t j = i + 1;
+            while (j < n && j - i < 12 && s[j] != ';')
+                j++;
+            if (j < n && s[j] == ';') {
+                size_t len = j - i - 1;
+                const char *e = s + i + 1;
+                int ch = -1;
+                if (len == 3 && !strncmp(e, "amp", 3))
+                    ch = '&';
+                else if (len == 2 && !strncmp(e, "lt", 2))
+                    ch = '<';
+                else if (len == 2 && !strncmp(e, "gt", 2))
+                    ch = '>';
+                else if (len == 4 && !strncmp(e, "quot", 4))
+                    ch = '"';
+                else if (len == 4 && !strncmp(e, "apos", 4))
+                    ch = '\'';
+                else if (len >= 2 && e[0] == '#') {
+                    char tmp[12];
+                    char *end;
+                    long v;
+                    memcpy(tmp, e + 1, len - 1);
+                    tmp[len - 1] = 0;
+                    v = (tmp[0] == 'x' || tmp[0] == 'X') ? strtol(tmp + 1, &end, 16)
+                                                         : strtol(tmp, &end, 10);
+                    if (*end == 0 && v > 0)
+                        ch = v < 128 ? (int)v : '?';
+                }
+                if (ch >= 0) {
+                    o[k++] = (char)ch;
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        o[k++] = s[i++];
+    }
+    o[k] = 0;
+    return o;
+}
+
+static const char *find_str(const char *p, const char *end, const char *pat)
+{
+    size_t m = strlen(pat);
+    for (; p + m <= end; p++)
+        if (*p == pat[0] && !memcmp(p, pat, m))
+            return p;
+    return NULL;
+}
+
+static int is_name_char(int c)
+{
+    return isalnum(c) || c == '_' || c == ':' || c == '-' || c == '.';
+}
+
+typedef struct attr {
+    char name[40];
+    char *val;
+} attr;
+
+/* Reads the attributes of a tag starting after its name. Returns the position after '>'
+   (or at the end of the buffer if the tag is cut off); *selfclose is set for "/>". */
+static const char *read_attrs(const char *p, const char *end, attr *a, int *na, int *selfclose)
+{
+    *na = 0;
+    *selfclose = 0;
+    while (p < end) {
+        while (p < end && isspace((unsigned char)*p))
+            p++;
+        if (p >= end)
+            break;
+        if (*p == '>')
+            return p + 1;
+        if (*p == '/') {
+            if (p + 1 < end && p[1] == '>') {
+                *selfclose = 1;
+                return p + 2;
+            }
+            p++;
+            continue;
+        }
+        if (is_name_char((unsigned char)*p)) {
+            const char *s = p;
+            size_t len;
+            while (p < end && is_name_char((unsigned char)*p))
+                p++;
+            len = (size_t)(p - s);
+            while (p < end && isspace((unsigned char)*p))
+                p++;
+            if (p < end && *p == '=') {
+                char q;
+                const char *vs;
+                p++;
+                while (p < end && isspace((unsigned char)*p))
+                    p++;
+                if (p < end && (*p == '"' || *p == '\'')) {
+                    q = *p++;
+                    vs = p;
+                    while (p < end && *p != q)
+                        p++;
+                    if (*na < MAX_ATTR && len < sizeof(a[0].name)) {
+                        memcpy(a[*na].name, s, len);
+                        a[*na].name[len] = 0;
+                        a[*na].val = xml_decode(vs, (size_t)(p - vs));
+                        (*na)++;
+                    }
+                    if (p < end)
+                        p++;
+                    continue;
+                }
+            }
+            continue;
+        }
+        p++;                     /* stray character inside a tag */
+    }
+    return end;
+}
+
+static const char *attr_get(const attr *a, int na, const char *name)
+{
+    int i;
+    for (i = 0; i < na; i++)
+        if (!strcmp(a[i].name, name))
+            return a[i].val ? a[i].val : "";
+    return NULL;
+}
+
+static int attr_int(const attr *a, int na, const char *name)
+{
+    const char *s = attr_get(a, na, name);
+    char *end;
+    long v;
+    if (!s)
+        return 0;
+    v = strtol(s, &end, 10);
+    return (end != s && v > 0 && v < 100000L) ? (int)v : 0;
+}
+
+static char *trim_copy(const char *s, size_t n)
+{
+    while (n && isspace((unsigned char)*s)) {
+        s++;
+        n--;
+    }
+    while (n && isspace((unsigned char)s[n - 1]))
+        n--;
+    return xml_decode(s, n);
+}
+
+static void add_const(char *name, char *units, char *text, int rows, int cols)
+{
+    int i;
+    if (!name || !units || !text) {
+        free(name);
+        free(units);
+        free(text);
+        return;
+    }
+    for (i = 0; i < nconst; i++)             /* the first definition wins */
+        if (!strcmp(consts[i].name, name)) {
+            free(name);
+            free(units);
+            free(text);
+            return;
+        }
+    if (nconst >= MAX_CONST) {
+        free(name);
+        free(units);
+        free(text);
+        return;
+    }
+    if (nconst == capconst) {
+        int nc = capconst ? capconst * 2 : 1024;
+        kv *nk = (kv *)realloc(consts, (size_t)nc * sizeof(kv));
+        if (!nk) {
+            free(name);
+            free(units);
+            free(text);
+            return;
+        }
+        consts = nk;
+        capconst = nc;
+    }
+    consts[nconst].name = name;
+    consts[nconst].units = units;
+    consts[nconst].text = text;
+    consts[nconst].rows = rows;
+    consts[nconst].cols = cols;
+    nconst++;
+}
+
+/* A tolerant scan: it looks only for <constant> and <versionInfo> elements, so a cut-off
+   or garbled file yields whatever was complete and never reads outside the buffer. */
+static void parse_msq(const char *b, size_t n)
+{
+    const char *p = b, *end = b + n;
+    attr a[MAX_ATTR];
+    int na, sc, i;
+
+    while (p < end) {
+        const char *lt = (const char *)memchr(p, '<', (size_t)(end - p));
+        const char *ns;
+        size_t len;
+        if (!lt)
+            break;
+        p = lt + 1;
+        if (p >= end)
+            break;
+        if (end - p >= 3 && !memcmp(p, "!--", 3)) {
+            const char *e = find_str(p, end, "-->");
+            p = e ? e + 3 : end;
+            continue;
+        }
+        if (end - p >= 8 && !memcmp(p, "![CDATA[", 8)) {
+            const char *e = find_str(p, end, "]]>");
+            p = e ? e + 3 : end;
+            continue;
+        }
+        if (*p == '?' || *p == '!' || *p == '/') {
+            const char *e = (const char *)memchr(p, '>', (size_t)(end - p));
+            p = e ? e + 1 : end;
+            continue;
+        }
+        ns = p;
+        while (p < end && is_name_char((unsigned char)*p))
+            p++;
+        len = (size_t)(p - ns);
+        if (len == 0) {
+            bad_tags++;
+            continue;
+        }
+        if (len == 8 && !memcmp(ns, "constant", 8)) {
+            const char *name, *units;
+            const char *tstart, *tend;
+            p = read_attrs(p, end, a, &na, &sc);
+            name = attr_get(a, na, "name");
+            units = attr_get(a, na, "units");
+            if (!name || !*name) {
+                bad_tags++;
+            } else if (sc) {
+                add_const(dup_n(name, strlen(name)), dup_n(units ? units : "", units ? strlen(units) : 0),
+                          dup_n("", 0), 0, 0);
+            } else {
+                tstart = p;
+                while (p < end && *p != '<')
+                    p++;
+                tend = p;
+                if (p < end && !find_str(p, p + (end - p < 11 ? end - p : 11), "</constant"))
+                    bad_tags++;      /* a nested or foreign tag: take the text up to it */
+                add_const(dup_n(name, strlen(name)), dup_n(units ? units : "", units ? strlen(units) : 0),
+                          trim_copy(tstart, (size_t)(tend - tstart)), attr_int(a, na, "rows"),
+                          attr_int(a, na, "cols"));
+            }
+        } else if (len == 11 && !memcmp(ns, "versionInfo", 11)) {
+            const char *s;
+            p = read_attrs(p, end, a, &na, &sc);
+            s = attr_get(a, na, "signature");
+            if (s) {
+                strncpy(sig_in, s, sizeof(sig_in) - 1);
+                sig_in[sizeof(sig_in) - 1] = 0;
+            }
+        } else {
+            p = read_attrs(p, end, a, &na, &sc);
+        }
+        for (i = 0; i < na; i++)
+            free(a[i].val);
+    }
+}
+
+static void free_consts(void)
+{
+    int i;
+    for (i = 0; i < nconst; i++) {
+        free(consts[i].name);
+        free(consts[i].units);
+        free(consts[i].text);
+    }
+    free(consts);
+    consts = NULL;
+    nconst = capconst = 0;
+}
+
+static const kv *find(const char *name)
+{
+    int i;
+    for (i = 0; i < nconst; i++)
+        if (!strcmp(consts[i].name, name))
+            return &consts[i];
+    return NULL;
+}
+
+static int parse_double(const char *s, size_t n, double *out)
+{
+    char buf[64];
+    char *end;
+    double v;
+    if (n == 0 || n >= sizeof(buf))
+        return 0;
+    memcpy(buf, s, n);
+    buf[n] = 0;
+    v = strtod(buf, &end);
+    if (*end != 0 || !isfinite(v))
+        return 0;
+    *out = v;
+    return 1;
+}
+
+/* a scalar number; 0 if absent or not a number */
+static int get_num(const char *name, double *out)
+{
+    const kv *k = find(name);
+    if (!k)
+        return 0;
+    return parse_double(k->text, strlen(k->text), out);
+}
+
+/* a list or table: all values, row by row. 0 if absent or any value is not a number. */
+static int get_vec(const char *name, double **out, int *n, int *rows, int *cols, const char **units)
+{
+    const kv *k = find(name);
+    const char *p;
+    double *v;
+    long cnt = 0, cap = 64;
+    if (!k)
+        return 0;
+    v = (double *)malloc((size_t)cap * sizeof(double));
+    if (!v)
+        return 0;
+    p = k->text;
+    while (*p) {
+        const char *s;
+        while (isspace((unsigned char)*p))
+            p++;
+        if (!*p)
+            break;
+        s = p;
+        while (*p && !isspace((unsigned char)*p))
+            p++;
+        if (cnt >= cap) {
+            double *nv;
+            cap *= 2;
+            nv = (double *)realloc(v, (size_t)cap * sizeof(double));
+            if (!nv) {
+                free(v);
+                return 0;
+            }
+            v = nv;
+        }
+        if (cnt >= MAX_VALUES || !parse_double(s, (size_t)(p - s), &v[cnt])) {
+            free(v);
+            return 0;
+        }
+        cnt++;
+    }
+    if (cnt == 0) {
+        free(v);
+        return 0;
+    }
+    *out = v;
+    *n = (int)cnt;
+    *rows = k->rows;
+    *cols = k->cols;
+    if (units)
+        *units = k->units;
+    return 1;
+}
+
+/* an enum or text constant, without its quotes, lower case */
+static int get_str(const char *name, char *out, size_t cap)
+{
+    const kv *k = find(name);
+    const char *s;
+    size_t n, i;
+    if (!k)
+        return 0;
+    s = k->text;
+    n = strlen(s);
+    while (n && (s[0] == '"' || isspace((unsigned char)s[0]))) {
+        s++;
+        n--;
+    }
+    while (n && (s[n - 1] == '"' || isspace((unsigned char)s[n - 1])))
+        n--;
+    if (n >= cap)
+        n = cap - 1;
+    for (i = 0; i < n; i++)
+        out[i] = (char)tolower((unsigned char)s[i]);
+    out[n] = 0;
+    return 1;
+}
+
+/* ================================================================ the cefi tune */
+
+static unsigned char page[CE_PAGE_SIZE];
+
+static const ce_field *field(const char *name)
+{
+    int i;
+    for (i = 0; i < ce_cfg_nfields; i++)
+        if (!strcmp(ce_cfg_fields[i].name, name))
+            return &ce_cfg_fields[i];
+    fprintf(stderr, "msq2cefi: internal error: no cefi field '%s'\n", name);
+    exit(70);
+}
+
+static int opt_count(const char *s)
+{
+    int n = 0, inq = 0;
+    for (; *s; s++)
+        if (*s == '"') {
+            if (!inq)
+                n++;
+            inq = !inq;
+        }
+    return n;
+}
+
+/* the i-th quoted option of a bit-field list, copied to out */
+static int opt_get(const char *s, int idx, char *out, size_t cap)
+{
+    int n = -1, inq = 0;
+    size_t k = 0;
+    for (; *s; s++) {
+        if (*s == '"') {
+            if (!inq)
+                n++;
+            else if (n == idx) {
+                out[k] = 0;
+                return 1;
+            }
+            inq = !inq;
+        } else if (inq && n == idx && k + 1 < cap) {
+            out[k++] = *s;
+        }
+    }
+    return 0;
+}
+
+static double field_lo(const ce_field *f)
+{
+    return f->opts[0] ? 0.0 : strtod(f->lo, NULL);
+}
+
+static double field_hi(const ce_field *f)
+{
+    return f->opts[0] ? (double)(opt_count(f->opts) - 1) : strtod(f->hi, NULL);
+}
+
+static double field_scale(const ce_field *f)
+{
+    return f->opts[0] ? 1.0 : strtod(f->scale, NULL);
+}
+
+static void raw_limits(const char *type, long *lo, long *hi)
+{
+    if (!strcmp(type, "U08")) {
+        *lo = 0; *hi = 255;
+    } else if (!strcmp(type, "S08")) {
+        *lo = -128; *hi = 127;
+    } else if (!strcmp(type, "U16")) {
+        *lo = 0; *hi = 65535L;
+    } else if (!strcmp(type, "S16")) {
+        *lo = -32768L; *hi = 32767L;
+    } else {
+        *lo = 0; *hi = 2147483647L;
+    }
+}
+
+static long raw_get(const ce_field *f, int idx)
+{
+    const unsigned char *p = page + f->offset + idx * ce_type_size(f->type);
+    long v;
+    if (!strcmp(f->type, "U08"))
+        return p[0];
+    if (!strcmp(f->type, "S08"))
+        return p[0] >= 128 ? (long)p[0] - 256 : (long)p[0];
+    v = (long)p[0] | ((long)p[1] << 8);
+    if (!strcmp(f->type, "S16") && v >= 32768L)
+        v -= 65536L;
+    return v;
+}
+
+static void raw_put(const ce_field *f, int idx, long v)
+{
+    unsigned char *p = page + f->offset + idx * ce_type_size(f->type);
+    unsigned long u = (unsigned long)(v < 0 ? v + 65536L : v);
+    p[0] = (unsigned char)(u & 0xFFu);
+    if (ce_type_size(f->type) > 1)
+        p[1] = (unsigned char)((u >> 8) & 0xFFu);
+}
+
+/* user-unit value of a field of the tune built so far */
+static double cur(const char *name, int idx)
+{
+    const ce_field *f = field(name);
+    return (double)raw_get(f, idx) * field_scale(f);
+}
+
+/* clamp bookkeeping: one line per field with the first example and a count */
+typedef struct clampent {
+    char name[40];
+    int n;
+    char first[200];
+} clampent;
+static clampent clamps[256];
+static int nclamps;
+
+static void note_clamp(const ce_field *f, int idx, double from, double to)
+{
+    int i;
+    char buf[200];
+    for (i = 0; i < nclamps; i++)
+        if (!strcmp(clamps[i].name, f->name))
+            break;
+    if (i == nclamps) {
+        if (nclamps >= (int)(sizeof(clamps) / sizeof(clamps[0])))
+            return;
+        strncpy(clamps[i].name, f->name, sizeof(clamps[i].name) - 1);
+        clamps[i].name[sizeof(clamps[i].name) - 1] = 0;
+        clamps[i].n = 0;
+        clamps[i].first[0] = 0;
+        nclamps++;
+    }
+    if (clamps[i].n++ == 0) {
+        if (f->rows)
+            snprintf(buf, sizeof(buf), "%s[%d]: %g -> %g (cefi range %s..%s %s)", f->name, idx, from, to,
+                     f->lo, f->hi, f->units);
+        else
+            snprintf(buf, sizeof(buf), "%s: %g -> %g (cefi range %s..%s %s)", f->name, from, to, f->lo,
+                     f->hi, f->units);
+        strcpy(clamps[i].first, buf);
+    }
+}
+
+/* the raw value of `user` in field f, clamped to the field's range */
+static long to_raw(const ce_field *f, int idx, double user)
+{
+    double lo = field_lo(f), hi = field_hi(f), sc = field_scale(f), v = user;
+    long rlo, rhi, r;
+    raw_limits(f->type, &rlo, &rhi);
+    if (v < lo)
+        v = lo;
+    if (v > hi)
+        v = hi;
+    if (v != user)
+        note_clamp(f, idx, user, v);
+    r = (long)floor(v / sc + 0.5);
+    if (r < rlo)
+        r = rlo;
+    if (r > rhi)
+        r = rhi;
+    return r;
+}
+
+static double store(const char *name, int idx, double user)
+{
+    const ce_field *f = field(name);
+    long r = to_raw(f, idx, user);
+    raw_put(f, idx, r);
+    return (double)r * field_scale(f);
+}
+
+/* strictly ascending bin axis (cefi refuses a tune whose bins do not ascend): values are
+   clamped and, where rounding or clamping made neighbours equal, nudged by one step.
+   Returns 0 (and writes nothing) if the range cannot hold n distinct steps. */
+static int store_bins(const char *name, const double *v, int n)
+{
+    const ce_field *f = field(name);
+    long raw[64], rlo, rhi;
+    long lo, hi;
+    int i, moved = 0;
+    if (n > f->rows * f->cols || n > 64)
+        return 0;
+    for (i = 0; i < n; i++)
+        raw[i] = to_raw(f, i, v[i]);
+    raw_limits(f->type, &rlo, &rhi);
+    lo = (long)ceil(field_lo(f) / field_scale(f) - 1e-9);
+    hi = (long)floor(field_hi(f) / field_scale(f) + 1e-9);
+    if (lo < rlo)
+        lo = rlo;
+    if (hi > rhi)
+        hi = rhi;
+    for (i = 1; i < n; i++)
+        if (raw[i] <= raw[i - 1]) {
+            raw[i] = raw[i - 1] + 1;
+            moved++;
+        }
+    if (raw[n - 1] > hi) {
+        raw[n - 1] = hi;
+        for (i = n - 2; i >= 0; i--)
+            if (raw[i] >= raw[i + 1])
+                raw[i] = raw[i + 1] - 1;
+        moved++;
+    }
+    if (raw[0] < lo)
+        return 0;
+    for (i = 0; i < n; i++)
+        raw_put(f, i, raw[i]);
+    if (moved)
+        rpt(&r_notes, "%s: bins were not distinct after rounding and clamping to cefi's range; moved to keep them ascending",
+            name);
+    return 1;
+}
+
+/* ================================================================ interpolation */
+
+static int ascending(const double *x, int n)
+{
+    int i;
+    for (i = 1; i < n; i++)
+        if (!(x[i] > x[i - 1]))
+            return 0;
+    return 1;
+}
+
+static double interp1(const double *xs, const double *ys, int n, double x)
+{
+    int i;
+    if (n == 1 || x <= xs[0])
+        return ys[0];
+    if (x >= xs[n - 1])
+        return ys[n - 1];
+    for (i = 1; i < n; i++)
+        if (x <= xs[i])
+            return ys[i - 1] + (ys[i] - ys[i - 1]) * (x - xs[i - 1]) / (xs[i] - xs[i - 1]);
+    return ys[n - 1];
+}
+
+static double interp2(const double *xs, int nx, const double *ys, int ny, const double *z, double x,
+                      double y)
+{
+    double row[512], col[512];
+    int i, j;
+    if (nx > 512 || ny > 512)
+        return z[0];
+    for (j = 0; j < ny; j++) {
+        for (i = 0; i < nx; i++)
+            row[i] = z[j * nx + i];
+        col[j] = interp1(xs, row, nx, x);
+    }
+    return interp1(ys, col, ny, y);
+}
+
+/* m points at fractional indices of an n-point axis */
+static void index_axis(const double *src, int n, double *dst, int m)
+{
+    int i;
+    for (i = 0; i < m; i++) {
+        double t = m > 1 ? (double)i * (double)(n - 1) / (double)(m - 1) : 0.0;
+        int k = (int)t;
+        double fr = t - (double)k;
+        if (k >= n - 1) {
+            dst[i] = src[n - 1];
+        } else {
+            dst[i] = src[k] + (src[k + 1] - src[k]) * fr;
+        }
+    }
+}
+
+/* ================================================================ unit conversions */
+
+enum { AX_NONE, AX_TEMP, AX_PRESS };
+
+static int units_end_f(const char *u)
+{
+    size_t n = strlen(u);
+    while (n && (isspace((unsigned char)u[n - 1])))
+        n--;
+    return n && (u[n - 1] == 'F' || u[n - 1] == 'f');
+}
+
+static void axis_convert(double *v, int n, const char *units, int mode)
+{
+    int i;
+    char low[40];
+    size_t k;
+    for (k = 0; units[k] && k < sizeof(low) - 1; k++)
+        low[k] = (char)tolower((unsigned char)units[k]);
+    low[k] = 0;
+    if (mode == AX_TEMP && units_end_f(units)) {
+        for (i = 0; i < n; i++)
+            v[i] = (v[i] - 32.0) / 1.8;
+    } else if (mode == AX_PRESS) {
+        if (strstr(low, "psi")) {
+            for (i = 0; i < n; i++)
+                v[i] *= 6.894757;
+        } else if (strstr(low, "bar")) {
+            for (i = 0; i < n; i++)
+                v[i] *= 100.0;
+        }
+    }
+}
+
+/* ================================================================ mapping helpers */
+
+static void mapped(const char *from, const char *to, const char *note)
+{
+    if (note && *note)
+        rpt(&r_mapped, "%-34s -> %-16s %s", from, to, note);
+    else
+        rpt(&r_mapped, "%-34s -> %s", from, to);
+}
+
+static void missing(const char *name)
+{
+    rpt(&r_missing, "%s", name);
+}
+
+/* loads an axis as numbers in common units (deg C, kPa) */
+static int load_axis(const char *name, int mode, double **v, int *n)
+{
+    int rows, cols;
+    const char *units = "";
+    if (!get_vec(name, v, n, &rows, &cols, &units))
+        return 0;
+    axis_convert(*v, *n, units, mode);
+    if (!ascending(*v, *n)) {
+        rpt(&r_skipped, "%s: the bins are not in ascending order; everything that uses them was skipped", name);
+        free(*v);
+        *v = NULL;
+        return 0;
+    }
+    return 1;
+}
+
+/* A 1-D curve: src_x/src_y (same length) -> dst_x/dst_y. With new_axis the destination
+   axis is built from the source axis (by index) and stored; otherwise the destination
+   axis already in the tune is used and the curve is evaluated at its points. yscale and
+   yoff convert the values to cefi's user units. */
+static int map_curve(const char *src_x, const char *src_y, const char *dst_x, const char *dst_y,
+                     int xmode, int new_axis, double yscale, double yoff, const char *note)
+{
+    double *x = NULL, *y = NULL, ax[64], ay[64];
+    int nx, ny, rows, cols, m, i, ok = 0;
+    const ce_field *fy = field(dst_y);
+
+    m = fy->rows;
+    if (!get_vec(src_y, &y, &ny, &rows, &cols, NULL)) {
+        missing(src_y);
+        return 0;
+    }
+    if (!load_axis(src_x, xmode, &x, &nx)) {
+        if (!find(src_x))
+            missing(src_x);
+        free(y);
+        return 0;
+    }
+    if (nx != ny) {
+        rpt(&r_skipped, "%s: %d values but %d bins in %s; skipped", src_y, ny, nx, src_x);
+        goto done;
+    }
+    if (new_axis) {
+        index_axis(x, nx, ax, m);
+        if (!store_bins(dst_x, ax, m)) {
+            rpt(&r_skipped, "%s: the bins do not fit cefi's range for %s; skipped", src_x, dst_x);
+            goto done;
+        }
+    }
+    for (i = 0; i < m; i++)
+        ay[i] = interp1(x, y, nx, cur(dst_x, i)) * yscale + yoff;
+    for (i = 0; i < m; i++)
+        store(dst_y, i, ay[i]);
+    {
+        char from[80], to[80], msg[160];
+        snprintf(from, sizeof(from), "%s[%d]", src_y, ny);
+        snprintf(to, sizeof(to), "%s[%d]", dst_y, m);
+        snprintf(msg, sizeof(msg), "%s%s%s", ny != m ? "resampled" : "", note && *note && ny != m ? "; " : "",
+                 note ? note : "");
+        mapped(from, to, msg);
+    }
+    ok = 1;
+done:
+    free(x);
+    free(y);
+    return ok;
+}
+
+/* A 2-D table. Source rows are the load (y) axis, columns the rpm (x) axis. */
+static int map_table(const char *src_z, const char *src_x, const char *src_y, const char *dst_z,
+                     const char *dst_x, const char *dst_y, int ymode, double zscale, const char *note)
+{
+    double *z = NULL, *x = NULL, *y = NULL, *nz = NULL;
+    double ax[64], ay[64];
+    int nz_n, nx, ny, rows, cols, mx, my, i, j, ok = 0;
+    const ce_field *fz = field(dst_z);
+
+    mx = field(dst_x)->rows;
+    my = field(dst_y)->rows;
+    if (!get_vec(src_z, &z, &nz_n, &rows, &cols, NULL)) {
+        missing(src_z);
+        return 0;
+    }
+    if (!load_axis(src_x, AX_NONE, &x, &nx)) {
+        if (!find(src_x))
+            missing(src_x);
+        goto done;
+    }
+    if (!load_axis(src_y, ymode, &y, &ny)) {
+        if (!find(src_y))
+            missing(src_y);
+        goto done;
+    }
+    if (rows == 0 || cols == 0 || (long)rows * (long)cols != (long)nz_n) {
+        rpt(&r_skipped, "%s: the rows/cols attributes (%d x %d) do not match its %d values; skipped", src_z,
+            rows, cols, nz_n);
+        goto done;
+    }
+    if (rows == ny && cols == nx) {
+        /* as expected */
+    } else if (rows == nx && cols == ny) {
+        double *t = (double *)malloc((size_t)nz_n * sizeof(double));
+        if (!t)
+            goto done;
+        for (j = 0; j < rows; j++)
+            for (i = 0; i < cols; i++)
+                t[i * rows + j] = z[j * cols + i];
+        memcpy(z, t, (size_t)nz_n * sizeof(double));
+        free(t);
+        rpt(&r_notes, "%s: stored with rpm down the rows; transposed", src_z);
+    } else {
+        rpt(&r_skipped, "%s: %d x %d does not match the %d rpm and %d load bins; skipped", src_z, rows, cols,
+            nx, ny);
+        goto done;
+    }
+    nz = (double *)malloc((size_t)(mx * my) * sizeof(double));
+    if (!nz)
+        goto done;
+    index_axis(x, nx, ax, mx);
+    index_axis(y, ny, ay, my);
+    if (!store_bins(dst_x, ax, mx) || !store_bins(dst_y, ay, my)) {
+        rpt(&r_skipped, "%s: the axes do not fit cefi's range; skipped", src_z);
+        goto done;
+    }
+    for (j = 0; j < my; j++)
+        for (i = 0; i < mx; i++)
+            nz[j * mx + i] = interp2(x, nx, y, ny, z, cur(dst_x, i), cur(dst_y, j)) * zscale;
+    for (i = 0; i < mx * my; i++)
+        store(dst_z, i, nz[i]);
+    (void)fz;
+    {
+        char from[80], to[80], msg[200];
+        snprintf(from, sizeof(from), "%s[%dx%d]", src_z, cols, rows);
+        snprintf(to, sizeof(to), "%s[%dx%d]", dst_z, mx, my);
+        snprintf(msg, sizeof(msg), "%s%s%s", (nx != mx || ny != my) ? "resampled by interpolation" : "",
+                 note && *note && (nx != mx || ny != my) ? "; " : "", note ? note : "");
+        mapped(from, to, msg);
+    }
+    ok = 1;
+done:
+    free(z);
+    free(x);
+    free(y);
+    free(nz);
+    return ok;
+}
+
+/* ================================================================ the mapping */
+
+static int has(const char *name)
+{
+    return find(name) != NULL;
+}
+
+/* "1-3-4-2 ..." -> cylinder numbers; returns the count, 0 if it is not a firing order */
+static int parse_firing(const char *s, int *out, int max)
+{
+    int n = 0;
+    if (!strncmp(s, "one cylinder", 12)) {
+        out[0] = 1;
+        return 1;
+    }
+    while (*s) {
+        char *end;
+        long v;
+        if (!isdigit((unsigned char)*s))
+            break;
+        v = strtol(s, &end, 10);
+        if (v < 1 || v > 12 || n >= max)
+            return 0;
+        out[n++] = (int)v;
+        s = end;
+        if (*s == '-' || *s == '_')
+            s++;
+        else
+            break;
+    }
+    return n;
+}
+
+static int is_permutation(const int *v, int n)
+{
+    unsigned seen = 0;
+    int i;
+    for (i = 0; i < n; i++) {
+        if (v[i] < 1 || v[i] > n || (seen & (1u << v[i])))
+            return 0;
+        seen |= 1u << v[i];
+    }
+    return 1;
+}
+
+static void map_engine(void)
+{
+    double v;
+    char s[96];
+    int fo[16], nfo = 0, ncyl = 4, i;
+    int have_fo = 0;
+
+    if (get_str("firingOrder", s, sizeof(s))) {
+        nfo = parse_firing(s, fo, 16);
+        have_fo = nfo > 0;
+        if (!have_fo)
+            rpt(&r_skipped, "firingOrder \"%s\" is not a list of cylinder numbers; kept cefi's", s);
+    } else {
+        missing("firingOrder");
+    }
+    if (get_num("cylindersCount", &v)) {
+        ncyl = (int)store("cylinders", 0, floor(v + 0.5));
+        mapped("cylindersCount", "cylinders", "");
+    } else {
+        missing("cylindersCount");
+        if (have_fo) {
+            ncyl = (int)store("cylinders", 0, (double)nfo);
+            mapped("firingOrder (count)", "cylinders", "cylindersCount is absent");
+        }
+    }
+    if (have_fo && nfo == ncyl && is_permutation(fo, nfo)) {
+        for (i = 0; i < CE_MAXCYL; i++)
+            store("firing_order", i, i < nfo ? (double)fo[i] : 0.0);
+        mapped("firingOrder", "firing_order[12]", "");
+    } else if (ncyl == 4) {
+        /* cefi's factory order is a real 4-cylinder order (1-3-4-2); keep it rather than
+           invent 1-2-3-4 */
+        if (have_fo) {
+            rpt(&r_notes, "firingOrder lists %d cylinders for a 4-cylinder engine (or repeats one); kept cefi's 1-3-4-2. Check firing_order.",
+                nfo);
+            guessed = "firing_order";
+        }
+    } else {
+        /* no order fits this cylinder count: one has to be written for the tune to
+           pass its check, and it is almost certainly wrong */
+        if (have_fo)
+            rpt(&r_notes, "firingOrder lists %d cylinders for a %d-cylinder engine (or repeats one); wrote 1-2-3-...-%d. Set firing_order by hand.",
+                nfo, ncyl, ncyl);
+        else
+            rpt(&r_notes, "no usable firing order for %d cylinders; wrote 1-2-3-...-%d. Set firing_order by hand.",
+                ncyl, ncyl);
+        for (i = 0; i < CE_MAXCYL; i++)
+            store("firing_order", i, i < ncyl ? (double)(i + 1) : 0.0);
+        guessed = "firing_order";
+    }
+    if (ncyl > 4)
+        rpt(&r_notes, "cylinders 5..%d have no injector or coil output yet (cefi's factory tune assigns outputs 1-8 to four cylinders): set inj_pin and ign_pin for the board",
+            ncyl);
+
+    if (get_num("displacement", &v)) {
+        store("displacement_cc", 0, v * 1000.0);
+        mapped("displacement", "displacement_cc", "litres -> cc");
+    } else {
+        missing("displacement");
+    }
+
+    if (get_str("ignitionMode", s, sizeof(s))) {
+        int m = -1;
+        if (!strcmp(s, "single coil"))
+            m = CE_IGN_SINGLE;
+        else if (!strcmp(s, "individual coils"))
+            m = CE_IGN_COP;
+        else if (!strcmp(s, "wasted spark"))
+            m = CE_IGN_WASTED;
+        if (m >= 0) {
+            store("ign_mode", 0, (double)m);
+            mapped("ignitionMode", "ign_mode", "");
+        } else {
+            rpt(&r_skipped, "ignitionMode \"%s\" has no cefi equivalent; kept cefi's", s);
+        }
+    } else {
+        missing("ignitionMode");
+    }
+    if (get_str("injectionMode", s, sizeof(s))) {
+        int m = -1;
+        if (!strcmp(s, "simultaneous"))
+            m = CE_INJ_SIMUL;
+        else if (!strcmp(s, "sequential"))
+            m = CE_INJ_SEQ;
+        else if (!strcmp(s, "batch"))
+            m = CE_INJ_BATCH;
+        if (m >= 0) {
+            store("inj_mode", 0, (double)m);
+            mapped("injectionMode", "inj_mode", "");
+        } else {
+            rpt(&r_skipped, "injectionMode \"%s\" has no cefi equivalent; kept cefi's", s);
+        }
+    } else {
+        missing("injectionMode");
+    }
+    if (get_str("fuelAlgorithm", s, sizeof(s))) {
+        int m = -1;
+        if (strstr(s, "alpha"))
+            m = CE_LOAD_ALPHAN;
+        else if (strstr(s, "maf"))
+            m = CE_LOAD_MAF;
+        else if (strstr(s, "speed"))
+            m = CE_LOAD_SD;
+        if (m >= 0) {
+            store("load_mode", 0, (double)m);
+            mapped("fuelAlgorithm", "load_mode", "");
+        } else {
+            rpt(&r_skipped, "fuelAlgorithm \"%s\" has no cefi equivalent; kept speed density", s);
+        }
+    } else {
+        missing("fuelAlgorithm");
+    }
+}
+
+static void map_trigger(void)
+{
+    char s[96], vm[64];
+    double v, tot, skp;
+    int type = -1, teeth = 0, miss = 0;
+
+    if (!get_str("trigger_type", s, sizeof(s))) {
+        missing("trigger_type");
+        return;
+    }
+    if (!strcmp(s, "miata na")) {
+        type = CE_TRIG_NA_CAS;
+    } else if (!strcmp(s, "miata nb")) {
+        type = CE_TRIG_NB;
+    } else if (!strcmp(s, "60-2")) {
+        type = CE_TRIG_WHEEL; teeth = 60; miss = 2;
+    } else if (!strcmp(s, "36-1")) {
+        type = CE_TRIG_WHEEL; teeth = 36; miss = 1;
+    } else if (!strcmp(s, "36-2")) {
+        type = CE_TRIG_WHEEL; teeth = 36; miss = 2;
+    } else if (!strcmp(s, "32-2")) {
+        type = CE_TRIG_WHEEL; teeth = 32; miss = 2;
+    } else if (!strcmp(s, "custom toothed wheel")) {
+        if (get_num("trigger_customTotalToothCount", &tot) && get_num("trigger_customSkippedToothCount", &skp) &&
+            tot >= 3 && skp >= 1) {
+            type = CE_TRIG_WHEEL;
+            teeth = (int)floor(tot + 0.5);
+            miss = (int)floor(skp + 0.5);
+        }
+    }
+    if (type < 0) {
+        rpt(&r_skipped, "trigger_type \"%s\": cefi decodes Miata NA, Miata NB and missing-tooth wheels with 1-3 missing teeth; kept cefi's trigger. Pick the trigger by hand.",
+            s);
+        return;
+    }
+    store("trigger_type", 0, (double)type);
+    mapped("trigger_type", "trigger_type", s);
+    if (type == CE_TRIG_WHEEL) {
+        store("trig_teeth", 0, (double)teeth);
+        store("trig_missing", 0, (double)miss);
+        store("trig_on_cam", 0, 0.0);
+        mapped("trigger tooth count (name or custom)", "trig_teeth, trig_missing", "total positions, missing");
+        if (get_str("vvtMode1", vm, sizeof(vm)) && !strcmp(vm, "single tooth")) {
+            store("trig_cam", 0, 1.0);
+            mapped("vvtMode1 = Single Tooth", "trig_cam", "one-tooth cam on the second input");
+        } else {
+            store("trig_cam", 0, 0.0);
+        }
+        if (get_num("globalTriggerAngleOffset", &v)) {
+            store("trigger_offset", 0, v == 0.0 ? 0.0 : -v);
+            mapped("globalTriggerAngleOffset", "trigger_offset", "sign reversed (rusEFI: before TDC is positive)");
+            rpt(&r_notes, "trigger_offset = %g from globalTriggerAngleOffset = %g: the two programs define the reference tooth and edge differently. Check with a timing light before the engine runs under load.",
+                v == 0.0 ? 0.0 : -v, v);
+        }
+    } else {
+        rpt(&r_notes, "trigger_offset was not carried over for the Miata trigger; cefi's own base value stays. Check timing with a timing light.");
+    }
+    if (has("invertPrimaryTriggerSignal") || has("invertSecondaryTriggerSignal"))
+        rpt(&r_notes, "trigger edge polarity (invertPrimaryTriggerSignal etc.) was not carried over: it depends on the sensor and its conditioning circuit. Set trigger_invert on the bench.");
+}
+
+static void map_injectors(void)
+{
+    double flow, dens;
+    char s[64];
+
+    if (get_num("injector_flow", &flow) && !(flow > 0.0)) {
+        rpt(&r_skipped, "injector_flow %g is not a flow; kept cefi's", flow);
+    } else if (get_num("injector_flow", &flow)) {
+        dens = cur("fuel_density", 0);
+        if (get_str("injectorFlowAsMassFlow", s, sizeof(s)) && (strstr(s, "gram") || strstr(s, "mass"))) {
+            flow = flow * 60.0 * 1000.0 / dens;
+            mapped("injector_flow", "inj_flow", "g/s -> cc/min at cefi's fuel density");
+        } else {
+            mapped("injector_flow", "inj_flow", "cc/min");
+        }
+        store("inj_flow", 0, flow);
+    } else {
+        missing("injector_flow");
+    }
+
+    if (has("injector_battLagCorrBins") && has("injector_battLagCorr")) {
+        map_curve("injector_battLagCorrBins", "injector_battLagCorr", "dead_bins", "dead", AX_NONE, 1, 1.0, 0.0,
+                  "injector dead time, ms");
+    } else if (has("injector_battLagCorrBattBins") && has("injector_battLagCorrTable")) {
+        double *bv = NULL, *pb = NULL, *tab = NULL, row[64];
+        int nb, np, nt, r, c, k, best = 0;
+        double ref = 0.0;
+        if (get_vec("injector_battLagCorrBattBins", &bv, &nb, &r, &c, NULL) &&
+            get_vec("injector_battLagCorrPressBins", &pb, &np, &r, &c, NULL) &&
+            get_vec("injector_battLagCorrTable", &tab, &nt, &r, &c, NULL) && nb <= 64 && nt == nb * np &&
+            ascending(bv, nb)) {
+            double bestd = 1e30;
+            const char *how = "first pressure row";
+            if (get_num("fuelReferencePressure", &ref)) {
+                for (k = 0; k < np; k++)
+                    if (fabs(pb[k] - ref) < bestd) {
+                        bestd = fabs(pb[k] - ref);
+                        best = k;
+                    }
+                how = "row nearest fuelReferencePressure";
+            }
+            for (k = 0; k < nb; k++)
+                row[k] = tab[best * nb + k];
+            {
+                const ce_field *f = field("dead");
+                double ax[64];
+                int i;
+                index_axis(bv, nb, ax, f->rows);
+                if (store_bins("dead_bins", ax, f->rows)) {
+                    for (i = 0; i < f->rows; i++)
+                        store("dead", i, interp1(bv, row, nb, cur("dead_bins", i)));
+                    mapped("injector_battLagCorrTable", "dead_bins, dead", how);
+                }
+            }
+        } else {
+            rpt(&r_skipped, "injector_battLagCorrTable: could not be read as a pressure x voltage table; dead time kept at cefi's default");
+        }
+        free(bv);
+        free(pb);
+        free(tab);
+    } else {
+        missing("injector_battLagCorr");
+    }
+}
+
+/* effective axis kind of a table: 0 MAP, 1 TPS, 2 other */
+static int axis_kind(const char *override_name)
+{
+    char s[64];
+    if (get_str(override_name, s, sizeof(s))) {
+        if (strstr(s, "map"))
+            return 0;
+        if (strstr(s, "tps"))
+            return 1;
+    }
+    if (get_str("fuelAlgorithm", s, sizeof(s))) {
+        if (strstr(s, "alpha"))
+            return 1;
+        if (strstr(s, "maf"))
+            return 2;
+    }
+    return 0;
+}
+
+static void map_tables(void)
+{
+    int lm = (int)cur("load_mode", 0);
+    int cefi_kind = lm == CE_LOAD_ALPHAN ? 1 : (lm == CE_LOAD_MAF ? 2 : 0);
+    int k;
+    double stoich = cur("stoich", 0);
+    double *z = NULL;
+    int nz, rows, cols;
+    const char *units = "";
+    double zs = 1.0;
+
+    /* VE */
+    k = axis_kind("veOverrideMode");
+    if (k != cefi_kind && has("veTable"))
+        rpt(&r_skipped, "veTable: its load axis is %s but cefi's fuel load is %s; table skipped (kept cefi's)",
+            k == 0 ? "MAP" : (k == 1 ? "TPS" : "MAF"), cefi_kind == 0 ? "MAP" : (cefi_kind == 1 ? "TPS" : "MAF"));
+    else if (k == 2)
+        rpt(&r_skipped, "veTable: MAF load axis has no cefi equivalent; skipped");
+    else
+        map_table("veTable", "veRpmBins", "veLoadBins", "ve", "ve_rpm", "ve_map", k == 0 ? AX_PRESS : AX_NONE, 1.0,
+                  "VE %");
+
+    /* ignition */
+    k = axis_kind("ignOverrideMode");
+    if (k != cefi_kind && has("ignitionTable"))
+        rpt(&r_skipped, "ignitionTable: its load axis is %s but cefi's fuel load is %s; table skipped (kept cefi's)",
+            k == 0 ? "MAP" : (k == 1 ? "TPS" : "MAF"), cefi_kind == 0 ? "MAP" : (cefi_kind == 1 ? "TPS" : "MAF"));
+    else if (k == 2)
+        rpt(&r_skipped, "ignitionTable: MAF load axis has no cefi equivalent; skipped");
+    else
+        map_table("ignitionTable", "ignitionRpmBins", "ignitionLoadBins", "ign", "ign_rpm", "ign_map",
+                  k == 0 ? AX_PRESS : AX_NONE, 1.0, "degrees");
+
+    /* lambda / AFR target: rusEFI keeps lambda or AFR depending on the tuner's display
+       setting; large values are AFR */
+    {
+        const char *tname = has("lambdaTable") ? "lambdaTable" : (has("afrTable") ? "afrTable" : NULL);
+        const char *xn = has("lambdaTable") ? "lambdaRpmBins" : "afrRpmBins";
+        const char *yn = has("lambdaTable") ? "lambdaLoadBins" : "afrLoadBins";
+        if (!tname) {
+            missing("lambdaTable");
+        } else if (get_vec(tname, &z, &nz, &rows, &cols, &units)) {
+            double mx = 0.0;
+            int i;
+            char u[40];
+            size_t q;
+            for (i = 0; i < nz; i++)
+                if (z[i] > mx)
+                    mx = z[i];
+            for (q = 0; units[q] && q < sizeof(u) - 1; q++)
+                u[q] = (char)tolower((unsigned char)units[q]);
+            u[q] = 0;
+            zs = (strstr(u, "afr") || mx > 2.5) ? 1.0 / stoich : 1.0;
+            k = axis_kind("afrOverrideMode");
+            if (k != cefi_kind)
+                rpt(&r_skipped, "%s: its load axis does not match cefi's fuel load; table skipped (kept cefi's)", tname);
+            else
+                map_table(tname, xn, yn, "lambda", "lam_rpm", "lam_map", k == 0 ? AX_PRESS : AX_NONE, zs,
+                          zs != 1.0 ? "AFR / stoich -> lambda" : "lambda");
+            free(z);
+        }
+    }
+
+    if (get_num("stoichRatioPrimary", &zs)) {
+        store("stoich", 0, zs);
+        mapped("stoichRatioPrimary", "stoich", "AFR");
+    } else {
+        missing("stoichRatioPrimary");
+    }
+
+    /* MAF transfer function: kg/h per volt -> g/s */
+    if (cefi_kind == 2) {
+        if (!map_curve("mafDecodingBins", "mafDecoding", "maf_mv", "maf_gs", AX_NONE, 1, 1000.0 / 3600.0, 0.0,
+                       "kg/h -> g/s"))
+            rpt(&r_skipped, "MAF transfer function (mafDecoding) was not carried over");
+    }
+}
+
+static void map_fuel_curves(void)
+{
+    double base, flow, dens, ms_per_unit;
+    const kv *bk;
+    char u[40];
+    size_t q;
+
+    /* warm-up enrichment: a ratio (1.0 = none) -> percent */
+    map_curve("cltFuelCorrBins", "cltFuelCorr", "wue_bins", "wue", AX_TEMP, 1, 100.0, 0.0, "ratio -> %");
+
+    /* cranking: base fuel (mg per cylinder per cycle, or ms) times the coolant factor */
+    bk = find("cranking_baseFuel");
+    if (bk && get_num("cranking_baseFuel", &base)) {
+        flow = cur("inj_flow", 0);
+        dens = cur("fuel_density", 0);
+        for (q = 0; bk->units[q] && q < sizeof(u) - 1; q++)
+            u[q] = (char)tolower((unsigned char)bk->units[q]);
+        u[q] = 0;
+        if (strstr(u, "mg")) {
+            ms_per_unit = 60000.0 / (flow * dens);       /* mg -> ms of injector opening */
+            map_curve("crankingFuelBins", "crankingFuelCoef", "crank_bins", "crank_pw", AX_TEMP, 1, base * ms_per_unit, 0.0,
+                      "cranking_baseFuel mg -> ms at cefi's flow and fuel density");
+        } else {
+            map_curve("crankingFuelBins", "crankingFuelCoef", "crank_bins", "crank_pw", AX_TEMP, 1, base, 0.0,
+                      "cranking_baseFuel ms x coolant factor");
+        }
+    } else if (has("crankingFuelCoef")) {
+        rpt(&r_skipped, "crankingFuelCoef: cranking_baseFuel is absent (this rusEFI version keeps cranking fuel in crankingCycleBaseFuel); cranking pulse kept at cefi's default");
+    }
+}
+
+static void map_ignition_misc(void)
+{
+    const char *vb = "dwellVoltageCorrVoltBins", *vv = "dwellVoltageCorrValues";
+    double *rb = NULL, *dv = NULL, base, *vbx = NULL, *vvv = NULL;
+    int nrb, ndv, nvb, nvv, r, c, i;
+    double v;
+
+    if (get_vec("sparkDwellRpmBins", &rb, &nrb, &r, &c, NULL) && get_vec("sparkDwellValues", &dv, &ndv, &r, &c, NULL) &&
+        nrb == ndv && ascending(rb, nrb)) {
+        const ce_field *f = field("dwell");
+        base = interp1(rb, dv, nrb, 2500.0);
+        if (get_vec(vb, &vbx, &nvb, &r, &c, NULL) && get_vec(vv, &vvv, &nvv, &r, &c, NULL) && nvb == nvv &&
+            ascending(vbx, nvb)) {
+            for (i = 0; i < f->rows; i++)
+                store("dwell", i, base * interp1(vbx, vvv, nvb, cur("dwell_bins", i)));
+            mapped("sparkDwellValues x dwellVoltageCorr*", "dwell[8]",
+                   "dwell at 2500 rpm times the battery correction, at cefi's voltage bins");
+        } else {
+            for (i = 0; i < f->rows; i++)
+                store("dwell", i, base);
+            mapped("sparkDwellValues", "dwell[8]", "dwell at 2500 rpm, flat over battery voltage");
+        }
+        rpt(&r_notes, "dwell: rusEFI's dwell varies with rpm and cefi's with battery voltage; the value at 2500 rpm was used (%g ms before the voltage correction). Check against your coil's data sheet.",
+            base);
+    } else {
+        missing("sparkDwellValues");
+    }
+    free(rb);
+    free(dv);
+    free(vbx);
+    free(vvv);
+
+    if (get_num("ignitionDwellForCrankingMs", &v)) {
+        store("crank_dwell", 0, v);
+        mapped("ignitionDwellForCrankingMs", "crank_dwell", "ms");
+    }
+    if (get_num("crankingTimingAngle", &v)) {
+        store("crank_advance", 0, v);
+        mapped("crankingTimingAngle", "crank_advance", "deg");
+    }
+    if (has("cltTimingBins") && has("cltTimingExtra"))
+        map_curve("cltTimingBins", "cltTimingExtra", "clt_adv_bins", "clt_adv", AX_TEMP, 1, 1.0, 0.0, "deg");
+}
+
+/* Steinhart-Hart through three (resistance, temperature) points, then the divider
+   voltage at the temperatures of cefi's curve */
+static int sh_coeffs(const double *r, const double *t, double *a, double *b, double *c)
+{
+    double l1 = log(r[0]), l2 = log(r[1]), l3 = log(r[2]);
+    double y1 = 1.0 / (t[0] + 273.15), y2 = 1.0 / (t[1] + 273.15), y3 = 1.0 / (t[2] + 273.15);
+    double g2, g3;
+    if (l1 == l2 || l1 == l3 || l2 == l3 || l1 + l2 + l3 == 0.0)
+        return 0;
+    g2 = (y2 - y1) / (l2 - l1);
+    g3 = (y3 - y1) / (l3 - l1);
+    *c = (g3 - g2) / (l3 - l2) / (l1 + l2 + l3);
+    *b = g2 - *c * (l1 * l1 + l1 * l2 + l2 * l2);
+    *a = y1 - (*b + *c * l1 * l1) * l1;
+    return isfinite(*a) && isfinite(*b) && isfinite(*c) && *c != 0.0;
+}
+
+static double sh_resistance(double a, double b, double c, double tc)
+{
+    double x = (a - 1.0 / (tc + 273.15)) / c;
+    double y = sqrt(pow(b / (3.0 * c), 3.0) + x * x / 4.0);
+    return exp(cbrt(y - x / 2.0) - cbrt(y + x / 2.0));
+}
+
+static void map_thermistor(const char *pfx, const char *tname, const char *vname, double pullup)
+{
+    static const double temps[16] = { 150, 130, 115, 100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 0, -20, -40 };
+    char n[64];
+    double r[3], t[3], bias, a, b, c, volts[16];
+    int i, ok = 1;
+    const kv *k;
+
+    for (i = 0; i < 3; i++) {
+        snprintf(n, sizeof(n), "%s_resistance_%d", pfx, i + 1);
+        if (!get_num(n, &r[i]) || r[i] <= 0.0)
+            ok = 0;
+        snprintf(n, sizeof(n), "%s_tempC_%d", pfx, i + 1);
+        if (!get_num(n, &t[i]))
+            ok = 0;
+        else if ((k = find(n)) != NULL && units_end_f(k->units))
+            t[i] = (t[i] - 32.0) / 1.8;
+    }
+    snprintf(n, sizeof(n), "%s_bias_resistor", pfx);
+    if (!get_num(n, &bias) || bias <= 0.0)
+        ok = 0;
+    if (!ok) {
+        snprintf(n, sizeof(n), "%s_resistance_1..3 / %s_tempC_1..3 / %s_bias_resistor", pfx, pfx, pfx);
+        missing(n);
+        return;
+    }
+    if (!sh_coeffs(r, t, &a, &b, &c)) {
+        rpt(&r_skipped, "%s thermistor points are degenerate (equal or non-positive resistances); curve kept at cefi's default",
+            pfx);
+        return;
+    }
+    for (i = 0; i < 16; i++) {
+        double rt = sh_resistance(a, b, c, temps[i]);
+        volts[i] = pullup * rt / (rt + bias);
+        if (!isfinite(volts[i]))
+            volts[i] = 0.0;
+    }
+    if (!ascending(volts, 16) || !store_bins(vname, volts, 16)) {
+        rpt(&r_skipped, "%s thermistor: the computed curve is not usable as 16 ascending voltages; kept cefi's default", pfx);
+        return;
+    }
+    for (i = 0; i < 16; i++)
+        store(tname, i, temps[i]);
+    snprintf(n, sizeof(n), "%s_resistance/tempC_1..3, bias", pfx);
+    {
+        char to[48], msg[120];
+        snprintf(to, sizeof(to), "%s, %s", vname, tname);
+        snprintf(msg, sizeof(msg), "Steinhart-Hart through 3 points, %g ohm pull-up to %g V", bias, pullup);
+        mapped(n, to, msg);
+    }
+}
+
+static void map_sensors(double pullup)
+{
+    double lo, hi, v0, v1;
+    char s[64];
+    const kv *k;
+
+    map_thermistor("clt", "clt_t", "clt_mv", pullup);
+    map_thermistor("iat", "iat_t", "iat_mv", pullup);
+
+    /* MAP: a straight line from 0 V to 5 V; the fixed sensor types are their data sheets' */
+    if (get_str("map_sensor_type", s, sizeof(s))) {
+        int ok = 0;
+        lo = hi = 0.0;
+        if (!strcmp(s, "custom")) {
+            ok = get_num("map_sensor_lowValue", &lo) && get_num("map_sensor_highValue", &hi) && lo != hi;
+        } else if (!strcmp(s, "mpx4250")) {
+            lo = 10.0; hi = 260.0; ok = 1;
+        } else if (!strcmp(s, "mpx4100")) {
+            lo = 14.33; hi = 108.76; ok = 1;
+        }
+        if (ok) {
+            store("map_v0", 0, 0.0);
+            store("map_v1", 0, 5.0);
+            store("map_p0", 0, lo);
+            store("map_p1", 0, hi);
+            mapped("map_sensor_type/lowValue/highValue", "map_v0,v1,p0,p1", s);
+            rpt(&r_notes, "MAP calibration: %g kPa at 0 V, %g kPa at 5 V (sensor-side volts).", lo, hi);
+        } else {
+            rpt(&r_skipped, "map_sensor_type \"%s\": a built-in rusEFI curve with no data in this file; set map_v0/v1 and map_p0/p1 for your sensor", s);
+        }
+    } else {
+        missing("map_sensor_type");
+    }
+
+    /* TPS: rusEFI's older files give ADC counts (10 bit, 5 V = 1023), newer ones volts */
+    if (get_num("tpsMin", &v0) && get_num("tpsMax", &v1)) {
+        int counts = 0;
+        if ((k = find("tpsMin")) != NULL) {
+            char u[16];
+            size_t q;
+            for (q = 0; k->units[q] && q < sizeof(u) - 1; q++)
+                u[q] = (char)tolower((unsigned char)k->units[q]);
+            u[q] = 0;
+            counts = strstr(u, "adc") != NULL;
+        }
+        if (counts) {
+            v0 = v0 * 5.0 / 1023.0;
+            v1 = v1 * 5.0 / 1023.0;
+        }
+        if (v0 != v1) {
+            store("tps_v0", 0, v0);
+            store("tps_v1", 0, v1);
+            mapped("tpsMin, tpsMax", "tps_v0, tps_v1", counts ? "ADC counts -> volts (5 V = 1023)" : "volts");
+        } else {
+            rpt(&r_skipped, "tpsMin equals tpsMax; TPS calibration kept at cefi's default");
+        }
+    } else {
+        missing("tpsMin");
+    }
+}
+
+static void map_limits_idle(void)
+{
+    double v;
+    char s[64];
+    double *x = NULL, *y = NULL;
+    int n, ny, r, c, i, any = 0;
+
+    if (get_num("rpmHardLimit", &v)) {
+        store("rev_limit", 0, v);
+        mapped("rpmHardLimit", "rev_limit", "rpm");
+    } else {
+        missing("rpmHardLimit");
+    }
+    if (get_num("rpmHardLimitHyst", &v)) {
+        store("rev_hyst", 0, v);
+        mapped("rpmHardLimitHyst", "rev_hyst", "rpm");
+    }
+    if (get_num("cranking_rpm", &v)) {
+        store("crank_rpm", 0, v);
+        mapped("cranking_rpm", "crank_rpm", "rpm");
+    } else {
+        missing("cranking_rpm");
+    }
+
+    /* coolant rev limit: 0 means "none" in rusEFI; cefi's factory curve is not wanted then */
+    if (get_vec("cltRevLimitRpmBins", &x, &n, &r, &c, NULL) && get_vec("cltRevLimitRpm", &y, &ny, &r, &c, NULL) &&
+        n == ny) {
+        double lim = cur("rev_limit", 0);
+        for (i = 0; i < ny; i++) {
+            if (y[i] > 0.0)
+                any = 1;
+        }
+        if (any) {
+            for (i = 0; i < ny; i++)
+                if (y[i] <= 0.0)
+                    y[i] = lim;
+            if (ascending(x, n)) {
+                double ax[64];
+                const ce_field *f = field("clt_rev");
+                axis_convert(x, n, "", AX_TEMP);
+                index_axis(x, n, ax, f->rows);
+                if (store_bins("clt_rev_bins", ax, f->rows)) {
+                    for (i = 0; i < f->rows; i++)
+                        store("clt_rev", i, interp1(x, y, n, cur("clt_rev_bins", i)));
+                    mapped("cltRevLimitRpm[4]", "clt_rev[8]", "resampled; 0 (no limit) read as the hard limit");
+                }
+            }
+        } else {
+            for (i = 0; i < field("clt_rev")->rows; i++)
+                store("clt_rev", i, lim);
+            mapped("cltRevLimitRpm (all 0)", "clt_rev[8]", "coolant rev limit off: every point set to the hard limit");
+        }
+    }
+    free(x);
+    free(y);
+
+    /* idle */
+    if (get_str("idleMode", s, sizeof(s))) {
+        store("idle_mode", 0, (strstr(s, "closed") || strstr(s, "auto")) ? 1.0 : 0.0);
+        mapped("idleMode", "idle_mode", s);
+    }
+    if (get_num("idle_solenoidFrequency", &v)) {
+        store("idle_hz", 0, v);
+        mapped("idle_solenoidFrequency", "idle_hz", "Hz");
+    }
+    if (get_num("idleRpmPid_pFactor", &v)) {
+        store("idle_p", 0, v);
+        mapped("idleRpmPid_pFactor", "idle_p", "PID units assumed equal");
+    }
+    if (get_num("idleRpmPid_iFactor", &v)) {
+        store("idle_i", 0, v);
+        mapped("idleRpmPid_iFactor", "idle_i", "PID units assumed equal");
+    }
+    if (get_num("idleRpmPid_dFactor", &v)) {
+        store("idle_d", 0, v);
+        mapped("idleRpmPid_dFactor", "idle_d", "PID units assumed equal");
+    }
+    if (get_num("idleRpmPid_minValue", &v)) {
+        store("idle_min", 0, v);
+        mapped("idleRpmPid_minValue", "idle_min", "% (PID output limit)");
+    }
+    if (get_num("idleRpmPid_maxValue", &v)) {
+        store("idle_max", 0, v);
+        mapped("idleRpmPid_maxValue", "idle_max", "% (PID output limit)");
+    }
+    if (get_num("idlePidRpmUpperLimit", &v)) {
+        store("idle_window", 0, v);
+        mapped("idlePidRpmUpperLimit", "idle_window", "rpm above target where closed loop works");
+    }
+    if (get_num("idlePidDeactivationTpsThreshold", &v)) {
+        store("idle_tps", 0, v);
+        mapped("idlePidDeactivationTpsThreshold", "idle_tps", "%");
+    }
+
+    /* idle target by coolant; the open-loop position curve is put on the same bins */
+    if (map_curve("cltIdleRpmBins", "cltIdleRpm", "idle_bins", "idle_target", AX_TEMP, 1, 1.0, 0.0, "rpm")) {
+        double *cv = NULL, man = 0.0, mx = 0.0;
+        int ncv;
+        if (get_vec("cltIdleCorr", &cv, &ncv, &r, &c, NULL)) {
+            for (i = 0; i < ncv; i++)
+                if (cv[i] > mx)
+                    mx = cv[i];
+            free(cv);
+            if (mx <= 10.0) {
+                if (get_num("manIdlePosition", &man))
+                    map_curve("cltIdleCorrBins", "cltIdleCorr", "idle_bins", "idle_open", AX_TEMP, 0, man, 0.0,
+                              "multiplier x manIdlePosition -> %");
+                else
+                    rpt(&r_skipped, "cltIdleCorr is a multiplier but manIdlePosition is absent; idle_open kept at cefi's default");
+            } else {
+                map_curve("cltIdleCorrBins", "cltIdleCorr", "idle_bins", "idle_open", AX_TEMP, 0, 1.0, 0.0, "%");
+            }
+        }
+    }
+
+    /* fans and A/C */
+    if (get_num("fanOnTemperature", &v)) {
+        store("fan_on", 0, v);
+        mapped("fanOnTemperature", "fan_on", "deg C");
+    }
+    if (get_num("fanOffTemperature", &v)) {
+        store("fan_off", 0, v);
+        mapped("fanOffTemperature", "fan_off", "deg C");
+    }
+    if (get_num("fan2OnTemperature", &v)) {
+        store("fan2_on", 0, v);
+        mapped("fan2OnTemperature", "fan2_on", "deg C");
+    }
+    if (get_num("fan2OffTemperature", &v)) {
+        store("fan2_off", 0, v);
+        mapped("fan2OffTemperature", "fan2_off", "deg C");
+    }
+    if (get_num("maxAcTps", &v)) {
+        store("ac_max_tps", 0, v);
+        mapped("maxAcTps", "ac_max_tps", "%");
+    }
+    if (get_num("maxAcClt", &v)) {
+        store("ac_max_clt", 0, v);
+        mapped("maxAcClt", "ac_max_clt", "deg C");
+    }
+}
+
+/* settings present in the file that cefi has no (or a different) counterpart for */
+typedef struct unmapped {
+    const char *key;             /* a constant whose presence means the feature is in the file */
+    const char *what;
+} unmapped;
+
+static const unmapped not_carried[] = {
+    { "tpsAccelEnrichmentThreshold", "acceleration enrichment (tpsAccel*): cefi's is a TPS-rate curve, ae_rate/ae_bins/ae_amt; set it by hand" },
+    { "wwaeTau", "wall-wetting fuel model (wwae*): not in cefi" },
+    { "iatFuelCorrBins", "intake-air fuel correction curve (iatFuelCorr): cefi corrects for air density from the IAT instead" },
+    { "ignitionIatCorrTable", "2-D intake-air timing correction: cefi has a 1-D curve (iat_adv); set it by hand" },
+    { "ignitionCltCorrTable", "2-D coolant timing correction: cefi has a 1-D curve (clt_adv); set it by hand" },
+    { "injectionPhase", "injection timing table (injectionPhase): angle convention differs from cefi's inj_phase; kept cefi's" },
+    { "postCrankingFactor", "post-cranking (after-start) enrichment: cefi's ase_bins/ase/ase_time are percent over time; set them by hand" },
+    { "launchControlEnabled", "launch control (launch*): set cefi's launch_* by hand" },
+    { "multisparkMaxRpm", "multispark: not in cefi" },
+    { "etbFunctions", "electronic throttle (etb*, pedal, TPS2): not in cefi (roadmap)" },
+    { "idle_stepperStepPin", "stepper idle valve: not in cefi (roadmap); cefi drives a PWM idle valve" },
+    { "stft_deadband", "closed-loop fuel trim (stft*, ltft*): cefi's stft_* settings are different; set them by hand" },
+    { "boostPid_pFactor", "boost control (boost*, turbo*): set cefi's boost_* by hand" },
+    { "vvtMode1", "variable cam timing and cam-input settings (vvt*, camInputs): cefi supports NB2 VVT only; set vvt_* by hand" },
+    { "flexSensorPin", "flex fuel (flex*): set cefi's flex_* by hand" },
+    { "knockBandCustom", "knock detection (knock*): set cefi's knock_* by hand" },
+    { "canNbcType", "CAN settings (can*, canTx*): set cefi's can_* by hand" },
+    { "gppwm1_pin", "general-purpose PWM channels (gppwm*): set cefi's gp1/gp2 by hand" },
+    { "tChargeMode", "charge-temperature model (tCharge*): not in cefi" },
+    { "luaScript", "Lua script: cefi has no Lua" },
+    { NULL, NULL }
+};
+
+static void report_unmapped(void)
+{
+    int i, pins = 0;
+    for (i = 0; not_carried[i].key; i++)
+        if (has(not_carried[i].key))
+            rpt(&r_notes, "not carried over: %s", not_carried[i].what);
+    for (i = 0; i < nconst; i++) {
+        size_t n = strlen(consts[i].name);
+        if (n > 3 && !strcmp(consts[i].name + n - 3, "Pin") && consts[i].text[0] != 0 &&
+            strcmp(consts[i].text, "\"NONE\"") != 0)
+            pins++;
+    }
+    if (pins)
+        rpt(&r_notes, "not carried over: %d output/input pin assignments (*Pin): cefi's outputs and inputs come from the board definition and the tune's out_*/inj_pin/ign_pin; check the Outputs dialogs",
+            pins);
+}
+
+/* ================================================================ output */
+
+static void xml_out(FILE *o, const char *s)
+{
+    for (; *s; s++) {
+        if (*s == '&')
+            fputs("&amp;", o);
+        else if (*s == '<')
+            fputs("&lt;", o);
+        else if (*s == '>')
+            fputs("&gt;", o);
+        else
+            fputc(*s, o);
+    }
+}
+
+static void write_msq(FILE *o)
+{
+    int i, j, k;
+    char opt[128];
+
+    fputs("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n", o);
+    fputs("<msq xmlns=\"http://www.msefi.com/:msq\">\n", o);
+    fputs("    <bibliography author=\"msq2cefi\" writeDate=\"imported\"/>\n", o);
+    fprintf(o, "    <versionInfo fileFormat=\"5.0\" firmwareInfo=\"cefi %s\" nPages=\"1\" signature=\"%s\"/>\n",
+            CE_VERSION, CE_SIGNATURE);
+    fprintf(o, "    <page number=\"0\" size=\"%d\">\n", CE_PAGE_SIZE);
+    for (i = 0; i < ce_cfg_nfields; i++) {
+        const ce_field *f = &ce_cfg_fields[i];
+        if (f->rows) {
+            fprintf(o, "        <constant cols=\"%d\" digits=\"%d\" name=\"%s\" rows=\"%d\" units=\"", f->cols,
+                    f->digits, f->name, f->rows);
+            xml_out(o, f->units);
+            fputs("\">\n", o);
+            for (j = 0; j < f->rows; j++) {
+                fputs("         ", o);
+                for (k = 0; k < f->cols; k++)
+                    fprintf(o, "%s%.*f", k ? " " : "", f->digits,
+                            (double)raw_get(f, j * f->cols + k) * field_scale(f));
+                fputc('\n', o);
+            }
+            fputs("</constant>\n", o);
+        } else if (f->opts[0]) {
+            long v = raw_get(f, 0);
+            if (!opt_get(f->opts, (int)v, opt, sizeof(opt)))
+                opt[0] = 0;
+            fprintf(o, "        <constant name=\"%s\">\"", f->name);
+            xml_out(o, opt);
+            fputs("\"</constant>\n", o);
+        } else {
+            fprintf(o, "        <constant digits=\"%d\" name=\"%s\" units=\"", f->digits, f->name);
+            xml_out(o, f->units);
+            fprintf(o, "\">%.*f</constant>\n", f->digits, (double)raw_get(f, 0) * field_scale(f));
+        }
+    }
+    fputs("    </page>\n", o);
+    fputs("</msq>\n", o);
+}
+
+/* ================================================================ main */
+
+static void print_list(FILE *o, const char *title, lines *l)
+{
+    int i;
+    if (!l->n)
+        return;
+    fprintf(o, "\n%s (%d)\n", title, l->n);
+    for (i = 0; i < l->n; i++)
+        fprintf(o, "  %s\n", l->v[i]);
+}
+
+static char *read_file(const char *path, size_t *n)
+{
+    FILE *f = fopen(path, "rb");
+    char *b;
+    long len;
+    size_t got;
+    if (!f)
+        return NULL;
+    if (fseek(f, 0, SEEK_END) != 0 || (len = ftell(f)) < 0 || len > MAX_FILE || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return NULL;
+    }
+    b = (char *)malloc((size_t)len + 1);
+    if (!b) {
+        fclose(f);
+        return NULL;
+    }
+    got = fread(b, 1, (size_t)len, f);
+    fclose(f);
+    b[got] = 0;
+    *n = got;
+    return b;
+}
+
+static void usage(void)
+{
+    fputs("usage: msq2cefi [--pullup volts] in.msq out.msq\n"
+          "  Converts a TunerStudio .msq saved from rusEFI into a cefi .msq (load it with ini/cefi.ini).\n"
+          "  out.msq \"-\" writes the tune to stdout and the report to stderr.\n"
+          "  --pullup  supply of the CLT/IAT thermistor dividers, volts (default 5.0)\n",
+          stderr);
+}
+
+int main(int argc, char **argv)
+{
+    const char *in = NULL, *out = NULL;
+    double pullup = 5.0;
+    char *buf;
+    size_t n = 0;
+    int i, status = 0;
+    ce_cfg cfg;
+    const char *bad;
+    FILE *rep, *of;
+
+    for (i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--pullup") && i + 1 < argc) {
+            char *end;
+            pullup = strtod(argv[++i], &end);
+            if (*end || !(pullup > 0.5 && pullup < 24.0)) {
+                fprintf(stderr, "msq2cefi: --pullup wants volts between 0.5 and 24\n");
+                return 64;
+            }
+        } else if (!in) {
+            in = argv[i];
+        } else if (!out) {
+            out = argv[i];
+        } else {
+            usage();
+            return 64;
+        }
+    }
+    if (!in || !out) {
+        usage();
+        return 64;
+    }
+    if (strcmp(in, out) == 0) {
+        fprintf(stderr, "msq2cefi: the output would overwrite the rusEFI tune; give another name\n");
+        return 64;
+    }
+    buf = read_file(in, &n);
+    if (!buf) {
+        fprintf(stderr, "msq2cefi: cannot read %s (missing, unreadable or over %ld MiB)\n", in, MAX_FILE >> 20);
+        return 1;
+    }
+    parse_msq(buf, n);
+    free(buf);
+    if (nconst == 0) {
+        fprintf(stderr, "msq2cefi: %s has no <constant> elements; it is not a TunerStudio .msq\n", in);
+        free_consts();
+        return 1;
+    }
+
+    ce_cfg_defaults(&cfg);
+    memset(page, 0, sizeof(page));
+    ce_cfg_encode(&cfg, page);
+
+    map_engine();
+    map_trigger();
+    map_injectors();
+    map_tables();
+    map_fuel_curves();
+    map_ignition_misc();
+    map_sensors(pullup);
+    map_limits_idle();
+    report_unmapped();
+
+    ce_cfg_decode(&cfg, page);
+    bad = ce_cfg_check(&cfg);
+
+    rep = strcmp(out, "-") ? stdout : stderr;
+    fprintf(rep, "msq2cefi: %s (%d constants%s%s) -> %s\n", in, nconst, sig_in[0] ? ", rusEFI " : "", sig_in, out);
+    if (bad_tags)
+        fprintf(rep, "msq2cefi: %d malformed tag(s) in the input were skipped\n", bad_tags);
+    for (i = 0; i < nclamps; i++) {
+        char line[260];
+        if (clamps[i].n > 1)
+            snprintf(line, sizeof(line), "%s (%d values clamped, first shown)", clamps[i].first, clamps[i].n);
+        else
+            snprintf(line, sizeof(line), "%s", clamps[i].first);
+        add_line(&r_clamped, line);
+    }
+    print_list(rep, "MAPPED (rusEFI -> cefi)", &r_mapped);
+    print_list(rep, "CLAMPED to cefi's limits", &r_clamped);
+    print_list(rep, "NOT CARRIED OVER (cefi keeps its factory value)", &r_skipped);
+    print_list(rep, "NOTES AND SETTINGS WITHOUT A CEFI COUNTERPART", &r_notes);
+    print_list(rep, "NOT IN THE INPUT (cefi keeps its factory value)", &r_missing);
+    if (bad) {
+        fprintf(rep, "\nWARNING: cefi's tune check rejects this tune: %s. cefi will refuse to run it until that is fixed.\n",
+                bad);
+        status = 2;
+    } else {
+        fprintf(rep, "\ncefi's tune check accepts the result.\n");
+    }
+    if (guessed) {
+        fprintf(rep, "\nCHECK: %s had to be guessed (see the notes above); set it by hand before running the engine.\n",
+                guessed);
+        status = 2;
+    }
+
+    of = strcmp(out, "-") ? fopen(out, "wb") : stdout;
+    if (!of) {
+        fprintf(stderr, "msq2cefi: cannot write %s\n", out);
+        status = 1;
+    } else {
+        write_msq(of);
+        if (of != stdout && fclose(of) != 0) {
+            fprintf(stderr, "msq2cefi: error writing %s\n", out);
+            status = 1;
+        }
+    }
+    free_lines(&r_mapped);
+    free_lines(&r_clamped);
+    free_lines(&r_notes);
+    free_lines(&r_missing);
+    free_lines(&r_skipped);
+    free_consts();
+    return status;
+}

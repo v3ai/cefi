@@ -70,16 +70,15 @@ NA, NB, 36-1 and 60-2. Coverage: about 5 % of users, plus anyone happy to bench-
 
 ### M1. Make switching cheap (everyone; about 1 month)
 
-1. **Import a rusEFI tune.** A host tool reads a TunerStudio `.msq` saved from rusEFI and
-   writes a cefi `.msq`:
-   - VE, ignition, AFR target, injector and dead-time data;
-   - sensor calibrations;
-   - cylinder count, firing order, the trigger (where cefi has it) and the output
-     assignment;
-   - idle and warm-up settings.
-
-   It lists every setting it could not carry over. `.msq` is plain XML with named
-   constants, so this is a mapping table, not reverse engineering.
+1. **Done: import a rusEFI tune** (`tools/msq2cefi.c`, see README, Tuning). Carried
+   over: VE, ignition and lambda tables with axes (resampled), injector flow and dead
+   time, engine basics, trigger, CLT/IAT/MAP/TPS calibration, cranking, warm-up, dwell,
+   idle, rev limits, fans. It lists every setting it could not carry over. Not yet:
+   after-start and acceleration enrichment, 2-D timing corrections, the injection phase
+   table, boost/VVT/launch settings, output assignments, rusEFI MAP sensor types other
+   than MPX4250/MPX4100, and trigger edge polarity. `trigger_offset` is carried over for
+   wheels with the sign reversed, which must be confirmed with a timing light; the cefi
+   `.msq` has not yet been opened in TunerStudio.
 2. **Tooth logger and trigger scope** in TunerStudio. You can't support new engines
    without seeing their trigger.
 3. **VR or Hall trigger inputs chosen in the tune**, using each board's VR conditioners.
