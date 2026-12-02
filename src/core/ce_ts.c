@@ -1,0 +1,205 @@
+/* ce_ts.c - TunerStudio protocol (universal C). */
+#include <string.h>
+#include "ce_ts.h"
+#include "p_util.h"
+
+void ce_ts_init(ce_ts *s, const ce_ts_hooks *h)
+{
+    memset(s, 0, sizeof(*s));
+    s->h = *h;
+}
+
+/* --- response builders --- */
+static void tx_begin(ce_ts *s, int status)
+{
+    s->txn = 2;
+    s->tx[s->txn++] = (unsigned char)status;
+}
+
+static void tx_bytes(ce_ts *s, const unsigned char *p, size_t n)
+{
+    if (n > CE_TS_TXMAX - 4 - s->txn)
+        n = CE_TS_TXMAX - 4 - s->txn;
+    memcpy(s->tx + s->txn, p, n);
+    s->txn += n;
+}
+
+static void tx_end(ce_ts *s)
+{
+    size_t len = s->txn - 2;
+    ce_wr16be(s->tx, (p_u32)len);
+    p_store_u32be(s->tx + s->txn, ce_crc32(0, s->tx + 2, len));
+    s->txn += 4;
+}
+
+static void tx_status(ce_ts *s, int status)
+{
+    tx_begin(s, status);
+    tx_end(s);
+}
+
+static void tx_raw(ce_ts *s, const char *str)
+{
+    size_t n = strlen(str);
+    if (n > CE_TS_TXMAX)
+        n = CE_TS_TXMAX;
+    memcpy(s->tx, str, n);
+    s->txn = n;
+}
+
+/* page, offset, count from p[1..6]; P_FALSE if the range is outside the page */
+static p_bool get_range(ce_ts *s, const unsigned char *p, size_t n, size_t *off, size_t *cnt)
+{
+    if (n < 7 || ce_rd16le(p + 1) != 0u)
+        return P_FALSE;
+    *off = (size_t)ce_rd16le(p + 3);
+    *cnt = (size_t)ce_rd16le(p + 5);
+    return (p_bool)(*off <= s->h.page_size && *cnt <= s->h.page_size - *off);
+}
+
+static void command(ce_ts *s, const unsigned char *p, size_t n)
+{
+    size_t off, cnt;
+    unsigned char buf[CE_TS_BLOCK];
+
+    switch (p[0]) {
+    case 'Q':
+    case 'S':
+        tx_begin(s, CE_TS_OK);
+        tx_bytes(s, (const unsigned char *)s->h.signature, strlen(s->h.signature));
+        tx_end(s);
+        return;
+    case 'F':
+        tx_begin(s, CE_TS_OK);
+        tx_bytes(s, (const unsigned char *)"001", 3);
+        tx_end(s);
+        return;
+    case 'O':
+        if (n < 5) {
+            tx_status(s, CE_TS_RANGE);
+            return;
+        }
+        off = (size_t)ce_rd16le(p + 1);
+        cnt = (size_t)ce_rd16le(p + 3);
+        if (cnt > CE_TS_BLOCK) {
+            tx_status(s, CE_TS_RANGE);
+            return;
+        }
+        s->h.och(s->h.ctx, buf, off, cnt);
+        tx_begin(s, CE_TS_OK);
+        tx_bytes(s, buf, cnt);
+        tx_end(s);
+        return;
+    case 'R':
+        if (!get_range(s, p, n, &off, &cnt) || cnt > CE_TS_BLOCK) {
+            tx_status(s, CE_TS_RANGE);
+            return;
+        }
+        tx_begin(s, CE_TS_OK);
+        tx_bytes(s, s->h.page + off, cnt);
+        tx_end(s);
+        return;
+    case 'C':
+        if (!get_range(s, p, n, &off, &cnt) || n != 7 + cnt) {
+            tx_status(s, CE_TS_RANGE);
+            return;
+        }
+        memcpy(s->h.page + off, p + 7, cnt);
+        if (s->h.changed)
+            s->h.changed(s->h.ctx, off, cnt);
+        tx_status(s, CE_TS_OK);
+        return;
+    case 'B':
+        if (n < 3 || ce_rd16le(p + 1) != 0u) {
+            tx_status(s, CE_TS_RANGE);
+            return;
+        }
+        tx_status(s, s->h.burn ? s->h.burn(s->h.ctx) : CE_TS_BUSY);
+        return;
+    case 'k':
+        if (!get_range(s, p, n, &off, &cnt)) {
+            tx_status(s, CE_TS_RANGE);
+            return;
+        }
+        tx_begin(s, CE_TS_OK);
+        p_store_u32be(buf, ce_crc32(0, s->h.page + off, cnt));
+        tx_bytes(s, buf, 4);
+        tx_end(s);
+        return;
+    default:
+        tx_status(s, CE_TS_UNKNOWN);
+        return;
+    }
+}
+
+static void drop(ce_ts *s, size_t k)
+{
+    memmove(s->rx, s->rx + k, s->rxn - k);
+    s->rxn -= k;
+}
+
+/* handle at most one command at the start of rx */
+static p_bool parse(ce_ts *s)
+{
+    size_t len;
+
+    if (s->rxn == 0 || s->txn != 0)
+        return P_FALSE;
+    /* frame lengths are < 0x0200, so a first byte of 'Q' (0x51) etc. is a plain probe */
+    if (s->rx[0] >= 2u) {
+        if (s->rx[0] == 'Q' || s->rx[0] == 'S')
+            tx_raw(s, s->h.signature);
+        else if (s->rx[0] == 'F')
+            tx_raw(s, "001");
+        drop(s, 1);
+        return P_TRUE;
+    }
+    if (s->rxn < 2)
+        return P_FALSE;
+    len = (size_t)ce_rd16be(s->rx);
+    if (len == 0 || len + 6 > CE_TS_RXMAX) {
+        drop(s, 1);
+        return P_TRUE;
+    }
+    if (s->rxn < len + 6)
+        return P_FALSE;
+    if (p_load_u32be(s->rx + 2 + len) != ce_crc32(0, s->rx + 2, len)) {
+        s->crc_errors++;
+        tx_status(s, CE_TS_CRC_ERR);
+    } else {
+        s->frames++;
+        command(s, s->rx + 2, len);
+    }
+    drop(s, len + 6);
+    return P_TRUE;
+}
+
+size_t ce_ts_rx(ce_ts *s, const unsigned char *data, size_t n, p_u32 ms)
+{
+    size_t used = 0, k;
+
+    while (used < n && s->txn == 0) {
+        k = CE_TS_RXMAX - s->rxn;
+        if (k > n - used)
+            k = n - used;
+        if (k == 0) {          /* cannot happen (a full buffer always parses); be safe */
+            s->rxn = 0;
+            continue;
+        }
+        memcpy(s->rx + s->rxn, data + used, k);
+        s->rxn += k;
+        used += k;
+        s->rx_ms = ms;
+        while (s->txn == 0 && parse(s))
+            ;
+    }
+    return used;
+}
+
+void ce_ts_tick(ce_ts *s, p_u32 ms)
+{
+    if (s->rxn != 0 && ce_time_since(ms, s->rx_ms) > 200u)
+        s->rxn = 0;
+    while (s->txn == 0 && parse(s))
+        ;
+}

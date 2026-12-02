@@ -1,0 +1,135 @@
+/* ce_cfg.c - tune page encode/decode (universal C). */
+#include <string.h>
+#include "ce_cfg.h"
+#include "p_util.h"
+
+#define CE_X_SFIELD(name, type, off, u, sc, lo, hi, dg, opts) \
+    { #name, #type, off, 0, 0, u, sc, lo, hi, dg, opts },
+#define CE_X_AFIELD(name, type, off, rows, cols, u, sc, lo, hi, dg) \
+    { #name, #type, off, rows, cols, u, sc, lo, hi, dg, "" },
+
+const ce_field ce_cfg_fields[] = {
+    CE_CFG_SCALARS(CE_X_SFIELD)
+    CE_CFG_ARRAYS(CE_X_AFIELD)
+    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+};
+const int ce_cfg_nfields = (int)(sizeof(ce_cfg_fields) / sizeof(ce_cfg_fields[0])) - 1;
+
+int ce_type_size(const char *type)
+{
+    if (strcmp(type, "U08") == 0 || strcmp(type, "S08") == 0)
+        return 1;
+    if (strcmp(type, "U16") == 0 || strcmp(type, "S16") == 0)
+        return 2;
+    if (strcmp(type, "U32") == 0)
+        return 4;
+    return 0;
+}
+
+/* ---- per-type readers/writers on the byte page ---- */
+static ce_t_U08 rd_U08(const unsigned char *p) { return (ce_t_U08)p[0]; }
+static ce_t_S08 rd_S08(const unsigned char *p)
+{
+    return (ce_t_S08)(p[0] >= 0x80u ? (int)p[0] - 256 : (int)p[0]);
+}
+static ce_t_U16 rd_U16(const unsigned char *p) { return (ce_t_U16)ce_rd16le(p); }
+static ce_t_S16 rd_S16(const unsigned char *p) { return (ce_t_S16)ce_rd16le_s(p); }
+static ce_t_U32 rd_U32(const unsigned char *p) { return p_load_u32le(p); }
+
+static void wr_U08(unsigned char *p, ce_t_U08 v) { p[0] = (unsigned char)v; }
+static void wr_S08(unsigned char *p, ce_t_S08 v)
+{
+    p[0] = (unsigned char)(v < 0 ? (int)v + 256 : (int)v);
+}
+static void wr_U16(unsigned char *p, ce_t_U16 v) { ce_wr16le(p, (p_u32)v); }
+static void wr_S16(unsigned char *p, ce_t_S16 v)
+{
+    ce_wr16le(p, v < 0 ? (p_u32)((p_s32)v + 65536L) : (p_u32)v);
+}
+static void wr_U32(unsigned char *p, ce_t_U32 v) { p_store_u32le(p, v); }
+
+#define CE_SIZE_U08 1
+#define CE_SIZE_S08 1
+#define CE_SIZE_U16 2
+#define CE_SIZE_S16 2
+#define CE_SIZE_U32 4
+
+#define CE_X_SDEC(name, type, off, u, sc, lo, hi, dg, opts) \
+    c->name = rd_##type(page + (off));
+#define CE_X_ADEC(name, type, off, rows, cols, u, sc, lo, hi, dg) \
+    for (i = 0; i < (rows) * (cols); i++) \
+        c->name[i] = rd_##type(page + (off) + i * CE_SIZE_##type);
+
+void ce_cfg_decode(ce_cfg *c, const unsigned char *page)
+{
+    int i;
+    CE_CFG_SCALARS(CE_X_SDEC)
+    CE_CFG_ARRAYS(CE_X_ADEC)
+}
+
+#define CE_X_SENC(name, type, off, u, sc, lo, hi, dg, opts) \
+    wr_##type(page + (off), c->name);
+#define CE_X_AENC(name, type, off, rows, cols, u, sc, lo, hi, dg) \
+    for (i = 0; i < (rows) * (cols); i++) \
+        wr_##type(page + (off) + i * CE_SIZE_##type, c->name[i]);
+
+void ce_cfg_encode(const ce_cfg *c, unsigned char *page)
+{
+    int i;
+    CE_CFG_SCALARS(CE_X_SENC)
+    CE_CFG_ARRAYS(CE_X_AENC)
+}
+
+/* every reader/writer is used by some field; keep the unused ones quiet */
+static void ce_cfg_unused(void)
+{
+    P_UNUSED(rd_U08);
+    P_UNUSED(rd_S08);
+    P_UNUSED(rd_U32);
+    P_UNUSED(wr_U08);
+    P_UNUSED(wr_S08);
+    P_UNUSED(wr_U32);
+}
+
+static p_bool ascending(const p_s16 *v, int n)
+{
+    int i;
+    for (i = 1; i < n; i++)
+        if (v[i] <= v[i - 1])
+            return P_FALSE;
+    return P_TRUE;
+}
+
+#define CHECK_BINS(arr) if (!ascending(c->arr, (int)P_ARRAY_LEN(c->arr))) return #arr " bins must ascend"
+
+const char *ce_cfg_check(const ce_cfg *c)
+{
+    ce_cfg_unused();
+    if (c->cylinders != 4)
+        return "only 4 cylinders are supported";
+    if (c->trigger_type > CE_TRIG_NB)
+        return "unknown trigger type";
+    if (c->displacement_cc < 100 || c->inj_flow < 50 || c->fuel_density < 500 || c->stoich < 500)
+        return "engine or injector constants out of range";
+    if (c->rev_limit <= c->crank_rpm || c->rev_hyst >= c->rev_limit)
+        return "rev limit must be above cranking rpm";
+    if (c->max_dwell < 1000 || c->max_dwell > 15000)
+        return "max dwell must be 1-15 ms";
+    if (c->map_v1 <= c->map_v0 || c->tps_v1 == c->tps_v0)
+        return "MAP or TPS calibration voltages are equal";
+    if (c->vref < 3000 || c->an_div < 1000 || c->vbat_div < 1000)
+        return "ADC reference or divider out of range";
+    CHECK_BINS(clt_mv);
+    CHECK_BINS(iat_mv);
+    CHECK_BINS(wue_bins);
+    CHECK_BINS(crank_bins);
+    CHECK_BINS(dead_bins);
+    CHECK_BINS(dwell_bins);
+    CHECK_BINS(ve_rpm);
+    CHECK_BINS(ve_map);
+    CHECK_BINS(ign_rpm);
+    CHECK_BINS(ign_map);
+    CHECK_BINS(lam_rpm);
+    CHECK_BINS(lam_map);
+    return 0;
+}

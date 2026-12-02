@@ -1,0 +1,269 @@
+/* test_basic.c - math, tune layout, fuel model, protocol. */
+#include <string.h>
+#include "t.h"
+#include "ce_math.h"
+#include "ce_cfg.h"
+#include "ce_engine.h"
+#include "ce_ts.h"
+#include "p_util.h"
+
+void test_math(void)
+{
+    static const p_s16 xs[4] = { 0, 10, 20, 40 };
+    static const p_s16 ys[4] = { 100, 200, 100, -100 };
+    static const p_s16 bx[2] = { 0, 100 };
+    static const p_s16 by[2] = { 0, 10 };
+    static const p_s16 z[4] = { 0, 1000, 2000, 3000 };   /* z[row y][col x] */
+    static const unsigned char check[9] = { '1', '2', '3', '4', '5', '6', '7', '8', '9' };
+
+    EQ(ce_muldiv(7, 3, 2), 11);          /* 10.5 rounds away from zero */
+    EQ(ce_muldiv(-7, 3, 2), -11);
+    EQ(ce_muldiv(-1, 1, 3), 0);
+    EQ(ce_muldiv(2147483647L, 2, 2), 2147483647L);
+    EQ(ce_wrap(-1, 72000L), 71999L);
+    EQ(ce_wrap(72000L, 72000L), 0);
+    EQ(ce_wrap(-144001L, 72000L), 71999L);
+    CHECK(ce_time_before(0xFFFFFFF0UL, 5u));
+    CHECK(!ce_time_before(5u, 0xFFFFFFF0UL));
+    CHECK(!ce_time_before(5u, 5u));
+    EQ(ce_time_since(5u, 0xFFFFFFFBUL), 10);
+    EQ(ce_interp1(xs, ys, 4, -5), 100);
+    EQ(ce_interp1(xs, ys, 4, 5), 150);
+    EQ(ce_interp1(xs, ys, 4, 15), 150);
+    EQ(ce_interp1(xs, ys, 4, 30), 0);
+    EQ(ce_interp1(xs, ys, 4, 99), -100);
+    EQ(ce_interp2(bx, 2, by, 2, z, 50, 5), 1500);
+    EQ(ce_interp2(bx, 2, by, 2, z, 100, 10), 3000);
+    EQ(ce_interp2(bx, 2, by, 2, z, -10, 20), 2000);
+    EQ(ce_crc32(0, check, 9), (long)0xCBF43926UL);
+}
+
+void test_cfg(void)
+{
+    static unsigned char page[CE_PAGE_SIZE], page2[CE_PAGE_SIZE];
+    static ce_cfg c, d;
+    static unsigned char used[CE_PAGE_SIZE];
+    int i, k, size, end, ok = 1;
+
+    /* every field inside the page, none overlapping */
+    memset(used, 0, sizeof(used));
+    for (i = 0; i < ce_cfg_nfields; i++) {
+        const ce_field *f = &ce_cfg_fields[i];
+        size = ce_type_size(f->type) * (f->rows ? f->rows * f->cols : 1);
+        end = f->offset + size;
+        if (size <= 0 || end > CE_PAGE_SIZE) {
+            printf("field %s out of the page\n", f->name);
+            ok = 0;
+            continue;
+        }
+        if (f->offset % (ce_type_size(f->type)) != 0) {
+            printf("field %s misaligned\n", f->name);
+            ok = 0;
+        }
+        for (k = f->offset; k < end; k++) {
+            if (used[k]) {
+                printf("field %s overlaps\n", f->name);
+                ok = 0;
+                break;
+            }
+            used[k] = 1;
+        }
+    }
+    CHECK(ok);
+    EQ(ce_cfg_nfields, 54);
+
+    ce_cfg_defaults(&c);
+    CHECK(ce_cfg_check(&c) == 0);
+    memset(page, 0xA5, sizeof(page));
+    ce_cfg_encode(&c, page);
+    ce_cfg_decode(&d, page);
+    memset(page2, 0xA5, sizeof(page2));
+    ce_cfg_encode(&d, page2);
+    CHECK(memcmp(page, page2, sizeof(page)) == 0);
+    EQ(d.displacement_cc, 1597);
+    EQ(d.trigger_offset, 0);
+    EQ(d.clt_t[15], -400);
+    EQ(d.ve[0], 380);                    /* 50 % * (0.70 + 0.30 * 0.2) = 38.0 % */
+    EQ(d.ign[15 * 16 + 15], 195);        /* 30 deg - 0.15 deg/kPa * 70 kPa */
+    EQ(page[0], 1597 & 0xFF);
+    EQ(page[1], 1597 >> 8);
+    EQ(ce_rd16le_s(page + 64 + 2 * 0), 112);   /* clt_mv[0] */
+    t_mix(page, sizeof(page));
+
+    d.ve_rpm[3] = d.ve_rpm[2];
+    CHECK(ce_cfg_check(&d) != 0);
+}
+
+void test_fuel(void)
+{
+    static ce_cfg c;
+    p_u32 us;
+
+    ce_cfg_defaults(&c);
+    /* 1597 cc / 4 cyl, 100 kPa, 20 C, VE 100 %, lambda 1, 14.7:1, 212 cc/min, 740 g/L:
+       air = 100e3 * 399.25e-6 / (287.05 * 293.2) = 474.4 mg; fuel = 32.27 mg;
+       flow = 212 * 0.74 / 60 = 2.6147 mg/ms -> 12.34 ms */
+    us = ce_fuel_us(&c, 1000, 1000, 200, 1000);
+    NEAR(us, 12343, 15);
+    /* scales linearly with VE and MAP, inversely with lambda */
+    NEAR(ce_fuel_us(&c, 500, 1000, 200, 1000), (long)us / 2, 2);
+    NEAR(ce_fuel_us(&c, 1000, 500, 200, 1000), (long)us / 2, 2);
+    NEAR(ce_fuel_us(&c, 1000, 1000, 200, 800), (long)us * 5 / 4, 3);
+    t_mix_u32(us);
+}
+
+/* ---------------------------------------------------------------- protocol */
+
+static unsigned char ts_page[CE_PAGE_SIZE];
+static int ts_changed, ts_burns;
+
+static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
+{
+    size_t i;
+    P_UNUSED(ctx);
+    for (i = 0; i < n; i++)
+        buf[i] = (unsigned char)((off + i) & 0xFFu);
+}
+
+static void ts_chg(void *ctx, size_t off, size_t n)
+{
+    P_UNUSED(ctx);
+    P_UNUSED(off);
+    P_UNUSED(n);
+    ts_changed++;
+}
+
+static int ts_burn(void *ctx)
+{
+    P_UNUSED(ctx);
+    ts_burns++;
+    return CE_TS_BURN_OK;
+}
+
+/* frame `cmd` into buf; returns the length */
+static size_t frame(unsigned char *buf, const unsigned char *cmd, size_t n)
+{
+    ce_wr16be(buf, (p_u32)n);
+    memcpy(buf + 2, cmd, n);
+    p_store_u32be(buf + 2 + n, ce_crc32(0, cmd, n));
+    return n + 6;
+}
+
+/* checks the response frame; returns its status byte, payload copied to out */
+static int reply(ce_ts *s, unsigned char *out, size_t *outn)
+{
+    size_t len;
+    if (s->txn < 7)
+        return -1;
+    len = (size_t)ce_rd16be(s->tx);
+    if (len + 6 != s->txn)
+        return -2;
+    if (p_load_u32be(s->tx + 2 + len) != ce_crc32(0, s->tx + 2, len))
+        return -3;
+    if (out) {
+        memcpy(out, s->tx + 3, len - 1);
+        *outn = len - 1;
+    }
+    s->txn = 0;
+    return s->tx[2];
+}
+
+void test_ts(void)
+{
+    static ce_ts s;
+    ce_ts_hooks h;
+    unsigned char buf[400], out[300], cmd[300];
+    size_t n, outn = 0, i;
+    p_u32 crc;
+
+    memset(&h, 0, sizeof(h));
+    h.page = ts_page;
+    h.page_size = CE_PAGE_SIZE;
+    h.signature = "cefi test";
+    h.och = ts_och;
+    h.changed = ts_chg;
+    h.burn = ts_burn;
+    ce_ts_init(&s, &h);
+
+    /* signature, framed */
+    cmd[0] = 'Q';
+    n = frame(buf, cmd, 1);
+    EQ(ce_ts_rx(&s, buf, n, 1), n);
+    EQ(reply(&s, out, &outn), CE_TS_OK);
+    CHECK(outn == 9 && memcmp(out, "cefi test", 9) == 0);
+
+    /* plain probe */
+    cmd[0] = 'S';
+    ce_ts_rx(&s, cmd, 1, 2);
+    CHECK(s.txn == 9 && memcmp(s.tx, "cefi test", 9) == 0);
+    s.txn = 0;
+
+    /* write 4 bytes at 100, delivered one byte at a time */
+    cmd[0] = 'C';
+    ce_wr16le(cmd + 1, 0);
+    ce_wr16le(cmd + 3, 100);
+    ce_wr16le(cmd + 5, 4);
+    cmd[7] = 1; cmd[8] = 2; cmd[9] = 3; cmd[10] = 4;
+    n = frame(buf, cmd, 11);
+    for (i = 0; i < n; i++)
+        ce_ts_rx(&s, buf + i, 1, 3);
+    EQ(reply(&s, 0, 0), CE_TS_OK);
+    EQ(ts_changed, 1);
+    EQ(ts_page[102], 3);
+
+    /* read it back */
+    cmd[0] = 'R';
+    ce_wr16le(cmd + 5, 4);
+    n = frame(buf, cmd, 7);
+    ce_ts_rx(&s, buf, n, 4);
+    EQ(reply(&s, out, &outn), CE_TS_OK);
+    CHECK(outn == 4 && out[0] == 1 && out[3] == 4);
+
+    /* CRC of the whole page */
+    cmd[0] = 'k';
+    ce_wr16le(cmd + 3, 0);
+    ce_wr16le(cmd + 5, CE_PAGE_SIZE);
+    n = frame(buf, cmd, 7);
+    ce_ts_rx(&s, buf, n, 5);
+    EQ(reply(&s, out, &outn), CE_TS_OK);
+    crc = ce_crc32(0, ts_page, CE_PAGE_SIZE);
+    CHECK(outn == 4 && p_load_u32be(out) == crc);
+
+    /* out of range read, unknown command, bad CRC */
+    cmd[0] = 'R';
+    ce_wr16le(cmd + 3, CE_PAGE_SIZE - 2);
+    ce_wr16le(cmd + 5, 4);
+    n = frame(buf, cmd, 7);
+    ce_ts_rx(&s, buf, n, 6);
+    EQ(reply(&s, 0, 0), CE_TS_RANGE);
+    cmd[0] = 'z';
+    n = frame(buf, cmd, 1);
+    ce_ts_rx(&s, buf, n, 7);
+    EQ(reply(&s, 0, 0), CE_TS_UNKNOWN);
+    cmd[0] = 'Q';
+    n = frame(buf, cmd, 1);
+    buf[n - 1] ^= 1u;
+    ce_ts_rx(&s, buf, n, 8);
+    EQ(reply(&s, 0, 0), CE_TS_CRC_ERR);
+
+    /* two commands in one chunk: the second waits until the first reply is taken */
+    cmd[0] = 'O';
+    ce_wr16le(cmd + 1, 10);
+    ce_wr16le(cmd + 3, 3);
+    n = frame(buf, cmd, 5);
+    cmd[0] = 'B';
+    ce_wr16le(cmd + 1, 0);
+    n += frame(buf + n, cmd, 3);
+    i = ce_ts_rx(&s, buf, n, 9);
+    EQ(i, 11);
+    EQ(reply(&s, out, &outn), CE_TS_OK);
+    CHECK(outn == 3 && out[0] == 10 && out[2] == 12);
+    ce_ts_rx(&s, buf + i, n - i, 9);
+    EQ(reply(&s, 0, 0), CE_TS_BURN_OK);
+    EQ(ts_burns, 1);
+
+    /* partial frame dropped after silence */
+    ce_ts_rx(&s, buf, 3, 10);
+    ce_ts_tick(&s, 300);
+    EQ(s.rxn, 0);
+}

@@ -1,0 +1,66 @@
+/* main.c - test runner. Prints a digest of the engine outputs, so a host run and a
+ * run on the target CPU (QEMU) can be compared byte for byte. */
+#include "t.h"
+#include "ce_math.h"
+
+int t_fail = 0, t_pass = 0;
+p_u32 t_digest = 0;
+
+void t_check(int ok, const char *what, const char *file, int line)
+{
+    if (ok) {
+        t_pass++;
+        return;
+    }
+    t_fail++;
+    printf("FAIL %s:%d: %s\n", file, line, what);
+}
+
+void t_eq(long got, long want, const char *what, const char *file, int line)
+{
+    if (got == want) {
+        t_pass++;
+        return;
+    }
+    t_fail++;
+    printf("FAIL %s:%d: %s = %ld, want %ld\n", file, line, what, got, want);
+}
+
+void t_near(long got, long want, long tol, const char *what, const char *file, int line)
+{
+    long d = got > want ? got - want : want - got;
+    if (d <= tol) {
+        t_pass++;
+        return;
+    }
+    t_fail++;
+    printf("FAIL %s:%d: %s = %ld, want %ld +- %ld\n", file, line, what, got, want, tol);
+}
+
+void t_mix(const unsigned char *p, size_t n)
+{
+    t_digest = ce_crc32(t_digest, p, n);
+}
+
+void t_mix_u32(p_u32 v)
+{
+    unsigned char b[4];
+    b[0] = (unsigned char)(v & 0xFFu);
+    b[1] = (unsigned char)((v >> 8) & 0xFFu);
+    b[2] = (unsigned char)((v >> 16) & 0xFFu);
+    b[3] = (unsigned char)((v >> 24) & 0xFFu);
+    t_mix(b, 4);
+}
+
+int main(void)
+{
+    test_math();
+    test_cfg();
+    test_fuel();
+    test_trig();
+    test_engine();
+    test_ts();
+    printf("digest %08lx\n", (unsigned long)t_digest);
+    printf("%d passed, %d failed\n", t_pass, t_fail);
+    return t_fail ? 1 : 0;
+}
