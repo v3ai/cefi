@@ -1,6 +1,7 @@
 /* ce_cfg.c - tune page encode/decode (universal C). */
 #include <string.h>
 #include "ce_cfg.h"
+#include "ce_trigtab.h"
 #include "p_util.h"
 
 #define CE_X_SFIELD(name, type, off, u, sc, lo, hi, dg, opts) \
@@ -279,8 +280,13 @@ const char *ce_cfg_check(const ce_cfg *c)
     why = check_ranges(c);
     if (why != 0)
         return why;
-    if (c->trigger_type > CE_TRIG_WHEEL)
+    if (c->trigger_type > CE_TRIG_SHAPE)
         return "unknown trigger type";
+    if (c->trigger_type == CE_TRIG_SHAPE) {
+        const char *m = ce_trigtab_check(ce_trigtab_shape(c->trig_shape), c->cylinders);
+        if (m)
+            return m;
+    }
     if (c->trigger_type == CE_TRIG_WHEEL) {
         if (c->trig_teeth < 3 || c->trig_teeth > 120 || c->trig_missing < 1 || c->trig_missing > 3 ||
             c->trig_teeth - c->trig_missing < 2)

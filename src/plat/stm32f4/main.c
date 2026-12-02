@@ -104,7 +104,8 @@ static int layout_changed(const ce_cfg *a, const ce_cfg *b)
     return a->trigger_type != b->trigger_type || a->trigger_invert != b->trigger_invert ||
            a->cam_sync_angle != b->cam_sync_angle || a->trig_teeth != b->trig_teeth ||
            a->trig_missing != b->trig_missing || a->trig_on_cam != b->trig_on_cam ||
-           a->trig_cam != b->trig_cam || outputs_changed(a, b);
+           a->trig_cam != b->trig_cam || a->trig_shape != b->trig_shape ||
+           outputs_changed(a, b);
 }
 
 /* those settings, and the firing order that goes with the cylinder count, from b */
@@ -117,6 +118,7 @@ static void keep_layout(ce_cfg *a, const ce_cfg *b)
     a->trig_missing = b->trig_missing;
     a->trig_on_cam = b->trig_on_cam;
     a->trig_cam = b->trig_cam;
+    a->trig_shape = b->trig_shape;
     a->cylinders = b->cylinders;
     a->pin_tach = b->pin_tach;
     a->pin_iacv = b->pin_iacv;

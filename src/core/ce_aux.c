@@ -3,6 +3,7 @@
  * Run from ce_engine_slow() after the fuel and spark targets; the results go to
  * e->aux_duty / e->aux_hz per output pin, through the pin's configured function. */
 #include "ce_engine.h"
+#include "ce_trigtab.h"
 
 static int din(const ce_engine *e, p_u32 bit, int active_low)
 {
@@ -67,7 +68,8 @@ static void vvt(ce_engine *e, p_u32 dt)
     e->vvt_tgt10 = ce_interp2(c->vvt_rpm, 8, c->vvt_map, 8, c->vvt_target, (p_s32)e->rpm, e->map10);
     /* advance = offset - how late the cam edge came */
     e->vvt_pos10 = t->cam_n ? (p_s32)c->vvt_offset - ce_muldiv(t->cam_dev, 1L, 10L) : 0;
-    e->vvt_cl = c->vvt_on && (t->type == CE_TRIG_NB || (t->type == CE_TRIG_WHEEL && t->mt_use_cam)) &&
+    e->vvt_cl = c->vvt_on && (t->type == CE_TRIG_NB || (t->type == CE_TRIG_WHEEL && t->mt_use_cam) ||
+                (t->type == CE_TRIG_SHAPE && t->tt_shape != 0 && t->tt_shape->ncam > 0)) &&
                 t->sync == CE_SYNC_FULL && t->cam_n > 0u &&
                 e->rpm >= (p_u32)c->vvt_min_rpm && e->clt10 >= (p_s32)c->vvt_min_clt;
     if (!e->vvt_cl) {

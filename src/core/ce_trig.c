@@ -24,8 +24,11 @@
  * trigger_offset from TDC 1). On the crank the position is known modulo 360 deg
  * after the first gap; a cam tooth once per cycle at cam_sync_angle then gives 720.
  * On the cam the wheel gives 720 at the first gap. Rising edges only.
+ *
+ * Table shapes (CE_TRIG_SHAPE) are in ce_trigtab.c.
  */
 #include "ce_trig.h"
+#include "ce_trigtab.h"
 #include "ce_cfg.h"
 
 typedef struct na_tooth {
@@ -85,6 +88,7 @@ static void lose_sync(ce_trig *t)
     t->mt_aftergap = 0;
     t->mt_nr = 0;
     t->mt_camless = 0;
+    ce_trigtab_reset(t);
 }
 
 /* returns P_FALSE if the edge came too soon after the last tooth to be real */
@@ -366,7 +370,7 @@ static p_s32 mt_step(const ce_trig *t, int k)
 }
 
 /* record a tooth `travel` cdeg after the previous one; speed over about 90 deg */
-static void mt_ring(ce_trig *t, p_u32 now, p_s32 travel)
+void ce_trig_ring(ce_trig *t, p_u32 now, p_s32 travel)
 {
     int i, q;
 
@@ -447,7 +451,7 @@ static int mt_crank(ce_trig *t, p_u32 now)
         travel = mt_step(t, t->mt_k);
         t->mt_k++;
     }
-    mt_ring(t, now, travel);
+    ce_trig_ring(t, now, travel);
 
     a = mt_ang(t, t->mt_k);
     if (t->sync == CE_SYNC_FULL) {
@@ -529,6 +533,14 @@ int ce_trig_edge(ce_trig *t, int ch, int level, p_u32 now)
         if (ch == 0)
             return t->mt_n - t->mt_m >= 2 ? mt_crank(t, now) : CE_TRIG_NOTHING;
         mt_cam(t, now);
+        return CE_TRIG_NOTHING;
+    }
+    if (t->type == CE_TRIG_SHAPE) {
+        if (!lv)
+            return CE_TRIG_NOTHING;
+        if (ch == 0)
+            return ce_trigtab_crank(t, now);
+        ce_trigtab_cam(t, now);
         return CE_TRIG_NOTHING;
     }
     if (t->type == CE_TRIG_NA_CAS) {

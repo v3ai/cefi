@@ -6,6 +6,7 @@
 #include "t.h"
 #include "ce_engine.h"
 #include "ce_stim.h"
+#include "ce_trigtab.h"
 
 /* the patterns are the shared ones in ce_stim.c, which the bench firmware plays too */
 typedef ce_stim_edge pat_edge;
@@ -34,6 +35,10 @@ typedef struct sim {
     p_u32 max_coil_on;
     int bad_order;
     p_u16 adc[CE_NAN];
+    /* checks for the table shapes: every position the decoder reports is compared with
+       the simulated engine's real angle */
+    int chk_ang, bad_angle, good_angle;
+    int rises, lose_at, drop_fall;      /* lose the lose_at-th crank rise and its fall */
 } sim;
 
 static sim S;
@@ -50,6 +55,22 @@ static void take(sim *s, const ce_stim_pat *p)
     for (i = 0; i < p->n; i++)
         s->pat[i] = p->e[i];
     s->npat = p->n;
+}
+
+/* order a hand-built pattern by angle (the table-shape tests build theirs edge by edge) */
+static void sort_pat(sim *s)
+{
+    int i, j;
+
+    for (i = 1; i < s->npat; i++) {
+        pat_edge x = s->pat[i];
+        j = i;
+        while (j > 0 && s->pat[j - 1].ang > x.ang) {
+            s->pat[j] = s->pat[j - 1];
+            j--;
+        }
+        s->pat[j] = x;
+    }
 }
 
 static void pat_na(sim *s)
@@ -152,6 +173,31 @@ static void do_action(sim *s, const ce_act *a)
     s->on[o] = a->on;
 }
 
+/* give the pattern's next edge to the engine (or lose it, see lose_at) */
+static void feed_edge(sim *s, p_u32 te)
+{
+    int ch = s->pat[s->pi].ch, lvl = s->pat[s->pi].lvl, r;
+    p_s32 d;
+
+    if (ch == 0 && lvl == 1 && ++s->rises == s->lose_at) {
+        s->drop_fall = 1;
+        return;
+    }
+    if (ch == 0 && lvl == 0 && s->drop_fall) {
+        s->drop_fall = 0;
+        return;
+    }
+    r = ce_engine_edge(&s->e, ch, lvl, te);
+    if (s->chk_ang && r == CE_TRIG_TOOTH) {
+        d = ce_wrap(s->e.trig.angle - angle_at(s, te) + s->e.trig.period / 2, s->e.trig.period) -
+            s->e.trig.period / 2;
+        if (d > 30 || d < -30)
+            s->bad_angle++;
+        else
+            s->good_angle++;
+    }
+}
+
 /* run until time `until`, feeding edges, popping actions, running the slow loop */
 static void run_until(sim *s, p_u32 until, int edges)
 {
@@ -189,7 +235,7 @@ static void run_until(sim *s, p_u32 until, int edges)
         if (!edge_due)
             break;
         s->now = te;
-        ce_engine_edge(&s->e, s->pat[s->pi].ch, s->pat[s->pi].lvl, te);
+        feed_edge(s, te);
         if (++s->pi == s->npat) {
             s->pi = 0;
             s->cyc++;
@@ -569,6 +615,382 @@ static void test_wheels(void)
     EQ(t.sync, CE_SYNC_NONE);
 }
 
+/* ---- table shapes. The patterns are written from each shape's description (see
+   ce_trigtab.c), not from the decoder's tables. Frame: cycle angle after TDC of
+   cylinder 1, pulses 5 deg wide. */
+
+static void pulse(sim *s, p_s32 a, int ch)
+{
+    s->pat[s->npat].ang = ce_wrap(a, CE_CYCLE);
+    s->pat[s->npat].ch = ch;
+    s->pat[s->npat++].lvl = 1;
+    s->pat[s->npat].ang = ce_wrap(a + 500L, CE_CYCLE);
+    s->pat[s->npat].ch = ch;
+    s->pat[s->npat++].lvl = 0;
+}
+
+/* tooth 0 at off (the tune's trigger_offset); vvt shifts the cam teeth */
+static void pat_shape(sim *s, int id, p_s32 off, p_s32 vvt)
+{
+    static const p_s32 tdc[4] = { 0L, 18000L, 36000L, 54000L };   /* cylinders 1 3 2 4 */
+    static const int ncam[4] = { 3, 1, 2, 1 };                    /* cam teeth per group */
+    static const int sub0[4] = { -1, 0, 0, 0 };                   /* first one: x 15 deg */
+    int steps[30], n = 0, r, k, c, i;
+    p_s32 a;
+
+    s->npat = 0;
+    if (id == CE_SHAPE_TOYOTA_36_2) {
+        /* 36 places 10 deg apart, the last two empty: 34 teeth per turn */
+        for (r = 0; r < 2; r++)
+            for (k = 0; k < 34; k++)
+                pulse(s, off + (p_s32)r * CE_REV + (p_s32)k * (p_s32)1000, 0);
+    } else if (id == CE_SHAPE_SUBARU_36_2_2_2) {
+        /* steps between teeth, in 10 deg: 12 of 1, a 3, 15 of 1, a 3 and a 3 */
+        for (i = 0; i < 12; i++)
+            steps[n++] = 1;
+        steps[n++] = 3;
+        for (i = 0; i < 15; i++)
+            steps[n++] = 1;
+        steps[n++] = 3;
+        steps[n++] = 3;
+        for (r = 0; r < 2; r++) {
+            a = off + (p_s32)r * CE_REV;
+            for (i = 0; i < n; i++) {
+                pulse(s, a, 0);
+                a += (p_s32)steps[i] * (p_s32)1000;
+            }
+        }
+    } else {
+        /* crank teeth 97, 65 and 10 deg before each TDC; cam teeth at TDC + 20 deg:
+           3 (15 deg apart, centred), 1, 2 (the 20 and the 35) and 1 */
+        for (c = 0; c < 4; c++) {
+            pulse(s, tdc[c] - 9700L, 0);
+            pulse(s, tdc[c] - 6500L, 0);
+            pulse(s, tdc[c] - 1000L, 0);
+            for (k = 0; k < ncam[c]; k++)
+                pulse(s, tdc[c] + (p_s32)2000 + (p_s32)1500 * (p_s32)(sub0[c] + k) + vvt, 1);
+        }
+    }
+    sort_pat(s);
+}
+
+static int shape_full(int id)
+{
+    return id == CE_SHAPE_SUBARU_6_7;
+}
+
+static p_s32 shape_off(int id)
+{
+    return id == CE_SHAPE_SUBARU_6_7 ? -9700L : -8000L;
+}
+
+static void shape_setup(sim *s, int id, p_s32 vvt, int cyl, const char *order, int ign, int inj)
+{
+    int k;
+
+    sim_init(s, 0);
+    s->c.trigger_type = CE_TRIG_SHAPE;
+    s->c.trig_shape = (p_u8)id;
+    s->c.trigger_offset = (p_s16)(shape_off(id) / 10);
+    s->c.cylinders = (p_u8)cyl;
+    memset(s->c.firing_order, 0, sizeof(s->c.firing_order));
+    for (k = 0; k < cyl; k++)
+        s->c.firing_order[k] = (p_u8)(order[k] - '0');
+    s->c.ign_mode = (p_u8)ign;
+    s->c.inj_mode = (p_u8)inj;
+    if (ce_cfg_check(&s->c)) {
+        printf("  shape %d: tune refused: %s\n", id, ce_cfg_check(&s->c));
+        CHECK(0);
+    }
+    pat_shape(s, id, shape_off(id), vvt);
+    s->chk_ang = 1;
+    sim_start(s);
+}
+
+/* continue the motion after the pattern in s->pat changed, or time passed without
+   edges: find the next edge */
+static void resume(sim *s)
+{
+    p_s32 a = s->ang0 + (p_s32)ce_udiv_round((p_u64)ce_time_since(s->now, s->t_ang0) * CE_CYCLE,
+                                              (p_u64)s->us_cycle);
+    p_s32 w = a % CE_CYCLE;
+
+    s->cyc = a / CE_CYCLE;
+    s->pi = 0;
+    while (s->pi < s->npat && s->pat[s->pi].ang <= w)
+        s->pi++;
+    if (s->pi == s->npat) {
+        s->pi = 0;
+        s->cyc++;
+    }
+}
+
+/* every spark angle, sync level, no errors */
+static void shape(int id, p_s32 vvt, int cyl, const char *order, int ign, int inj, p_u32 rpm,
+                  const char *what)
+{
+    sim *s = &S;
+    int mark;
+
+    shape_setup(s, id, vvt, cyl, order, ign, inj);
+    run(s, 250, 4);
+    CHECK(s->e.trig.sync != CE_SYNC_NONE);
+    ramp(s, 250, rpm);
+    run(s, rpm, 10);
+    mark = s->n;
+    run(s, rpm, 10);
+    EQ(s->e.trig.sync, shape_full(id) ? CE_SYNC_FULL : CE_SYNC_HALF);
+    analyze(s, mark, ign == CE_IGN_SINGLE ? 2 : ign == CE_IGN_COP, inj == CE_INJ_SEQ, what);
+    EQ(s->e.trig.errors, 0);
+    EQ(s->e.trig.noise, 0);
+    EQ(s->bad_angle, 0);
+    CHECK(s->good_angle > 100);
+    if (shape_full(id))
+        NEAR(s->e.trig.cam_dev, vvt, 30);
+}
+
+/* an engine on the shape, then something goes wrong */
+#define ST_CRANK_NOISE 0       /* stray crank edges between teeth */
+#define ST_CAM_NOISE   1       /* stray cam edges */
+#define ST_LOST        2       /* a tooth lost (scen = which one) */
+#define ST_SLOWDOWN    3       /* 4000 -> 800 rpm in one tooth, and back */
+#define ST_STALL       4       /* the engine stops, then cranks again */
+#define ST_CAM_NOISE_START 5   /* a stray cam edge every cycle, from the start */
+#define ST_CAM_STOPS   6       /* the cam signal goes away, then comes back */
+
+/* a stray crank pulse in the low part of the gap after every `every`th tooth */
+static void add_spikes(sim *s, int every)
+{
+    int i, j, n0 = s->npat, cnt = 0;
+    p_s32 a, b, sp;
+
+    for (i = 0; i < n0; i++) {
+        if (s->pat[i].ch != 0 || s->pat[i].lvl != 1 || ++cnt % every != 0)
+            continue;
+        for (j = i + 1; j < n0 && !(s->pat[j].ch == 0 && s->pat[j].lvl == 1); j++)
+            ;
+        a = s->pat[i].ang;
+        b = j < n0 ? s->pat[j].ang : s->pat[0].ang + CE_CYCLE;
+        sp = a + (b - a) * (p_s32)55 / (p_s32)100;
+        s->pat[s->npat].ang = ce_wrap(sp, CE_CYCLE);
+        s->pat[s->npat].ch = 0;
+        s->pat[s->npat++].lvl = 1;
+        s->pat[s->npat].ang = ce_wrap(sp + 50L, CE_CYCLE);
+        s->pat[s->npat].ch = 0;
+        s->pat[s->npat++].lvl = 0;
+    }
+    sort_pat(s);
+}
+
+static void stress(int id, int kind, int scen, const char *what)
+{
+    sim *s = &S;
+    const p_u32 rpm = 4000u;
+    int full = shape_full(id) ? CE_SYNC_FULL : CE_SYNC_HALF, i, n;
+    p_u32 err0, noise0;
+
+    shape_setup(s, id, 0, 4, "1342", shape_full(id) ? CE_IGN_COP : CE_IGN_WASTED,
+                shape_full(id) ? CE_INJ_SEQ : CE_INJ_BATCH);
+    if (kind == ST_CAM_NOISE_START) {
+        /* far from every cam tooth, and from each tooth moved by 180 or 360 deg */
+        pulse(s, 9000L, 1);
+        pulse(s, 45000L, 1);
+        sort_pat(s);
+        resume(s);
+    }
+    run(s, 250, 6);
+    ramp(s, 250, rpm);
+    run(s, rpm, 8);
+    if (kind == ST_CAM_NOISE_START) {
+        EQ(s->e.trig.sync, full);
+        EQ(s->bad_angle, 0);
+        CHECK(s->e.trig.noise > 0u);
+        return;
+    }
+    EQ(s->e.trig.sync, full);
+    EQ(s->e.trig.errors, 0);
+    noise0 = s->e.trig.noise;
+    s->bad_angle = 0;
+    switch (kind) {
+    case ST_CRANK_NOISE:
+        add_spikes(s, 5);
+        resume(s);
+        run(s, rpm, 10);
+        CHECK(s->e.trig.noise > noise0 + 10u);
+        EQ(s->e.trig.errors, 0);
+        EQ(s->e.trig.sync, full);
+        break;
+    case ST_CAM_NOISE:
+        /* where the cam teeth of the other crank turn would be, and in between */
+        pulse(s, 36500L, 1);
+        pulse(s, 54500L, 1);
+        pulse(s, 9000L, 1);
+        pulse(s, 27000L, 1);
+        sort_pat(s);
+        resume(s);
+        run(s, rpm, 10);
+        CHECK(s->e.trig.noise > noise0 + 10u);
+        EQ(s->e.trig.errors, 0);
+        EQ(s->e.trig.sync, full);
+        break;
+    case ST_LOST:
+        s->lose_at = s->rises + scen;
+        run(s, rpm, 5);
+        if (s->e.trig.errors < 1u)
+            printf("  %s: shape %d scenario %d: no error\n", what, id, scen);
+        CHECK(s->e.trig.errors >= 1u);
+        run(s, rpm, 12);
+        err0 = s->e.trig.errors;
+        run(s, rpm, 10);
+        EQ(s->e.trig.sync, full);
+        EQ(s->e.trig.errors, err0);
+        break;
+    case ST_SLOWDOWN:
+        run(s, 800, 3);
+        run(s, 800, 6);
+        EQ(s->e.trig.sync, full);
+        NEAR((long)ce_trig_rpm(&s->e.trig), 800L, 20L);
+        run(s, rpm, 3);
+        run(s, rpm, 6);
+        EQ(s->e.trig.sync, full);
+        CHECK(s->e.trig.errors >= 1u);
+        NEAR((long)ce_trig_rpm(&s->e.trig), 4000L, 40L);
+        break;
+    case ST_STALL:
+        run_until(s, s->now + 700000UL, 0);
+        EQ(s->e.trig.sync, CE_SYNC_NONE);
+        EQ(s->e.trig.rev_us, 0);
+        resume(s);
+        run(s, 300, 6);
+        EQ(s->e.trig.sync, full);
+        EQ(s->e.trig.errors, 0);
+        run(s, rpm, 6);
+        EQ(s->e.trig.sync, full);
+        break;
+    case ST_CAM_STOPS:
+        /* no cam edges: the phase is kept for a few turns, then given up, and
+           found again when the cam is back */
+        n = s->npat;
+        for (i = 0; i < n; i++)
+            if (s->pat[i].ch == 1)
+                s->pat[i].ch = 2;           /* an unused channel: the engine ignores it */
+        run(s, rpm, 1);
+        EQ(s->e.trig.sync, full);
+        run(s, rpm, 8);
+        CHECK(s->e.trig.sync != CE_SYNC_FULL);
+        EQ(s->e.trig.errors, 0);
+        for (i = 0; i < n; i++)
+            if (s->pat[i].ch == 2)
+                s->pat[i].ch = 1;
+        run(s, rpm, 8);
+        EQ(s->e.trig.sync, CE_SYNC_FULL);
+        EQ(s->e.trig.errors, 0);
+        break;
+    default:
+        break;
+    }
+    if (s->bad_angle)
+        printf("  %s (shape %d, %d): %d bad angles\n", what, id, scen, s->bad_angle);
+    EQ(s->bad_angle, 0);
+    CHECK(s->good_angle > 100);
+}
+
+static void test_shapes(void)
+{
+    ce_trig t;
+    const ce_shape *sh;
+    p_u32 now = 5000u;
+    int id, i, sc;
+
+    /* the tables: repeat length, places where sync can be found */
+    for (id = 0; id < CE_NSHAPES; id++) {
+        sh = ce_trigtab_shape(id);
+        CHECK(sh != 0);
+        CHECK(ce_trigtab_anchors(sh) >= 1);
+        EQ(sh->tooth[0], 0);
+        for (i = 1; i < sh->n; i++)
+            CHECK(sh->tooth[i] > sh->tooth[i - 1]);
+        CHECK(sh->tooth[sh->n - 1] < sh->turn);
+        for (i = 1; i < sh->ncam; i++)
+            CHECK(sh->cam[i] > sh->cam[i - 1]);
+    }
+    EQ(ce_trigtab_repeat(ce_trigtab_shape(CE_SHAPE_TOYOTA_36_2)), 34);
+    EQ(ce_trigtab_repeat(ce_trigtab_shape(CE_SHAPE_SUBARU_36_2_2_2)), 30);
+    EQ(ce_trigtab_repeat(ce_trigtab_shape(CE_SHAPE_SUBARU_6_7)), 3);
+    EQ(ce_trigtab_anchors(ce_trigtab_shape(CE_SHAPE_TOYOTA_36_2)), 2);
+    CHECK(ce_trigtab_shape(CE_NSHAPES) == 0);
+    CHECK(ce_trigtab_shape(-1) == 0);
+
+    /* the tune check */
+    sim_init(&S, 0);
+    S.c.trigger_type = CE_TRIG_SHAPE;
+    S.c.trig_shape = CE_SHAPE_TOYOTA_36_2;
+    CHECK(ce_cfg_check(&S.c) == 0);
+    S.c.cylinders = 3;                      /* no cam: half sync only */
+    S.c.ign_mode = CE_IGN_COP;
+    S.c.inj_mode = CE_INJ_SEQ;
+    memset(S.c.firing_order, 0, sizeof(S.c.firing_order));
+    S.c.firing_order[0] = 1;
+    S.c.firing_order[1] = 2;
+    S.c.firing_order[2] = 3;
+    CHECK(ce_cfg_check(&S.c) != 0);
+    S.c.trig_shape = CE_SHAPE_SUBARU_6_7;   /* has a cam signal */
+    CHECK(ce_cfg_check(&S.c) == 0);
+    S.c.trig_shape = CE_NSHAPES;
+    CHECK(ce_cfg_check(&S.c) != 0);
+    S.c.trigger_type = CE_TRIG_SHAPE + 1;
+    S.c.trig_shape = 0;
+    CHECK(ce_cfg_check(&S.c) != 0);
+
+    /* Toyota 36-2 by hand at 6000 rpm (10 deg = 278 us): sync at the first tooth
+       after the gap, whatever tooth the first edge was */
+    ce_trig_init(&t, CE_TRIG_SHAPE, 100, 0, 0, 0);
+    ce_trig_shape(&t, CE_SHAPE_TOYOTA_36_2);
+    for (i = 0; i < 33; i++) {
+        now += 278u;
+        ce_trig_edge(&t, 0, 1, now);
+        ce_trig_edge(&t, 0, 0, now + 100u);
+    }
+    EQ(t.sync, CE_SYNC_NONE);              /* only equal gaps so far: no place found */
+    now += 834u;                            /* tooth 0 */
+    EQ(ce_trig_edge(&t, 0, 1, now), CE_TRIG_TOOTH);
+    ce_trig_edge(&t, 0, 0, now + 100u);
+    EQ(t.sync, CE_SYNC_HALF);
+    EQ(t.angle, 100);
+    EQ(t.next, 1100);
+    EQ(t.period, CE_REV);
+    NEAR((long)ce_trig_rpm(&t), 6000L, 150L);
+    now += 278u;
+    EQ(ce_trig_edge(&t, 0, 1, now), CE_TRIG_TOOTH);
+    EQ(t.angle, 1100);
+    EQ(t.errors, 0);
+    EQ(t.syncs, 1);
+    EQ(ce_trig_timeout(&t, now + 600000UL), 1);
+    EQ(t.sync, CE_SYNC_NONE);
+
+    /* each shape: every spark angle, level, no errors; fast, slow, ramped */
+    shape(CE_SHAPE_TOYOTA_36_2, 0, 4, "1342", CE_IGN_WASTED, CE_INJ_BATCH, 6000, "Toyota 36-2 4 cyl 6000");
+    shape(CE_SHAPE_TOYOTA_36_2, 0, 6, "153624", CE_IGN_WASTED, CE_INJ_BATCH, 3000, "Toyota 36-2 I6 3000");
+    shape(CE_SHAPE_SUBARU_36_2_2_2, 0, 4, "1342", CE_IGN_WASTED, CE_INJ_BATCH, 6500, "Subaru 36-2-2-2 6500");
+    shape(CE_SHAPE_SUBARU_36_2_2_2, 0, 4, "1342", CE_IGN_WASTED, CE_INJ_SIMUL, 1200, "Subaru 36-2-2-2 1200");
+    shape(CE_SHAPE_SUBARU_6_7, 0, 4, "1342", CE_IGN_COP, CE_INJ_SEQ, 6000, "Subaru 6/7 6000 COP/seq");
+    shape(CE_SHAPE_SUBARU_6_7, 300, 4, "1342", CE_IGN_COP, CE_INJ_SEQ, 2500, "Subaru 6/7 cam 3 deg late");
+    shape(CE_SHAPE_SUBARU_6_7, -400, 4, "1342", CE_IGN_COP, CE_INJ_SEQ, 900, "Subaru 6/7 cam 4 deg early 900");
+    shape(CE_SHAPE_SUBARU_6_7, 0, 3, "123", CE_IGN_COP, CE_INJ_SEQ, 4000, "Subaru 6/7 3 cyl");
+
+    /* things going wrong on each shape */
+    for (id = 0; id < CE_NSHAPES; id++) {
+        stress(id, ST_CRANK_NOISE, 0, "crank noise");
+        stress(id, ST_SLOWDOWN, 0, "slowdown");
+        stress(id, ST_STALL, 0, "stall");
+        for (sc = 1; sc < 40; sc += 3)
+            stress(id, ST_LOST, sc, "lost tooth");
+    }
+    stress(CE_SHAPE_SUBARU_6_7, ST_CAM_NOISE, 0, "cam noise");
+    stress(CE_SHAPE_SUBARU_6_7, ST_CAM_NOISE_START, 0, "cam noise from the start");
+    stress(CE_SHAPE_SUBARU_6_7, ST_CAM_STOPS, 0, "cam stops");
+}
+
 static void test_layouts(void)
 {
     ce_cfg c;
@@ -809,4 +1231,5 @@ void test_engine(void)
 
     test_layouts();
     test_wheels();
+    test_shapes();
 }

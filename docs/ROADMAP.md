@@ -10,8 +10,8 @@ Done:
 - 1–12 cylinders with any firing order;
 - coil-on-plug, wasted spark and single-coil ignition;
 - sequential, batch and simultaneous injection;
-- the Miata NA and NB triggers, and any missing-tooth wheel (with an optional cam
-  tooth);
+- the Miata NA and NB triggers, any missing-tooth wheel (with an optional cam tooth),
+  and the first table-driven shapes (M2);
 - boards defined by one header, with outputs assigned in the tune;
 - the Miata-relevant rusEFI feature set (docs/FEATURES.md).
 
@@ -97,6 +97,16 @@ rusEFI implements each trigger as its own code. cefi should describe a trigger a
 
 One generic decoder then reads the table, much as the missing-tooth decoder already
 works from N and M. Adding a trigger means adding a table and its simulator pattern.
+
+**Started (0.3.1):** the table-driven decoder (`src/core/ce_trigtab.c`). A shape gives
+the crank teeth's rising-edge angles over a turn (or a cycle for a cam wheel), optional
+cam teeth over 720 deg, and how many gaps to match. The decoder finds sync from the
+measured gap ratios, tracks the tooth index, resolves the 720 deg phase from the cam
+teeth, and drops sync on a mismatch. Shapes so far: Toyota 36-2, Subaru 36-2-2-2 (EJ
+crank, half sync), Subaru 6/7 (needs the cam pattern). Chosen with
+`trigger_type = table shape` and `trig_shape`. Still open: the missing-tooth wheel as a
+table, a per-shape gap tolerance for very slow cranking, and cam noise at start-up
+that mimics the other turn's cam teeth (once locked, the phase never moves on noise).
 
 Order, by how common the engines are on rusEFI's boards:
 1. 36-2-2-2 (Subaru, some Mazda);

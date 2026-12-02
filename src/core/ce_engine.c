@@ -30,6 +30,8 @@ void ce_engine_init(ce_engine *e, const ce_cfg *cfg)
                  (p_s32)cfg->cam_sync_angle * 10L,
                  cfg->trigger_invert & 1, (cfg->trigger_invert >> 1) & 1);
     ce_trig_wheel(&e->trig, cfg->trig_teeth, cfg->trig_missing, cfg->trig_on_cam, cfg->trig_cam);
+    if (cfg->trigger_type == CE_TRIG_SHAPE)
+        ce_trig_shape(&e->trig, cfg->trig_shape);
     e->tune_ok = ce_cfg_check(cfg) == 0;
     e->baro10 = 1013;
     e->bench.out = -1;
