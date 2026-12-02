@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" alt="cefi: engine control in universal C" width="520"></p>
+
 # cefi
 
 Engine-control firmware written as a small replacement for rusEFI. Boards so far: the
