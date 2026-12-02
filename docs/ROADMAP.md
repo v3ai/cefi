@@ -12,9 +12,21 @@ features.
    individual coils, wasted spark and one coil (distributor). Injection modes:
    sequential, batch and simultaneous. Per-cylinder trims and knock for all 12.
 2. **Generic trigger wheels.** Done (0.3): missing-tooth wheels (36-1, 60-2, 24-1, 12-1,
-   any N-M) on the crank or the cam, with optional one-tooth cam sync. Later:
-   36-2-2-2, GM 24x/7x, Honda, Nissan, Mitsubishi, Ford EDIS and the rest of rusEFI's
-   list. Each comes with a simulator pattern in the tests.
+   any N-M) on the crank or the cam, with optional one-tooth cam sync.
+   **Trigger library as data** (0.3.1, first part): one table-driven decoder
+   (`ce_trigtab.c`). A shape is a const table: the crank teeth's rising-edge angles over a
+   turn (or a cycle for a cam wheel), optional cam teeth over 720 deg, and how many gaps to
+   match. The decoder finds sync from the measured gap ratios, tracks the tooth index,
+   resolves the 720 deg phase from the cam teeth, drops sync on any mismatch, and gives
+   the same outputs as the other decoders. Shapes: Toyota 36-2, Subaru 36-2-2-2 (EJ
+   crank, half sync), Subaru 6/7 (crank 3 per 180 deg + 7-tooth cam, needs the cam
+   pattern). Chosen with `trigger_type = table shape` and `trig_shape`.
+   Later: more shapes (GM 24x/7x, Honda, Nissan, Mitsubishi, Ford EDIS and the rest of
+   rusEFI's list, each with its source named and a simulator pattern in the tests); the
+   missing-tooth wheel re-expressed as a table; a per-shape tolerance for the gap match
+   (cranking at very low speed); cam noise that mimics the cam teeth of the other turn
+   at start-up cannot be told from a real cam signal (once locked, it never moves the
+   phase).
 3. **Odd-fire and V engines** (per-cylinder TDC table).
 
 ## Phase 2: boards

@@ -25,6 +25,7 @@ P_BEGIN_DECLS
 #define CE_TRIG_NA_CAS 0     /* 1990-97: CAS with 4 SGT + 2 SGC windows per cam turn */
 #define CE_TRIG_NB     1     /* 1999-2005: 4-tooth crank (70/110 deg) + 3-tooth cam */
 #define CE_TRIG_WHEEL  2     /* missing-tooth wheel, N-M, optional one-tooth cam */
+#define CE_TRIG_SHAPE  3     /* table-driven shape picked by trig_shape (ce_trigtab.c) */
 /* ign_mode / inj_mode */
 #define CE_IGN_WASTED  0
 #define CE_IGN_COP     1
@@ -84,12 +85,13 @@ P_BEGIN_DECLS
 #define CE_CFG_SCALARS(X) \
  X(displacement_cc, U16,   0, "cc",    "1",     "100",  "8000",  0, "") \
  X(cylinders,       U08,   2, "",      "1",     "1",    "12",    0, "") \
- X(trigger_type,    U08,   3, "",      "",      "",     "",      0, "\"Miata NA CAS (1990-97)\", \"Miata NB crank+cam (1999-2005)\", \"missing-tooth wheel (N-M)\"") \
+ X(trigger_type,    U08,   3, "",      "",      "",     "",      0, "\"Miata NA CAS (1990-97)\", \"Miata NB crank+cam (1999-2005)\", \"missing-tooth wheel (N-M)\", \"table shape (see trig_shape)\"") \
  X(trigger_offset,  S16,   4, "deg",   "0.1",   "-720", "720",   1, "") \
  X(trig_teeth,      U08, 3504, "",      "1",     "3",    "120",   0, "") \
  X(trig_missing,    U08, 3505, "",      "1",     "1",    "3",     0, "") \
  X(trig_on_cam,     U08, 3506, "",      "",      "",     "",      0, "\"crank (one turn per revolution)\", \"cam (one turn per cycle)\"") \
  X(trig_cam,        U08, 3507, "",      "",      "",     "",      0, "\"none (wasted spark, batch fuel)\", \"one tooth per cycle\"") \
+ X(trig_shape,      U08, 3508, "",      "",      "",     "",      0, "\"Toyota 36-2 (crank)\", \"Subaru 36-2-2-2 (EJ crank)\", \"Subaru 6/7 (EJ crank + 7-tooth cam)\"") \
  X(pin_iacv,        U08, 3584, "",      "1",     "0",    "32",    0, "") \
  X(pin_vvt,         U08, 3585, "",      "1",     "0",    "32",    0, "") \
  X(pin_boost,       U08, 3586, "",      "1",     "0",    "32",    0, "") \

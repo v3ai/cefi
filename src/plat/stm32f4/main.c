@@ -109,7 +109,8 @@ static void apply_page(void)
     if (cand.trigger_type != cfg.trigger_type || cand.trigger_invert != cfg.trigger_invert ||
         cand.cam_sync_angle != cfg.cam_sync_angle || cand.trig_teeth != cfg.trig_teeth ||
         cand.trig_missing != cfg.trig_missing || cand.trig_on_cam != cfg.trig_on_cam ||
-        cand.trig_cam != cfg.trig_cam || outputs_changed(&cand, &cfg)) {
+        cand.trig_cam != cfg.trig_cam || cand.trig_shape != cfg.trig_shape ||
+        outputs_changed(&cand, &cfg)) {
         cfg = cand;
         restart_engine();                 /* the decoder has to start over */
         return;
