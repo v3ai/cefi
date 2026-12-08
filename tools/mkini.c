@@ -68,7 +68,7 @@ static void constants(FILE *o)
 
 typedef struct group {
     const char *id, *title;
-    const char *prefix[10];
+    const char *prefix[12];
 } group;
 
 /* first match wins; the last group takes everything else */
@@ -90,8 +90,8 @@ static const group groups[] = {
     { "setSensors", "Sensors and inputs", { "aux1_", "aux2_", "aux3_", "map_", "tps_", "vss_",
                                             "flex_", "clutch_", 0 } },
     { "setComms",   "CAN and SD logging", { "can_", "sd_log", 0 } },
-    { "setFuelModels", "Fuel models: charge temperature, wall wetting, injector, WOT",
-      { "tchg_", "iat_fuel", "ww_", "inj_nl", "inj_ford", "inj_poly", "wot_", "ve_idle", "crank_tps" } },
+    { "setFuelModels", "Fuel models: charge temperature, wall wetting, injector, WOT, baro",
+      { "tchg_", "iat_fuel", "ww_", "inj_nl", "inj_ford", "inj_poly", "wot_", "ve_idle", "crank_tps", "baro_corr" } },
     { "setEngine",  "Engine, trigger and injection", { 0 } }
 };
 #define NGROUPS ((int)(sizeof(groups) / sizeof(groups[0])))

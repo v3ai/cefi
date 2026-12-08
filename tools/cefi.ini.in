@@ -132,6 +132,12 @@ page = 1
       zBins = ve_idle
       upDownLabel = "RICHER", "LEANER"
       gridHeight = 2.0
+   table = baroCorrTbl, baroCorrMap, "Fuel multiplier vs barometric pressure", 1
+      xBins = baro_corr_rpm, rpm
+      yBins = baro_corr_kpa, baro
+      zBins = baro_corr
+      upDownLabel = "RICHER", "LEANER"
+      gridHeight = 2.0
 
 [CurveEditor]
    curve = wueCurve, "Warm-up enrichment"
@@ -368,6 +374,7 @@ page = 1
       subMenu = wotCurve,     "WOT enrichment"
       subMenu = veIdleTbl,    "Idle VE table"
       subMenu = crankTpsCurve, "Cranking fuel vs TPS"
+      subMenu = baroCorrTbl,  "Barometric correction"
    menu = "&Ignition"
       subMenu = ignTbl,       "Advance table"
       subMenu = dwellCurve,   "Coil dwell"

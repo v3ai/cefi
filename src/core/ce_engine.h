@@ -333,6 +333,7 @@ void  ce_fx_tcharge_update(ce_engine *e, p_u32 dt_ms);  /* -> e->fx.tchg10 */
 p_s32 ce_fx_idle_ve(ce_engine *e, p_s32 ve10, p_s32 load);
 p_s32 ce_fx_wot_lambda(ce_engine *e, p_s32 lam1000, p_s32 stoich100);
 p_s32 ce_fx_iat_corr(ce_engine *e);                     /* 0.1 %, 1000 = none */
+p_s32 ce_fx_baro(ce_engine *e);                         /* 0.1 %, 1000 = none */
 p_s32 ce_fx_wall(ce_engine *e, p_s32 fuel_us);           /* the pulse with wall wetting */
 p_s32 ce_fx_crank_tps(ce_engine *e, p_s32 crank_us);
 p_u32 ce_fx_pulse(ce_engine *e, p_u32 base_us);          /* injector small-pulse correction */

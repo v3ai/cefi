@@ -395,6 +395,8 @@ const char *ce_cfg_check(const ce_cfg *c)
         return "ve_idle_rpm and ve_idle_load bins must ascend";
     if (c->crank_tps_on && !ascending(c->crank_tps_bins, 8))
         return "crank_tps_bins bins must ascend";
+    if (c->baro_corr_on && (!ascending_u8(c->baro_corr_kpa, 4) || !ascending_u8(c->baro_corr_rpm, 4)))
+        return "baro_corr_kpa and baro_corr_rpm bins must ascend";
     if (c->lambda_src == CE_LAM_ANALOG && c->lam_v1 == c->lam_v0)
         return "analog lambda calibration voltages are equal";
     if (c->fps_comp && (c->fps_ref < 1000 || c->fps_rail < 1000))

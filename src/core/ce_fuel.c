@@ -2,7 +2,8 @@
  * Translated from rusEFI at 4185dc5, (C) rusEFI contributors, GPL v3:
  *   firmware/controllers/math/speed_density.cpp        getTChargeCoefficient, getTCharge
  *   firmware/controllers/algo/engine2.cpp               EngineState::updateTChargeK
- *   firmware/controllers/algo/fuel_math.cpp             getIatFuelCorrection, getCrankingFuel3
+ *   firmware/controllers/algo/fuel_math.cpp             getIatFuelCorrection, getBaroCorrection,
+ *                                                       getCrankingFuel3
  *                                                       (TPS multiplier)
  *   firmware/controllers/algo/airmass/airmass.cpp       AirmassVeModelBase::getVe (idle VE)
  *   firmware/controllers/algo/wall_fuel.cpp             WallFuel, WallFuelController
@@ -261,6 +262,40 @@ p_s32 ce_fx_iat_corr(ce_engine *e)
     else
         e->fx.iat_corr10 = ce_clamp(ce_interp1(c->iat_fuel_bins, c->iat_fuel, 8, e->iat10), 0L, 5000L);
     return e->fx.iat_corr10;
+}
+
+/* ================================================================ barometric correction */
+
+float ce_fx_baro_corr(const float *table, const float *kpa_bins, const float *rpm_bins, float kpa, float rpm)
+{
+    float corr = interp3(table, kpa_bins, 4, kpa, rpm_bins, 4, rpm);
+
+    if (ce_fisnan(corr) || corr < 0.01f)
+        return 1.0f;                     /* rusEFI: a warning, and no correction */
+    return corr;
+}
+
+p_s32 ce_fx_baro(ce_engine *e)
+{
+    const ce_cfg *c = e->cfg;
+    float kb[4], rb[4], t[16];
+    int i;
+
+    /* getBaroCorrection. cefi: rusEFI applies it only with a barometric pressure
+       sensor; cefi has none and uses its barometer, the MAP reading with the engine
+       stopped (1 atm until one is taken). */
+    if (!c->baro_corr_on) {
+        e->fx.baro_corr10 = 1000;
+        return 1000;
+    }
+    for (i = 0; i < 4; i++) {
+        kb[i] = (float)c->baro_corr_kpa[i];
+        rb[i] = (float)c->baro_corr_rpm[i] * 50.0f;
+    }
+    for (i = 0; i < 16; i++)
+        t[i] = (float)c->baro_corr[i] / 1000.0f;
+    e->fx.baro_corr10 = ce_f2i_round(ce_fx_baro_corr(t, kb, rb, (float)e->baro10 / 10.0f, (float)e->rpm) * 1000.0f);
+    return e->fx.baro_corr10;
 }
 
 /* ================================================================ idle VE */
@@ -655,6 +690,7 @@ void ce_fx_init(ce_fuelst *f)
     f->tchg_iat_seen = 0;
     f->tchg10 = 0;
     f->iat_corr10 = 1000;
+    f->baro_corr10 = 1000;
     ce_fx_wall_reset(&f->wall);
     f->wall.corr = 0.0f;
     f->ww_on = 0;

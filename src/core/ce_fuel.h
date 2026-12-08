@@ -1,6 +1,7 @@
 /* ce_fuel.h - fuel models translated from rusEFI (universal C): charge temperature,
  * intake-air fuel correction, wall wetting, injector small-pulse non-linearity, WOT
- * enrichment, the separate idle VE table, cranking TPS multiplier and the trip
+ * enrichment, the separate idle VE table, cranking TPS multiplier, the barometric
+ * correction and the trip
  * computer (fuel used, distance, run time).
  *
  * The pure functions below are the rusEFI math, in single-precision float, with
@@ -67,6 +68,10 @@ float ce_fx_inj_poly(const float *coef, float below_ms, float base_ms);
    flow ratio), break point g; returns ms */
 float ce_fx_inj_ford(float mass_g, float flow_gs, float small_flow_gs, float bp_g);
 
+/* ---- barometric correction (controllers/algo/fuel_math.cpp getBaroCorrection) */
+/* table[pressure][rpm], 4 x 4; 1 when the result is NaN or below 0.01 */
+float ce_fx_baro_corr(const float *table, const float *kpa_bins, const float *rpm_bins, float kpa, float rpm);
+
 /* ---- trip computer (controllers/modules/trip_odometer) */
 typedef struct ce_trip {
     p_u32 grams;         /* m_consumedGrams */
@@ -92,6 +97,7 @@ typedef struct ce_fuelst {
     int tchg_clt_seen, tchg_iat_seen;
     p_s32 tchg10;        /* the charge temperature used for the air mass, 0.1 C */
     p_s32 iat_corr10;    /* IAT fuel correction, 0.1 % (1000 = none) */
+    p_s32 baro_corr10;   /* barometric fuel correction, 0.1 % (1000 = none) */
     /* wall wetting */
     ce_wall wall;        /* mass in grams */
     int ww_on;
