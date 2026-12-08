@@ -259,14 +259,14 @@ static void test_producers(void)
     /* state changes before the second entry carry into it; each one is an entry of its own,
        so build the state first with the logger gated off (engine sniffer: rpm above the
        threshold) and let only the last event through */
-    ce_tlog_slow(&tl, 3000u);
+    ce_tlog_slow(&tl, 3000u, 0u);
     ce_tlog_sync(&tl, 70001u, 1);
     ce_tlog_coil(&tl, 70002u, 1, 1);
     ce_tlog_coil(&tl, 70003u, 3, 1);
     ce_tlog_inj(&tl, 70004u, 0, 1);
     ce_tlog_inj(&tl, 70005u, 2, 1);
     ce_tlog_acr(&tl, 70006u, 1);
-    ce_tlog_slow(&tl, 2499u);                          /* below the 2500 rpm threshold again */
+    ce_tlog_slow(&tl, 2499u, 0u);                          /* below the 2500 rpm threshold again */
     ce_tlog_primary(&tl, 70000u + 0x123456u, 1);
     b = ce_tlog_flush(&tl);
     CHECK(b != 0);
@@ -306,9 +306,9 @@ static void test_producers(void)
     ce_tlog_tdc(&tl, 20u);
     ce_tlog_cam(&tl, 30u, 1, 1);
     ce_tlog_cam(&tl, 35u, 4, 1);                       /* no such cam: nothing */
-    ce_tlog_slow(&tl, 2500u);                          /* rpm < threshold is false at 2500 */
+    ce_tlog_slow(&tl, 2500u, 0u);                          /* rpm < threshold is false at 2500 */
     ce_tlog_primary(&tl, 40u, 1);
-    ce_tlog_slow(&tl, 100u);
+    ce_tlog_slow(&tl, 100u, 0u);
     b = ce_tlog_flush(&tl);
     EQ(b->n, 3);
     EQ(ent_flags(b, 0) & CE_TLF_TDC, CE_TLF_TDC);
@@ -1396,7 +1396,7 @@ static void test_tlog_edge(void)
     for (inv = 0; inv < 2; inv++) {
         ce_tlog_init(&t);
         t.cfg.sniffer_rpm = 100000u;
-        ce_tlog_slow(&t, 0u);
+        ce_tlog_slow(&t, 0u, 0u);
         ce_trig_init(&tr, CE_TRIG_WHEEL, 0, 14200, inv, 0);
         ce_trig_wheel(&tr, 36, 1, 0, 1);
         now = 1000u;
@@ -1448,7 +1448,7 @@ static void test_tlog_edge(void)
     /* the sync entry when it is gained, with the logger on from the start */
     ce_tlog_init(&t);
     t.cfg.sniffer_rpm = 100000u;
-    ce_tlog_slow(&t, 0u);
+    ce_tlog_slow(&t, 0u, 0u);
     ce_trig_init(&tr, CE_TRIG_WHEEL, 0, 14200, 0, 0);
     ce_trig_wheel(&tr, 36, 1, 0, 1);
     CHECK(ce_tlog_enable(&t, CE_TLM_FULL));
@@ -1469,6 +1469,126 @@ static void test_tlog_edge(void)
     CHECK(last_sync != 0u);
 }
 
+/* teeth of a 36-1 wheel, one rising and one falling edge each; gap = 1 puts the missing
+   tooth in, 0 makes a wheel with no gap at all */
+static void run_teeth(ce_tlog *t, ce_trig *tr, p_u32 *now, int n, int gap)
+{
+    int i, r;
+
+    for (i = 0; i < n; i++) {
+        *now += (gap && i % 35 == 0) ? 556u : 278u;
+        r = ce_trig_edge(tr, 0, 1, *now);
+        ce_tlog_edge(t, tr, 0, 1, r, *now);
+        r = ce_trig_edge(tr, 0, 0, *now + 100u);
+        ce_tlog_edge(t, tr, 0, 0, r, *now + 100u);
+    }
+}
+
+/* the sequence of distinct sync flag values over all entries of the logger, as bits */
+static unsigned sync_seq(ce_tlog *t, unsigned *count)
+{
+    ce_tl_buf *b;
+    unsigned i, seq = 0u, n = 0u, last = 2u, f;
+
+    while ((b = ce_tlog_get(t)) != 0 || (b = ce_tlog_flush(t)) != 0) {   /* oldest first */
+        for (i = 0; i < b->n; i++) {
+            f = (ent_flags(b, i) & CE_TLF_SYNC) ? 1u : 0u;
+            if (f != last) {
+                seq = (seq << 1) | f;
+                n++;
+                last = f;
+            }
+        }
+        ce_tlog_return(t, b);
+    }
+    *count = n;
+    return seq;
+}
+
+static void test_tlog_syncloss(void)
+{
+    static ce_tlog t;
+    static ce_trig tr;
+    p_u32 now = 1000u;
+    unsigned n, seq;
+
+    /* 3 good revolutions, 80 teeth with no gap (the decoder loses sync), 3 more: the Sync
+       flag must read 0 -> 1 -> 0 -> 1 (rusEFI logs every change of shaft_is_synchronized) */
+    ce_tlog_init(&t);
+    t.cfg.sniffer_rpm = 100000u;
+    ce_trig_init(&tr, CE_TRIG_WHEEL, 0, 14200, 0, 0);
+    ce_trig_wheel(&tr, 36, 1, 0, 1);
+    CHECK(ce_tlog_enable(&t, CE_TLM_PRIMARY));
+    run_teeth(&t, &tr, &now, 105, 1);
+    CHECK(tr.sync != CE_SYNC_NONE);
+    run_teeth(&t, &tr, &now, 80, 0);
+    run_teeth(&t, &tr, &now, 105, 1);
+    CHECK(tr.sync != CE_SYNC_NONE);
+    seq = sync_seq(&t, &n);
+    EQ(n, 4u);
+    EQ(seq, 5u);                                    /* 0, 1, 0, 1 */
+    t_mix((const unsigned char *)&seq, sizeof(seq));
+
+    /* a stall clears the sync with no edge: ce_tlog_stall logs the drop, once */
+    ce_tlog_init(&t);
+    t.cfg.sniffer_rpm = 100000u;
+    ce_trig_init(&tr, CE_TRIG_WHEEL, 0, 14200, 0, 0);
+    ce_trig_wheel(&tr, 36, 1, 0, 1);
+    CHECK(ce_tlog_enable(&t, CE_TLM_PRIMARY));
+    now = 1000u;
+    run_teeth(&t, &tr, &now, 105, 1);
+    CHECK(tr.sync != CE_SYNC_NONE);
+    ce_tlog_stall(&t, &tr, now + 100u);             /* not stalled yet: nothing */
+    CHECK(ce_trig_timeout(&tr, now + 2000000u));
+    CHECK(tr.sync == CE_SYNC_NONE);
+    ce_tlog_stall(&t, &tr, now + 2000000u);
+    ce_tlog_stall(&t, &tr, now + 2000100u);         /* already logged: nothing more */
+    seq = sync_seq(&t, &n);
+    EQ(n, 3u);
+    EQ(seq, 2u);                                    /* 0, 1, 0 */
+}
+
+/* a silence longer than 2^31 us: the main loop's ce_tlog_slow keeps the epoch, the 5 s
+   stale rule posts the old buffer and the new events get right offsets */
+static void test_tlog_idle(void)
+{
+    static ce_tlog t;
+    ce_tl_buf *b;
+    p_u32 now = 1000u;
+    unsigned k;
+
+    ce_tlog_init(&t);
+    t.cfg.sniffer_rpm = 100000u;
+    CHECK(ce_tlog_enable(&t, CE_TLM_PRIMARY));
+    ce_tlog_slow(&t, 0u, now);
+    for (k = 0; k < 10u; k++) {
+        ce_tlog_primary(&t, now, 1);
+        now += 100u;
+    }
+    for (k = 0; k < 4u; k++) {                      /* 40 minutes, a pass every 10 minutes */
+        now += 600000000u;
+        ce_tlog_slow(&t, 0u, now);
+    }
+    EQ(now, 2400002000u);                           /* past 2^31 */
+    for (k = 0; k < 20u; k++) {
+        ce_tlog_primary(&t, now, k % 2u);           /* alternate: rising edges only are logged */
+        now += 100u;
+    }
+    CHECK(ce_tlog_ready(&t));
+    b = ce_tlog_get(&t);                            /* the part-filled buffer was posted */
+    CHECK(b != 0);
+    EQ(b->n, 10u);
+    EQ(ent_ts(b, 9), 900u);
+    ce_tlog_return(&t, b);
+    b = ce_tlog_flush(&t);
+    CHECK(b != 0);
+    EQ(b->n, 10u);                                  /* the 10 rising edges of the 20 */
+    EQ(ent_ts(b, 0), 0u);                           /* the first rising edge (k = 1) starts the buffer */
+    EQ(ent_ts(b, 1), 200u);
+    EQ(ent_ts(b, 9), 1800u);
+    EQ(b->start, (p_u64)2400002000u + 100u);
+}
+
 static void test_tlog_out(void)
 {
     static ce_tlog t;
@@ -1476,7 +1596,7 @@ static void test_tlog_out(void)
 
     ce_tlog_init(&t);
     t.cfg.sniffer_rpm = 100000u;
-    ce_tlog_slow(&t, 0u);
+    ce_tlog_slow(&t, 0u, 0u);
     /* off: the bits are tracked all the same */
     ce_tlog_out(&t, CE_OUT_INJ(2), 1, 100u);
     ce_tlog_out(&t, CE_OUT_IGN(1), 1, 110u);
@@ -1556,6 +1676,8 @@ void test_tslog(void)
     test_sdlog_rate();
     test_sdlog_tooth();
     test_tlog_edge();
+    test_tlog_syncloss();
+    test_tlog_idle();
     test_tlog_out();
     test_ts_big_och();
 }

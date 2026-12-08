@@ -145,12 +145,6 @@ int ce_tlog_is_enabled(const ce_tlog *t)
     return t->enabled;
 }
 
-void ce_tlog_slow(ce_tlog *t, p_u32 rpm)
-{
-    /* rusEFI engine.cpp: isEngineSnifferEnabled = rpm < engineSnifferRpmThreshold */
-    t->sniffer = rpm < t->cfg.sniffer_rpm;
-}
-
 /* ---------------------------------------------------------------- producers */
 
 /* 64-bit time from the 32-bit microsecond clock (rusEFI's efitick_t is 64 bit) */
@@ -183,6 +177,35 @@ static p_u64 ext_time(ce_tlog *t, p_u32 now)
 static void touch(ce_tlog *t, p_u32 now_us)
 {
     (void)ext_time(t, now_us);
+}
+
+void ce_tlog_slow(ce_tlog *t, p_u32 rpm, p_u32 now_us)
+{
+    unsigned s;
+
+    /* rusEFI engine.cpp: isEngineSnifferEnabled = rpm < engineSnifferRpmThreshold */
+    t->sniffer = rpm < t->cfg.sniffer_rpm;
+    /* Deviation: keep the 64-bit time following the clock while no edge or output arrives.
+       Without this a silence longer than 2^31 us (35.8 min), e.g. a parked engine with the
+       ECU on, looks like a step backwards and the epoch and the 5 s stale rule are lost.
+       rusEFI reads a 64-bit tick counter. The main loop is not a producer: it locks. */
+    s = lock(t);
+    (void)ext_time(t, now_us);
+    unlock(t, s);
+}
+
+/* a stall (ce_engine_stall / ce_trig_timeout) clears the decoder's sync without an edge:
+   log that drop. Call from the main loop; takes the lock. rusEFI logs every change of
+   shaft_is_synchronized in setShaftSynchronized(). */
+void ce_tlog_stall(ce_tlog *t, const struct ce_trig *tr, p_u32 now_us)
+{
+    unsigned s = lock(t);
+
+    if (t->last_sync && tr->sync == CE_SYNC_NONE) {
+        t->last_sync = 0;
+        ce_tlog_sync(t, now_us, 0);
+    }
+    unlock(t, s);
 }
 
 /* ToothLoggerBufferPool::postCurrentI */
@@ -382,14 +405,20 @@ void ce_tlog_edge(ce_tlog *t, const struct ce_trig *tr, int ch, int level, int r
         ce_tlog_primary(t, now_us, level);
     else
         ce_tlog_cam(t, now_us, 0, level);
-    if (result != 1)                        /* CE_TRIG_TOOTH */
-        return;
+    /* every edge, not only decoded teeth: the decoder drops sync on an edge that returns
+       CE_TRIG_NOTHING, and rusEFI logs each change of shaft_is_synchronized */
     sync = tr->sync != CE_SYNC_NONE;
     if (sync != t->last_sync) {
         t->last_sync = sync;
         ce_tlog_sync(t, now_us, sync);
     }
-    /* rusEFI: LogTriggerTopDeadCenter at trigger index 0; here the tooth angle wrapping */
+    if (result != 1)                        /* CE_TRIG_TOOTH */
+        return;
+    /* rusEFI: LogTriggerTopDeadCenter at trigger index 0 (onTdcCallback, scheduled once per
+       trigger cycle at tdcPosition). Deviation: here the first decoded tooth after the tooth
+       angle wraps, stamped with that tooth's time, so the marker is up to one tooth later than
+       rusEFI's, and on a crank-only wheel (angle wraps every 360 degrees) it toggles once per
+       revolution instead of once per 720 degree cycle. */
     if (tr->angle < t->last_angle)
         ce_tlog_tdc(t, now_us);
     t->last_angle = tr->angle;
@@ -405,7 +434,7 @@ void ce_tlog_out(ce_tlog *t, int out, int on, p_u32 now_us)
 
 /* ---------------------------------------------------------------- consumers */
 
-ce_tl_buf *ce_tlog_get(ce_tlog *t)
+ce_tl_buf *ce_tlog_fetch(ce_tlog *t)
 {
     ce_tl_buf *b = 0;
     unsigned s = lock(t);
@@ -413,10 +442,20 @@ ce_tl_buf *ce_tlog_get(ce_tlog *t)
     if (t->fill_n > 0) {
         b = &t->buf[q_pop(t->fillq, &t->fill_h, &t->fill_n)];
         b->state = BS_HELD;
-    } else {
-        t->ready = 0;                       /* getFilled: timeout clears the indication */
     }
     unlock(t, s);
+    return b;
+}
+
+ce_tl_buf *ce_tlog_get(ce_tlog *t)
+{
+    ce_tl_buf *b = ce_tlog_fetch(t);
+
+    if (!b) {
+        unsigned s = lock(t);
+        t->ready = 0;                       /* getFilled: timeout clears the indication */
+        unlock(t, s);
+    }
     return b;
 }
 

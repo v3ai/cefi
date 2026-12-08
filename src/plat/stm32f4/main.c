@@ -46,8 +46,19 @@ static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
 
     (void)ctx;
     ce_engine_och(&eng, all);
-    if (ce_tlog_ready(&tlog))
-        all[91] |= CE_IN_TOOTHLOG;      /* "inputs" byte: toothLogReady for the logger panels */
+    if (ce_tlog_ready(&tlog)) {
+        /* "inputs" byte: toothLogReady for the logger panels; its offset comes from the
+           layout table mkini writes the ini from, looked up once */
+        static int in_off = -1;
+        if (in_off < 0) {
+            int k;
+            for (k = 0; k < ce_och_nfields; k++)
+                if (strcmp(ce_och_fields[k].name, "inputs") == 0)
+                    in_off = ce_och_fields[k].offset;
+        }
+        if (in_off >= 0 && in_off < CE_OCH_SIZE)
+            all[in_off] |= CE_IN_TOOTHLOG;
+    }
     for (i = 0; i < n; i++)
         buf[i] = off + i < CE_OCH_SIZE ? all[off + i] : 0;
 }
@@ -467,12 +478,13 @@ static void tick_1ms(void)
     eng.din = hw_din((cfg.ac_sw_pol ? CE_DIN_AC : 0u) | (cfg.clutch_pol ? CE_DIN_CLUTCH : 0u) |
                      (cfg.n2o_pol ? CE_DIN_N2O : 0u));
     ce_engine_slow(&eng, ms_now, hw_us(), adc);
-    ce_tlog_slow(&tlog, eng.rpm);              /* the engine sniffer gate of the tooth logger */
+    ce_tlog_slow(&tlog, eng.rpm, hw_us());            /* the engine sniffer gate of the tooth logger */
     if (wbf_status)
         eng.bench_status = wbf_status;
     irq_disable();
     (void)ce_engine_publish(&eng, hw_us());   /* bench and priming pulses join the queue */
-    (void)ce_engine_stall(&eng, hw_us());
+    if (ce_engine_stall(&eng, hw_us()))
+        ce_tlog_stall(&tlog, &eng.trig, hw_us());   /* the sync drop of a stall is logged too */
     hw_timer_arm();
     irq_enable();
     hw_aux(eng.aux_duty, eng.aux_hz);

@@ -10,7 +10,8 @@
  * - one channel, no threads: bytes are fed in and one response is built at a time in tx
  *   (a long response, the composite logger buffer, is built whole: CE_TS_TXMAX);
  * - 'Q' and 'F' are also answered framed, and 'A', 'T', 't' framed (rusEFI's
- *   isKnownCommand lacks them); a plain 'Q' answers the signature without a trailing NUL;
+ *   isKnownCommand lacks them); 'Q' and 'S' answer the signature without the terminating NUL that
+ *   rusEFI's handleQueryCommand sends (strlen + 1), in the plain and the framed mode alike;
  * - 'V' and the test text carry cefi's version and signature, not rusEFI's hash;
  * - the logger stop command stops whichever mode is running (rusEFI's DisableToothLogger()
  *   only stops the full composite mode, so the primary tooth logger could not be stopped);

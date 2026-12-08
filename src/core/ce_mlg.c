@@ -331,7 +331,7 @@ static void tooth_on(ce_log *l, ce_engine *e, p_u32 ms)
                 l->pend = 1;
             } else {
                 if (!l->tb) {
-                    l->tb = ce_tlog_get(l->tl);
+                    l->tb = ce_tlog_fetch(l->tl);   /* not _get: rusEFI fetchFilled() keeps the TS ready flag */
                     if (!l->tb && ce_time_since(ms, l->data_ms) >= 3000u)
                         l->tb = ce_tlog_flush(l->tl);
                     if (!l->tb)

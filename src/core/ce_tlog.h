@@ -114,8 +114,11 @@ int  ce_tlog_enable(ce_tlog *t, int mode);
 int  ce_tlog_disable(ce_tlog *t, int mode);
 int  ce_tlog_enable_if_not(ce_tlog *t, int mode);
 int  ce_tlog_is_enabled(const ce_tlog *t);
-/* main loop, every pass: engine sniffer gate (rpm < threshold) */
-void ce_tlog_slow(ce_tlog *t, p_u32 rpm);
+/* main loop, every pass: engine sniffer gate (rpm < threshold) and the 64-bit time epoch
+   (must be called at least every 35 minutes; takes the lock) */
+void ce_tlog_slow(ce_tlog *t, p_u32 rpm, p_u32 now_us);
+/* main loop after ce_engine_stall() returned 1: logs the sync drop of a stall */
+void ce_tlog_stall(ce_tlog *t, const struct ce_trig *tr, p_u32 now_us);
 
 /* ---- producers (interrupt side) */
 void ce_tlog_primary(ce_tlog *t, p_u32 now_us, int level);
@@ -125,7 +128,8 @@ void ce_tlog_sync(ce_tlog *t, p_u32 now_us, int is_sync);
 void ce_tlog_coil(ce_tlog *t, p_u32 now_us, int index, int state);
 void ce_tlog_inj(ce_tlog *t, p_u32 now_us, int index, int state);
 void ce_tlog_acr(ce_tlog *t, p_u32 now_us, int state);
-/* After ce_engine_edge(): logs the edge (ch 0 primary, 1 cam 1), and from the decoder
+/* After ce_engine_edge(): logs the edge (ch 0 primary, 1 cam 1: in cefi's decoders channel 1
+   is always the cam signal, see ce_trig.h), and from the decoder
    the sync state and, when the tooth angle wraps, top dead centre (rusEFI logs TDC at
    trigger index 0). result is what ce_engine_edge returned. */
 void ce_tlog_edge(ce_tlog *t, const struct ce_trig *tr, int ch, int level, int result,
@@ -136,6 +140,9 @@ void ce_tlog_out(ce_tlog *t, int out, int on, p_u32 now_us);
 /* ---- consumers */
 /* A filled buffer, or NULL (and not ready). rusEFI: GetToothLoggerBufferNonblocking */
 ce_tl_buf *ce_tlog_get(ce_tlog *t);
+/* the same without touching the ready flag (rusEFI fetchFilled(): the SD writer must not
+   change the TunerStudio buffer-ready indication) */
+ce_tl_buf *ce_tlog_fetch(ce_tlog *t);
 /* give a buffer back. rusEFI: ReturnToothLoggerBuffer */
 void ce_tlog_return(ce_tlog *t, ce_tl_buf *b);
 /* take the part-filled buffer (SD logger idle flush); NULL if none */
