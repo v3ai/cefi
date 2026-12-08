@@ -865,12 +865,30 @@ void hw_reboot(int dfu)
         ;
 }
 
+/* The H7's RAMs carry ECC and are not initialised by hardware: after a power-on reset
+   reading a word never written can raise an ECC error, so the no-init words (dfu_magic,
+   flash.c's scan guard) are read only if the reset was not a power-on or brown-out one.
+   The reset flags accumulate until cleared, so they are read and cleared on every start. */
+#define RSR_RMVF (1u << 16)
+#define RSR_BOR  (1u << 21)
+#define RSR_POR  (1u << 23)
+__attribute__((section(".noinit"))) static volatile uint32_t ram_kept;
+
+int h7_ram_kept(void)
+{
+    return ram_kept == 1u;
+}
+
 /* from Reset_Handler, before anything is set up (the caches are still off): jump to the
    ROM bootloader if asked. The STM32H742/743/753/750 system memory bootloader starts at
    0x1FF09800 (ST AN2606). */
 void hw_dfu_check(void)
 {
-    if (dfu_magic != DFU_MAGIC)
+    uint32_t rsr = RCC_RSR;
+
+    RCC_RSR = RSR_RMVF;
+    ram_kept = (rsr & (RSR_POR | RSR_BOR)) != 0u ? 0u : 1u;
+    if (!ram_kept || dfu_magic != DFU_MAGIC)
         return;
     dfu_magic = 0;
     {

@@ -45,7 +45,10 @@ programmed twice), so a record cut short is rejected by its CRC.
 A power failure while a word is being programmed can leave an ECC error that faults on
 read. Every flash access in `flash.c` is guarded by a magic in a no-init RAM word; if the
 CPU resets with it set, the next start erases the sector and boots on the defaults rather
-than faulting in a loop. As on the F4, a power failure between the erase and the first
+than faulting in a loop. The H7 RAMs carry ECC and are not initialised by hardware, so
+the no-init words (this guard, the DFU request) are read only if the reset was not a
+power-on or brown-out one (RCC_RSR, read and cleared at every start). As on the F4, a
+power failure between the erase and the first
 record of a full sector loses the tune.
 
 ## Verification

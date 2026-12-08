@@ -65,6 +65,7 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define RCC_D2CCIP2R    REG(RCC_BASE + 0x54u)
 #define RCC_D3CCIPR     REG(RCC_BASE + 0x58u)
 #define RCC_BDCR        REG(RCC_BASE + 0x70u)
+#define RCC_RSR         REG(RCC_BASE + 0xD0u)    /* reset status: RMVF bit 16, BORRSTF 21, PORRSTF 23, SFTRSTF 24 */
 #define RCC_AHB1ENR     REG(RCC_BASE + 0xD8u)
 #define RCC_AHB2ENR     REG(RCC_BASE + 0xDCu)
 #define RCC_AHB4ENR     REG(RCC_BASE + 0xE0u)

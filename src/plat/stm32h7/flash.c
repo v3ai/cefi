@@ -21,6 +21,7 @@
 #include "hw.h"
 #include "ce_engine.h"
 #include "ce_flash256.h"
+#include "adc.h"                    /* h7_ram_kept */
 
 #if TUNE_BANK == 2u
 #define FL_KEYR FLASH_KEYR2
@@ -163,7 +164,7 @@ int hw_tune_load(uint8_t *page, size_t n)
 {
     int ok;
 
-    if (scan_guard == SCAN_GUARD) {                /* the last access never finished: a bad word */
+    if (h7_ram_kept() && scan_guard == SCAN_GUARD) {   /* the last access never finished: a bad word */
         scan_guard = 0;
         if (fl_unlock()) {
             (void)fl_erase();
