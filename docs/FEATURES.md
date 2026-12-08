@@ -103,9 +103,9 @@ any function, as rusEFI's pin assignments do.
 | MAP, TPS, battery, ignition feed | Done | |
 | Vehicle speed | Done | |
 | Flex fuel sensor | Done | 50–150 Hz; out-of-range flagged, last good value kept |
-| On-board wideband over CAN (rusEFI wideband protocol) | Done | Lambda, temperature, status; the ECU sends battery voltage and heater permission |
+| On-board wideband over CAN (rusEFI wideband protocol) | Done | Lambda, temperature, status; the ECU sends battery voltage and heater permission (once past cranking, as rusEFI) |
 | Analog wideband (0–5 V) | Done | Linear calibration |
-| Narrowband O2 for closed loop | Not done | |
+| Narrowband O2 for closed loop | Not done | rusEFI has none either: its closed loop needs a wideband (`ego.cpp` builds linear curves only) |
 | Knock sensor | Done | ADC3 window per cylinder, Goertzel at the knock frequency, per-rpm threshold |
 | A/C switch, clutch switch, nitrous arming | Done | Configurable polarity |
 | NB cam phase | Done | Measured for VVT |
@@ -128,5 +128,5 @@ any function, as rusEFI's pin assignments do.
 | Text console, engine sniffer, trigger simulator | Not done | |
 | Multiple tunes / table switching / blending | Not done | |
 | Real-time clock | Not applicable | Log files carry a fixed date |
-| Missing-tooth trigger wheels | Done | N-M on crank or cam, optional one-tooth cam; other shapes (36-2-2-2, GM 24x, Honda, ...) per docs/ROADMAP.md |
+| Missing-tooth trigger wheels | Done | N-M on crank or cam, optional one-tooth cam; three table shapes too (Toyota 36-2, Subaru 36-2-2-2, Subaru 6/7; `ce_trigtab.c`, not yet mapped by msq2cefi); the rest of rusEFI's per docs/PARITY.md |
 | Other boards | Started | miata-ecus and Proteus F4; outputs assigned in the tune; docs/BOARDS.md |

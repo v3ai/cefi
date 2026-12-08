@@ -22,7 +22,7 @@ It has been stress-tested in simulation (docs/STRESS.md), but **never run on har
 rusEFI publishes no user counts, so the shares below are estimates; treat them as
 guesses. rusEFI's tree (checked 2026-12) has:
 - 26 board folders, plus 31 boards in the Hellen family: Hellen, uaEFI and AlphaX;
-- 101 trigger types.
+- 104 trigger types (rusEFI 4185dc5: `trigger_type_e` 0..104, the last a placeholder).
 
 Most current boards build for STM32F4 or STM32F7, and Proteus also for H7.
 
@@ -240,11 +240,11 @@ months in. Hardware to budget for:
 
 ## Licence
 
-rusEFI is GPL version 3 with added terms (its `license.txt`); cefi is MIT. Pin numbers, tooth angles and CAN message layouts are
-facts about hardware and cars, and are taken from rusEFI's board files and from
-manufacturer documentation with the source named, as the Proteus header does. rusEFI's
-code is not copied. Its trigger and drive-by-wire implementations are read only to
-understand behaviour, and cefi's versions are written and tested independently.
+cefi is GPL v3 or later with rusEFI's additional terms, like rusEFI ([LICENSE](../LICENSE)).
+Since 2026-12-08 rusEFI's code may be translated into cefi, under the rules in
+[PORTING.md](PORTING.md): each translated file names its rusEFI source and commit, and
+rusEFI's unit tests come along with their expected values. Releases up to 0.3 were MIT
+and contained no rusEFI code. The feature-by-feature gap is in [PARITY.md](PARITY.md).
 
 ## How each step lands
 
