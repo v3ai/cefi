@@ -4,6 +4,7 @@
 #include "board_cfg.h"
 #include "hw.h"
 #include "ce_engine.h"
+#include "ce_store.h"
 
 extern ce_engine eng;      /* main.c */
 
@@ -368,46 +369,16 @@ void hw_wdg_feed(void)
     IWDG_KR = 0xAAAAu;
 }
 
-/* --- tune storage: records appended in sector 11, the last valid one wins ---
-   record: u32 magic, u32 length, page, u32 CRC-32 of the page */
-#define TUNE_MAGIC 0x43454649u            /* "CEFI" */
-
-static uint32_t rd32(uint32_t a) { return *(volatile const uint32_t *)(uintptr_t)a; }
-
-static uint32_t crc_of(uint32_t addr, size_t n)
+/* --- tune storage: ce_store.c's record log in sector 11, the sector read as memory ---
+   record: u32 magic (names the page), u32 length, page, u32 CRC-32 of the page */
+static const unsigned char *tune_img(void)
 {
-    return ce_crc32(0, (const unsigned char *)(uintptr_t)addr, n);
+    return (const unsigned char *)(uintptr_t)TUNE_ADDR;
 }
 
-/* address of the first free record slot, and of the last valid record (0 if none) */
-static uint32_t tune_scan(size_t n, uint32_t *last)
+int hw_tune_load(int id, uint8_t *page, size_t n)
 {
-    uint32_t a = TUNE_ADDR, rec = (uint32_t)(12u + n);
-
-    *last = 0;
-    while (a + rec <= TUNE_ADDR + TUNE_SIZE) {
-        if (rd32(a) == 0xFFFFFFFFu && rd32(a + 4u) == 0xFFFFFFFFu)
-            break;                                 /* blank slot (a torn record is skipped) */
-        if (rd32(a) == TUNE_MAGIC && rd32(a + 4u) == n && rd32(a + 8u + n) == crc_of(a + 8u, n))
-            *last = a;
-        a += rec;
-    }
-    return a;
-}
-
-int hw_tune_load(uint8_t *page, size_t n)
-{
-    uint32_t last;
-    size_t i;
-
-    if (n % 4u)
-        return 0;
-    tune_scan(n, &last);
-    if (!last)
-        return 0;
-    for (i = 0; i < n; i++)
-        page[i] = *(volatile const uint8_t *)(uintptr_t)(last + 8u + i);
-    return 1;
+    return ce_store_load(tune_img(), TUNE_SIZE, id, page, n);
 }
 
 /* the ART accelerator may hold stale flash contents after an erase or program */
@@ -438,44 +409,50 @@ static int flash_word(uint32_t a, uint32_t v)
     return flash_wait();
 }
 
-int hw_tune_save(const uint8_t *page, size_t n)
+static void tune_begin(void *ctx)
 {
-    uint32_t a, last, i, w, rec = (uint32_t)(12u + n);
-    int ok = 1;
-
-    if (n % 4u)
-        return 0;
-    a = tune_scan(n, &last);
+    (void)ctx;
     FLASH_KEYR = 0x45670123u;
     FLASH_KEYR = 0xCDEF89ABu;
     FLASH_SR = 0xF3u;
-    if (a + rec > TUNE_ADDR + TUNE_SIZE) {
-        /* sector full: erase it (about 1-2 s with the CPU stalled; the caller only
-           burns with the engine stopped). Stretch the watchdog for it. */
-        wdg_set(6u, 1000u);                        /* /256 -> 125 Hz, 8 s */
-        FLASH_CR = (2u << 8) | (TUNE_SECTOR << 3) | (1u << 1);   /* PSIZE x32, SNB, SER */
-        FLASH_CR |= 1u << 16;                      /* STRT */
-        ok = flash_wait();
-        wdg_set(3u, 250u);
-        a = TUNE_ADDR;
-    }
-    if (ok) {
-        ok = flash_word(a + 4u, (uint32_t)n);
-        for (i = 0; ok && i < n; i += 4u) {
-            w = (uint32_t)page[i] | ((uint32_t)page[i + 1u] << 8) |
-                ((uint32_t)page[i + 2u] << 16) | ((uint32_t)page[i + 3u] << 24);
-            ok = flash_word(a + 8u + i, w);
-        }
-        if (ok)
-            ok = flash_word(a + 8u + n, ce_crc32(0, page, n));
-        if (ok)                                    /* magic last: a torn write stays invalid */
-            ok = flash_word(a, TUNE_MAGIC);
-    }
+}
+
+static void tune_end(void *ctx)
+{
+    (void)ctx;
     FLASH_CR = 1u << 31;                           /* LOCK */
     flush_caches();
-    if (ok) {
-        tune_scan(n, &last);
-        ok = last == a;                            /* read back: this record is the valid one */
-    }
+}
+
+/* the sector full: erase it (about 1-2 s with the CPU stalled; the caller only burns
+   with the engine stopped). Stretch the watchdog for it. */
+static int tune_erase(void *ctx)
+{
+    int ok;
+
+    (void)ctx;
+    wdg_set(6u, 1000u);                            /* /256 -> 125 Hz, 8 s */
+    FLASH_CR = (2u << 8) | (TUNE_SECTOR << 3) | (1u << 1);   /* PSIZE x32, SNB, SER */
+    FLASH_CR |= 1u << 16;                          /* STRT */
+    ok = flash_wait();
+    wdg_set(3u, 250u);
     return ok;
+}
+
+static int tune_word(void *ctx, size_t off, p_u32 v)
+{
+    (void)ctx;
+    return flash_word(TUNE_ADDR + (uint32_t)off, (uint32_t)v);
+}
+
+int hw_tune_save(int id, const uint8_t *const *pages, const size_t *sizes)
+{
+    ce_store_io io;
+
+    io.ctx = 0;
+    io.begin = tune_begin;
+    io.end = tune_end;
+    io.erase = tune_erase;
+    io.word = tune_word;
+    return ce_store_save(tune_img(), TUNE_SIZE, &io, id, pages, sizes);
 }

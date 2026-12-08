@@ -13,8 +13,10 @@ The feature-by-feature plan is [PARITY.md](PARITY.md).
   in the 1 kHz loop as short, non-blocking steps. A rusEFI thread becomes a state machine
   called from the loop, or a lower-priority interrupt if it needs a fixed rate while the
   loop is busy.
-- **Tune layout:** cefi keeps its own (`src/core/ce_cfg.h`, explicit offsets); rusEFI
-  tunes are converted with `tools/msq2cefi.c`, which grows with each port.
+- **Tune layout:** cefi keeps its own: two pages with explicit offsets (page 1,
+  `src/core/ce_cfg.h`, is full; new settings go on page 2, in your area's `ce_p2_<area>.h`;
+  see [TUNE_LAYOUT.md](TUNE_LAYOUT.md)). rusEFI tunes are converted with
+  `tools/msq2cefi.c`, which grows with each port.
 - **Universal C everywhere in `src/core`:** C89 dialect, no undefined or
   implementation-defined behaviour, C89 library only.
 

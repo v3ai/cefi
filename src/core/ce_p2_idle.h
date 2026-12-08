@@ -1,0 +1,39 @@
+/* ce_p2_idle.h - tune page 2, area "idle": declarations.
+ *
+ * Page-2 bytes [2304, 2304 + 1024) and output-channel bytes [224, 224 + 48) are reserved for this
+ * area (docs/TUNE_LAYOUT.md). Add fields to the lists below in the same X-macro form as
+ * ce_cfg.h (offsets are relative to the start of page 2, and must stay inside the range);
+ * add the checks and defaults in ce_p2_idle.c.
+ *
+ * Scalar:  X(name, type, offset, "units", "scale", "lo", "hi", digits, "bit options")
+ * Array:   X(name, type, offset, rows, cols, "units", "scale", "lo", "hi", digits)
+ * Output channel: X(name, type, offset, "units", "scale", digits)
+ */
+#ifndef CE_P2_IDLE_H
+#define CE_P2_IDLE_H
+
+#include "port.h"
+
+P_BEGIN_DECLS
+
+#define CE_P2_IDLE_OFF      2304
+#define CE_P2_IDLE_SIZE     1024
+#define CE_P2_IDLE_OCH_OFF  224
+#define CE_P2_IDLE_OCH_SIZE 48
+
+#define CE_P2_IDLE_SCALARS(X)
+#define CE_P2_IDLE_ARRAYS(X)
+#define CE_P2_IDLE_OCH(X)
+
+struct ce_cfg;
+struct ce_engine;
+/* set this area's fields in a factory tune (called by ce_cfg_defaults) */
+void ce_p2_idle_defaults(struct ce_cfg *c);
+/* NULL if this area's settings are usable, else a short reason (ce_cfg_check) */
+const char *ce_p2_idle_check(const struct ce_cfg *c);
+/* write this area's output channels into the block (ce_engine_och) */
+void ce_p2_idle_och(const struct ce_engine *e, unsigned char *b);
+
+P_END_DECLS
+
+#endif /* CE_P2_IDLE_H */

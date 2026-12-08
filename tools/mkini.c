@@ -2,11 +2,14 @@
  *
  * Copies the template (argv[1]) to stdout, replacing these tokens:
  *   @SIGNATURE@  the firmware signature (ce_version.h)
- *   @PAGESIZE@   CE_PAGE_SIZE
+ *   @PAGESIZE@   CE_PAGE_SIZE (page 1)
+ *   @PAGESIZE2@  CE_PAGE2_SIZE (page 2)
  *   @OCHSIZE@    CE_OCH_SIZE
  * and these whole lines:
- *   @CONSTANTS@  one line per field of ce_cfg_fields
- *   @SETTINGS@   the settings dialogs, one per group of scalars (by name prefix)
+ *   @CONSTANTS@  one line per page-1 field of ce_cfg_fields
+ *   @CONSTANTS2@ one line per page-2 field (offsets within page 2)
+ *   @SETTINGS@   the settings dialogs, one per group of page-1 scalars (by name prefix),
+ *                then one per page-2 area (ce_p2_areas) that has scalars
  *   @SETMENU@    a menu entry per settings dialog
  *   @OUTPUTS@    the output channels (CE_OCH_FIELDS) and the status / input bits
  *   @DATALOG@    a datalog entry per output channel
@@ -34,12 +37,14 @@ static int count_opts(const char *s)
     return n;
 }
 
-static void constants(FILE *o)
+static void constants(FILE *o, int page)
 {
     int i, bits, n;
 
     for (i = 0; i < ce_cfg_nfields; i++) {
         const ce_field *f = &ce_cfg_fields[i];
+        if (f->page != page)
+            continue;
         if (f->rows) {
             fprintf(o, "   %-16s = array, %s, %4d, ", f->name, f->type, f->offset);
             if (f->cols > 1)
@@ -116,16 +121,46 @@ static int group_of(const char *name)
 /* shown, not editable: written by the firmware (the page layout, the last year button) */
 static int read_only(const char *name)
 {
-    return strcmp(name, "tune_layout") == 0 || strcmp(name, "year_preset") == 0;
+    return strcmp(name, "tune_layout") == 0 || strcmp(name, "year_preset") == 0 ||
+           strcmp(name, "tune2_layout") == 0;
+}
+
+/* the page-2 area a field's offset is in, -1 if none */
+static int area_of(const ce_field *f)
+{
+    int a;
+    for (a = 0; a < CE_P2_NAREAS; a++)
+        if (f->offset >= ce_p2_areas[a].off && f->offset < ce_p2_areas[a].off + ce_p2_areas[a].size)
+            return a;
+    return -1;
+}
+
+static int area_has_scalars(int a)
+{
+    int i;
+    for (i = ce_cfg_nfields1; i < ce_cfg_nfields; i++)
+        if (!ce_cfg_fields[i].rows && area_of(&ce_cfg_fields[i]) == a)
+            return 1;
+    return 0;
 }
 
 static void settings(FILE *o)
 {
-    int g, i;
+    int g, i, a;
     for (g = 0; g < NGROUPS; g++) {
         fprintf(o, "   dialog = %s, \"%s\"\n", groups[g].id, groups[g].title);
-        for (i = 0; i < ce_cfg_nfields; i++)
+        for (i = 0; i < ce_cfg_nfields1; i++)
             if (!ce_cfg_fields[i].rows && group_of(ce_cfg_fields[i].name) == g)
+                fprintf(o, "      field = \"%s\", %s%s\n", ce_cfg_fields[i].name,
+                        ce_cfg_fields[i].name, read_only(ce_cfg_fields[i].name) ? ", { 0 }" : "");
+    }
+    /* page 2: a dialog per area, in page order */
+    for (a = 0; a < CE_P2_NAREAS; a++) {
+        if (!area_has_scalars(a))
+            continue;
+        fprintf(o, "   dialog = setP2%s, \"%s\"\n", ce_p2_areas[a].id, ce_p2_areas[a].title);
+        for (i = ce_cfg_nfields1; i < ce_cfg_nfields; i++)
+            if (!ce_cfg_fields[i].rows && area_of(&ce_cfg_fields[i]) == a)
                 fprintf(o, "      field = \"%s\", %s%s\n", ce_cfg_fields[i].name,
                         ce_cfg_fields[i].name, read_only(ce_cfg_fields[i].name) ? ", { 0 }" : "");
     }
@@ -133,9 +168,12 @@ static void settings(FILE *o)
 
 static void setmenu(FILE *o)
 {
-    int g;
+    int g, a;
     for (g = 0; g < NGROUPS; g++)
         fprintf(o, "      subMenu = %s, \"%s\"\n", groups[g].id, groups[g].title);
+    for (a = 0; a < CE_P2_NAREAS; a++)
+        if (area_has_scalars(a))
+            fprintf(o, "      subMenu = setP2%s, \"%s\"\n", ce_p2_areas[a].id, ce_p2_areas[a].title);
 }
 
 /* ---------------------------------------------------------------- output channels */
@@ -193,6 +231,8 @@ static int line_out(FILE *o, const char *s, long lineno)
             fputs(CE_SIGNATURE, o);
         else if (n == 8 && memcmp(at + 1, "PAGESIZE", n) == 0)
             fprintf(o, "%d", CE_PAGE_SIZE);
+        else if (n == 9 && memcmp(at + 1, "PAGESIZE2", n) == 0)
+            fprintf(o, "%d", CE_PAGE2_SIZE);
         else if (n == 7 && memcmp(at + 1, "OCHSIZE", n) == 0)
             fprintf(o, "%d", CE_OCH_SIZE);
         else {
@@ -224,7 +264,9 @@ int main(int argc, char **argv)
     while (ok && fgets(buf, (int)sizeof(buf), in)) {
         lineno++;
         if (strncmp(buf, "@CONSTANTS@", 11) == 0)
-            constants(stdout);
+            constants(stdout, 0);
+        else if (strncmp(buf, "@CONSTANTS2@", 12) == 0)
+            constants(stdout, 1);
         else if (strncmp(buf, "@SETTINGS@", 10) == 0)
             settings(stdout);
         else if (strncmp(buf, "@SETMENU@", 9) == 0)

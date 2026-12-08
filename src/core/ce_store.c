@@ -1,0 +1,132 @@
+/* ce_store.c - the tune in flash: a log of CRC-checked records (universal C). */
+#include <string.h>
+#include "ce_store.h"
+#include "ce_math.h"
+#include "p_util.h"
+
+#define BLANK 0xFFFFFFFFUL
+
+static p_u32 magic_of(int id)
+{
+    return id == 0 ? (p_u32)CE_STORE_MAGIC1 : (p_u32)CE_STORE_MAGIC2;
+}
+
+/* 0 or 1 for a record magic, else -1 */
+static int id_of(p_u32 m)
+{
+    if (m == (p_u32)CE_STORE_MAGIC1)
+        return 0;
+    if (m == (p_u32)CE_STORE_MAGIC2)
+        return 1;
+    return -1;
+}
+
+/* Walk the log: the offset and length of the newest valid record of each page (offset
+   `size` if none), and return the offset of the first blank slot. */
+static size_t scan(const unsigned char *img, size_t size, size_t last[CE_STORE_NPAGES],
+                   size_t len[CE_STORE_NPAGES])
+{
+    size_t a = 0, l;
+    p_u32 m, w;
+    int id;
+
+    for (id = 0; id < CE_STORE_NPAGES; id++) {
+        last[id] = size;
+        len[id] = 0;
+    }
+    while (a + CE_STORE_HEAD <= size) {
+        m = p_load_u32le(img + a);
+        w = p_load_u32le(img + a + 4);
+        if (m == BLANK && w == BLANK)
+            return a;                                 /* a blank slot */
+        l = (size_t)w;
+        id = id_of(m);
+        if (w <= size && (l & 3u) == 0u && a + CE_STORE_OVERHEAD + l <= size) {
+            if (id >= 0 && p_load_u32le(img + a + CE_STORE_HEAD + l) ==
+                               ce_crc32(0, img + a + CE_STORE_HEAD, l)) {
+                last[id] = a;
+                len[id] = l;
+                a += CE_STORE_OVERHEAD + l;
+                continue;
+            }
+            if (m == BLANK && l > 0u) {               /* a torn write: the magic goes last */
+                a += CE_STORE_OVERHEAD + l;
+                continue;
+            }
+        }
+        a += 4;                                       /* garbage: look word by word */
+    }
+    return size;
+}
+
+int ce_store_load(const unsigned char *img, size_t size, int id, unsigned char *page, size_t n)
+{
+    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES];
+
+    if (id < 0 || id >= CE_STORE_NPAGES)
+        return 0;
+    (void)scan(img, size, last, len);
+    if (last[id] >= size || len[id] > n)
+        return 0;
+    memcpy(page, img + last[id] + CE_STORE_HEAD, len[id]);
+    memset(page + len[id], 0, n - len[id]);
+    return 1;
+}
+
+size_t ce_store_free(const unsigned char *img, size_t size)
+{
+    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES];
+
+    return scan(img, size, last, len);
+}
+
+/* one record at byte offset `off`: length, page, CRC, then the magic */
+static int put(const ce_store_io *io, size_t off, int id, const unsigned char *page, size_t n)
+{
+    size_t i;
+    p_u32 w;
+
+    if (!io->word(io->ctx, off + 4, (p_u32)n))
+        return 0;
+    for (i = 0; i < n; i += 4) {
+        w = p_load_u32le(page + i);
+        if (!io->word(io->ctx, off + CE_STORE_HEAD + i, w))
+            return 0;
+    }
+    if (!io->word(io->ctx, off + CE_STORE_HEAD + n, ce_crc32(0, page, n)))
+        return 0;
+    return io->word(io->ctx, off, magic_of(id));      /* last: a torn write stays invalid */
+}
+
+int ce_store_save(const unsigned char *img, size_t size, const ce_store_io *io, int id,
+                  const unsigned char *const *pages, const size_t *sizes)
+{
+    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES], off;
+    int other = 1 - id, ok = 1;
+
+    if (id < 0 || id >= CE_STORE_NPAGES || pages[id] == 0 || (sizes[id] & 3u) != 0u ||
+        sizes[id] + CE_STORE_OVERHEAD > size)
+        return 0;
+    if (io->begin)
+        io->begin(io->ctx);
+    off = scan(img, size, last, len);
+    if (off + CE_STORE_OVERHEAD + sizes[id] > size) {
+        /* full: erase, and keep the other page (from RAM) */
+        ok = io->erase(io->ctx);
+        off = 0;
+        if (ok && pages[other] != 0 && (sizes[other] & 3u) == 0u &&
+            sizes[other] + 2u * CE_STORE_OVERHEAD + sizes[id] <= size) {
+            ok = put(io, off, other, pages[other], sizes[other]);
+            off += CE_STORE_OVERHEAD + sizes[other];
+        }
+    }
+    if (ok)
+        ok = put(io, off, id, pages[id], sizes[id]);
+    if (io->end)
+        io->end(io->ctx);
+    if (ok) {
+        (void)scan(img, size, last, len);
+        ok = last[id] == off && len[id] == sizes[id];   /* read back: this record is valid */
+    }
+    return ok;
+}

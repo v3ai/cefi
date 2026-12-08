@@ -10,16 +10,20 @@
  * Array:   X(name, type, offset, rows, cols, "units", "scale", "lo", "hi", digits)
  * type is U08 S08 U16 S16 or U32. "bit options" non-empty makes the field a list.
  * Offsets are explicit and checked by tests/test_basic.c (no overlap, aligned, in bounds).
+ * This file is page 1, which is full. New fields go on page 2 (ce_cfg2.h, ce_p2_*.h), in
+ * the same form; both pages' fields are members of struct ce_cfg. docs/TUNE_LAYOUT.md.
  * A table's z values are stored row by row: z[row (y, load)][column (x, rpm)].
  */
 #ifndef CE_CFG_H
 #define CE_CFG_H
 
 #include "ce_math.h"
+#include "ce_cfg2.h"
 
 P_BEGIN_DECLS
 
-#define CE_PAGE_SIZE 4096
+#define CE_PAGE_SIZE 4096     /* page 1, this file; page 2 (CE_PAGE2_SIZE) is ce_cfg2.h */
+#define CE_NPAGES    2
 
 /* trigger_type */
 #define CE_TRIG_NA_CAS 0     /* 1990-97: CAS with 4 SGT + 2 SGC windows per cam turn */
@@ -467,6 +471,8 @@ typedef p_u32 ce_t_U32;
 typedef struct ce_cfg {
     CE_CFG_SCALARS(CE_X_SMEMBER)
     CE_CFG_ARRAYS(CE_X_AMEMBER)
+    CE_CFG2_SCALARS(CE_X_SMEMBER)
+    CE_CFG2_ARRAYS(CE_X_AMEMBER)
 } ce_cfg;
 
 /* Field descriptions, for the .ini generator and the layout test. */
@@ -478,16 +484,28 @@ typedef struct ce_field {
     const char *units, *scale, *lo, *hi;
     int digits;
     const char *opts;      /* bit options, "" for a number */
+    int page;              /* 0: page 1, 1: page 2 (the offset is within that page) */
 } ce_field;
 
+/* every field: page 1's first, then page 2's, each in declaration order */
 extern const ce_field ce_cfg_fields[];
 extern const int ce_cfg_nfields;
+extern const int ce_cfg_nfields1;     /* how many of them are page 1's */
+/* bytes in page 0 (page 1) or 1 (page 2); 0 for any other number */
+int ce_cfg_page_size(int page);
 
 int  ce_type_size(const char *type);
 /* page -> struct. Never fails; values are taken as stored. */
 void ce_cfg_decode(ce_cfg *c, const unsigned char *page);
 /* struct -> page (bytes outside any field are left as they are) */
 void ce_cfg_encode(const ce_cfg *c, unsigned char *page);
+/* the same for page 2 (CE_PAGE2_SIZE bytes) */
+void ce_cfg2_decode(ce_cfg *c, const unsigned char *page);
+void ce_cfg2_encode(const ce_cfg *c, unsigned char *page);
+/* page 2's factory settings, every area's (ce_cfg_defaults calls this) */
+void ce_cfg2_defaults(ce_cfg *c);
+/* page 2's area checks (ce_cfg_check calls this after the field ranges) */
+const char *ce_cfg2_check(const ce_cfg *c);
 /* factory tune for the miata-ecus board, 1990-93 NA6 (see ce_cfg_defaults.c) */
 void ce_cfg_defaults(ce_cfg *c);
 /* NULL if the tune is usable, else a short reason (bins not ascending, ...) */
@@ -499,15 +517,24 @@ const char *ce_cfg_check(const ce_cfg *c);
    reads 0, taken as layout 1. year_preset records the last year button pressed. */
 #define CE_CFG_LAYOUT 1
 
-/* The tune to run at power-up. `page` holds the stored tune when `have` is set; c and
-   page come back holding the tune to run. A stored tune is used when its layout is this
-   firmware's and it passes ce_cfg_check. Otherwise (or with nothing stored) the factory
-   tune, adjusted for the board by `board` (may be 0), and for the car by the refused
-   tune's year_preset if it names one. Returns CE_LOAD_* flags. */
-#define CE_LOAD_DEFAULTS 1   /* not the stored tune */
-#define CE_LOAD_BAD      2   /* a stored tune was refused (layout or checks) */
+/* The tune to run at power-up. `page` and `page2` hold the stored pages when the bits of
+   `have` say so (CE_HAVE_P1, CE_HAVE_P2); c and both pages come back holding the tune to
+   run. Page 1 is used when its layout is this firmware's and the tune passes ce_cfg_check.
+   Otherwise (or with nothing stored) it is the factory tune, adjusted for the board by
+   `board` (may be 0), and for the car by the refused tune's year_preset if it names one.
+   Page 2 is judged on its own: used when its tune2_layout is this firmware's and the whole
+   tune passes ce_cfg_check; otherwise (or with nothing stored) page 2 is the factory page 2
+   and page 1 is not touched. A tune stored before page 2 existed is a page 1 alone.
+   Returns CE_LOAD_* flags. */
+#define CE_HAVE_P1       1   /* `have` bits */
+#define CE_HAVE_P2       2
+#define CE_LOAD_DEFAULTS 1   /* page 1 is not the stored one */
+#define CE_LOAD_BAD      2   /* a stored page 1 was refused (layout or checks) */
 #define CE_LOAD_PRESET   4   /* the factory tune got the refused tune's year preset */
-int ce_cfg_load(ce_cfg *c, unsigned char *page, int have, void (*board)(ce_cfg *));
+#define CE_LOAD_P2_DEFAULTS 8   /* page 2 is not the stored one (none, or refused) */
+#define CE_LOAD_P2_BAD   16  /* a stored page 2 was refused (layout or checks) */
+int ce_cfg_load(ce_cfg *c, unsigned char *page, unsigned char *page2, int have,
+                void (*board)(ce_cfg *));
 
 /* The board output number (1..32, 0 = none) of each auxiliary slot, in CE_AUX_* order
    (ce_engine.h): pin_iacv .. pin_ls7. */

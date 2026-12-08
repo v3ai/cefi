@@ -149,7 +149,9 @@ list, with what is missing and why, is in [docs/FEATURES.md](docs/FEATURES.md).
 ```
 src/core/          the engine, in Universal C (C89, no UB, no hardware)
   ce_math          fixed-point helpers, interpolation, CRC32
-  ce_cfg           the tune page: one X-macro list -> struct, LE codec, field table
+  ce_cfg           the tune page 1: one X-macro list -> struct, LE codec, field table
+  ce_cfg2, ce_p2_* the second tune page (8 KB) in per-area files, see docs/TUNE_LAYOUT.md
+  ce_store         the tune in flash: CRC-checked records for both pages
   ce_presets       starting tunes for each NA / NB
   ce_trig          NA / NB and missing-tooth trigger decoders, NB cam phase
   ce_trigtab       table-driven trigger shapes (Toyota 36-2, Subaru 36-2-2-2, 6/7)

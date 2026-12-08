@@ -59,6 +59,7 @@ int main(void)
     test_tws();
     test_tcam();
     test_cfg();
+    test_page2();
     test_fuel();
     test_trig();
     test_engine();

@@ -8,16 +8,33 @@
 #include "p_util.h"
 
 #define CE_X_SFIELD(name, type, off, u, sc, lo, hi, dg, opts) \
-    { #name, #type, off, 0, 0, u, sc, lo, hi, dg, opts },
+    { #name, #type, off, 0, 0, u, sc, lo, hi, dg, opts, 0 },
 #define CE_X_AFIELD(name, type, off, rows, cols, u, sc, lo, hi, dg) \
-    { #name, #type, off, rows, cols, u, sc, lo, hi, dg, "" },
+    { #name, #type, off, rows, cols, u, sc, lo, hi, dg, "", 0 },
+#define CE_X_SFIELD2(name, type, off, u, sc, lo, hi, dg, opts) \
+    { #name, #type, off, 0, 0, u, sc, lo, hi, dg, opts, 1 },
+#define CE_X_AFIELD2(name, type, off, rows, cols, u, sc, lo, hi, dg) \
+    { #name, #type, off, rows, cols, u, sc, lo, hi, dg, "", 1 },
 
+/* page 1's fields, then page 2's */
 const ce_field ce_cfg_fields[] = {
     CE_CFG_SCALARS(CE_X_SFIELD)
     CE_CFG_ARRAYS(CE_X_AFIELD)
-    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+    CE_CFG2_SCALARS(CE_X_SFIELD2)
+    CE_CFG2_ARRAYS(CE_X_AFIELD2)
+    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
 };
 const int ce_cfg_nfields = (int)(sizeof(ce_cfg_fields) / sizeof(ce_cfg_fields[0])) - 1;
+const int ce_cfg_nfields1 = (int)(0
+#define CE_X_COUNT(name, type, off, u, sc, lo, hi, dg, opts) + 1
+#define CE_X_ACOUNT(name, type, off, rows, cols, u, sc, lo, hi, dg) + 1
+    CE_CFG_SCALARS(CE_X_COUNT) CE_CFG_ARRAYS(CE_X_ACOUNT)
+);
+
+int ce_cfg_page_size(int page)
+{
+    return page == 0 ? CE_PAGE_SIZE : (page == 1 ? CE_PAGE2_SIZE : 0);
+}
 
 int ce_type_size(const char *type)
 {
@@ -71,6 +88,13 @@ void ce_cfg_decode(ce_cfg *c, const unsigned char *page)
     CE_CFG_ARRAYS(CE_X_ADEC)
 }
 
+void ce_cfg2_decode(ce_cfg *c, const unsigned char *page)
+{
+    int i;
+    CE_CFG2_SCALARS(CE_X_SDEC)
+    CE_CFG2_ARRAYS(CE_X_ADEC)
+}
+
 #define CE_X_SENC(name, type, off, u, sc, lo, hi, dg, opts) \
     wr_##type(page + (off), c->name);
 #define CE_X_AENC(name, type, off, rows, cols, u, sc, lo, hi, dg) \
@@ -82,6 +106,13 @@ void ce_cfg_encode(const ce_cfg *c, unsigned char *page)
     int i;
     CE_CFG_SCALARS(CE_X_SENC)
     CE_CFG_ARRAYS(CE_X_AENC)
+}
+
+void ce_cfg2_encode(const ce_cfg *c, unsigned char *page)
+{
+    int i;
+    CE_CFG2_SCALARS(CE_X_SENC)
+    CE_CFG2_ARRAYS(CE_X_AENC)
 }
 
 /* every reader/writer is used by some field; keep the unused ones quiet */
@@ -238,6 +269,8 @@ static const limit limits[] = {
     { #name, sc, lo, hi, (p_u16)offsetof(ce_cfg, name), (rows) * (cols), RT_##type },
     CE_CFG_SCALARS(LIM_S)
     CE_CFG_ARRAYS(LIM_A)
+    CE_CFG2_SCALARS(LIM_S)
+    CE_CFG2_ARRAYS(LIM_A)
 #undef LIM_S
 #undef LIM_A
 };
@@ -421,31 +454,66 @@ const char *ce_cfg_check(const ce_cfg *c)
     why = ce_tcam_check(c);
     if (why != 0)
         return why;
-    return 0;
+    return ce_cfg2_check(c);
 }
 
-int ce_cfg_load(ce_cfg *c, unsigned char *page, int have, void (*board)(ce_cfg *))
+/* the factory page 2 into c, leaving page 1 as it is */
+static void page2_defaults(ce_cfg *c)
 {
-    int flags = CE_LOAD_DEFAULTS, year = 0;
+    static ce_cfg f;     /* too big for the stack of a small target; one caller at a time */
+    static unsigned char b[CE_PAGE2_SIZE];
 
-    if (have) {
+    memset(&f, 0, sizeof(f));
+    ce_cfg2_defaults(&f);
+    memset(b, 0, sizeof(b));
+    ce_cfg2_encode(&f, b);
+    ce_cfg2_decode(c, b);
+}
+
+int ce_cfg_load(ce_cfg *c, unsigned char *page, unsigned char *page2, int have,
+                void (*board)(ce_cfg *))
+{
+    int flags = CE_LOAD_DEFAULTS, year = 0, p2 = 0;
+
+    if (have & CE_HAVE_P1) {
         ce_cfg_decode(c, page);
         if (c->tune_layout == 0u)
             c->tune_layout = 1u;          /* saved before the layout was recorded */
+        /* page 1 alone is judged with the factory page 2 beside it */
+        page2_defaults(c);
         if (c->tune_layout == CE_CFG_LAYOUT && ce_cfg_check(c) == 0) {
-            memset(page, 0, CE_PAGE_SIZE);
-            ce_cfg_encode(c, page);
-            return 0;
+            flags = 0;
+        } else {
+            year = c->year_preset;        /* its offset is the same in every layout */
+            flags |= CE_LOAD_BAD;
         }
-        year = c->year_preset;            /* its offset is the same in every layout */
-        flags |= CE_LOAD_BAD;
     }
-    ce_cfg_defaults(c);
-    if (board)
-        board(c);
-    if (year >= 1 && year <= CE_NPRESETS && ce_cfg_preset(c, year))
-        flags |= CE_LOAD_PRESET;
+    if (flags != 0) {
+        ce_cfg_defaults(c);
+        if (board)
+            board(c);
+        if (year >= 1 && year <= CE_NPRESETS && ce_cfg_preset(c, year))
+            flags |= CE_LOAD_PRESET;
+    }
+    /* page 2 on its own: the stored one if it is this layout and the whole tune passes */
+    if (have & CE_HAVE_P2) {
+        static ce_cfg t;
+        t = *c;
+        ce_cfg2_decode(&t, page2);
+        if (t.tune2_layout == CE_CFG2_LAYOUT && ce_cfg_check(&t) == 0)
+            p2 = 1;
+        else
+            flags |= CE_LOAD_P2_BAD;
+        if (p2)
+            *c = t;
+    }
+    if (!p2) {
+        page2_defaults(c);
+        flags |= CE_LOAD_P2_DEFAULTS;
+    }
     memset(page, 0, CE_PAGE_SIZE);
     ce_cfg_encode(c, page);
+    memset(page2, 0, CE_PAGE2_SIZE);
+    ce_cfg2_encode(c, page2);
     return flags;
 }

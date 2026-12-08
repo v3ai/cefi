@@ -514,7 +514,14 @@ static int get_str(const char *name, char *out, size_t cap)
 
 /* ================================================================ the cefi tune */
 
+/* the two tune pages (page 1, page 2); a field's f->page says which, f->offset is within it */
 static unsigned char page[CE_PAGE_SIZE];
+static unsigned char page2[CE_PAGE2_SIZE];
+
+static unsigned char *page_of(const ce_field *f)
+{
+    return f->page ? page2 : page;
+}
 
 static const ce_field *field(const char *name)
 {
@@ -602,7 +609,7 @@ static void raw_limits(const char *type, long *lo, long *hi)
 
 static long raw_get(const ce_field *f, int idx)
 {
-    const unsigned char *p = page + f->offset + idx * ce_type_size(f->type);
+    const unsigned char *p = page_of(f) + f->offset + idx * ce_type_size(f->type);
     long v;
     if (!strcmp(f->type, "U08"))
         return p[0];
@@ -616,7 +623,7 @@ static long raw_get(const ce_field *f, int idx)
 
 static void raw_put(const ce_field *f, int idx, long v)
 {
-    unsigned char *p = page + f->offset + idx * ce_type_size(f->type);
+    unsigned char *p = page_of(f) + f->offset + idx * ce_type_size(f->type);
     unsigned long u = (unsigned long)(v < 0 ? v + 65536L : v);
     p[0] = (unsigned char)(u & 0xFFu);
     if (ce_type_size(f->type) > 1)
@@ -2134,6 +2141,55 @@ static const unmapped not_carried[] = {
     { NULL, NULL }
 };
 
+/* ================================================================ page 2 */
+
+/* Page-2 fields (src/core/ce_p2_*.h) are stored and written like page 1's: store(name, ...)
+   finds any field of either page, so a port maps a rusEFI constant to a page-2 field with
+   copy_num / map_curve / store_bins exactly as for page 1. Here: a constant of the input
+   that is named like a page-2 field is carried over as it is (a cefi .msq read back, or a
+   tune prepared by hand), with the field's limits applied. */
+static void map_page2(void)
+{
+    int i, j;
+    char s[128], t[128];
+
+    for (i = ce_cfg_nfields1; i < ce_cfg_nfields; i++) {
+        const ce_field *f = &ce_cfg_fields[i];
+        double v, *x = NULL;
+        int n, r, c;
+
+        if (!has(f->name))
+            continue;
+        if (f->rows) {
+            if (!get_vec(f->name, &x, &n, &r, &c, NULL))
+                continue;
+            if (n > f->rows * f->cols)
+                n = f->rows * f->cols;
+            for (j = 0; j < n; j++)
+                store(f->name, j, x[j]);
+            free(x);
+            mapped(f->name, f->name, "page 2");
+        } else if (f->opts[0]) {
+            if (!get_str(f->name, s, sizeof(s)))
+                continue;
+            for (j = 0; j < opt_count(f->opts); j++)
+                if (opt_get(f->opts, j, t, sizeof(t))) {
+                    size_t k;
+                    for (k = 0; t[k]; k++)
+                        t[k] = (char)tolower((unsigned char)t[k]);
+                    if (!strcmp(s, t)) {
+                        store(f->name, 0, (double)j);
+                        mapped(f->name, f->name, "page 2");
+                        break;
+                    }
+                }
+        } else if (get_num(f->name, &v)) {
+            store(f->name, 0, v);
+            mapped(f->name, f->name, "page 2");
+        }
+    }
+}
+
 static void report_unmapped(void)
 {
     int i, pins = 0;
@@ -2175,11 +2231,15 @@ static void write_msq(FILE *o)
     fputs("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n", o);
     fputs("<msq xmlns=\"http://www.msefi.com/:msq\">\n", o);
     fputs("    <bibliography author=\"msq2cefi\" writeDate=\"imported\"/>\n", o);
-    fprintf(o, "    <versionInfo fileFormat=\"5.0\" firmwareInfo=\"cefi %s\" nPages=\"1\" signature=\"%s\"/>\n",
+    fprintf(o, "    <versionInfo fileFormat=\"5.0\" firmwareInfo=\"cefi %s\" nPages=\"2\" signature=\"%s\"/>\n",
             CE_VERSION, CE_SIGNATURE);
-    fprintf(o, "    <page number=\"0\" size=\"%d\">\n", CE_PAGE_SIZE);
     for (i = 0; i < ce_cfg_nfields; i++) {
         const ce_field *f = &ce_cfg_fields[i];
+        if (i == 0 || i == ce_cfg_nfields1) {
+            if (i != 0)
+                fputs("    </page>\n", o);
+            fprintf(o, "    <page number=\"%d\" size=\"%d\">\n", f->page, ce_cfg_page_size(f->page));
+        }
         if (f->rows) {
             fprintf(o, "        <constant cols=\"%d\" digits=\"%d\" name=\"%s\" rows=\"%d\" units=\"", f->cols,
                     f->digits, f->name, f->rows);
@@ -2307,6 +2367,8 @@ int main(int argc, char **argv)
     ce_cfg_defaults(&cfg);
     memset(page, 0, sizeof(page));
     ce_cfg_encode(&cfg, page);
+    memset(page2, 0, sizeof(page2));
+    ce_cfg2_encode(&cfg, page2);
 
     map_engine();
     map_trigger();
@@ -2317,9 +2379,11 @@ int main(int argc, char **argv)
     map_sensors(pullup);
     map_limits_idle();
     map_fuel_models();
+    map_page2();
     report_unmapped();
 
     ce_cfg_decode(&cfg, page);
+    ce_cfg2_decode(&cfg, page2);
     bad = ce_cfg_check(&cfg);
 
     rep = strcmp(out, "-") ? stdout : stderr;
