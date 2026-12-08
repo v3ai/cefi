@@ -113,4 +113,8 @@
    (Hellen standard analog inputs; MAP sensor MT_MPX4250) */
 #define BOARD_ADC_CH { 5, 5, 4, 11, 12, 13, 0, 8, 14, 7 }
 
+/* power-management enable: rusEFI setHellenEnPin(H144_OUT_IO3) (G14) high at start-up
+   (enableBoardOnStartUp); cefi drives it high in hw_init */
+#define PIN_PWR_EN  { GPIOG, 14 }
+
 #endif

@@ -41,12 +41,14 @@
         (c)->pin_iacv = 13; (c)->pin_vvt = 14; (c)->pin_boost = 15; (c)->pin_alt = 16; \
         (c)->pin_ac = 0; (c)->pin_cel = 0; (c)->pin_tach = 0; (c)->pin_ls7 = 0; \
         (c)->vbat_div = 9200; \
+        (c)->knock_on = 1;            /* proteus_boardDefaultConfiguration: enableSoftwareKnock */ \
     } while (0)
 
 /* inputs: Hall / conditioned digital inputs on the black 23-pin connector.
    rusEFI's default trigger input is Digital 1 (PC6); Digital 2 is labelled "for
    instance Hall type CAM" and Digital 3 "for instance VSS". VR sensors go through the
-   board's VR conditioners to PE7 / PE8, which cefi does not use yet. */
+   board's VR conditioners to PE7 / PE8: build the board "proteus-f4-vr" (a header that
+   includes this one) to take crank and cam from them. */
 #define PIN_CRANK   { GPIOC, 6 }    /* Digital 1, black23-10, EXTI6 */
 #define PIN_CAM     { GPIOE, 11 }   /* Digital 2, black23-1,  EXTI11 */
 #define PIN_VSS     { GPIOE, 12 }   /* Digital 3, black23-2,  EXTI12 */

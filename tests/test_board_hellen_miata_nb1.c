@@ -58,5 +58,13 @@ void test_board_hellen_miata_nb1(void)
         /* the thermistor tables rise as the temperature falls */
         for (i = 1; i < 16; i++)
             CHECK(c.clt_mv[i] > c.clt_mv[i - 1] && c.clt_t[i] < c.clt_t[i - 1]);
+        /* the car preset must not wipe the board's sensors: rusEFI's 4700 ohm NTC curve
+           (HELLEN_NTC_MV_4700) and the MPX4250 line (0.204 V 20 kPa .. 4.896 V 250 kPa) */
+        {
+            static const p_s16 ntc[16] = HELLEN_NTC_MV_4700;
+            BOARD_CHECK_CAL(&c, ntc, 204, 200, 4896, 2500);
+            EQ(c.tps_v0, 0);
+            EQ(c.tps_v1, 5000);
+        }
     }
 }

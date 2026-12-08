@@ -35,6 +35,7 @@ void test_wbf(void);
 void test_stim(void);
 void test_board_miata(void);
 void test_board_proteus(void);
+void test_board_proteus_vr(void);
 void test_etype(void);
 void test_board_frankenso_na6(void);
 void test_board_hellen_small_can_board(void);

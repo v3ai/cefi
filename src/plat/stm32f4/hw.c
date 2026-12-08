@@ -11,6 +11,7 @@ static const pin outs[] = BOARD_OUTS;               /* board outputs 1..n */
 #define N_OUTS ((int)(sizeof(outs) / sizeof(outs[0])))
 static const pin safe_low[] = BOARD_SAFE_LOW;
 static const pin p_drv = PIN_DRV_EN;
+static const pin p_pwr = PIN_PWR_EN;
 static const pin p_led[4] = { PIN_LED_RUN, PIN_LED_COMM, PIN_LED_WARN, PIN_LED_ERR };
 static const pin p_crank = PIN_CRANK, p_cam = PIN_CAM, p_vss = PIN_VSS, p_flex = PIN_FLEX;
 static const uint8_t adc_ch[CE_NAN] = BOARD_ADC_CH;
@@ -78,6 +79,11 @@ void hw_init(void)
 {
     unsigned i;
 
+    /* board power-management enable (rusEFI enableBoardOnStartUp): on from start-up */
+    if (p_pwr.port) {
+        pin_write(p_pwr, 1);
+        pin_mode(p_pwr, 1u, 0u, 0u);
+    }
     /* trigger and frequency inputs: plain inputs (the board conditions them) */
     pin_mode(p_crank, 0u, 0u, 0u);
     pin_mode(p_cam, 0u, 0u, 0u);

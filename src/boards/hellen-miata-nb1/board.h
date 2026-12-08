@@ -51,6 +51,8 @@
    4700 ohm NTC pull-ups (board configuration). */
 #define BOARD_TUNE_DEFAULTS(c) do { \
         int k_; \
+        /* the car first (rusEFI: defaults, engine, board); the preset keeps the board's calibration */ \
+        (void)ce_cfg_preset((c), CE_PRESET_NB1); \
         for (k_ = 0; k_ < 12; k_++) { \
             (c)->inj_pin[k_] = 0; \
             (c)->ign_pin[k_] = 0; \
@@ -69,7 +71,6 @@
         (c)->map_v0 = 204; (c)->map_p0 = 200; (c)->map_v1 = 4896; (c)->map_p1 = 2500; \
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
         HELLEN_TUNE(c, 4700); \
-        (void)ce_cfg_preset((c), CE_PRESET_NB1); \
     } while (0)
 
 /* inputs (each on its own EXTI line number) */

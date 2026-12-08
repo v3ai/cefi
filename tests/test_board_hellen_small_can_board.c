@@ -47,5 +47,12 @@ void test_board_hellen_small_can_board(void)
         /* the thermistor tables rise as the temperature falls */
         for (i = 1; i < 16; i++)
             CHECK(c.clt_mv[i] > c.clt_mv[i - 1] && c.clt_t[i] < c.clt_t[i - 1]);
+        /* rusEFI setHellenMegaEnPin()/setHellenEnPin()/setHellen64MegaEnPin(): PWR_EN GPIOC 13, driven
+           high at start-up; BOARD_CHECK has made sure no output or input uses the pin */
+        {
+            static const pin p_pwr = PIN_PWR_EN;
+            static const pin x_pwr = { GPIOC, 13 };
+            CHECK(same_pin(p_pwr, x_pwr));
+        }
     }
 }

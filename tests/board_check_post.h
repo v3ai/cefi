@@ -29,6 +29,11 @@
 #else
 #define PIN_KNOCK_
 #endif
+#ifdef PIN_PWR_EN
+#define PIN_PWR_EN_ PIN_PWR_EN,
+#else
+#define PIN_PWR_EN_
+#endif
 #ifdef PIN_DRV_EN
 #define PIN_DRV_EN_ PIN_DRV_EN,
 #else

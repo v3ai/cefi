@@ -66,8 +66,10 @@ Inputs:
 - cefi's choices: flex on Digital 5, clutch on Digital 4, A/C on Digital 6;
 - knock 1 on ADC3 (PF4).
 
-Peripherals: CAN1 (PD0/PD1) and SD on SPI3. The VR conditioners (PE7/PE8) are not used
-yet. Sensor inputs follow rusEFI's defaults: MAP AV1, TPS AV2, CLT AT3, IAT AT2, AFR
+Peripherals: CAN1 (PD0/PD1) and SD on SPI3. Software knock is on in the factory tune (rusEFI's
+Proteus default). For a VR crank sensor build `BOARD=proteus-f4-vr`: the same board with crank on
+VR 1 (PE7) and cam on VR 2 (PE8), the conditioners' outputs. Not done: ETB (TLE9201 on
+PD8..PD13), CAN2 (PB12/PB13), barometer (LPS25 on PB10/PB11). Sensor inputs follow rusEFI's defaults: MAP AV1, TPS AV2, CLT AT3, IAT AT2, AFR
 AV10, battery on its own divider (9.2).
 
 ## Hellen boards, uaEFI and Frankenso (rusEFI's STM32F4 boards)
@@ -95,8 +97,16 @@ comment lists each with its number. Not run on any of these boards yet.
 What the Hellen headers share (`src/plat/stm32f4/hellen.h`): 4.7k/4.7k input divider (x2.0),
 battery 33k/6.8k, 3.3 V reference, CLT/IAT thermistors on the board's pull-up (4700 ohm, 2700 on
 some boards; one NTC curve for both sensors, see the header), LEDs that light when the pin is low
-(`BOARD_LEDS_INVERTED`, rusEFI's `LED_PIN_MODE OM_INVERTED`), the crank on the VR input PB1 and
-the cam on PA6, software knock on ADC3 (PF7, or PA2 on the 100-pin modules).
+(`BOARD_LEDS_INVERTED`, rusEFI's `LED_PIN_MODE OM_INVERTED`), software knock on ADC3 (PF7, or PA2
+on the 100-pin modules). The trigger pins differ by board: crank PB1 and cam PA6 on the 176-pin
+Hellen modules (121vag, 121nissan, 81, 88bmw, 128, NB1/NB2, alphax-2chan; NA6 and NA96 swap
+them: crank PA6, cam PB1), PE1 on uaEFI and uaEFI121, PF9/PF8 on Honda K, PF4/PF5 on the Hyundai
+(revisions C and D), PF4/PF6 on GM E67, PA10 on the alphax 8chan boards; each header names the
+rusEFI pin it was taken from.
+
+Power enable: the Hellen mega-module boards switch the board's power management with a pin that
+rusEFI drives high at start-up (`setHellenMegaEnPin()`: PE10, MM64_GP1 = PC13 on the small CAN board,
+PG14 on alphax 8chan rev A). `PIN_PWR_EN` in the header; `hw_init` drives it high.
 
 Not done: `alphax-silver`, `alphax-silver-revA` (injectors are TLE9104 outputs), `microrusefi`
 (TLE8888 does injectors, coils and watchdogs), and every F7/H7 board. They need those driver
@@ -104,15 +114,18 @@ chips first.
 
 ## Engine types (rusEFI `engine_type`)
 
-`ce_etype_apply(&cfg, engine_type)` (`src/core/ce_etype.c`) fills the tune from rusEFI's engine
-preset of that number: rusEFI's base engine plus what the preset's function sets, for the fields
-cefi has (cylinders, displacement, firing order, trigger shape and offset, ignition and injection
-mode, injector flow, rpm limit, cranking rpm, load model, first cam mode and offset, MAP
-calibration, fan temperatures). The board's outputs and analog scaling are kept. The file lists,
+`ce_etype_apply(&cfg, engine_type, board)` (`src/core/ce_etype.c`) fills the tune from rusEFI's
+engine preset of that number in rusEFI's order: the reset tune (rusEFI's base engine), the board's
+callback (`BOARD_TUNE_DEFAULTS`: pins, analog front end, MAP/TPS/thermistor calibration), then
+what the preset's function sets, for the fields cefi has (cylinders, displacement, firing order,
+trigger shape and offset, ignition and injection mode, injector flow, rpm limit, cranking rpm,
+advance and dwell, load model, first cam mode and offset, MAP and TPS calibration, the Miata NA
+thermistor curve, fixed rail pressure, fan temperatures, software knock). A preset that names no
+MAP sensor, TPS calibration or curve keeps the board's. TunerStudio: Settings, rusEFI engine type. The file lists,
 per preset, the rusEFI settings cefi's tune has no field for (`ce_etype_unmapped`). Four presets
-keep rusEFI's trigger although cefi's decoder refuses it (`ce_cfg_check` says why): Ford inline 6
-(6 teeth, none missing), GM SBC (8 teeth on the cam), GY6 (one cylinder), Honda K (syncs on the
-exhaust cam).
+keep rusEFI's trigger although cefi's decoder refuses it (`ce_cfg_check` says why; the command
+then answers out of range and leaves the page as it was): Ford inline 6 (6 teeth, none missing), GM SBC (8 teeth on the cam), GY6 (one
+cylinder), Honda K (syncs on the exhaust cam).
 
 ## Adding a board
 

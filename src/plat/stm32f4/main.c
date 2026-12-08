@@ -217,6 +217,8 @@ static void apply_page(void)
     irq_enable();
 }
 
+static void board_defaults(ce_cfg *c);
+
 /* 'Z' sub idx from TunerStudio's buttons */
 static int ts_command(void *ctx, unsigned sub, unsigned idx)
 {
@@ -235,8 +237,10 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
     if (sub == CE_CMD_ETYPE) {            /* idx: a rusEFI engine_type (ce_etype.h) */
         if (!engine_stopped())
             return CE_TS_BUSY;
-        if (!ce_etype_apply(&cand, (int)idx))
+        if (!ce_etype_apply(&cand, (int)idx, board_defaults))
             return CE_TS_RANGE;
+        if (ce_cfg_check(&cand) != 0)     /* a preset cefi's decoder refuses (see ce_etype.c): */
+            return CE_TS_RANGE;           /* the page stays as it was, nothing to burn */
         ce_cfg_encode(&cand, page);       /* in RAM; "burn" keeps it */
         page_dirty = 1;
         return CE_TS_OK;

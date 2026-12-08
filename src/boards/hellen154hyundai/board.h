@@ -80,7 +80,11 @@
         HELLEN_TUNE(c, 4700); \
     } while (0)
 
-/* inputs (each on its own EXTI line number) */
+/* inputs (each on its own EXTI line number). rusEFI picks the trigger pins by board ID at run
+   time (hellen154hyundai/board_configuration.cpp): this header targets revisions C and D
+   (H144_IN_SENS2 = F4 crank, H144_IN_SENS3 = F5 cam); the first revision, which has no board ID,
+   uses H144_IN_CRANK = B1 and H144_IN_CAM = A6 instead: change PIN_CRANK/PIN_CAM to
+   { GPIOB, 1 } / { GPIOA, 6 } for it. */
 #define PIN_CRANK   { GPIOF, 4 }    /* rusEFI triggerInputPins[0] */
 #define PIN_CAM     { GPIOF, 5 }    /* camInputs[0] */
 #define PIN_VSS     { GPIOF, 11 }    /* vehicleSpeedSensorInputPin */

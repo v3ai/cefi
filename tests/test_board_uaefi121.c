@@ -58,5 +58,12 @@ void test_board_uaefi121(void)
         /* the thermistor tables rise as the temperature falls */
         for (i = 1; i < 16; i++)
             CHECK(c.clt_mv[i] > c.clt_mv[i - 1] && c.clt_t[i] < c.clt_t[i - 1]);
+        /* rusEFI setHellenMegaEnPin()/setHellenEnPin()/setHellen64MegaEnPin(): PWR_EN GPIOE 10, driven
+           high at start-up; BOARD_CHECK has made sure no output or input uses the pin */
+        {
+            static const pin p_pwr = PIN_PWR_EN;
+            static const pin x_pwr = { GPIOE, 10 };
+            CHECK(same_pin(p_pwr, x_pwr));
+        }
     }
 }

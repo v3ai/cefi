@@ -5,6 +5,12 @@
 #include "board_check.h"
 #include "../src/boards/uaefi/board.h"
 #include "board_check_post.h"
+#include "ce_etype.h"
+
+static void uaefi_board(ce_cfg *b)
+{
+    BOARD_TUNE_DEFAULTS(b);
+}
 
 void test_board_uaefi(void)
 {
@@ -58,5 +64,32 @@ void test_board_uaefi(void)
         /* the thermistor tables rise as the temperature falls */
         for (i = 1; i < 16; i++)
             CHECK(c.clt_mv[i] > c.clt_mv[i - 1] && c.clt_t[i] < c.clt_t[i - 1]);
+        /* rusEFI setHellenMegaEnPin()/setHellenEnPin()/setHellen64MegaEnPin(): PWR_EN GPIOE 10, driven
+           high at start-up; BOARD_CHECK has made sure no output or input uses the pin */
+        {
+            static const pin p_pwr = PIN_PWR_EN;
+            static const pin x_pwr = { GPIOE, 10 };
+            CHECK(same_pin(p_pwr, x_pwr));
+        }
+        /* rusEFI's order, defaults / board / engine type: `set engine_type` on a uaEFI keeps the
+           board's 4700 ohm CLT/IAT curves, its MPX4250 MAP and its TPS calibration (a preset that
+           names none of them, here 22 BMW M52 and 13 Toyota 1NZ), and its pins */
+        {
+            static const p_s16 ntc[16] = HELLEN_NTC_MV_4700;
+            static ce_cfg e;
+            int id, k;
+
+            for (k = 0; k < 2; k++) {
+                id = k ? 13 : 22;
+                CHECK(ce_etype_apply(&e, id, uaefi_board));
+                BOARD_CHECK_CAL(&e, ntc, 204, 200, 4896, 2500);
+                EQ(e.tps_v0, 500);
+                EQ(e.tps_v1, 3250);
+                EQ(e.inj_pin[0], c.inj_pin[0]);
+                EQ(e.ign_pin[0], c.ign_pin[0]);
+                EQ(e.vbat_div, 5853);
+                CHECK(ce_cfg_check(&e) == 0);
+            }
+        }
     }
 }

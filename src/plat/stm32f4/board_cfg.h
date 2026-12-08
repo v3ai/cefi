@@ -15,6 +15,8 @@
  * Optional:
  *   BOARD_SAFE_LOW      { pin, ... }  more pins to drive low from reset (LEDs, enables)
  *   PIN_DRV_EN          open-drain driver enable, low = drivers on
+ *   PIN_PWR_EN          board power-management enable (rusEFI setHellenEnPin/MegaEnPin:
+ *                       PWR_EN, E10 on the Hellen mega modules): driven high in hw_init
  *   PIN_LED_RUN/COMM/WARN/ERR
  *   BOARD_LEDS_INVERTED 1   the LEDs light when the pin is low (rusEFI's Hellen boards)
  *   PIN_VSS, PIN_FLEX   frequency inputs (EXTI, rising edges)
@@ -42,6 +44,9 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #endif
 #ifndef PIN_DRV_EN
 #define PIN_DRV_EN PIN_NONE
+#endif
+#ifndef PIN_PWR_EN
+#define PIN_PWR_EN PIN_NONE
 #endif
 #ifndef PIN_LED_RUN
 #define PIN_LED_RUN PIN_NONE

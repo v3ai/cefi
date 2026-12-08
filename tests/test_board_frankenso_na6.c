@@ -23,6 +23,14 @@ void test_board_frankenso_na6(void)
         CHECK(same_pin(outs[c.pin_fp - 1], e4));
     }
     EQ(c.year_preset, CE_PRESET_NA6);
+    {
+        /* the 2700 ohm NTC curve and the GM 3 bar MAP (engine type 41) survive the preset */
+        static const p_s16 ntc[16] = { 93, 142, 201, 289, 373, 486, 638, 840, 1108, 1455,
+                                       1886, 2392, 2942, 3486, 4348, 4792 };
+        BOARD_CHECK_CAL(&c, ntc, 631, 400, 4914, 3040);
+        EQ(c.tps_v0, 500);
+        EQ(c.tps_v1, 3250);
+    }
     EQ(c.vbat_div, 8600);
     EQ(c.vref, 3000);
     memset(page, 0, sizeof(page));

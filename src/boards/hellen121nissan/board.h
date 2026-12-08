@@ -71,7 +71,7 @@
         (c)->pin_fp = 13; (c)->pin_mainrly = 14; (c)->pin_ac = 0; (c)->pin_fan = 0; \
         (c)->pin_cel = 0; (c)->pin_tach = 0; (c)->pin_ls7 = 0; \
         (c)->map_v0 = 204; (c)->map_p0 = 200; (c)->map_v1 = 4896; (c)->map_p1 = 2500; \
-        (c)->tps_v0 = 489; (c)->tps_v1 = 4345; \
+        (c)->tps_v0 = 500; (c)->tps_v1 = 4445; \
         (c)->inj_flow = 296; \
         HELLEN_TUNE(c, 4700); \
     } while (0)
