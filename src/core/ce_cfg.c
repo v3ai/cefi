@@ -121,6 +121,19 @@ void ce_cfg2_zero(ce_cfg *c)
     CE_CFG2_ARRAYS(CE_X_AZERO)
 }
 
+#define CE_X_SCOPY(name, type, off, u, sc, lo, hi, dg, opts) \
+    dst->name = src->name;
+#define CE_X_ACOPY(name, type, off, rows, cols, u, sc, lo, hi, dg) \
+    for (i = 0; i < (rows) * (cols); i++) \
+        dst->name[i] = src->name[i];
+
+void ce_cfg2_copy(ce_cfg *dst, const ce_cfg *src)
+{
+    int i;
+    CE_CFG2_SCALARS(CE_X_SCOPY)
+    CE_CFG2_ARRAYS(CE_X_ACOPY)
+}
+
 void ce_cfg2_encode(const ce_cfg *c, unsigned char *page)
 {
     int i;
@@ -470,13 +483,6 @@ const char *ce_cfg_check(const ce_cfg *c)
     return ce_cfg2_check(c);
 }
 
-/* the factory page 2 into c, leaving page 1 as it is */
-static void page2_defaults(ce_cfg *c)
-{
-    ce_cfg2_zero(c);
-    ce_cfg2_defaults(c);
-}
-
 /* the factory tune for this board, with the year preset of a refused tune (0: none);
    returns 1 if the preset applied. Page 2 gets the defaults and the preset's changes. */
 static int factory(ce_cfg *c, void (*board)(ce_cfg *), int year)
@@ -484,10 +490,25 @@ static int factory(ce_cfg *c, void (*board)(ce_cfg *), int year)
     ce_cfg_defaults(c);
     if (board)
         board(c);
-    return year >= 1 && year <= CE_NPRESETS && ce_cfg_preset(c, year);
+    if (year >= 1 && year <= CE_NPRESETS && ce_cfg_preset(c, year)) {
+        /* the preset keeps page 1's board settings but restarts page 2 from its defaults:
+           the board's hook (pins, scaling: nothing about the car) goes on again */
+        if (board)
+            board(c);
+        return 1;
+    }
+    return 0;
 }
 
-int ce_cfg_load(ce_cfg *c, unsigned char *page, unsigned char *page2, int have,
+/* the factory page 2 for this board and year, taken from a factory tune built in
+   scratch; c's page 1 is left as it is */
+static void factory2(ce_cfg *c, ce_cfg *scratch, void (*board)(ce_cfg *), int year)
+{
+    (void)factory(scratch, board, year);
+    ce_cfg2_copy(c, scratch);
+}
+
+int ce_cfg_load(ce_cfg *c, ce_cfg *scratch, unsigned char *page, unsigned char *page2, int have,
                 void (*board)(ce_cfg *))
 {
     int flags = CE_LOAD_DEFAULTS, year = 0, p2 = 0;
@@ -496,12 +517,13 @@ int ce_cfg_load(ce_cfg *c, unsigned char *page, unsigned char *page2, int have,
         ce_cfg_decode(c, page);
         if (c->tune_layout == 0u)
             c->tune_layout = 1u;          /* saved before the layout was recorded */
-        /* page 1 alone is judged with the factory page 2 beside it */
-        page2_defaults(c);
+        /* page 1 alone is judged with the factory page 2 beside it: the board's and,
+           for the car page 1 names, the year preset's */
+        year = c->year_preset;            /* its offset is the same in every layout */
+        factory2(c, scratch, board, year);
         if (c->tune_layout == CE_CFG_LAYOUT && ce_cfg_check(c) == 0) {
             flags = 0;
         } else {
-            year = c->year_preset;        /* its offset is the same in every layout */
             flags |= CE_LOAD_BAD;
         }
     }
@@ -520,7 +542,7 @@ int ce_cfg_load(ce_cfg *c, unsigned char *page, unsigned char *page2, int have,
             if (flags & CE_LOAD_DEFAULTS)
                 (void)factory(c, board, year);
             else
-                page2_defaults(c);
+                factory2(c, scratch, board, year);
         }
     }
     if (!p2)

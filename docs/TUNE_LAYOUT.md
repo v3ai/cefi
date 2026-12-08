@@ -20,7 +20,7 @@ page 2.**
   8204 bytes, a page 1 record 4108: roughly ten burns of both pages (up to 15 of page 2 alone) per erase, and a full-sector
   erase rewrites both pages. Erase wear is no concern (10,000 cycles guaranteed).
 - RAM (STM32F405: 128 KB SRAM + 64 KB CCM, firmware bss was ~46 KB): page 2 costs the 8192-byte
-  TunerStudio page buffer and the extra members in the two decoded `ce_cfg` copies (`cfg`, `cand`).
+  TunerStudio page buffer and the extra members in the two decoded `ce_cfg` copies (`cfg`, `cand`; `cand` doubles as the load-time scratch tune).
   Loading uses no buffer of its own: `ce_cfg_load` decodes the stored page 2 straight into the
   tune and `ce_cfg2_zero` / `ce_cfg2_defaults` restore it, so nothing is held after boot. When
   page 2 is full `ce_cfg` is about 12 KB, so `cfg` + `cand` + both page buffers are about
@@ -120,11 +120,26 @@ use. If an area runs out, grow `CE_PAGE2_SIZE` and give it the new bytes at the 
   not burned yet (and edits `apply_page` refused) are burned with it. If the other page cannot
   fit beside the one being burned, the save is refused before anything is erased. The walk of the
   log steps over every record with a valid magic by its length, so a damaged older record cannot
-  hide the newer ones.
-- Year presets: the TunerStudio year button (`ce_cfg_preset_pages`) encodes both pages. When
-  page 1 is refused at boot, page 2 starts from the factory page 2 with the board's and the year
-  preset's changes, also if the stored page 2 is refused. A port may therefore set year-specific
-  page-2 values in `ce_cfg_preset`.
+  hide the newer ones. `ts_burn` refuses (busy) when the RAM pair fails `ce_cfg_check`, so a full
+  sector never burns a known-bad page. Page 1 is read only from a record of exactly 4096 bytes
+  (an older firmware's shorter CEFI record is ignored); a shorter page-2 record is zero-filled.
+- Downgrade: older firmware walks the sector at a fixed 4108-byte stride. Once a `CEF2` record
+  (8204 bytes) is in the log, that walk falls out of step and may load an older page-1 record.
+  After running this firmware, erase the tune sector (or re-burn the tune) before going back to
+  older firmware.
+- Signature: `CE_SIGNATURE` (`ce_version.h`) spells out the page sizes and the output channel
+  block (`p4096+8192 och512`); change it with them (a test checks), so TunerStudio sees a
+  mismatch instead of reading page ids an old firmware does not know.
+- Page-2 factory values must pass `ce_cfg_check` beside any valid page 1: an accepted page 1 is
+  judged together with the factory page 2, so a default that conflicts with a user's page 1 (an
+  output pin already used by a page-1 aux output, a feature that needs another setting) would
+  refuse their whole page 1 on upgrade. Default pins to 0 (none) and features to off.
+- Year presets: the TunerStudio year button (`ce_cfg_preset_pages`) encodes both pages. Whenever
+  page 2 is not the stored one (no page-2 record, or it was refused), it is the factory page 2
+  built like page 1's: the board hook, the year preset, then the board hook again (a preset restarts page 2 from its defaults) (the refused page 1's `year_preset`, or
+  the accepted page 1's) applied. `ce_cfg_load` builds that tune in a scratch `ce_cfg` and copies
+  only the page-2 members (`ce_cfg2_copy`), so page 1 is untouched. A port may therefore set
+  board- and year-specific page-2 values in the board hook and `ce_cfg_preset`.
 - TunerStudio (`ce_ts.c`): `R`, `C`, `B`, `k` take the page identifier in their first argument:
   the two bytes of the `.ini`'s `pageIdentifier` as sent, read little-endian as rusEFI does.
   `"\x00\x00"` is 0x0000 (page 1) and `"\x00\x01"` is 0x0100 (page 2, `CE_TS_PAGE_ID(1)`).

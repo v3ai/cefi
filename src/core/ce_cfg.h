@@ -504,6 +504,8 @@ void ce_cfg2_decode(ce_cfg *c, const unsigned char *page);
 void ce_cfg2_encode(const ce_cfg *c, unsigned char *page);
 /* every page-2 member of c to 0 (page 1 untouched); ce_cfg2_defaults expects this */
 void ce_cfg2_zero(ce_cfg *c);
+/* every page-2 member of src into dst (page 1 of dst untouched) */
+void ce_cfg2_copy(ce_cfg *dst, const ce_cfg *src);
 /* page 2's factory settings, every area's (ce_cfg_defaults calls this) */
 void ce_cfg2_defaults(ce_cfg *c);
 /* page 2's area checks (ce_cfg_check calls this after the field ranges) */
@@ -524,9 +526,10 @@ const char *ce_cfg_check(const ce_cfg *c);
    run. Page 1 is used when its layout is this firmware's and the tune passes ce_cfg_check.
    Otherwise (or with nothing stored) it is the factory tune, adjusted for the board by
    `board` (may be 0), and for the car by the refused tune's year_preset if it names one.
+   `scratch` is a second ce_cfg used to build the factory tune for page 2 (no state kept).
    Page 2 is judged on its own: used when its tune2_layout is this firmware's and the whole
    tune passes ce_cfg_check; otherwise (or with nothing stored) page 2 is the factory page 2
-   and page 1 is not touched. A tune stored before page 2 existed is a page 1 alone.
+   for this board and year (`board` and the year preset reach page 2 too) and page 1 is not touched. A tune stored before page 2 existed is a page 1 alone.
    Returns CE_LOAD_* flags. */
 #define CE_HAVE_P1       1   /* `have` bits */
 #define CE_HAVE_P2       2
@@ -535,7 +538,7 @@ const char *ce_cfg_check(const ce_cfg *c);
 #define CE_LOAD_PRESET   4   /* the factory tune got the refused tune's year preset */
 #define CE_LOAD_P2_DEFAULTS 8   /* page 2 is not the stored one (none, or refused) */
 #define CE_LOAD_P2_BAD   16  /* a stored page 2 was refused (layout or checks) */
-int ce_cfg_load(ce_cfg *c, unsigned char *page, unsigned char *page2, int have,
+int ce_cfg_load(ce_cfg *c, ce_cfg *scratch, unsigned char *page, unsigned char *page2, int have,
                 void (*board)(ce_cfg *));
 
 /* The board output number (1..32, 0 = none) of each auxiliary slot, in CE_AUX_* order

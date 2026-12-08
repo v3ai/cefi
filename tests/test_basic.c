@@ -80,11 +80,11 @@ static void board_adj(ce_cfg *c)
 static void test_cfg_load(void)
 {
     static unsigned char page[CE_PAGE_SIZE], ref[CE_PAGE_SIZE], pg2[CE_PAGE2_SIZE];
-    static ce_cfg c, r;
+    static ce_cfg c, r, sc_;
 
     /* nothing stored: factory tune with the board's adjustment, current layout */
     memset(page, 0xA5, sizeof(page));
-    EQ(ce_cfg_load(&c, page, pg2, 0, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_P2_DEFAULTS);
+    EQ(ce_cfg_load(&c, &sc_, page, pg2, 0, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_P2_DEFAULTS);
     EQ(c.tune_layout, CE_CFG_LAYOUT);
     EQ(c.year_preset, 0);
     EQ(c.vref, 3310);
@@ -102,7 +102,7 @@ static void test_cfg_load(void)
     r.rev_limit = 6900;
     memset(page, 0, sizeof(page));
     ce_cfg_encode(&r, page);
-    EQ(ce_cfg_load(&c, page, pg2, CE_HAVE_P1, board_adj), CE_LOAD_P2_DEFAULTS);
+    EQ(ce_cfg_load(&c, &sc_, page, pg2, CE_HAVE_P1, board_adj), CE_LOAD_P2_DEFAULTS);
     EQ(c.rev_limit, 6900);
     EQ(c.year_preset, CE_PRESET_NB1);
 
@@ -110,7 +110,7 @@ static void test_cfg_load(void)
     r.tune_layout = 0;
     memset(page, 0, sizeof(page));
     ce_cfg_encode(&r, page);
-    EQ(ce_cfg_load(&c, page, pg2, CE_HAVE_P1, board_adj), CE_LOAD_P2_DEFAULTS);
+    EQ(ce_cfg_load(&c, &sc_, page, pg2, CE_HAVE_P1, board_adj), CE_LOAD_P2_DEFAULTS);
     EQ(c.tune_layout, 1);
     EQ(c.rev_limit, 6900);
 
@@ -119,7 +119,7 @@ static void test_cfg_load(void)
     r.year_preset = CE_PRESET_NA8_96;
     memset(page, 0, sizeof(page));
     ce_cfg_encode(&r, page);
-    EQ(ce_cfg_load(&c, page, pg2, CE_HAVE_P1, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_PRESET | CE_LOAD_P2_DEFAULTS);
+    EQ(ce_cfg_load(&c, &sc_, page, pg2, CE_HAVE_P1, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_PRESET | CE_LOAD_P2_DEFAULTS);
     ce_cfg_defaults(&r);
     board_adj(&r);
     CHECK(ce_cfg_preset(&r, CE_PRESET_NA8_96));
@@ -136,7 +136,7 @@ static void test_cfg_load(void)
     r.trigger_type = 9;
     memset(page, 0, sizeof(page));
     ce_cfg_encode(&r, page);
-    EQ(ce_cfg_load(&c, page, pg2, CE_HAVE_P1, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_PRESET | CE_LOAD_P2_DEFAULTS);
+    EQ(ce_cfg_load(&c, &sc_, page, pg2, CE_HAVE_P1, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_PRESET | CE_LOAD_P2_DEFAULTS);
     EQ(c.year_preset, CE_PRESET_NB2);
     EQ(c.vvt_on, 1);
     EQ(c.trigger_type, CE_TRIG_NB);                /* the NB preset's, not the bad 9 */
@@ -145,13 +145,13 @@ static void test_cfg_load(void)
     r.year_preset = 0;
     memset(page, 0, sizeof(page));
     ce_cfg_encode(&r, page);
-    EQ(ce_cfg_load(&c, page, pg2, CE_HAVE_P1, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_P2_DEFAULTS);
+    EQ(ce_cfg_load(&c, &sc_, page, pg2, CE_HAVE_P1, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_P2_DEFAULTS);
     EQ(c.year_preset, 0);
     EQ(c.vref, 3310);
     r.year_preset = 99;
     memset(page, 0, sizeof(page));
     ce_cfg_encode(&r, page);
-    EQ(ce_cfg_load(&c, page, pg2, CE_HAVE_P1, 0), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_P2_DEFAULTS);
+    EQ(ce_cfg_load(&c, &sc_, page, pg2, CE_HAVE_P1, 0), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_P2_DEFAULTS);
     t_mix(page, sizeof(page));
 }
 

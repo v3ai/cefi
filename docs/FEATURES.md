@@ -125,7 +125,7 @@ any function, as rusEFI's pin assignments do.
 |---|---|---|
 | TunerStudio (msEnvelope protocol) | Done | Live edits only once the whole tune checks out |
 | Presets for each car | Done | NA6, NA8 94–95, NA8 96–97, NB1, NB2 01–02, NB2 03–05 |
-| Stored tune and firmware updates | Done | Two tune pages (4 KB and 8 KB, [TUNE_LAYOUT.md](TUNE_LAYOUT.md)), each saved in flash as its own CRC-checked record; a tune stored before page 2 still loads, and a damaged page 2 never costs page 1. Saved in flash with a CRC; a bad record falls back to the previous one. The tune records its page layout (`tune_layout`) and the last year button (`year_preset`). A tune from another layout, or one failing its checks, is not used: the ECU starts on the factory tune with that car's year preset, and shows "defaults" and "tune bad" |
+| Stored tune and firmware updates | Done | Two tune pages (4 KB and 8 KB, [TUNE_LAYOUT.md](TUNE_LAYOUT.md)), each saved in flash as its own CRC-checked record; a bad record falls back to the previous one, a tune stored before page 2 still loads, and a damaged page 2 never costs page 1. The tune records its page layout (`tune_layout`) and the last year button (`year_preset`). A tune from another layout, or one failing its checks, is not used: the ECU starts on the factory tune with that car's year preset, and shows "defaults" and "tune bad" |
 | Reboot / reboot to DFU from TunerStudio | Done | |
 | SD card logging (MLG) | Done | 20 Hz, every output channel; FAT32 card; new file per power-up |
 | CAN broadcast | Done | rusEFI's "verbose" frames from `can_base` (0x200): 12 frames at 20 Hz |

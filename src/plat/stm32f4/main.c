@@ -70,6 +70,12 @@ static int ts_burn(void *ctx, int pg)
     (void)ctx;
     if (!engine_stopped())
         return CE_TS_BUSY;
+    /* a full sector rewrites the other page from RAM too: never store a pair that
+       fails the checks (the next boot would refuse it) */
+    ce_cfg_decode(&cand, page);
+    ce_cfg2_decode(&cand, page2);
+    if (ce_cfg_check(&cand) != 0)
+        return CE_TS_BUSY;
     return hw_tune_save(pg, pages, sizes) ? CE_TS_BURN_OK : CE_TS_BUSY;
 }
 
@@ -424,7 +430,7 @@ int main(void)
         have |= CE_HAVE_P1;
     if (hw_tune_load(1, page2, sizeof(page2)))
         have |= CE_HAVE_P2;
-    load = ce_cfg_load(&cfg, page, page2, have, board_defaults);
+    load = ce_cfg_load(&cfg, &cand, page, page2, have, board_defaults);
     if (load & CE_LOAD_DEFAULTS)
         ext |= CE_ST_DEFAULTS;
     if (load & (CE_LOAD_BAD | CE_LOAD_P2_BAD))
