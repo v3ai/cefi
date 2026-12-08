@@ -293,6 +293,24 @@ int ce_lua_pcall(ce_lua *rt, lua_CFunction cb, void *context, const char *what)
     return 1;
 }
 
+/* Instruction budget (not in rusEFI, which runs the script in its own lowest-priority
+   thread, thread_priority.h: "the user's code may get stuck in an infinite loop"). cefi
+   runs the script in the main loop, so a loop that never ends would stop the engine
+   control: every BUDGET_STEP VM instructions the count hook adds them up and raises a
+   Lua error once ce_lua.budget is used within one poll (or one start). The error ends
+   the callback like any other; a C function that does not return is not covered. */
+#define BUDGET_STEP 1000
+
+static void budget_hook(lua_State *L, lua_Debug *ar)
+{
+    ce_lua *rt = ce_lua_of(L);
+
+    (void)ar;
+    rt->steps += BUDGET_STEP;
+    if (rt->budget > 0 && rt->steps > rt->budget)
+        luaL_error(L, "instruction budget exceeded");
+}
+
 static int on_panic(lua_State *L)
 {
     ce_lua *rt = ce_lua_of(L);
@@ -353,6 +371,7 @@ void ce_lua_init(ce_lua *rt, void *heap, size_t heap_bytes, const ce_lua_host *h
                  ce_lua_cfg *cfg)
 {
     memset(rt, 0, sizeof *rt);
+    rt->budget = 200000L;
     if (host != NULL)
         rt->host = *host;
     rt->cfg = cfg;
@@ -405,6 +424,7 @@ static int start_inner(ce_lua *rt, const char *script)
     *(ce_lua **)lua_getextraspace(L) = rt;
     rt->L = L;
     lua_atpanic(L, on_panic);
+    lua_sethook(L, budget_hook, LUA_MASKCOUNT, BUDGET_STEP);
     if (!ce_lua_pcall(rt, init_state, NULL, "initialization failed")) {
         /* a half-registered VM is not usable: close it, wait for a reset */
         lua_close(L);
@@ -412,6 +432,7 @@ static int start_inner(ce_lua *rt, const char *script)
         return 0;
     }
     rt->env.tick_period_us = 5000;      /* "Reset default tick rate" */
+    rt->steps = 0;
     status = do_string(L, script, "@script.lua");
     if (status != LUA_OK) {
         const char *m = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "non-string error";
@@ -522,6 +543,8 @@ static int tick_cb(lua_State *L)
 static void poll_inner(ce_lua *rt, p_u32 now_us)
 {
     p_u32 end;
+
+    rt->steps = 0;                      /* the budget is per poll */
 
     /* "First, process any pending can RX messages" */
     rt->rx_total += (unsigned long)ce_lua_can_process(rt);

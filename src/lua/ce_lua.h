@@ -227,6 +227,8 @@ typedef struct ce_lua {
     char last_error[96];
     jmp_buf panic;                          /* where a Lua panic (outside any protected call) lands */
     int in_panic_scope;
+    long budget;                            /* VM instructions a script may use per poll (0: no limit) */
+    long steps;
 } ce_lua;
 
 /* heap: memory the runtime owns for the interpreter, aligned for double */

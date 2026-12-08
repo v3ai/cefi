@@ -33,6 +33,16 @@ static uint32_t ms_now, us_last;
 static unsigned comm_blink;
 static int usb_on;
 
+#ifdef CE_LUA_FW
+/* Lua scripting (build.sh LUA_FW=1): the script is the one built in with LUA_SCRIPT; the
+   tune page for it is not in this tune (docs: the report of the Lua port). The heap sits
+   in the CCM RAM, which nothing else uses and no DMA reaches. */
+#include "ce_lua_eng.h"
+extern const char ce_lua_script[];
+static ce_lua_eng lua;
+static union { double align; unsigned char b[LUA_HEAP]; } lua_heap __attribute__((section(".ccm")));
+#endif
+
 static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
 {
     unsigned char all[CE_OCH_SIZE];
@@ -286,12 +296,22 @@ static void can_service(void)
     ce_can_frame f, r, out[16];
     int i, n;
 
-    while (hw_can_rx(&f))
+    while (hw_can_rx(&f)) {
+#ifdef CE_LUA_FW
+        ce_lua_eng_can_rx(&lua, 0, &f);
+#endif
         if (ce_can_rx(&can, &eng, &f, &r))
             hw_can_tx(&r);
+    }
     n = ce_can_tx(&can, &eng, ms_now, out, 16);
     for (i = 0; i < n; i++)
         hw_can_tx(&out[i]);
+#ifdef CE_LUA_FW
+    /* frames the script queued (txCan); allowCanTx is the script's enableCanTx() */
+    n = ce_lua_eng_can_tx(&lua, out, 16);
+    for (i = 0; i < n; i++)
+        hw_can_tx(&out[i]);
+#endif
     hw_can_poll();
 }
 
@@ -363,6 +383,10 @@ static void tick_1ms(void)
     eng.din = hw_din((cfg.ac_sw_pol ? CE_DIN_AC : 0u) | (cfg.clutch_pol ? CE_DIN_CLUTCH : 0u) |
                      (cfg.n2o_pol ? CE_DIN_N2O : 0u));
     ce_engine_slow(&eng, ms_now, hw_us(), adc);
+#ifdef CE_LUA_FW
+    ce_lua_eng_poll(&lua, hw_us(), ms_now);
+    ce_lua_eng_apply(&lua);              /* the script's adjustments join this pass's targets */
+#endif
     if (wbf_status)
         eng.bench_status = wbf_status;
     irq_disable();
@@ -425,6 +449,10 @@ int main(void)
     eng.ext_status = ext;
     restart_engine();
     ce_can_init(&can);
+#ifdef CE_LUA_FW
+    ce_lua_eng_init(&lua, &eng, &cfg, lua_heap.b, sizeof(lua_heap.b));
+    lua.lcfg.script = ce_lua_script;
+#endif
     ce_wbf_init(&wbf);
     if (cfg.can_on)
         can_up = hw_can_init();       /* no transceiver or bus: CAN stays off */

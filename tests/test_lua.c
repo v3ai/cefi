@@ -681,6 +681,29 @@ static void test_runtime(void)
     EQ(M.nwarn, 2);
     EQ(RT.env.invocations, 2);
     CHECK(strstr(M.last_warn, "onTick failed") != NULL);
+    /* a loop that never ends is cut off by the instruction budget (cefi has no thread) */
+    CFG.script = "function onTick() while true do end end";
+    ce_lua_reset(&RT);
+    M.nwarn = 0;
+    ce_lua_poll(&RT, 350000);
+    EQ(M.nwarn, 1);
+    CHECK(strstr(M.last_warn, "instruction budget exceeded") != NULL);
+    CHECK(RT.started);
+    CFG.script = "while true do end";
+    ce_lua_reset(&RT);
+    ce_lua_poll(&RT, 360000);
+    CHECK(RT.failed && !RT.started);
+    CHECK(strstr(M.last_warn, "instruction budget exceeded") != NULL);
+    RT.budget = 3000;
+    CFG.script = "n = 0 function onTick() for i = 1, 2000 do n = n + 1 end end";
+    ce_lua_reset(&RT);
+    M.nwarn = 0;
+    ce_lua_poll(&RT, 370000);
+    EQ(M.nwarn, 1);
+    RT.budget = 0;                                   /* no limit: the same loop finishes */
+    ce_lua_poll(&RT, 400000);
+    EQ(M.nwarn, 1);
+    RT.budget = 200000L;
     /* a CAN callback that fails likewise */
     CFG.script = "canRxAdd(5, function() error('x') end)";
     ce_lua_reset(&RT);
@@ -873,6 +896,18 @@ static void test_engine_glue(void)
     ce_lua_eng_apply(&GL);
     CHECK(EENG.next.fuel_us > 4000UL);
     t_mix_u32((p_u32)EENG.next.fuel_us);
+    /* a script that sets nothing changes nothing, to the last microsecond */
+    GL.lcfg.script = "function onTick() end";
+    ce_lua_reset(&GL.rt);
+    ce_lua_eng_poll(&GL, 5000, 5);
+    EENG.next.fuel_us = 123457UL;
+    EENG.next.seq_us = 123457UL;
+    EENG.next.batch_us = 61729UL;
+    EENG.next.adv = 1234L;
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_us, 123457UL);
+    EQ(EENG.next.batch_us, 61729UL);
+    EQ(EENG.next.adv, 1234L);
     ce_lua_stop(&GL.rt);
     /* stopped: nothing is applied */
     EENG.next.fuel_us = 4000UL;

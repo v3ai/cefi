@@ -559,7 +559,8 @@ void ce_lua_eng_apply(ce_lua_eng *g)
         return;
     if (e->cfg != NULL && e->cfg->inj_flow > 0 && e->cfg->fuel_density > 0)
         us_per_g = 60000000000.0f / ((float)e->cfg->inj_flow * (float)e->cfg->fuel_density);
-    {
+    /* untouched while the script leaves the values at neutral (mult 1, add 0) */
+    if (v->fuel_mult > 1.0f || v->fuel_mult < 1.0f || v->fuel_add > 0.0f || v->fuel_add < 0.0f) {
         float m = v->fuel_mult;
         float add = v->fuel_add * us_per_g;
         float f = (float)e->next.fuel_us * m + add;
@@ -570,7 +571,8 @@ void ce_lua_eng_apply(ce_lua_eng *g)
         e->next.seq_us = ce_f2u(s);
         e->next.batch_us = ce_f2u(b);
     }
-    {
+    if (v->timing_mult > 1.0f || v->timing_mult < 1.0f || v->timing_add > 0.0f ||
+        v->timing_add < 0.0f) {
         float a = (float)e->next.adv * v->timing_mult + v->timing_add * 100.0f;
 
         e->next.adv = ce_f2i(a);                       /* ignition_state.cpp: base * mult + add */
