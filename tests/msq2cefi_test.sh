@@ -258,6 +258,99 @@ eq nan_rev_limit "$(val $T/nan.out rev_limit)" 7200
 eq nan_crank_rpm "$(val $T/nan.out crank_rpm)" 400
 eq nan_displacement "$(val $T/nan.out displacement_cc)" 1800
 
+# the fuel models: charge temperature, IAT correction, wall wetting, injector
+# non-linearity, WOT enrichment, idle VE, cranking TPS multiplier
+cat > $T/fm.msq <<'EOF'
+<msq><page number="0">
+<constant name="tChargeMode">"Air Mass Interpolation"</constant>
+<constant name="tChargeMinRpmMinTps">0.25</constant>
+<constant name="tChargeMaxRpmMaxTps">0.9</constant>
+<constant name="tChargeAirCoefMin">0.098</constant>
+<constant name="tChargeAirCoefMax">0.902</constant>
+<constant name="tChargeAirFlowMax">153.6</constant>
+<constant name="tChargeAirIncrLimit">1.0</constant>
+<constant name="tChargeAirDecrLimit">12.5</constant>
+<constant cols="1" name="tchargeBins" rows="4">0 100 200 400</constant>
+<constant cols="1" name="tchargeValues" rows="4">0.1 0.5 0.8 0.9</constant>
+<constant cols="1" name="iatFuelCorrBins" rows="4" units="C">-40 0 40 80</constant>
+<constant cols="1" name="iatFuelCorr" rows="4">1.1 1.05 1.0 0.95</constant>
+<constant name="wwaeTau">0.4</constant>
+<constant name="wwaeBeta">0.3</constant>
+<constant name="complexWallModel">"Advanced (tables)"</constant>
+<constant cols="1" name="wwCltBins" rows="8" units="C">-40 -20 0 20 40 60 80 100</constant>
+<constant cols="1" name="wwTauCltValues" rows="8">1.45 1.3 1.17 1.05 0.9 0.82 0.75 0.7</constant>
+<constant cols="1" name="wwBetaCltValues" rows="8">0.73 0.66 0.57 0.46 0.38 0.31 0.24 0.19</constant>
+<constant cols="1" name="wwMapBins" rows="8" units="kPa">10 20 30 40 50 60 70 80</constant>
+<constant cols="1" name="wwTauMapValues" rows="8">0.38 0.55 0.69 0.86 0.9 0.95 0.97 1.0</constant>
+<constant cols="1" name="wwBetaMapValues" rows="8">0.21 0.4 0.6 0.79 0.85 0.9 0.95 1.0</constant>
+<constant name="injectorNonlinearMode">"Ford (dual slope)"</constant>
+<constant name="applyNonlinearBelowPulse">1.5</constant>
+<constant name="fordInjectorSmallPulseSlope">3.562</constant>
+<constant name="fordInjectorSmallPulseBreakPoint">6.27</constant>
+<constant cols="1" name="injectorCorrectionPolynomial" rows="8">0.1 -0.05 0.001 0 0 0 0 5</constant>
+<constant name="useEngineStateMachine">"enabled"</constant>
+<constant name="smWotTpsThreshold">85</constant>
+<constant name="wotEnrichmentEnabled">"enabled"</constant>
+<constant cols="1" name="wotEnrichmentTimeBins" rows="8">0 2 4 6 8 10 20 30</constant>
+<constant cols="1" name="wotEnrichmentAfrAdder" rows="8">0 -0.2 -0.4 -0.6 -0.8 -1 -1.5 -2</constant>
+<constant name="useSeparateVeForIdle">"enabled"</constant>
+<constant cols="1" name="idleVeRpmBins" rows="4">600 800 1000 1200</constant>
+<constant cols="1" name="idleVeLoadBins" rows="4">20 30 40 60</constant>
+<constant cols="4" name="idleVeTable" rows="4">40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55</constant>
+<constant cols="1" name="crankingTpsBins" rows="8">0 14 29 43 57 71 86 100</constant>
+<constant cols="1" name="crankingTpsCoef" rows="8">1 1 1.1 1.2 1.3 1.4 1.5 1.6</constant>
+</page></msq>
+EOF
+run $T/fm.msq $T/fm.out $T/fm.rep
+eq "fuel models status" "$rc" 0
+F=$T/fm.out
+eq fm_tchg_mode "$(val $F tchg_mode)" "air flow interpolation"
+eq fm_tchg_k_500_0 "$(val $F tchg_k_500_0)" 0.250
+eq fm_tchg_k_8000_100 "$(val $F tchg_k_8000_100)" 0.900
+eq fm_tchg_coef_min "$(val $F tchg_coef_min)" 0.098
+eq fm_tchg_flow_max "$(val $F tchg_flow_max)" 153.6
+eq fm_tchg_decr "$(val $F tchg_decr)" 12.5
+eq fm_tchg_bins_last "$(elem $F tchg_bins 7)" 400
+eq fm_tchg_vals_first "$(elem $F tchg_vals 0)" 0.10
+eq fm_tchg_vals_last "$(elem $F tchg_vals 7)" 0.90
+eq fm_iat_fuel_on "$(val $F iat_fuel_on)" on
+eq fm_iat_fuel_first "$(elem $F iat_fuel 0)" 110.0
+eq fm_iat_fuel_last "$(elem $F iat_fuel 7)" 95.0
+eq fm_ww_tau "$(val $F ww_tau)" 0.40
+eq fm_ww_beta "$(val $F ww_beta)" 0.30
+eq fm_ww_complex "$(val $F ww_complex)" "advanced (tables)"
+eq fm_ww_clt_bins "$(arr $F ww_clt_bins)" "-40.0 -20.0 0.0 20.0 40.0 60.0 80.0 100.0"
+eq fm_ww_tau_clt_0 "$(elem $F ww_tau_clt 0)" 1.45
+eq fm_ww_beta_clt_7 "$(elem $F ww_beta_clt 7)" 0.19
+eq fm_ww_map_bins_7 "$(elem $F ww_map_bins 7)" 80
+eq fm_ww_beta_map_0 "$(elem $F ww_beta_map 0)" 0.21
+eq fm_inj_nl_mode "$(val $F inj_nl_mode)" "Ford (dual slope)"
+eq fm_inj_nl_below "$(val $F inj_nl_below)" 1.500
+eq fm_inj_ford_slope "$(val $F inj_ford_slope)" 3.562
+eq fm_inj_ford_bp "$(val $F inj_ford_bp)" 6.270
+eq fm_inj_poly1 "$(val $F inj_poly1)" -0.0500
+eq fm_inj_poly2 "$(val $F inj_poly2)" 0.0010
+eq fm_inj_poly7_clamped "$(val $F inj_poly7)" 3.2767
+eq fm_wot_on "$(val $F wot_on)" on
+eq fm_wot_tps "$(val $F wot_tps)" 85.0
+eq fm_wot_time_last "$(elem $F wot_time 7)" 30.0
+eq fm_wot_afr_last "$(elem $F wot_afr 7)" -2.00
+eq fm_ve_idle_on "$(val $F ve_idle_on)" on
+eq fm_ve_idle_rpm "$(arr $F ve_idle_rpm)" "600 800 1000 1200"
+eq fm_ve_idle_first "$(elem $F ve_idle 0)" 40.0
+eq fm_ve_idle_last "$(elem $F ve_idle 15)" 55.0
+eq fm_crank_tps_on "$(val $F crank_tps_on)" on
+eq fm_crank_tps_last "$(elem $F crank_tps 7)" 1.60
+report_has fm "$T/fm.rep" "wall-wetting fuel model (wwae\*): carried over and on"
+report_has fm "$T/fm.rep" "inj_poly7: 5 -> 3.2767"
+report_has fm "$T/fm.rep" "tune check accepts"
+# the engine state machine off: rusEFI ignores the WOT enrichment, so cefi does too
+sed 's/"enabled"<\/constant>/"disabled"<\/constant>/' $T/fm.msq > $T/fm2.msq
+run $T/fm2.msq $T/fm2.out $T/fm2.rep
+eq "fm2 status" "$rc" 0
+eq fm2_wot_on "$(val $T/fm2.out wot_on)" off
+eq fm2_ve_idle_on "$(val $T/fm2.out ve_idle_on)" off
+
 # output to stdout, report to stderr
 "$TOOL" $FIX - > $T/stdout.msq 2> $T/stdout.rep
 eq "stdout status" "$?" 0
