@@ -76,6 +76,17 @@ static int counters_error(const ce_tdec *d, const ce_tw *s)
     return e;
 }
 
+/* rusEFI: incrementShaftSynchronizationCounter. cefi: the counter stays below 30000 (an
+   int may be 16 bits, and a running engine would overflow any int): it steps back by
+   29880, a multiple of 120 and so of every crank divider (1 2 4 6 10 12 24), so
+   sync_counter % divider is what rusEFI's unbounded counter gives, and it stays > 0. */
+void ce_tdec_inc_sync(ce_tdec *d)
+{
+    if (d->sync_counter >= 30000)
+        d->sync_counter -= 29880;
+    d->sync_counter++;
+}
+
 /* rusEFI: onShaftSynchronization */
 static void on_shaft_sync(ce_tdec *d, p_bool was, p_u32 now, const ce_tw *s)
 {
@@ -86,7 +97,7 @@ static void on_shaft_sync(ce_tdec *d, p_bool was, p_u32 now, const ce_tw *s)
     d->event_count[1] = 0u;
     d->index = 0u;
     if (was)
-        d->sync_counter++;
+        ce_tdec_inc_sync(d);
     else
         d->sync_counter = 0;
     d->total_base += (p_u32)ce_tw_size(s);

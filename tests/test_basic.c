@@ -189,7 +189,7 @@ void test_cfg(void)
         }
     }
     CHECK(ok);
-    EQ(ce_cfg_nfields, 301);                       /* 274 + tune_layout, year_preset + 25 cam inputs (ce_tcam) */
+    EQ(ce_cfg_nfields, 305);                       /* 274 + tune_layout, year_preset + 25 cam inputs (ce_tcam) + 4 rusEFI trigger (ce_trigrf) */
 
     ce_cfg_defaults(&c);
     CHECK(ce_cfg_check(&c) == 0);
