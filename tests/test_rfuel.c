@@ -839,6 +839,59 @@ static void e_trip(void)
     t_mix(b + 100, 28);
 }
 
+/* ---------------------------------------------------------------- barometric correction */
+
+/* BarometricCompensation.LoadAxisAndFuelMultiplierRemainIndependent: rusEFI's default
+   axes, 1.0 at sea level and 1.1 at 80 % of an atmosphere */
+static void baro(void)
+{
+    static const float kpa[4] = { 75.0f, 85.0f, 95.0f, 105.0f };
+    static const float rpm[4] = { 650.0f, 800.0f, 3750.0f, 7000.0f };
+    float t[16];
+    int i;
+
+    for (i = 0; i < 16; i++)
+        t[i] = 1.0f;
+    FEQ(ce_fx_baro_corr(t, kpa, rpm, 0.8f * 101.325f, 2000.0f), 1.0f);   /* DefaultTable... */
+    for (i = 0; i < 16; i++)
+        t[i] = 1.0f + (101.325f - kpa[i / 4]) / (2.0f * 101.325f);
+    FNEAR(ce_fx_baro_corr(t, kpa, rpm, 0.8f * 101.325f, 2000.0f), 1.1f, EPS4D);
+    FNEAR(ce_fx_baro_corr(t, kpa, rpm, 101.325f, 2000.0f), 1.0f, EPS4D);
+    /* an invalid result: no correction */
+    for (i = 0; i < 16; i++)
+        t[i] = 0.005f;
+    FEQ(ce_fx_baro_corr(t, kpa, rpm, 90.0f, 2000.0f), 1.0f);
+
+    /* the defaults are neutral, the cfg's fixed point */
+    ce_cfg_defaults(&C);
+    ce_engine_init(&E, &C);
+    E.baro10 = 810;
+    E.rpm = 2000u;
+    EQ(ce_fx_baro(&E), 1000);
+    C.baro_corr_on = 1;
+    EQ(ce_fx_baro(&E), 1000);
+    for (i = 0; i < 16; i++)
+        C.baro_corr[i] = (p_u16)(1000 + ce_muldiv((p_s32)(1013 - 10 * (int)C.baro_corr_kpa[i / 4]), 1000L, 2026L));
+    NEAR(ce_fx_baro(&E), 1100, 1);
+    EQ(E.fx.baro_corr10, ce_fx_baro(&E));
+}
+
+static void e_baro(void)
+{
+    int i;
+
+    pair();
+    RB.c.baro_corr_on = 1;
+    for (i = 0; i < 16; i++)
+        RB.c.baro_corr[i] = 1100;
+    pair_start();
+    pair_set(600L, 200L);
+    pair_run(2000u, 500u);
+    EQ(RB.e.fx.baro_corr10, 1100);
+    NEAR((p_s32)RB.e.next.fuel_us, ce_muldiv((p_s32)RA.e.next.fuel_us, 1100L, 1000L), 1);
+    t_mix_u32(RB.e.next.fuel_us);
+}
+
 void test_rfuel(void)
 {
     tcharge_math();
@@ -857,4 +910,6 @@ void test_rfuel(void)
     e_idle_ve();
     e_crank_tps();
     e_trip();
+    baro();
+    e_baro();
 }

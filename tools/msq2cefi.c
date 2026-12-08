@@ -1850,6 +1850,20 @@ static void map_fuel_models(void)
         store("crank_tps_on", 0, 1.0);
         mapped("crankingTpsCoef (not all 1)", "crank_tps_on", "");
     }
+
+    /* barometric correction: rusEFI applies it only with a barometric sensor; cefi
+       has none and uses the MAP reading with the engine stopped */
+    if (has("baroCorrTable") &&
+        map_table("baroCorrTable", "baroCorrRpmBins", "baroCorrPressureBins", "baro_corr", "baro_corr_rpm",
+                  "baro_corr_kpa", AX_PRESS, 1.0, "ratio") &&
+        vec_not_all("baroCorrTable", 1.0)) {
+        if (get_str("baroSensor_hwChannel", s, sizeof(s)) && !strstr(s, "none") && !strstr(s, "disabled")) {
+            store("baro_corr_on", 0, 1.0);
+            mapped("baroCorrTable (not all 1)", "baro_corr_on", "cefi's barometer is the MAP reading with the engine stopped");
+        } else {
+            rpt(&r_notes, "baroCorrTable: rusEFI applies it only with a barometric sensor, and this tune has none; baro_corr_on left off");
+        }
+    }
 }
 
 /* settings present in the file that cefi has no (or a different) counterpart for */

@@ -299,6 +299,10 @@ cat > $T/fm.msq <<'EOF'
 <constant cols="4" name="idleVeTable" rows="4">40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55</constant>
 <constant cols="1" name="crankingTpsBins" rows="8">0 14 29 43 57 71 86 100</constant>
 <constant cols="1" name="crankingTpsCoef" rows="8">1 1 1.1 1.2 1.3 1.4 1.5 1.6</constant>
+<constant name="baroSensor_hwChannel">"PC0"</constant>
+<constant cols="1" name="baroCorrPressureBins" rows="4" units="kPa">75 85 95 105</constant>
+<constant cols="1" name="baroCorrRpmBins" rows="4">650 800 3750 7000</constant>
+<constant cols="4" name="baroCorrTable" rows="4">1.13 1.13 1.13 1.13 1.081 1.081 1.081 1.081 1.032 1.032 1.032 1.032 0.982 0.982 0.982 0.982</constant>
 </page></msq>
 EOF
 run $T/fm.msq $T/fm.out $T/fm.rep
@@ -341,6 +345,11 @@ eq fm_ve_idle_first "$(elem $F ve_idle 0)" 40.0
 eq fm_ve_idle_last "$(elem $F ve_idle 15)" 55.0
 eq fm_crank_tps_on "$(val $F crank_tps_on)" on
 eq fm_crank_tps_last "$(elem $F crank_tps 7)" 1.60
+eq fm_baro_corr_on "$(val $F baro_corr_on)" on
+eq fm_baro_corr_kpa "$(arr $F baro_corr_kpa)" "75 85 95 105"
+eq fm_baro_corr_rpm "$(arr $F baro_corr_rpm)" "650 800 3750 7000"
+eq fm_baro_corr_first "$(elem $F baro_corr 0)" 1.130
+eq fm_baro_corr_last "$(elem $F baro_corr 15)" 0.982
 report_has fm "$T/fm.rep" "wall-wetting fuel model (wwae\*): carried over and on"
 report_has fm "$T/fm.rep" "inj_poly7: 5 -> 3.2767"
 report_has fm "$T/fm.rep" "tune check accepts"
@@ -350,6 +359,13 @@ run $T/fm2.msq $T/fm2.out $T/fm2.rep
 eq "fm2 status" "$rc" 0
 eq fm2_wot_on "$(val $T/fm2.out wot_on)" off
 eq fm2_ve_idle_on "$(val $T/fm2.out ve_idle_on)" off
+eq fm2_baro_corr_on "$(val $T/fm2.out baro_corr_on)" on
+# no barometric sensor: rusEFI ignores the baro table, so cefi does too
+grep -v baroSensor_hwChannel $T/fm.msq > $T/fm3.msq
+run $T/fm3.msq $T/fm3.out $T/fm3.rep
+eq "fm3 status" "$rc" 0
+eq fm3_baro_corr_on "$(val $T/fm3.out baro_corr_on)" off
+report_has fm3 "$T/fm3.rep" "baroCorrTable: rusEFI applies it only with a barometric sensor"
 
 # output to stdout, report to stderr
 "$TOOL" $FIX - > $T/stdout.msq 2> $T/stdout.rep

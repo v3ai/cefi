@@ -189,7 +189,7 @@ void test_cfg(void)
         }
     }
     CHECK(ok);
-    EQ(ce_cfg_nfields, 323);                       /* 274 + tune_layout, year_preset + 47 fuel-model fields */
+    EQ(ce_cfg_nfields, 327);                       /* 274 + tune_layout, year_preset + 51 fuel-model fields */
 
     ce_cfg_defaults(&c);
     CHECK(ce_cfg_check(&c) == 0);

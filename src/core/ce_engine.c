@@ -354,6 +354,8 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     fuel = ce_muldiv(fuel, ce_clamp(e->wue10, 500L, 5000L), 1000L);
     if (c->iat_fuel_on)
         fuel = ce_muldiv(fuel, ce_fx_iat_corr(e), 1000L);
+    if (c->baro_corr_on)
+        fuel = ce_muldiv(fuel, ce_fx_baro(e), 1000L);
     fuel = ce_muldiv(fuel, (p_s32)1000 + e->ae10 + e->ase10, 1000L);
 
     /* overrun fuel cut */

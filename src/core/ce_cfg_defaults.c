@@ -158,6 +158,16 @@ static void fuel_models(ce_cfg *c)
     c->wot_on = 0;
     c->wot_tps = 900;                      /* smWotTpsThreshold 90 % */
     c->crank_tps_on = 0;
+    /* barometric correction: off; rusEFI's axes (75 .. 105 kPa, setRpmTableBin's 650,
+       800, 3750, 7000 rpm) and its neutral table */
+    c->baro_corr_on = 0;
+    for (i = 0; i < 4; i++) {
+        static const p_u8 kpa[4] = { 75, 85, 95, 105 }, rpm50[4] = { 13, 16, 75, 140 };
+        c->baro_corr_kpa[i] = kpa[i];
+        c->baro_corr_rpm[i] = rpm50[i];
+    }
+    for (i = 0; i < 16; i++)
+        c->baro_corr[i] = 1000;
     /* idle VE: off; filled from the main VE table at its bins, so turning it on starts
        from the same fuel */
     c->ve_idle_on = 0;
