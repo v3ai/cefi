@@ -10,7 +10,8 @@
 #   ./build.sh stimboot  boot the stim image in QEMU (netduinoplus2) and check it runs
 #   ./build.sh test      engine core + tests on this computer (cc), run them, then
 #                        build the tools and run their tests (tests/msq2cefi_test.sh,
-#                        tests/triggers_test.sh: every trigger shape against rusEFI's)
+#                        tests/triggers_test.sh: every trigger shape against rusEFI's;
+#                        tests/captures_test.sh: rusEFI's real-engine capture tests)
 #   ./build.sh strict    the universal-C check: core + tests under gcc and clang,
 #                        -std=c89 c99 c11 c17 c2x, every warning an error
 #   ./build.sh armtest   the same tests built for the Cortex-M4 and run in QEMU
@@ -20,7 +21,8 @@
 #                        on the Cortex-M4 in QEMU (tools/bench.c)
 #   ./build.sh ini       regenerate ini/cefi.ini from the tune layout (cc)
 #   ./build.sh tools     host tools (cc): build/msq2cefi, the rusEFI .msq importer;
-#                        build/trigdump, every trigger shape as rusEFI's triggers.txt
+#                        build/trigdump, every trigger shape as rusEFI's triggers.txt;
+#                        build/trigcap, rusEFI's trigger capture tests (tests/capture)
 #   ./build.sh all       test, tools and their tests, strict, every board's fw, the stim
 #                        fw and its QEMU boot, armtest
 #   ./build.sh clean
@@ -43,6 +45,8 @@ FPFLAGS="-ffp-contract=off"
 BOARD=${BOARD:-miata-ecus}
 CORE=$(ls src/core/*.c)
 TESTS=$(ls tests/*.c)
+# rusEFI's real-engine trigger capture tests (host program build/trigcap, stdio)
+CAPTURE=$(ls tests/capture/*.c)
 
 find_cross() {
     if command -v "${CROSS}gcc" >/dev/null 2>&1; then
@@ -72,13 +76,15 @@ strict() {
         for s in c89 c99 c11 c17 c2x; do
             # shellcheck disable=SC2086
             $c -std=$s $CWARN -Isrc/core -fsyntax-only $CORE $TESTS
+            # shellcheck disable=SC2086
+            $c -std=$s $CWARN -Isrc/core -Itests/capture -fsyntax-only $CAPTURE
             printf '%s ' "$c/$s"
         done
     done
     echo
     # C95 headers and trigraphs, which -std=c89 does not reject (UNIVERSAL_C.md 13.5)
     if grep -nE '#[[:space:]]*include[[:space:]]*<(iso646|wchar|wctype)\.h>|\?\?[=(/)'"'"'<!>-]' \
-        src/core/*.[ch] tests/*.[ch]; then
+        src/core/*.[ch] tests/*.[ch] tests/capture/*.[ch]; then
         echo "strict: non-universal construct found" >&2
         exit 1
     fi
@@ -89,6 +95,10 @@ strict() {
         gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,address -fno-sanitize-recover=all \
             -Isrc/core $CORE $TESTS -o build/host/cefi_test_san
         ./build/host/cefi_test_san | tail -2
+        # shellcheck disable=SC2086
+        gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,address -fno-sanitize-recover=all \
+            -Isrc/core -Itests/capture $CAPTURE $CORE -o build/host/trigcap_san
+        ./build/host/trigcap_san
     fi
     echo "strict: ok"
 }
@@ -287,13 +297,17 @@ tools() {
     # the trigger library's output in the format of rusEFI's triggers.txt (core float rules)
     # shellcheck disable=SC2086
     $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core tools/trigdump.c $CORE -o build/trigdump
-    echo "tools: build/msq2cefi build/trigdump"
+    # rusEFI's trigger capture tests on cefi's trigger library (core float rules)
+    # shellcheck disable=SC2086
+    $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core -Itests/capture $CAPTURE $CORE -o build/trigcap
+    echo "tools: build/msq2cefi build/trigdump build/trigcap"
 }
 
 tools_test() {
     tools
     CC=$CC sh tests/msq2cefi_test.sh
     sh tests/triggers_test.sh
+    sh tests/captures_test.sh
 }
 
 case ${1:-fw} in
@@ -309,5 +323,5 @@ case ${1:-fw} in
     tools)   tools ;;
     all)     host_test; tools_test; strict; all_boards; stim; stimboot; armtest ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,26p' "$0"; exit 1 ;;
+    *)       sed -n '2,28p' "$0"; exit 1 ;;
 esac
