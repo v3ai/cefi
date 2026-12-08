@@ -3,6 +3,9 @@
 #
 #   ./build.sh fw        firmware for one board (arm-none-eabi-gcc), BOARD=name,
 #                        default miata-ecus; boards are src/boards/<name>/board.h
+#                        (a board with a `plat` file uses another platform: proteus-f7 is the
+#                        STM32F767, src/plat/stm32f7; its image is checked by f7check, QEMU has
+#                        no F7 machine)
 #                        -> build/fw/<board>/cefi.elf .bin .hex
 #   ./build.sh boards    firmware for every board
 #   ./build.sh stim      the trigger stimulator firmware (STM32F407 Discovery), see
@@ -17,6 +20,7 @@
 #   ./build.sh armtest   the same tests built for the Cortex-M4 and run in QEMU
 #                        (qemu-system-arm, semihosting); the output digest must
 #                        match the host run
+#   ./build.sh armtest7  the same on a Cortex-M7 (fpv5-d16, QEMU mps2-an500), digest equal to host
 #   ./build.sh bench     instructions per trigger tooth (12 cyl COP/seq, 60-2, 8000 rpm;
 #                        cefi's decoders against rusEFI's shapes) on the Cortex-M4 in
 #                        QEMU (tools/bench.c)
@@ -25,7 +29,7 @@
 #                        build/trigdump, every trigger shape as rusEFI's triggers.txt;
 #                        build/trigcap, rusEFI's trigger capture tests (tests/capture)
 #   ./build.sh all       test, tools and their tests, strict, every board's fw, the stim
-#                        fw and its QEMU boot, armtest
+#                        fw and its QEMU boot, armtest, armtest7
 #   ./build.sh clean
 #
 # Env: BENCH_OPT (optimisation flag for bench, default -O2), CC (host compiler, default cc), CROSS (default arm-none-eabi-), JOBS, BOARD,
@@ -151,21 +155,33 @@ firmware() {
     FW=build/fw/$BOARD
     rm -rf "$FW"
     mkdir -p "$FW"
+    # A board is for the STM32F4 platform unless it has a file `plat` of three lines:
+    # the platform directory under src/plat, its linker script, and the FPU (the
+    # Cortex-M7 part of the F7: fpv5-d16 on the F76x/F77x, fpv5-sp-d16 on F74x/F75x)
     PLAT=src/plat/stm32f4
+    LDS=stm32f405vg.ld
+    FWFLAGS=$ARMFLAGS
+    if [ -f "src/boards/$BOARD/plat" ]; then
+        PLAT=src/plat/$(sed -n 1p "src/boards/$BOARD/plat")
+        LDS=$(sed -n 2p "src/boards/$BOARD/plat")
+        FWFLAGS="-mcpu=cortex-m7 -mthumb -mfpu=$(sed -n 3p "src/boards/$BOARD/plat") \
+-mfloat-abi=hard $FPFLAGS -ffunction-sections -fdata-sections"
+    fi
     # The core is universal C; the platform files are the isolated, chip-specific
     # part (UNIVERSAL_C.md section 11) and are built as C99 for the register
     # access idioms, still with every warning an error.
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -c $CORE
+    ${CROSS}gcc -std=c89 $FWFLAGS -Os -g $CWARN -Isrc/core -c $CORE
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
+    ${CROSS}gcc -std=c99 $FWFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
         -Isrc/core -I"src/boards/$BOARD" -I$PLAT -c $PLAT/*.c
     mv ./*.o "$FW"/
     wbo_image
-    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/wbo_image.c" -o "$FW/wbo_image.o"
     # shellcheck disable=SC2086
-    ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
-        -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
+    ${CROSS}gcc -std=c99 $FWFLAGS -Os -c "$FW/wbo_image.c" -o "$FW/wbo_image.o"
+    # shellcheck disable=SC2086
+    ${CROSS}gcc $FWFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
+        -T $PLAT/$LDS -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
         "$FW"/*.o -o "$FW/cefi.elf"
     # startup.c gives these handlers weak defaults (the stim firmware needs none of
     # them); the engine firmware must define each, or an edge would hang it there
@@ -180,7 +196,44 @@ firmware() {
     ${CROSS}objcopy -O binary "$FW/cefi.elf" "$FW/cefi.bin"
     ${CROSS}objcopy -O ihex "$FW/cefi.elf" "$FW/cefi.hex"
     ${CROSS}size "$FW/cefi.elf"
+    # QEMU has no STM32F7 machine, so for an F7 board check the image by its own tables
+    [ -f "src/boards/$BOARD/plat" ] && f7check
     echo "firmware: $FW/cefi.bin (board $BOARD, flash at 0x08000000)"
+}
+
+# The image of an STM32F7 board, read back from the .bin: the first words are the
+# initial stack pointer (top of the linker script's RAM) and 125 vectors, each either
+# 0 (reserved) or an odd (Thumb) address inside the 768 KB code area at 0x08000000, the
+# Reset vector is Reset_Handler, and the binary fits that area.
+f7check() {
+    est=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "_estack" { print $1 }')
+    rst=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "Reset_Handler" { print $1 }')
+    n=0
+    bad=0
+    for w in $(od -An -v -tx4 -w4 -N504 "$FW/cefi.bin"); do
+        v=$((0x$w))
+        if [ $n -eq 0 ]; then
+            [ "$v" -eq $((0x$est)) ] || { echo "f7check: initial SP $w is not _estack $est" >&2; bad=1; }
+        elif [ $n -eq 1 ]; then
+            [ "$v" -eq $((0x$rst | 1)) ] || { echo "f7check: reset vector $w is not Reset_Handler" >&2; bad=1; }
+        elif [ "$v" -ne 0 ]; then
+            if [ $((v & 1)) -eq 0 ] || [ $((v & ~1)) -lt $((0x08000000)) ] ||
+               [ $((v & ~1)) -ge $((0x08000000 + 768 * 1024)) ]; then
+                echo "f7check: vector $n is $w" >&2
+                bad=1
+            fi
+        fi
+        n=$((n + 1))
+    done
+    [ $n -eq 126 ] || { echo "f7check: only $n vector words" >&2; bad=1; }
+    [ "$(wc -c < "$FW/cefi.bin")" -le $((768 * 1024)) ] || { echo "f7check: image over 768 KB" >&2; bad=1; }
+    # single-precision only: no double-precision FPU instruction in the image
+    if ${CROSS}objdump -d "$FW/cefi.elf" | grep -qE '\bv(add|sub|mul|div|cmp|cvt|sqrt|mov)[a-z]*\.f64'; then
+        echo "f7check: double-precision instructions in the image" >&2
+        bad=1
+    fi
+    [ $bad -eq 0 ] || exit 1
+    echo "f7check: $n vectors, SP $est, reset $rst, image fits, no double-precision code"
 }
 
 # The trigger stimulator: portable pattern code from the core, plus the F4 start-up,
@@ -234,6 +287,32 @@ armtest() {
         echo "armtest: Cortex-M4 output identical to the host ($a)"
     else
         echo "armtest: host '$h' differs from Cortex-M4 '$a'" >&2
+        exit 1
+    fi
+}
+
+# The same tests on the Cortex-M7 with its double-precision-capable FPU (fpv5-d16, as the
+# F76x/F77x have), QEMU's mps2-an500: the digest must again equal the host's, which shows
+# the core's single-precision results are the same on the F7's CPU.
+armtest7() {
+    find_cross
+    command -v qemu-system-arm >/dev/null 2>&1 || { echo "armtest7: qemu-system-arm not found" >&2; exit 1; }
+    mkdir -p build/armtest7
+    # shellcheck disable=SC2086
+    ${CROSS}gcc -std=c89 -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard $FPFLAGS \
+        -ffunction-sections -fdata-sections -O2 -g -Isrc/core -Itests \
+        -nostartfiles --specs=rdimon.specs -T src/plat/qemu/mps2.ld \
+        src/plat/qemu/start.c $CORE $TESTS -o build/armtest7/cefi_test.elf -lrdimon
+    qemu-system-arm -M mps2-an500 -nographic -monitor none -serial none \
+        -semihosting-config enable=on,target=native \
+        -kernel build/armtest7/cefi_test.elf | tee build/armtest7/test.out
+    [ -f build/host/test.out ] || host_test >/dev/null
+    h=$(grep '^digest' build/host/test.out)
+    a=$(grep '^digest' build/armtest7/test.out)
+    if [ "$h" = "$a" ]; then
+        echo "armtest7: Cortex-M7 output identical to the host ($a)"
+    else
+        echo "armtest7: host '$h' differs from Cortex-M7 '$a'" >&2
         exit 1
     fi
 }
@@ -319,10 +398,11 @@ case ${1:-fw} in
     test)    host_test; tools_test ;;
     strict)  strict ;;
     armtest) armtest ;;
+    armtest7) armtest7 ;;
     bench)   bench ;;
     ini)     ini ;;
     tools)   tools ;;
-    all)     host_test; tools_test; strict; all_boards; stim; stimboot; armtest ;;
+    all)     host_test; tools_test; strict; all_boards; stim; stimboot; armtest; armtest7 ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,28p' "$0"; exit 1 ;;
+    *)       sed -n '2,33p' "$0"; exit 1 ;;
 esac

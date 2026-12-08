@@ -172,6 +172,9 @@ src/plat/stm32f4/  STM32F405/407/427/429 (C99, platform-specific per UNIVERSAL_C
   periph.c         aux PWM, switches, knock ADC3, CAN1/2, SD on SPI1/2/3, wideband UART, DFU
   usb.c            USB CDC-ACM (polled)
   main.c           start-up, 1 kHz loop, tuner link, CAN, SD log, commands
+src/plat/stm32f7/  STM32F74x/75x/76x/77x (Cortex-M7, 216 MHz): the F4 platform with the F7 clock tree, flash
+                   sectors (flash_geom.h), SPI, USART and USB core settings; a board selects it with a
+                   `plat` file (src/boards/proteus-f7); registers from RM0385/RM0410
 src/plat/qemu/     start-up for running the tests on an emulated Cortex-M4
 tests/             unit tests and an engine simulator
 tools/mkini.c      writes ini/cefi.ini from tools/cefi.ini.in and the tune layout
