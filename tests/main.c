@@ -62,6 +62,7 @@ int main(void)
     test_fuel();
     test_trig();
     test_engine();
+    test_trigrf();
     test_ts();
     test_feat();
     test_rfuel();

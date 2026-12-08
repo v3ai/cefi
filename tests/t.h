@@ -22,6 +22,7 @@ void test_math(void);
 void test_fmath(void);
 void test_tws(void);
 void test_tcam(void);
+void test_trigrf(void);
 void test_cfg(void);
 void test_fuel(void);
 void test_trig(void);
