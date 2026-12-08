@@ -99,6 +99,30 @@ typedef struct kv {
 
 static kv *consts;
 static int nconst, capconst;
+
+/* Name index over consts: open addressing, linear probing, slot = index + 1 (0 = empty).
+   HSLOTS is a power of two more than twice MAX_CONST, so a probe always ends. */
+#define HSLOTS 65536
+static int hslot[HSLOTS];
+
+static unsigned long hash_name(const char *s)
+{
+    unsigned long h = 2166136261UL;          /* FNV-1a, kept to 32 bits */
+    while (*s) {
+        h ^= (unsigned char)*s++;
+        h = (h * 16777619UL) & 0xffffffffUL;
+    }
+    return h;
+}
+
+/* The slot holding name, or the empty slot where it would go. */
+static int hfind_slot(const char *name)
+{
+    unsigned long i = hash_name(name) & (HSLOTS - 1);
+    while (hslot[i] && strcmp(consts[hslot[i] - 1].name, name))
+        i = (i + 1) & (HSLOTS - 1);
+    return (int)i;
+}
 static char sig_in[128];
 static int bad_tags;             /* tags that could not be read */
 
@@ -272,20 +296,20 @@ static char *trim_copy(const char *s, size_t n)
 
 static void add_const(char *name, char *units, char *text, int rows, int cols)
 {
-    int i;
+    int slot;
     if (!name || !units || !text) {
         free(name);
         free(units);
         free(text);
         return;
     }
-    for (i = 0; i < nconst; i++)             /* the first definition wins */
-        if (!strcmp(consts[i].name, name)) {
-            free(name);
-            free(units);
-            free(text);
-            return;
-        }
+    slot = hfind_slot(name);
+    if (hslot[slot]) {                       /* the first definition wins */
+        free(name);
+        free(units);
+        free(text);
+        return;
+    }
     if (nconst >= MAX_CONST) {
         free(name);
         free(units);
@@ -310,6 +334,7 @@ static void add_const(char *name, char *units, char *text, int rows, int cols)
     consts[nconst].rows = rows;
     consts[nconst].cols = cols;
     nconst++;
+    hslot[slot] = nconst;
 }
 
 /* A tolerant scan: it looks only for <constant> and <versionInfo> elements, so a cut-off
@@ -401,15 +426,13 @@ static void free_consts(void)
     free(consts);
     consts = NULL;
     nconst = capconst = 0;
+    memset(hslot, 0, sizeof(hslot));
 }
 
 static const kv *find(const char *name)
 {
-    int i;
-    for (i = 0; i < nconst; i++)
-        if (!strcmp(consts[i].name, name))
-            return &consts[i];
-    return NULL;
+    int s = hfind_slot(name);
+    return hslot[s] ? &consts[hslot[s] - 1] : NULL;
 }
 
 static int parse_double(const char *s, size_t n, double *out)
