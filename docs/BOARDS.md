@@ -70,6 +70,50 @@ Peripherals: CAN1 (PD0/PD1) and SD on SPI3. The VR conditioners (PE7/PE8) are no
 yet. Sensor inputs follow rusEFI's defaults: MAP AV1, TPS AV2, CLT AT3, IAT AT2, AFR
 AV10, battery on its own divider (9.2).
 
+## Hellen boards, uaEFI and Frankenso (rusEFI's STM32F4 boards)
+
+One header each, translated from rusEFI's own board files at 4185dc5 (`board_configuration.cpp`,
+the connector `.yaml` files, the Hellen module headers `hellen_meta.h`, `hellen_mm100_meta.h`,
+`hellen_original_mcu_meta.h`, `hellen_mm64_meta.h`, `hellen_logic.h`): the header's comment names
+the files. Every output of the connector that is a plain MCU pin is listed (at most 32), in the
+order injectors, coils, the jobs rusEFI gives a default pin, then the spare outputs; the header
+comment lists each with its number. Not run on any of these boards yet.
+
+| `BOARD=` | rusEFI | module / MCU pins |
+|---|---|---|
+| `uaefi` | hellen/uaefi (+ uaefi121/mega-uaefi.cpp) | mega-mcu100, 6 injectors, 6 coils |
+| `uaefi121` | hellen/uaefi121 | mega-mcu100 (CAN2, SD on SPI1 with MOSI PA7) |
+| `hellen-alphax-2chan`, `-4chan`, `-8chan`, `-8chan-reva` | hellen/alphax-* (F4 builds) | 144 / mega-144 |
+| `hellen-112-17` | hellen/hellen-112-17 | mega-mcu100 |
+| `hellen-honda-k` | hellen/hellen-honda-k | mega-144 |
+| `hellen121nissan`, `hellen88bmw`, `hellen154hyundai`, `hellen-gm-e67` | hellen/<same> | 144 |
+| `hellen121vag`, `hellen128`, `hellen81` | hellen/<same> | original MCU 176 |
+| `hellen-miata-na6`, `-na96`, `-nb1`, `-nb2` | hellen/hellenMiata* | 176 (NA6, NB2), 144 (NA96, NB1); the factory tune is the matching cefi year preset |
+| `hellen-small-can-board` | hellen/small-can-board | mega-mcu64, CAN I/O only: no trigger inputs, 4 outputs |
+| `frankenso-na6` | frankenso_na6 (+ engines/custom_engine.cpp, f407-discovery) | STM32F407 Discovery + Frankenso, NA6 harness |
+
+What the Hellen headers share (`src/plat/stm32f4/hellen.h`): 4.7k/4.7k input divider (x2.0),
+battery 33k/6.8k, 3.3 V reference, CLT/IAT thermistors on the board's pull-up (4700 ohm, 2700 on
+some boards; one NTC curve for both sensors, see the header), LEDs that light when the pin is low
+(`BOARD_LEDS_INVERTED`, rusEFI's `LED_PIN_MODE OM_INVERTED`), the crank on the VR input PB1 and
+the cam on PA6, software knock on ADC3 (PF7, or PA2 on the 100-pin modules).
+
+Not done: `alphax-silver`, `alphax-silver-revA` (injectors are TLE9104 outputs), `microrusefi`
+(TLE8888 does injectors, coils and watchdogs), and every F7/H7 board. They need those driver
+chips first.
+
+## Engine types (rusEFI `engine_type`)
+
+`ce_etype_apply(&cfg, engine_type)` (`src/core/ce_etype.c`) fills the tune from rusEFI's engine
+preset of that number: rusEFI's base engine plus what the preset's function sets, for the fields
+cefi has (cylinders, displacement, firing order, trigger shape and offset, ignition and injection
+mode, injector flow, rpm limit, cranking rpm, load model, first cam mode and offset, MAP
+calibration, fan temperatures). The board's outputs and analog scaling are kept. The file lists,
+per preset, the rusEFI settings cefi's tune has no field for (`ce_etype_unmapped`). Four presets
+keep rusEFI's trigger although cefi's decoder refuses it (`ce_cfg_check` says why): Ford inline 6
+(6 teeth, none missing), GM SBC (8 teeth on the cam), GY6 (one cylinder), Honda K (syncs on the
+exhaust cam).
+
 ## Adding a board
 
 1. Copy a header to `src/boards/<name>/board.h` and fill it in from the board's own

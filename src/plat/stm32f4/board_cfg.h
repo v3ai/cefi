@@ -16,6 +16,7 @@
  *   BOARD_SAFE_LOW      { pin, ... }  more pins to drive low from reset (LEDs, enables)
  *   PIN_DRV_EN          open-drain driver enable, low = drivers on
  *   PIN_LED_RUN/COMM/WARN/ERR
+ *   BOARD_LEDS_INVERTED 1   the LEDs light when the pin is low (rusEFI's Hellen boards)
  *   PIN_VSS, PIN_FLEX   frequency inputs (EXTI, rising edges)
  *   PIN_SW_AC, PIN_SW_CLU, PIN_N2O  switch inputs
  *   PIN_KNOCK, BOARD_KNOCK_CH        knock input on ADC3
@@ -33,6 +34,9 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 
 #include "board.h"
 
+#ifndef BOARD_LEDS_INVERTED
+#define BOARD_LEDS_INVERTED 0
+#endif
 #ifndef BOARD_SAFE_LOW
 #define BOARD_SAFE_LOW { PIN_NONE }
 #endif

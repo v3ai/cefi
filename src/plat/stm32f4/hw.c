@@ -68,8 +68,10 @@ void hw_outputs_safe(void)
         out_low(outs[i]);
     for (i = 0; i < sizeof(safe_low) / sizeof(safe_low[0]); i++)
         out_low(safe_low[i]);
-    for (i = 0; i < 4u; i++)
-        out_low(p_led[i]);
+    for (i = 0; i < 4u; i++) {
+        pin_write(p_led[i], BOARD_LEDS_INVERTED);   /* off */
+        pin_mode(p_led[i], 1u, 0u, 0u);
+    }
 }
 
 void hw_init(void)
@@ -338,10 +340,11 @@ void hw_drivers(int on)
 
 void hw_leds(int run, int comm, int warn, int err)
 {
-    pin_write(p_led[0], run);
-    pin_write(p_led[1], comm);
-    pin_write(p_led[2], warn);
-    pin_write(p_led[3], err);
+    /* rusEFI's Hellen boards drive their LEDs low = on (LED_PIN_MODE OM_INVERTED) */
+    pin_write(p_led[0], BOARD_LEDS_INVERTED ? !run : run);
+    pin_write(p_led[1], BOARD_LEDS_INVERTED ? !comm : comm);
+    pin_write(p_led[2], BOARD_LEDS_INVERTED ? !warn : warn);
+    pin_write(p_led[3], BOARD_LEDS_INVERTED ? !err : err);
 }
 
 /* --- independent watchdog: LSI ~32 kHz --- */
