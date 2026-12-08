@@ -187,3 +187,74 @@ float ce_vx_fast(ce_vx *v, const ce_vx_in *in)
     cl = ce_vx_closed_loop(v, in, target, plant);
     return ce_vx_set_output(v, 1, ce_vx_open_loop(target) + cl);
 }
+
+/* ---- VVL controller ----
+ * Translated from rusEFI firmware/controllers/modules/vvl_controller/vvl_controller.cpp,
+ * vvl_controller.h and vvl_controller_state.txt at 4185dc5. STOICH_RATIO 14.7. The rpm
+ * hysteresis is MaxLimitWithHysteresis<UnstrictChecker>: exceeded when limit <= rpm,
+ * released when rpm < limit - window. */
+static int is_zero(float x)
+{
+    return !(x < 0.0f || x > 0.0f);
+}
+
+void ce_vl_defaults(ce_vl_cfg *c)
+{
+    c->enabled = 0;
+    c->fuel_adder_percent = 0.0f;
+    c->ignition_retard = 0.0f;
+    c->minimum_tps = c->minimum_clt = c->maximum_map = c->maximum_afr = 0.0f;
+    c->activation_rpm = c->deactivation_rpm = c->deactivation_rpm_window = 0.0f;
+}
+
+void ce_vl_init(ce_vl *v, const ce_vl_cfg *cfg)
+{
+    v->cfg = cfg;
+    v->tps_cond = v->clt_cond = v->map_cond = v->afr_cond = v->rpm_cond = v->cond = 0;
+    v->rpm_exceeded = 0;
+    v->relay = 0;
+}
+
+void ce_vl_slow(ce_vl *v, const ce_vl_in *in)
+{
+    const ce_vl_cfg *c = v->cfg;
+
+    if (c->enabled) {
+        v->tps_cond = is_zero(c->minimum_tps) ? 1 : (in->tps_ok && c->minimum_tps <= in->tps);
+        v->clt_cond = is_zero(c->minimum_clt) ? 1 : (in->clt_ok && c->minimum_clt <= in->clt);
+        v->map_cond = is_zero(c->maximum_map) ? 1 : (in->map_ok && in->map <= c->maximum_map);
+        if (is_zero(c->maximum_afr))
+            v->afr_cond = 1;
+        else
+            v->afr_cond = in->lambda_ok && in->lambda * 14.7f <= c->maximum_afr;
+        if (in->rpm_ok) {
+            float limit = c->deactivation_rpm;
+            if (limit <= in->rpm)
+                v->rpm_exceeded = 1;
+            else if (in->rpm < limit - c->deactivation_rpm_window)
+                v->rpm_exceeded = 0;
+            v->rpm_cond = v->rpm_exceeded ? 0 : (c->activation_rpm <= in->rpm);
+        } else {
+            v->rpm_cond = 0;
+        }
+        v->cond = v->tps_cond && v->clt_cond && v->map_cond && v->afr_cond && v->rpm_cond;
+    } else {
+        v->cond = 0;
+    }
+    v->relay = v->cond;
+}
+
+float ce_vl_fuel_coefficient(const ce_vl *v)
+{
+    float r = 1.0f;
+    if (v->cfg->enabled && v->cond)
+        r += v->cfg->fuel_adder_percent / 100.0f;
+    return r;
+}
+
+float ce_vl_timing_modifier(const ce_vl *v)
+{
+    if (v->cfg->enabled && v->cond)
+        return -v->cfg->ignition_retard;          /* the minus: removes timing */
+    return 0.0f;
+}

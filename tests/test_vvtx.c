@@ -394,8 +394,124 @@ static void output_tests(void)
     FLT_EQ(ce_vx_fast(&V, &in), 0.0f);
 }
 
+/* rusEFI's vvl_controller_*_condition tests (EPS5D = 1e-5) */
+static ce_vl_cfg LC;
+static ce_vl L;
+
+static void vl_in(ce_vl_in *in)
+{
+    in->rpm_ok = in->tps_ok = in->clt_ok = in->map_ok = in->lambda_ok = 1;
+    in->rpm = 0.0f; in->tps = 0.0f; in->clt = 0.0f; in->map = 0.0f; in->lambda = 0.0f;
+}
+
+static void vvl_tests(void)
+{
+    ce_vl_in in;
+    static const float eps = 1e-5f;
+    int i;
+    static const float rpms[10] = { 0.0f, 238.99999f, 239.0f, 931.9999f, 932.0f, 915.0f, 914.9999f,
+                                    915.0f, 931.9999f, 932.0f };
+    static const int want_rpm[10] = { 0, 0, 1, 1, 0, 0, 1, 1, 1, 0 };
+
+    /* TPS */
+    ce_vl_defaults(&LC);
+    ce_vl_init(&L, &LC);
+    vl_in(&in);
+    LC.enabled = 0;
+    LC.minimum_tps = 34.0f;
+    in.tps = 34.0f;
+    ce_vl_slow(&L, &in);
+    EQ(L.tps_cond, 0);                                /* disabled: the flags stay false */
+    LC.enabled = 1;
+    in.tps = 0.0f;
+    ce_vl_slow(&L, &in); EQ(L.tps_cond, 0);
+    in.tps = 34.0f - eps;
+    ce_vl_slow(&L, &in); EQ(L.tps_cond, 0);
+    in.tps = 34.0f;
+    ce_vl_slow(&L, &in); EQ(L.tps_cond, 1);
+    in.tps = 34.0f + eps;
+    ce_vl_slow(&L, &in); EQ(L.tps_cond, 1);
+    in.tps_ok = 0;
+    ce_vl_slow(&L, &in); EQ(L.tps_cond, 0);          /* invalid TPS */
+    LC.minimum_tps = 0.0f;
+    ce_vl_slow(&L, &in); EQ(L.tps_cond, 1);          /* zero: condition off */
+
+    /* CLT */
+    ce_vl_defaults(&LC);
+    ce_vl_init(&L, &LC);
+    vl_in(&in);
+    LC.enabled = 1;
+    LC.minimum_clt = 51.0f;
+    in.clt = 51.0f - eps;
+    ce_vl_slow(&L, &in); EQ(L.clt_cond, 0);
+    in.clt = 51.0f;
+    ce_vl_slow(&L, &in); EQ(L.clt_cond, 1);
+    LC.minimum_clt = 0.0f;
+    in.clt = 0.0f;
+    ce_vl_slow(&L, &in); EQ(L.clt_cond, 1);
+
+    /* MAP */
+    LC.maximum_map = 45.0f;
+    in.map = 45.0f;
+    ce_vl_slow(&L, &in); EQ(L.map_cond, 1);
+    in.map = 45.0f + eps;
+    ce_vl_slow(&L, &in); EQ(L.map_cond, 0);
+    LC.maximum_map = 0.0f;
+    ce_vl_slow(&L, &in); EQ(L.map_cond, 1);
+
+    /* AFR: lambda * 14.7 <= maximum */
+    LC.maximum_afr = 12.3f;
+    in.lambda = 12.3f / 14.7f;
+    ce_vl_slow(&L, &in); EQ(L.afr_cond, 1);
+    in.lambda = 12.3f / 14.7f + eps;
+    ce_vl_slow(&L, &in); EQ(L.afr_cond, 0);
+    in.lambda_ok = 0;
+    ce_vl_slow(&L, &in); EQ(L.afr_cond, 0);
+    LC.maximum_afr = 0.0f;
+    ce_vl_slow(&L, &in); EQ(L.afr_cond, 1);
+
+    /* rpm with the activation rpm and the deactivation hysteresis window */
+    ce_vl_defaults(&LC);
+    ce_vl_init(&L, &LC);
+    vl_in(&in);
+    LC.enabled = 1;
+    LC.activation_rpm = 239.0f;
+    LC.deactivation_rpm = 932.0f;
+    LC.deactivation_rpm_window = 17.0f;
+    for (i = 0; i < 10; i++) {
+        in.rpm = rpms[i];
+        ce_vl_slow(&L, &in);
+        EQ(L.rpm_cond, want_rpm[i]);
+    }
+    in.rpm_ok = 0;
+    ce_vl_slow(&L, &in);
+    EQ(L.rpm_cond, 0);
+
+    /* the result: all conditions -> relay, fuel adder and timing retard */
+    ce_vl_defaults(&LC);
+    ce_vl_init(&L, &LC);
+    vl_in(&in);
+    LC.enabled = 1;
+    LC.activation_rpm = 3000.0f;
+    LC.deactivation_rpm = 8000.0f;
+    LC.deactivation_rpm_window = 100.0f;
+    LC.fuel_adder_percent = 10.0f;
+    LC.ignition_retard = 4.0f;
+    in.rpm = 2000.0f;
+    ce_vl_slow(&L, &in);
+    EQ(L.relay, 0);
+    FLT_EQ(ce_vl_fuel_coefficient(&L), 1.0f);
+    FLT_EQ(ce_vl_timing_modifier(&L), 0.0f);
+    in.rpm = 4000.0f;
+    ce_vl_slow(&L, &in);
+    EQ(L.relay, 1);
+    FLT_EQ(ce_vl_fuel_coefficient(&L), 1.1f);
+    FLT_EQ(ce_vl_timing_modifier(&L), -4.0f);
+}
+
 void test_vvtx(void)
 {
+    vvl_tests();
     setpoint_tests();
     plant_tests();
     closed_loop_tests();

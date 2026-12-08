@@ -71,6 +71,37 @@ float ce_vx_set_output(ce_vx *v, int valid, float out);
 /* onFastCallback(): gates, setpoint, plant, closed loop; returns the duty, % */
 float ce_vx_fast(ce_vx *v, const ce_vx_in *in);
 
+/* ---- VVL (VTEC-style) controller: rusEFI modules/vvl_controller ---- */
+typedef struct ce_vl_cfg {
+    int enabled;                     /* vvlControlEnabled */
+    float fuel_adder_percent;        /* vvlController.fuelAdderPercent */
+    float ignition_retard;           /* ignitionRetard, deg */
+    float minimum_tps, minimum_clt, maximum_map, maximum_afr;   /* 0 = condition off */
+    float activation_rpm, deactivation_rpm, deactivation_rpm_window;
+} ce_vl_cfg;
+
+typedef struct ce_vl_in {
+    int rpm_ok; float rpm;
+    int tps_ok; float tps;           /* DriverThrottleIntent */
+    int clt_ok; float clt;
+    int map_ok; float map;
+    int lambda_ok; float lambda;     /* Lambda1 */
+} ce_vl_in;
+
+typedef struct ce_vl {
+    const ce_vl_cfg *cfg;
+    int tps_cond, clt_cond, map_cond, afr_cond, rpm_cond, cond;   /* isVvl...Condition */
+    int rpm_exceeded;                /* the MaxLimitWithHysteresis state */
+    int relay;                       /* vvlRelay output */
+} ce_vl;
+
+void  ce_vl_defaults(ce_vl_cfg *c);
+void  ce_vl_init(ce_vl *v, const ce_vl_cfg *cfg);
+/* onSlowCallback(); the relay state is v->relay */
+void  ce_vl_slow(ce_vl *v, const ce_vl_in *in);
+float ce_vl_fuel_coefficient(const ce_vl *v);
+float ce_vl_timing_modifier(const ce_vl *v);   /* -ignitionRetard while active (feeds ce_igx_in.vvl_modifier) */
+
 P_END_DECLS
 
 #endif
