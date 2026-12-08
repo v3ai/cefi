@@ -15,26 +15,30 @@
 #include "ce_math.h"
 #include "ce_tw.h"
 #include "ce_tdec.h"
+#include "ce_tcam.h"
 
 P_BEGIN_DECLS
 
 struct ce_shape;
 
-/* State of the rusEFI trigger (CE_TRIG_RUSEFI, ce_trigrf.c): the shape, its decoder and
-   the angle of every event, built once by ce_trig_rusefi() */
+/* State of the rusEFI trigger (CE_TRIG_RUSEFI, ce_trigrf.c): the shape, its decoder,
+   the angle of every event, built once by ce_trig_rusefi(), and rusEFI's cam side
+   (ce_tcam: engine phase from the cam, VVT position), set up by ce_trigrf_cams() */
 typedef struct ce_trigrf {
     ce_tw s;                       /* rusEFI TriggerWaveform */
     ce_tdec d;                     /* rusEFI triggerState (PrimaryTriggerDecoder) */
     ce_tw_angles fa;               /* TriggerFormDetails: event angles from the sync point */
     p_s32 ph[2 * CE_TW_MAX_PHASE]; /* engine phase of each event of the cycle, cdeg after
                                       TDC 1 (eventAngles - tdcPosition), before the offset */
-    p_s32 nx[2 * CE_TW_MAX_PHASE]; /* cdeg from that event to the next at another angle */
+    p_s32 nx[2 * CE_TW_MAX_PHASE]; /* cdeg from that event to the next reported one */
+    ce_tcam cam;                   /* rusEFI TriggerCentral's cam side and engine phase */
     int ok;                        /* the shape is usable */
     int size, len, div;            /* events in the shape, in the cycle; div = len / size */
-    int phase;                     /* engine phase known (rusEFI m_hasSynchronizedPhase) */
+    int wait_phase;                /* no position until the cam gives the engine phase */
     int expect;                    /* the last event was decoded (expectedNextPhase valid) */
     p_s32 last_nx;                 /* cdeg from the last decoded event to the next */
-    p_u32 cam_edges;               /* channel 1 edges handed to the cam phase hook */
+    p_s32 cam_off;                 /* the trigger offset ce_tcam's tdc was worked out for */
+    p_u32 cam_edges;               /* channel 1 edges handed to the cam side */
 } ce_trigrf;
 
 #define CE_SYNC_NONE 0

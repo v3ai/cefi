@@ -1171,29 +1171,144 @@ static const char *const rusefi_tt_names[CE_TT_COUNT] = {
     "36-2-2 Suzuki", "Nissan VK56DE (36-1-1)", "INVALID", "Chrysler Phaser V6 3.6L"
 };
 
-/* the rusEFI trigger type number of a (lower-cased) TunerStudio name, -1 if none */
-static int rusefi_tt(const char *s)
+/* rusEFI's names of its VVT (cam input) modes in TunerStudio (rusefi_config.txt
+   vvt_mode_e_enum at 4185dc5), by number (ce_tcam.h CE_VVT_*); 25 and 26 are board
+   hooks cefi has not got */
+static const char *const rusefi_vvt_names[CE_VVT_COUNT] = {
+    "Inactive", "Single Tooth", "Toyota 3 Tooth Even/2JZ", "Miata NB2", "Mitsu 4G69",
+    "Bosch Quick Start", "4/1", "ST 170", "Ford Barra 3+1", "Nissan VQ", "Honda K Intake",
+    "Nissan MR18", "Mitsu 3A92", "Sync by MAP", "not working 7736 Chrysler Phaser V8",
+    "Mazda Skyactiv", "Honda K Exhaust", "BMW VANOS Reluctor", "Mitsubishi 4G63",
+    "Ford Coyote", "Mitsu 6G72", "Honda 600", "Mazda L", "Dev", "HR12DDR In", "INVALID",
+    "INVALID", "Toyota 3 Tooth UZ", "Subaru 3-1-2-1", "INVALID", "INVALID", "Mitsu 6G75",
+    "INVALID", "INVALID", "INVALID", "Nissan VK56DE PHASE", "Chrysler Phaser V6"
+};
+
+/* the number of a (lower-cased) name in a table of rusEFI names, -1 if none */
+static int name_index(const char *const *tab, int n, const char *s)
 {
     int i, k;
-    for (i = 0; i < CE_TT_COUNT; i++) {
-        const char *n = rusefi_tt_names[i];
-        if (!strcmp(n, "INVALID"))
+    for (i = 0; i < n; i++) {
+        const char *t = tab[i];
+        if (!strcmp(t, "INVALID"))
             continue;
-        for (k = 0; n[k] && tolower((unsigned char)n[k]) == (unsigned char)s[k]; k++)
+        for (k = 0; t[k] && tolower((unsigned char)t[k]) == (unsigned char)s[k]; k++)
             ;
-        if (!n[k] && !s[k])
+        if (!t[k] && !s[k])
             return i;
     }
     return -1;
 }
 
+/* the rusEFI trigger type number of a (lower-cased) TunerStudio name, -1 if none */
+static int rusefi_tt(const char *s)
+{
+    return name_index(rusefi_tt_names, CE_TT_COUNT, s);
+}
+
+/* rusEFI's cam inputs (TriggerCentral's cam side, cefi's ce_tcam / vvt_cam_*): the
+   settings ce_tcam_cfg_tune would give. Returns the number of cam inputs connected. */
+static int msq_cams(ce_tcam_cfg *k)
+{
+    static const char *const sync_names[4] = {
+        "Intake First Bank", "Exhaust First Bank", "Intake Second Bank", "Exhaust Second Bank"
+    };
+    char name[48], v[96];
+    double x;
+    int i, n = 0, m;
+
+    memset(k, 0, sizeof(*k));
+    for (i = 0; i < CE_TCAM_INPUTS; i++) {
+        sprintf(name, "camInputs%d", i + 1);
+        if (get_str(name, v, sizeof(v)) && v[0] && strcmp(v, "none") != 0 && strcmp(v, "invalid") != 0) {
+            k->present[i] = P_TRUE;
+            n++;
+        }
+        sprintf(name, "vvtOffsets%d", i + 1);
+        if (get_num(name, &x) && x >= -720.0 && x <= 1000.0)
+            k->offset[i] = (float)x;
+    }
+    for (i = 0; i < CE_TCAM_CAMS; i++) {
+        sprintf(name, "vvtMode%d", i + 1);
+        if (get_str(name, v, sizeof(v))) {
+            m = name_index(rusefi_vvt_names, CE_VVT_COUNT, v);
+            k->mode[i] = m < 0 ? -1 : m;
+        }
+    }
+    if (get_str("engineSyncCam", v, sizeof(v))) {
+        m = name_index(sync_names, 4, v);
+        k->sync_cam = m < 0 ? 0 : m;
+    }
+    k->invert[0] = get_str("invertCamVVTSignal", v, sizeof(v)) && !strcmp(v, "falling");
+    k->invert[1] = get_str("invertExhaustCamVVTSignal", v, sizeof(v)) && !strcmp(v, "falling");
+    if (get_num("maxCamPhaseResolveRpm", &x) && x >= 0.0 && x <= 12500.0)
+        k->max_resolve_rpm = (float)x;
+    if (get_num("camDecoder2jzPosition", &x) && x >= 0.0 && x <= 360.0)
+        k->pos_2jz = (int)floor(x + 0.5);
+    if (get_num("camDecoder2jzPrecision", &x) && x >= 0.0 && x <= 255.0)
+        k->prec_2jz = (int)floor(x + 0.5);
+    k->gap_override = get_str("overrideVvtTriggerGaps", v, sizeof(v)) && !strcmp(v, "yes");
+    if (get_num("gapVvtTrackingLengthOverride", &x) && x >= 0.0 && x <= 4.0)
+        k->gap_len = (int)floor(x + 0.5);
+    for (i = 0; i < CE_TCAM_GAPS; i++) {
+        sprintf(name, "triggerVVTGapOverrideFrom%d", i + 1);
+        if (get_num(name, &x) && x >= 0.0 && x <= 20.0)
+            k->gap_from[i] = (float)x;
+        sprintf(name, "triggerVVTGapOverrideTo%d", i + 1);
+        if (get_num(name, &x) && x >= 0.0 && x <= 20.0)
+            k->gap_to[i] = (float)x;
+    }
+    return n;
+}
+
+/* the cam inputs into vvt_cam_* */
+static void store_cams(const ce_tcam_cfg *k)
+{
+    static const char *const in[4] = { "vvt_cam_in1", "vvt_cam_in2", "vvt_cam_in3", "vvt_cam_in4" };
+    static const char *const off[4] = { "vvt_cam_off1", "vvt_cam_off2", "vvt_cam_off3", "vvt_cam_off4" };
+    static const char *const gf[4] = { "vvt_cam_gfrom1", "vvt_cam_gfrom2", "vvt_cam_gfrom3", "vvt_cam_gfrom4" };
+    static const char *const gt[4] = { "vvt_cam_gto1", "vvt_cam_gto2", "vvt_cam_gto3", "vvt_cam_gto4" };
+    int i;
+
+    store("vvt_cam_mode1", 0, (double)k->mode[0]);
+    store("vvt_cam_mode2", 0, (double)k->mode[1]);
+    mapped("vvtMode1, vvtMode2", "vvt_cam_mode1, vvt_cam_mode2", rusefi_vvt_names[k->mode[0]]);
+    store("vvt_cam_sync", 0, (double)k->sync_cam);
+    mapped("engineSyncCam", "vvt_cam_sync", "");
+    store("vvt_cam_inv", 0, (double)((k->invert[0] ? 1 : 0) | (k->invert[1] ? 2 : 0)));
+    mapped("invertCamVVTSignal, invertExhaustCamVVTSignal", "vvt_cam_inv", "");
+    for (i = 0; i < CE_TCAM_INPUTS; i++) {
+        store(in[i], 0, k->present[i] ? 1.0 : 0.0);
+        store(off[i], 0, (double)k->offset[i]);
+    }
+    mapped("camInputs1..4", "vvt_cam_in1..4", "connected or not (the pin is cefi's cam channel)");
+    mapped("vvtOffsets1..4", "vvt_cam_off1..4", "same meaning");
+    store("vvt_cam_maxrpm", 0, (double)k->max_resolve_rpm);
+    store("vvt_cam_2jz_pos", 0, (double)k->pos_2jz);
+    store("vvt_cam_2jz_prec", 0, (double)k->prec_2jz);
+    if (has("maxCamPhaseResolveRpm"))
+        mapped("maxCamPhaseResolveRpm", "vvt_cam_maxrpm", "");
+    if (has("camDecoder2jzPosition"))
+        mapped("camDecoder2jzPosition, camDecoder2jzPrecision", "vvt_cam_2jz_pos, vvt_cam_2jz_prec", "");
+    store("vvt_cam_gap_on", 0, k->gap_override ? 1.0 : 0.0);
+    store("vvt_cam_gap_n", 0, (double)k->gap_len);
+    for (i = 0; i < CE_TCAM_GAPS; i++) {
+        store(gf[i], 0, (double)k->gap_from[i]);
+        store(gt[i], 0, (double)k->gap_to[i]);
+    }
+    if (k->gap_override)
+        mapped("overrideVvtTriggerGaps, gapVvtTrackingLengthOverride, triggerVVTGapOverride*",
+               "vvt_cam_gap_*", "cam gap override");
+}
+
 static void map_trigger(void)
 {
     static ce_trig rt;
+    ce_tcam_cfg cams;
     char s[96], vm[64], wc[64];
     double v, tot = 0.0, skp = 0.0;
-    int type = -1, teeth = 0, miss = 0, rtype = -1, on_cam = 0, have_counts;
-    const char *why;
+    int type = -1, teeth = 0, miss = 0, rtype = -1, on_cam = 0, have_counts, ncam, use_cams = 0;
+    const char *why, *why_cam = 0;
 
     if (!get_str("trigger_type", s, sizeof(s))) {
         missing("trigger_type");
@@ -1204,7 +1319,11 @@ static void map_trigger(void)
         on_cam = 1;
     have_counts = get_num("trigger_customTotalToothCount", &tot) &&
                   get_num("trigger_customSkippedToothCount", &skp);
-    /* cefi's own decoders first: the Miata patterns and the missing-tooth wheels */
+    ncam = msq_cams(&cams);
+    if (!get_str("vvtMode1", vm, sizeof(vm)))
+        strcpy(vm, "inactive");
+    /* cefi's own decoders first: the Miata patterns (with the NB's own cam phase) and
+       the missing-tooth wheels */
     if (!strcmp(s, "miata na")) {
         type = CE_TRIG_NA_CAS;
     } else if (!strcmp(s, "miata nb")) {
@@ -1226,6 +1345,11 @@ static void map_trigger(void)
             miss = (int)floor(skp + 0.5);
         }
     }
+    /* a crank wheel with a cam input cefi's wheel decoder cannot read (only a single
+       tooth): the wheel and the cam through rusEFI's decoders */
+    if (type == CE_TRIG_WHEEL && !on_cam && ncam > 0 && strcmp(vm, "inactive") != 0 &&
+        strcmp(vm, "single tooth") != 0)
+        type = -1;
     /* every other rusEFI trigger: the same shape through rusEFI's decoder */
     if (type < 0) {
         rtype = rusefi_tt(s);
@@ -1238,10 +1362,21 @@ static void map_trigger(void)
             tot = 0.0;
         if (!have_counts || !(skp >= 0.0 && skp <= 300.0))
             skp = 0.0;
-        why = ce_trigrf_check(rtype, on_cam, (int)floor(tot + 0.5), (int)floor(skp + 0.5), 0);
+        why = 0;
+        /* with the tune's cam inputs, if it has some cefi can take */
+        if (ncam > 0) {
+            if (cams.mode[0] < 0 || cams.mode[1] < 0)
+                why_cam = "a VVT mode cefi does not know";
+            else
+                why_cam = ce_trigrf_check(rtype, on_cam, (int)floor(tot + 0.5), (int)floor(skp + 0.5), 0, &cams);
+            use_cams = why_cam == 0;
+        }
+        if (!use_cams)
+            why = ce_trigrf_check(rtype, on_cam, (int)floor(tot + 0.5), (int)floor(skp + 0.5), 0, 0);
         if (why) {
-            rpt(&r_skipped, "trigger_type \"%s\" (rusEFI trigger %d, %s): %s; kept cefi's trigger. Pick the trigger by hand.",
-                s, rtype, ce_tt_name(rtype), why);
+            rpt(&r_skipped, "trigger_type \"%s\" (rusEFI trigger %d, %s): %s%s%s; kept cefi's trigger. Pick the trigger by hand.",
+                s, rtype, ce_tt_name(rtype), why, why_cam ? "; with the cam inputs: " : "",
+                why_cam ? why_cam : "");
             return;
         }
         type = CE_TRIG_RUSEFI;
@@ -1258,13 +1393,17 @@ static void map_trigger(void)
             mapped("skippedWheelOnCam", "trig_rf_cam", "");
         if (rtype == CE_TT_TOOTHED_WHEEL)
             mapped("trigger_custom*ToothCount", "trig_rf_teeth, trig_rf_skip", "total, skipped");
+        if (use_cams) {
+            store_cams(&cams);
+        } else if (ncam > 0) {
+            rpt(&r_skipped, "cam inputs (vvtMode1 \"%s\", camInputs): %s; not carried over",
+                vm, why_cam ? why_cam : "");
+        }
         ce_trig_init(&rt, CE_TRIG_RUSEFI, 0, 0, 0, 0);
         if (ce_trig_rusefi(&rt, rtype, on_cam, (int)floor(tot + 0.5), (int)floor(skp + 0.5)) == 0 &&
-            rt.rf.div == 2) {
-            if (get_str("vvtMode1", vm, sizeof(vm)) && strcmp(vm, "inactive") != 0)
-                rpt(&r_notes, "trigger_type \"%s\" turns with the crank and the tune has a cam input (vvtMode1 \"%s\"): cefi does not decode the cam phase for rusEFI triggers yet, so it runs on 360-degree sync (wasted spark, batch fuel).",
-                    s, vm);
-        }
+            rt.rf.div == 2 && !use_cams)
+            rpt(&r_notes, "trigger_type \"%s\" turns with the crank and no cam input was carried over: it runs on 360-degree sync (wasted spark, batch fuel).",
+                s);
     } else if (type == CE_TRIG_WHEEL) {
         store("trig_teeth", 0, (double)teeth);
         store("trig_missing", 0, (double)miss);
@@ -1272,7 +1411,7 @@ static void map_trigger(void)
         mapped("trigger tooth count (name or custom)", "trig_teeth, trig_missing", "total positions, missing");
         if (on_cam)
             mapped("skippedWheelOnCam", "trig_on_cam", "the wheel turns with the cam");
-        if (!on_cam && get_str("vvtMode1", vm, sizeof(vm)) && !strcmp(vm, "single tooth")) {
+        if (!on_cam && !strcmp(vm, "single tooth")) {
             store("trig_cam", 0, 1.0);
             mapped("vvtMode1 = Single Tooth", "trig_cam", "one-tooth cam on the second input");
         } else {
@@ -1986,7 +2125,7 @@ static const unmapped not_carried[] = {
     { "idle_stepperStepPin", "stepper idle valve: not in cefi (roadmap); cefi drives a PWM idle valve" },
     { "stft_deadband", "closed-loop fuel trim (stft*, ltft*): cefi's stft_* settings are different; set them by hand" },
     { "boostPid_pFactor", "boost control (boost*, turbo*): set cefi's boost_* by hand" },
-    { "vvtMode1", "variable cam timing and cam-input settings (vvt*, camInputs): cefi supports NB2 VVT only; set vvt_* by hand" },
+    { "vvtPins1", "VVT valve control (vvtPins, auxPid*, vvtTable*, vvtControl*): set cefi's vvt_* by hand. The cam inputs themselves (vvtMode, vvtOffsets, camInputs, engineSyncCam) are carried over for triggers that run on rusEFI's decoder (vvt_cam_*); the Miata NB keeps cefi's own cam decoding" },
     { "flexSensorPin", "flex fuel (flex*): set cefi's flex_* by hand" },
     { "knockBandCustom", "knock detection (knock*): set cefi's knock_* by hand" },
     { "canNbcType", "CAN settings (can*, canTx*): set cefi's can_* by hand" },

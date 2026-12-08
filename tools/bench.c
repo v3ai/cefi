@@ -98,11 +98,49 @@ static void lib_pattern(int type, int on_cam, p_s32 off)
         npat = 0;
 }
 
+static void add_edge(p_s32 ang, int ch, int lvl)
+{
+    int j = npat;
+
+    if (npat >= MAXEDGE)
+        return;
+    npat++;
+    while (j > 0 && pat[j - 1].ang > ang) {
+        pat[j] = pat[j - 1];
+        j--;
+    }
+    pat[j].ang = ang;
+    pat[j].ch = ch;
+    pat[j].lvl = lvl;
+}
+
+/* a cam on channel 1: a rusEFI cam shape (type) with its sync event `after` cdeg past
+   the crank shape's sync point (the crank pattern must be lib_pattern's, at off); type
+   < 0: one tooth there */
+static void lib_cam(int type, p_s32 off, p_s32 after)
+{
+    static ce_trig cam;
+    static ce_stim_edge ce[MAXEDGE];
+    p_s32 at = ce_wrap(scratch.rf.ph[0] + off + after, CE_CYCLE);
+    int i, n;
+
+    if (type < 0) {
+        add_edge(at, 1, 1);
+        add_edge(ce_wrap(at + 2000L, CE_CYCLE), 1, 0);
+        return;
+    }
+    ce_trig_init(&cam, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+    ce_trig_rusefi(&cam, type, 1, 0, 0);
+    n = ce_trigrf_edges(&cam, at - cam.rf.ph[0], ce, MAXEDGE);
+    for (i = 0; i < n; i++)
+        add_edge(ce[i].ang, 1, ce[i].lvl);
+}
+
 static void run_case(const char *what)
 {
     p_u16 adc[CE_NAN];
     p_u32 now, next_slow = T_START, t, te;
-    unsigned long t0, t1, cost = 0, teeth = 0;
+    unsigned long t0, t1, cost = 0, teeth = 0, ccost = 0, cams = 0;
     const char *why = ce_cfg_check(&cfg);
     ce_act a;
     int pi = 0, cyc = 0, r;
@@ -144,6 +182,9 @@ static void run_case(const char *what)
         if (cyc >= 20 && r == CE_TRIG_TOOTH && eng.trig.sync != CE_SYNC_NONE) {
             cost += (t1 - t0) & 0xFFFFFFUL;
             teeth++;
+        } else if (cyc >= 20 && pat[pi].ch == 1) {
+            ccost += (t1 - t0) & 0xFFFFFFUL;
+            cams++;
         }
         if (++pi == npat) {
             pi = 0;
@@ -154,6 +195,8 @@ static void run_case(const char *what)
            teeth / 20u);
     if (teeth)
         printf(" instructions/tooth=%lu", instr(cost) / teeth);
+    if (cams)
+        printf(" /cam edge=%lu", instr(ccost) / cams);
     printf("\n");
 }
 
@@ -197,6 +240,17 @@ int main(void)
     (void)ce_stim_pat_wheel(&sp, 60, 2, 0, 2000, 30000, 0);
     take();
     run_case("cefi 60-2 + cam, 12 cyl COP/seq");
+
+    /* the same through rusEFI's 60-2 and its cam side (ce_tcam, one-tooth cam) */
+    base(12, 1);
+    cfg.trigger_type = CE_TRIG_RUSEFI;
+    cfg.trig_rusefi = CE_TT_TOOTHED_WHEEL_60_2;
+    cfg.trigger_offset = 200;
+    cfg.vvt_cam_in1 = 1;
+    cfg.vvt_cam_mode1 = CE_VVT_SINGLE_TOOTH;
+    lib_pattern(CE_TT_TOOTHED_WHEEL_60_2, 0, 2000);
+    lib_cam(-1, 2000, 28000);
+    run_case("rusEFI 60-2 + cam, 12 cyl COP/seq");
 
     /* 60-2 on the cam, 12 cylinders COP/seq */
     base(12, 1);
@@ -256,6 +310,22 @@ int main(void)
     cfg.trig_rusefi = CE_TT_MAZDA_MIATA_NA;
     lib_pattern(CE_TT_MAZDA_MIATA_NA, 0, (p_s32)cfg.trigger_offset * 10);
     run_case("rusEFI Miata NA, 4 cyl COP/seq");
+
+    /* Miata NB2, 4 cylinders COP/seq: cefi's NB decoder, rusEFI's TT_MIATA_VVT crank with
+       the VVT_MIATA_NB cam (symmetrical: no position before the cam) */
+    base(4, 1);
+    cfg.trigger_type = CE_TRIG_NB;
+    ce_stim_pat_nb(&sp, (p_s32)cfg.cam_sync_angle * 10, 0);
+    take();
+    run_case("cefi Miata NB, 4 cyl COP/seq");
+    base(4, 1);
+    cfg.trigger_type = CE_TRIG_RUSEFI;
+    cfg.trig_rusefi = CE_TT_MIATA_VVT;
+    cfg.vvt_cam_in1 = 1;
+    cfg.vvt_cam_mode1 = CE_VVT_MIATA_NB;
+    lib_pattern(CE_TT_MIATA_VVT, 0, (p_s32)cfg.trigger_offset * 10);
+    lib_cam(CE_TT_VVT_MIATA_NB, (p_s32)cfg.trigger_offset * 10, 9000);
+    run_case("rusEFI NB2 crank + cam, 4 cyl COP/seq");
 
     init_cost(CE_TT_TOOTHED_WHEEL_60_2);
     init_cost(CE_TT_36_2_2_2);
