@@ -108,6 +108,19 @@ void ce_cfg_encode(const ce_cfg *c, unsigned char *page)
     CE_CFG_ARRAYS(CE_X_AENC)
 }
 
+#define CE_X_SZERO(name, type, off, u, sc, lo, hi, dg, opts) \
+    c->name = 0;
+#define CE_X_AZERO(name, type, off, rows, cols, u, sc, lo, hi, dg) \
+    for (i = 0; i < (rows) * (cols); i++) \
+        c->name[i] = 0;
+
+void ce_cfg2_zero(ce_cfg *c)
+{
+    int i;
+    CE_CFG2_SCALARS(CE_X_SZERO)
+    CE_CFG2_ARRAYS(CE_X_AZERO)
+}
+
 void ce_cfg2_encode(const ce_cfg *c, unsigned char *page)
 {
     int i;
@@ -460,14 +473,18 @@ const char *ce_cfg_check(const ce_cfg *c)
 /* the factory page 2 into c, leaving page 1 as it is */
 static void page2_defaults(ce_cfg *c)
 {
-    static ce_cfg f;     /* too big for the stack of a small target; one caller at a time */
-    static unsigned char b[CE_PAGE2_SIZE];
+    ce_cfg2_zero(c);
+    ce_cfg2_defaults(c);
+}
 
-    memset(&f, 0, sizeof(f));
-    ce_cfg2_defaults(&f);
-    memset(b, 0, sizeof(b));
-    ce_cfg2_encode(&f, b);
-    ce_cfg2_decode(c, b);
+/* the factory tune for this board, with the year preset of a refused tune (0: none);
+   returns 1 if the preset applied. Page 2 gets the defaults and the preset's changes. */
+static int factory(ce_cfg *c, void (*board)(ce_cfg *), int year)
+{
+    ce_cfg_defaults(c);
+    if (board)
+        board(c);
+    return year >= 1 && year <= CE_NPRESETS && ce_cfg_preset(c, year);
 }
 
 int ce_cfg_load(ce_cfg *c, unsigned char *page, unsigned char *page2, int have,
@@ -488,29 +505,26 @@ int ce_cfg_load(ce_cfg *c, unsigned char *page, unsigned char *page2, int have,
             flags |= CE_LOAD_BAD;
         }
     }
-    if (flags != 0) {
-        ce_cfg_defaults(c);
-        if (board)
-            board(c);
-        if (year >= 1 && year <= CE_NPRESETS && ce_cfg_preset(c, year))
-            flags |= CE_LOAD_PRESET;
-    }
-    /* page 2 on its own: the stored one if it is this layout and the whole tune passes */
+    if (flags != 0 && factory(c, board, year))
+        flags |= CE_LOAD_PRESET;
+    /* page 2 on its own: the stored one if it is this layout and the whole tune passes.
+       It is decoded into c; page 2 is self-contained, so when it is refused c gets back
+       the page 2 it had (the factory's, with the year preset's changes if page 1 was
+       refused), and page 1 is untouched either way. */
     if (have & CE_HAVE_P2) {
-        static ce_cfg t;
-        t = *c;
-        ce_cfg2_decode(&t, page2);
-        if (t.tune2_layout == CE_CFG2_LAYOUT && ce_cfg_check(&t) == 0)
+        ce_cfg2_decode(c, page2);
+        if (c->tune2_layout == CE_CFG2_LAYOUT && ce_cfg_check(c) == 0) {
             p2 = 1;
-        else
+        } else {
             flags |= CE_LOAD_P2_BAD;
-        if (p2)
-            *c = t;
+            if (flags & CE_LOAD_DEFAULTS)
+                (void)factory(c, board, year);
+            else
+                page2_defaults(c);
+        }
     }
-    if (!p2) {
-        page2_defaults(c);
+    if (!p2)
         flags |= CE_LOAD_P2_DEFAULTS;
-    }
     memset(page, 0, CE_PAGE_SIZE);
     ce_cfg_encode(c, page);
     memset(page2, 0, CE_PAGE2_SIZE);

@@ -21,8 +21,21 @@ static int id_of(p_u32 m)
     return -1;
 }
 
+/* 1 if every byte from `a` to the end of the sector is blank (0xFF) */
+static int rest_blank(const unsigned char *img, size_t a, size_t size)
+{
+    for (; a < size; a++)
+        if (img[a] != 0xFFu)
+            return 0;
+    return 1;
+}
+
 /* Walk the log: the offset and length of the newest valid record of each page (offset
-   `size` if none), and return the offset of the first blank slot. */
+   `size` if none), and return the offset of the first blank slot. The magic is
+   programmed last, so a record with a valid magic and a plausible length was written
+   whole: it is stepped over by its length whether or not its CRC matches (bit rot in an
+   older record must not make the walk lose its place in the data and miss the newer
+   records). Only a record whose CRC matches is remembered. */
 static size_t scan(const unsigned char *img, size_t size, size_t last[CE_STORE_NPAGES],
                    size_t len[CE_STORE_NPAGES])
 {
@@ -37,15 +50,17 @@ static size_t scan(const unsigned char *img, size_t size, size_t last[CE_STORE_N
     while (a + CE_STORE_HEAD <= size) {
         m = p_load_u32le(img + a);
         w = p_load_u32le(img + a + 4);
-        if (m == BLANK && w == BLANK)
-            return a;                                 /* a blank slot */
+        if (m == BLANK && w == BLANK && rest_blank(img, a, size))
+            return a;                                 /* the blank end of the log */
         l = (size_t)w;
         id = id_of(m);
         if (w <= size && (l & 3u) == 0u && a + CE_STORE_OVERHEAD + l <= size) {
-            if (id >= 0 && p_load_u32le(img + a + CE_STORE_HEAD + l) ==
-                               ce_crc32(0, img + a + CE_STORE_HEAD, l)) {
-                last[id] = a;
-                len[id] = l;
+            if (id >= 0) {
+                if (p_load_u32le(img + a + CE_STORE_HEAD + l) ==
+                    ce_crc32(0, img + a + CE_STORE_HEAD, l)) {
+                    last[id] = a;
+                    len[id] = l;
+                }
                 a += CE_STORE_OVERHEAD + l;
                 continue;
             }
@@ -111,13 +126,19 @@ int ce_store_save(const unsigned char *img, size_t size, const ce_store_io *io, 
         io->begin(io->ctx);
     off = scan(img, size, last, len);
     if (off + CE_STORE_OVERHEAD + sizes[id] > size) {
-        /* full: erase, and keep the other page (from RAM) */
-        ok = io->erase(io->ctx);
-        off = 0;
-        if (ok && pages[other] != 0 && (sizes[other] & 3u) == 0u &&
-            sizes[other] + 2u * CE_STORE_OVERHEAD + sizes[id] <= size) {
-            ok = put(io, off, other, pages[other], sizes[other]);
-            off += CE_STORE_OVERHEAD + sizes[other];
+        /* full: erase, and write the other page again from the caller's copy (flash is
+           gone after the erase). A copy that cannot be kept refuses the save before
+           anything is erased. */
+        if (pages[other] != 0 && ((sizes[other] & 3u) != 0u ||
+            sizes[other] + 2u * CE_STORE_OVERHEAD + sizes[id] > size)) {
+            ok = 0;
+        } else {
+            ok = io->erase(io->ctx);
+            off = 0;
+            if (ok && pages[other] != 0) {
+                ok = put(io, off, other, pages[other], sizes[other]);
+                off += CE_STORE_OVERHEAD + sizes[other];
+            }
         }
     }
     if (ok)

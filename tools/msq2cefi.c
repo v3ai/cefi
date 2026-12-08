@@ -2225,7 +2225,7 @@ static void xml_out(FILE *o, const char *s)
 
 static void write_msq(FILE *o)
 {
-    int i, j, k;
+    int i, j, k, pg;
     char opt[128];
 
     fputs("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n", o);
@@ -2233,40 +2233,40 @@ static void write_msq(FILE *o)
     fputs("    <bibliography author=\"msq2cefi\" writeDate=\"imported\"/>\n", o);
     fprintf(o, "    <versionInfo fileFormat=\"5.0\" firmwareInfo=\"cefi %s\" nPages=\"2\" signature=\"%s\"/>\n",
             CE_VERSION, CE_SIGNATURE);
-    for (i = 0; i < ce_cfg_nfields; i++) {
-        const ce_field *f = &ce_cfg_fields[i];
-        if (i == 0 || i == ce_cfg_nfields1) {
-            if (i != 0)
-                fputs("    </page>\n", o);
-            fprintf(o, "    <page number=\"%d\" size=\"%d\">\n", f->page, ce_cfg_page_size(f->page));
-        }
-        if (f->rows) {
-            fprintf(o, "        <constant cols=\"%d\" digits=\"%d\" name=\"%s\" rows=\"%d\" units=\"", f->cols,
-                    f->digits, f->name, f->rows);
-            xml_out(o, f->units);
-            fputs("\">\n", o);
-            for (j = 0; j < f->rows; j++) {
-                fputs("         ", o);
-                for (k = 0; k < f->cols; k++)
-                    fprintf(o, "%s%.*f", k ? " " : "", f->digits,
-                            (double)raw_get(f, j * f->cols + k) * field_scale(f));
-                fputc('\n', o);
+    for (pg = 0; pg < 2; pg++) {
+        fprintf(o, "    <page number=\"%d\" size=\"%d\">\n", pg, ce_cfg_page_size(pg));
+        for (i = 0; i < ce_cfg_nfields; i++) {
+            const ce_field *f = &ce_cfg_fields[i];
+            if (f->page != pg)
+                continue;
+            if (f->rows) {
+                fprintf(o, "        <constant cols=\"%d\" digits=\"%d\" name=\"%s\" rows=\"%d\" units=\"", f->cols,
+                        f->digits, f->name, f->rows);
+                xml_out(o, f->units);
+                fputs("\">\n", o);
+                for (j = 0; j < f->rows; j++) {
+                    fputs("         ", o);
+                    for (k = 0; k < f->cols; k++)
+                        fprintf(o, "%s%.*f", k ? " " : "", f->digits,
+                                (double)raw_get(f, j * f->cols + k) * field_scale(f));
+                    fputc('\n', o);
+                }
+                fputs("</constant>\n", o);
+            } else if (f->opts[0]) {
+                long v = raw_get(f, 0);
+                if (!opt_get(f->opts, (int)v, opt, sizeof(opt)))
+                    opt[0] = 0;
+                fprintf(o, "        <constant name=\"%s\">\"", f->name);
+                xml_out(o, opt);
+                fputs("\"</constant>\n", o);
+            } else {
+                fprintf(o, "        <constant digits=\"%d\" name=\"%s\" units=\"", f->digits, f->name);
+                xml_out(o, f->units);
+                fprintf(o, "\">%.*f</constant>\n", f->digits, (double)raw_get(f, 0) * field_scale(f));
             }
-            fputs("</constant>\n", o);
-        } else if (f->opts[0]) {
-            long v = raw_get(f, 0);
-            if (!opt_get(f->opts, (int)v, opt, sizeof(opt)))
-                opt[0] = 0;
-            fprintf(o, "        <constant name=\"%s\">\"", f->name);
-            xml_out(o, opt);
-            fputs("\"</constant>\n", o);
-        } else {
-            fprintf(o, "        <constant digits=\"%d\" name=\"%s\" units=\"", f->digits, f->name);
-            xml_out(o, f->units);
-            fprintf(o, "\">%.*f</constant>\n", f->digits, (double)raw_get(f, 0) * field_scale(f));
         }
+        fputs("    </page>\n", o);
     }
-    fputs("    </page>\n", o);
     fputs("</msq>\n", o);
 }
 
@@ -2370,6 +2370,8 @@ int main(int argc, char **argv)
     memset(page2, 0, sizeof(page2));
     ce_cfg2_encode(&cfg, page2);
 
+    map_page2();                 /* first: a port's mapping of the same name (a unit
+                                    conversion) then wins over the raw copy */
     map_engine();
     map_trigger();
     map_injectors();
@@ -2379,7 +2381,6 @@ int main(int argc, char **argv)
     map_sensors(pullup);
     map_limits_idle();
     map_fuel_models();
-    map_page2();
     report_unmapped();
 
     ce_cfg_decode(&cfg, page);

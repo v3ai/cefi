@@ -502,6 +502,8 @@ void ce_cfg_encode(const ce_cfg *c, unsigned char *page);
 /* the same for page 2 (CE_PAGE2_SIZE bytes) */
 void ce_cfg2_decode(ce_cfg *c, const unsigned char *page);
 void ce_cfg2_encode(const ce_cfg *c, unsigned char *page);
+/* every page-2 member of c to 0 (page 1 untouched); ce_cfg2_defaults expects this */
+void ce_cfg2_zero(ce_cfg *c);
 /* page 2's factory settings, every area's (ce_cfg_defaults calls this) */
 void ce_cfg2_defaults(ce_cfg *c);
 /* page 2's area checks (ce_cfg_check calls this after the field ranges) */
@@ -551,6 +553,8 @@ void ce_cfg_aux_pins(const ce_cfg *c, p_u8 *pins);
 #define CE_NPRESETS       6
 /* returns 0 if `preset` is unknown (the tune is left unchanged) */
 int  ce_cfg_preset(ce_cfg *c, int preset);
+/* the same, then encode page 1 and page 2 (CE_PAGE_SIZE, CE_PAGE2_SIZE bytes) from it */
+int  ce_cfg_preset_pages(ce_cfg *c, int preset, unsigned char *page, unsigned char *page2);
 
 P_END_DECLS
 

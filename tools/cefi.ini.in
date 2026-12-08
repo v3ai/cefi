@@ -15,7 +15,8 @@
 [Constants]
    endianness            = little
    ; two pages: page 1 (the original tune) and page 2 (src/core/ce_cfg2.h); the page
-   ; identifier is what %2i sends: 0 and 1, little-endian, as ce_ts.c expects
+   ; identifier bytes go on the wire as written and are read little-endian
+   ; (page 1 = 0x0000, page 2 = 0x0100), as rusEFI does and ce_ts.c expects
    nPages                = 2
    pageSize              = @PAGESIZE@, @PAGESIZE2@
    pageIdentifier        = "\x00\x00", "\x00\x01"
