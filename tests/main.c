@@ -70,6 +70,7 @@ int main(void)
     test_wbf();
     test_cdash();
     test_cdev();
+    test_cdash_engine();
     test_stim();
     test_board_miata();
     test_board_proteus();

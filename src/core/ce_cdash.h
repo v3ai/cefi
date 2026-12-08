@@ -121,6 +121,10 @@ int ce_cdash_haltech(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n);
 int ce_cdash_aim(const ce_cdash_cfg *c, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n);
 int ce_cdash_ms(const ce_cdash_cfg *c, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n);
 
+struct ce_engine;
+/* fill the inputs from a cefi engine (ce_cdash_eng.c); values cefi has no sensor for stay 0 */
+void ce_cdash_load(ce_cdash_in *in, const struct ce_engine *e);
+
 /* Honda's frame checksum (calculateHondaChecksum) */
 unsigned char ce_cdash_honda_csum(unsigned id, int len, const unsigned char *d);
 

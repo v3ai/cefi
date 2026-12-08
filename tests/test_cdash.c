@@ -6,6 +6,7 @@
 #include <string.h>
 #include "t.h"
 #include "ce_cdash.h"
+#include "ce_engine.h"
 #include "fixtures/cdash_scen.h"
 #include "fixtures/cdash_golden.h"
 
@@ -308,4 +309,40 @@ void test_cdash(void)
 
     for (i = 0; i < n; i++)
         t_mix(o[i].f.d, 8);
+}
+
+/* the inputs from a cefi engine */
+void test_cdash_engine(void)
+{
+    static ce_cfg cfg;
+    static ce_engine e;
+    ce_cdash_in in;
+    ce_cdash s;
+    ce_cdash_out o[CE_CDASH_MAXOUT];
+    int n;
+    static const unsigned char e46_a[8] = { 0x05, 0x0C, 0x00, 0x4B, 0x0C, 0x15, 0x00, 0x35 };
+
+    ce_cfg_defaults(&cfg);
+    ce_engine_init(&e, &cfg);
+    e.rpm = 3000;
+    e.clt10 = 900;
+    e.iat10 = 300;
+    e.map10 = 1200;
+    e.baro10 = 1013;
+    e.vbat = 14000;
+    e.speed10 = 1000;
+    e.cur.adv = -500;                      /* 5 deg ATDC */
+    e.ms = 1234;
+    ce_cdash_load(&in, &e);
+    EQ((long)in.rpm, 3000);
+    EQ((long)in.clt, 90);
+    EQ((long)(in.map * 10.0f), 1200);
+    EQ((long)in.vss, 100);
+    EQ((long)in.vbat, 14);
+    EQ((long)in.timing, 715);
+    EQ(in.now_ms, 1234);
+    EQ(in.clt_valid, 1);
+    ce_cdash_init(&s);
+    n = upd(&s, CE_NBC_BMW_E46, &in, 0, o);
+    CHECK(n == 2 && is(o, n, 0x316, 8, e46_a));
 }
