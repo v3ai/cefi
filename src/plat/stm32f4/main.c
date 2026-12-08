@@ -353,30 +353,26 @@ static void tick_1ms(void)
     hw_wdg_feed();
 }
 
+static void board_defaults(ce_cfg *c)
+{
+    BOARD_TUNE_DEFAULTS(c);
+}
+
 int main(void)
 {
     ce_ts_hooks h;
     uint32_t ext = 0;
-    int hse;
+    int hse, load;
 
     hse = hw_clock_init();
     hw_init();
     hw_periph_init();
-    if (!hw_tune_load(page, sizeof(page))) {
-        ce_cfg_defaults(&cfg);
-        BOARD_TUNE_DEFAULTS(&cfg);
-        memset(page, 0, sizeof(page));
-        ce_cfg_encode(&cfg, page);
+    /* the stored tune, or the factory tune for this board (and the refused tune's car) */
+    load = ce_cfg_load(&cfg, page, hw_tune_load(page, sizeof(page)), board_defaults);
+    if (load & CE_LOAD_DEFAULTS)
         ext |= CE_ST_DEFAULTS;
-    }
-    ce_cfg_decode(&cfg, page);
-    if (ce_cfg_check(&cfg) != 0) {        /* stored tune unusable: factory tune */
-        ce_cfg_defaults(&cfg);
-        BOARD_TUNE_DEFAULTS(&cfg);
-        memset(page, 0, sizeof(page));
-        ce_cfg_encode(&cfg, page);
-        ext |= CE_ST_DEFAULTS | CE_ST_TUNE_BAD;
-    }
+    if (load & CE_LOAD_BAD)
+        ext |= CE_ST_TUNE_BAD;
     if (!hse)
         ext |= CE_ST_HSE_FAIL;
     eng.ext_status = ext;

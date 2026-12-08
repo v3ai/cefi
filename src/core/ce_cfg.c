@@ -382,3 +382,29 @@ const char *ce_cfg_check(const ce_cfg *c)
         return "cranking dwell must be 1 ms to the max dwell";
     return 0;
 }
+
+int ce_cfg_load(ce_cfg *c, unsigned char *page, int have, void (*board)(ce_cfg *))
+{
+    int flags = CE_LOAD_DEFAULTS, year = 0;
+
+    if (have) {
+        ce_cfg_decode(c, page);
+        if (c->tune_layout == 0u)
+            c->tune_layout = 1u;          /* saved before the layout was recorded */
+        if (c->tune_layout == CE_CFG_LAYOUT && ce_cfg_check(c) == 0) {
+            memset(page, 0, CE_PAGE_SIZE);
+            ce_cfg_encode(c, page);
+            return 0;
+        }
+        year = c->year_preset;            /* its offset is the same in every layout */
+        flags |= CE_LOAD_BAD;
+    }
+    ce_cfg_defaults(c);
+    if (board)
+        board(c);
+    if (year >= 1 && year <= CE_NPRESETS && ce_cfg_preset(c, year))
+        flags |= CE_LOAD_PRESET;
+    memset(page, 0, CE_PAGE_SIZE);
+    ce_cfg_encode(c, page);
+    return flags;
+}

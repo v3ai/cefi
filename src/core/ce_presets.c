@@ -125,5 +125,6 @@ int ce_cfg_preset(ce_cfg *c, int preset)
     default:
         break;
     }
+    c->year_preset = (p_u8)preset;    /* kept: a refused tune falls back to this car */
     return 1;
 }

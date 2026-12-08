@@ -105,6 +105,7 @@ void ce_cfg_defaults(ce_cfg *c)
     int r, m;
 
     memset(c, 0, sizeof(*c));
+    c->tune_layout = CE_CFG_LAYOUT;
     c->displacement_cc = 1597;
     c->cylinders = 4;
     c->trigger_type = CE_TRIG_NA_CAS;

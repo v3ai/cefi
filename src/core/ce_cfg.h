@@ -285,7 +285,9 @@ P_BEGIN_DECLS
  X(aux3_y1,         S16, 1956, "",     "0.1",   "-1000","3000",  1, "") \
  X(can_base,        U16, 1958, "",     "1",     "0",    "2047",  0, "") \
  X(main_off_delay,  U16, 1960, "ms",   "1",     "0",    "30000", 0, "") \
- X(idle_ac_rpm,     U16, 1962, "rpm",  "1",     "0",    "500",   0, "")
+ X(idle_ac_rpm,     U16, 1962, "rpm",  "1",     "0",    "500",   0, "") \
+ X(tune_layout,     U16, 4092, "",     "1",     "0",    "65535", 0, "") \
+ X(year_preset,     U08, 4094, "",     "",      "",     "",      0, "\"none\", \"1989-93 NA6\", \"1994-95 NA8\", \"1996-97 NA8\", \"1999-2000 NB1\", \"2001-02 NB2\", \"2003-05 NB2\"")
 
 #define CE_CFG_ARRAYS(X) \
  X(clt_mv,          S16,   64,  16,  1, "V",   "0.001", "0",    "5",     3) \
@@ -398,6 +400,22 @@ void ce_cfg_encode(const ce_cfg *c, unsigned char *page);
 void ce_cfg_defaults(ce_cfg *c);
 /* NULL if the tune is usable, else a short reason (bins not ascending, ...) */
 const char *ce_cfg_check(const ce_cfg *c);
+
+/* The page layout. tune_layout (offset 4092) and year_preset (4094) never move.
+   Bump CE_CFG_LAYOUT when a field moves or changes meaning; a field added in free space
+   needs no bump (an older tune reads it as 0). A tune saved before tune_layout existed
+   reads 0, taken as layout 1. year_preset records the last year button pressed. */
+#define CE_CFG_LAYOUT 1
+
+/* The tune to run at power-up. `page` holds the stored tune when `have` is set; c and
+   page come back holding the tune to run. A stored tune is used when its layout is this
+   firmware's and it passes ce_cfg_check. Otherwise (or with nothing stored) the factory
+   tune, adjusted for the board by `board` (may be 0), and for the car by the refused
+   tune's year_preset if it names one. Returns CE_LOAD_* flags. */
+#define CE_LOAD_DEFAULTS 1   /* not the stored tune */
+#define CE_LOAD_BAD      2   /* a stored tune was refused (layout or checks) */
+#define CE_LOAD_PRESET   4   /* the factory tune got the refused tune's year preset */
+int ce_cfg_load(ce_cfg *c, unsigned char *page, int have, void (*board)(ce_cfg *));
 
 /* The board output number (1..32, 0 = none) of each auxiliary slot, in CE_AUX_* order
    (ce_engine.h): pin_iacv .. pin_ls7. */

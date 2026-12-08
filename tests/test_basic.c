@@ -70,12 +70,99 @@ void test_math(void)
     EQ(ce_crc32(0, check, 9), (long)0xCBF43926UL);
 }
 
+/* a board's adjustment of the factory tune, as BOARD_TUNE_DEFAULTS does */
+static void board_adj(ce_cfg *c)
+{
+    c->vref = 3310;                    /* not the factory 3300 */
+}
+
+/* the tune to run at power-up: stored, or factory + board (+ the refused tune's year) */
+static void test_cfg_load(void)
+{
+    static unsigned char page[CE_PAGE_SIZE], ref[CE_PAGE_SIZE];
+    static ce_cfg c, r;
+
+    /* nothing stored: factory tune with the board's adjustment, current layout */
+    memset(page, 0xA5, sizeof(page));
+    EQ(ce_cfg_load(&c, page, 0, board_adj), CE_LOAD_DEFAULTS);
+    EQ(c.tune_layout, CE_CFG_LAYOUT);
+    EQ(c.year_preset, 0);
+    EQ(c.vref, 3310);
+    ce_cfg_defaults(&r);
+    board_adj(&r);
+    memset(ref, 0, sizeof(ref));
+    ce_cfg_encode(&r, ref);
+    CHECK(memcmp(page, ref, sizeof(page)) == 0);
+
+    /* a good stored tune is used as it is; the year button is remembered */
+    ce_cfg_defaults(&r);
+    board_adj(&r);
+    CHECK(ce_cfg_preset(&r, CE_PRESET_NB1));
+    EQ(r.year_preset, CE_PRESET_NB1);
+    r.rev_limit = 6900;
+    memset(page, 0, sizeof(page));
+    ce_cfg_encode(&r, page);
+    EQ(ce_cfg_load(&c, page, 1, board_adj), 0);
+    EQ(c.rev_limit, 6900);
+    EQ(c.year_preset, CE_PRESET_NB1);
+
+    /* saved before the layout was recorded (0): read as layout 1 */
+    r.tune_layout = 0;
+    memset(page, 0, sizeof(page));
+    ce_cfg_encode(&r, page);
+    EQ(ce_cfg_load(&c, page, 1, board_adj), 0);
+    EQ(c.tune_layout, 1);
+    EQ(c.rev_limit, 6900);
+
+    /* a newer layout is refused, not misread: factory + board + its car's year */
+    r.tune_layout = CE_CFG_LAYOUT + 1;
+    r.year_preset = CE_PRESET_NA8_96;
+    memset(page, 0, sizeof(page));
+    ce_cfg_encode(&r, page);
+    EQ(ce_cfg_load(&c, page, 1, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_PRESET);
+    ce_cfg_defaults(&r);
+    board_adj(&r);
+    CHECK(ce_cfg_preset(&r, CE_PRESET_NA8_96));
+    memset(ref, 0, sizeof(ref));
+    ce_cfg_encode(&r, ref);
+    CHECK(memcmp(page, ref, sizeof(page)) == 0);
+    EQ(c.out_vvt, CE_FN_O2H);                      /* 1996-97: the O2 heater */
+    EQ(c.vref, 3310);                              /* the board's scaling kept */
+    CHECK(ce_cfg_check(&c) == 0);
+
+    /* a tune that fails its checks: the same fallback */
+    ce_cfg_defaults(&r);
+    CHECK(ce_cfg_preset(&r, CE_PRESET_NB2));
+    r.trigger_type = 9;
+    memset(page, 0, sizeof(page));
+    ce_cfg_encode(&r, page);
+    EQ(ce_cfg_load(&c, page, 1, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_PRESET);
+    EQ(c.year_preset, CE_PRESET_NB2);
+    EQ(c.vvt_on, 1);
+    EQ(c.trigger_type, CE_TRIG_NB);                /* the NB preset's, not the bad 9 */
+
+    /* ... with no year recorded, or a nonsense one: the factory tune and the board */
+    r.year_preset = 0;
+    memset(page, 0, sizeof(page));
+    ce_cfg_encode(&r, page);
+    EQ(ce_cfg_load(&c, page, 1, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_BAD);
+    EQ(c.year_preset, 0);
+    EQ(c.vref, 3310);
+    r.year_preset = 99;
+    memset(page, 0, sizeof(page));
+    ce_cfg_encode(&r, page);
+    EQ(ce_cfg_load(&c, page, 1, 0), CE_LOAD_DEFAULTS | CE_LOAD_BAD);
+    t_mix(page, sizeof(page));
+}
+
 void test_cfg(void)
 {
     static unsigned char page[CE_PAGE_SIZE], page2[CE_PAGE_SIZE];
     static ce_cfg c, d;
     static unsigned char used[CE_PAGE_SIZE];
     int i, k, size, end, ok = 1;
+
+    test_cfg_load();
 
     /* every field inside the page, none overlapping */
     memset(used, 0, sizeof(used));
@@ -102,7 +189,7 @@ void test_cfg(void)
         }
     }
     CHECK(ok);
-    EQ(ce_cfg_nfields, 274);
+    EQ(ce_cfg_nfields, 276);                       /* 274 + tune_layout, year_preset */
 
     ce_cfg_defaults(&c);
     CHECK(ce_cfg_check(&c) == 0);

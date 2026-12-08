@@ -104,6 +104,12 @@ static int group_of(const char *name)
     return NGROUPS - 1;
 }
 
+/* shown, not editable: written by the firmware (the page layout, the last year button) */
+static int read_only(const char *name)
+{
+    return strcmp(name, "tune_layout") == 0 || strcmp(name, "year_preset") == 0;
+}
+
 static void settings(FILE *o)
 {
     int g, i;
@@ -111,8 +117,8 @@ static void settings(FILE *o)
         fprintf(o, "   dialog = %s, \"%s\"\n", groups[g].id, groups[g].title);
         for (i = 0; i < ce_cfg_nfields; i++)
             if (!ce_cfg_fields[i].rows && group_of(ce_cfg_fields[i].name) == g)
-                fprintf(o, "      field = \"%s\", %s\n", ce_cfg_fields[i].name,
-                        ce_cfg_fields[i].name);
+                fprintf(o, "      field = \"%s\", %s%s\n", ce_cfg_fields[i].name,
+                        ce_cfg_fields[i].name, read_only(ce_cfg_fields[i].name) ? ", { 0 }" : "");
     }
 }
 
