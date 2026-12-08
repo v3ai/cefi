@@ -8,6 +8,7 @@
  *   O off cnt     output channels          R page off cnt       read tune
  *   C page off cnt data   write tune       B page               burn to flash
  *   k page off cnt        CRC-32 of a range of the tune (big-endian)
+ *   L             the bootloader the firmware can reboot into: 0 none, 1 OpenBLT (rusEFI)
  *   Z sub idx     controller command (sub, idx: u16 big-endian, as rusEFI)
  * Unframed single-byte 'Q', 'S' and 'F' are answered unframed, for probes.
  */
@@ -29,6 +30,10 @@ P_BEGIN_DECLS
 #define CE_TS_RANGE     0x84
 #define CE_TS_BUSY      0x85
 
+/* the answers to the bootloader query 'L' (rusEFI TS_QUERY_BOOTLOADER_NONE / _OPENBLT) */
+#define CE_TS_BOOTLOADER_NONE    0
+#define CE_TS_BOOTLOADER_OPENBLT 1
+
 typedef struct ce_ts_hooks {
     void *ctx;
     unsigned char *page;            /* the tune page in RAM */
@@ -42,6 +47,8 @@ typedef struct ce_ts_hooks {
     int (*burn)(void *ctx);
     /* a controller command: returns CE_TS_OK, CE_TS_RANGE or CE_TS_BUSY */
     int (*command)(void *ctx, unsigned sub, unsigned idx);
+    /* the answer to the bootloader query 'L': CE_TS_BOOTLOADER_NONE or _OPENBLT */
+    unsigned char bootloader;
 } ce_ts_hooks;
 
 typedef struct ce_ts {

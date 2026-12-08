@@ -126,6 +126,12 @@ static void command(ce_ts *s, const unsigned char *p, size_t n)
         tx_bytes(s, buf, 4);
         tx_end(s);
         return;
+    case 'L':                  /* TS_QUERY_BOOTLOADER */
+        tx_begin(s, CE_TS_OK);
+        buf[0] = s->h.bootloader;
+        tx_bytes(s, buf, 1);
+        tx_end(s);
+        return;
     case 'Z':
         if (n < 5 || !s->h.command) {
             tx_status(s, n < 5 ? CE_TS_RANGE : CE_TS_UNKNOWN);
