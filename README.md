@@ -46,14 +46,18 @@ prefix to override it. It was tested with Arm GNU Toolchain 14.2.Rel1, the same 
 rusEFI's CI pins. Only the `fw` target needs the cross compiler. The other targets need a
 host C compiler. The generated `ini/cefi.ini` is committed, so a host compiler is optional.
 
-To build in the on-board wideband controller's firmware, so the "Flash the wideband
-controller" button in TunerStudio works, name the binary:
+The miata-ecus firmware builds in the on-board wideband controller's firmware, so the
+"Flash the wideband controller" button in TunerStudio works:
+`src/boards/miata-ecus/wbo_f103.bin`, a copy of miata-ecus's own build of rusEFI's wideband
+project (MIT), with its provenance and sha256 in `wbo_f103.txt`. To build in another image,
+or none:
 
 ```sh
 WBO_IMAGE=path/to/wideband.bin ./build.sh fw
+WBO_IMAGE=none ./build.sh fw
 ```
 
-It is turned into a C array with `od`. The image is not part of cefi.
+The image is turned into a C array with `od`.
 
 ## Flashing
 

@@ -1,0 +1,12 @@
+wbo_f103.bin: firmware for the board's on-board wideband controller (STM32F103), built
+into cefi's miata-ecus firmware for the "flash the wideband controller" button.
+
+source: v3ai/miata-ecus firmware/wideband/miata_wbo_f103.bin (commit 2c0addd), built by
+        that repository's firmware/wideband/build.sh from rusefi/wideband (MIT) with the
+        board's patches; its build note:
+compiler: arm-none-eabi-gcc (15:14.2.rel1-1) 14.2.1 20241119
+wideband: 27e115b7faa136d7d1b0554e1694322daca983b9
+patches: 18db914e2271c4b0
+sha256: 895d68819a98174601588b5a57047bf361cb823a91baca5b1cdaad0680c3f1d2
+
+To update: copy the new image and note from miata-ecus; build.sh checks the sha256 above.

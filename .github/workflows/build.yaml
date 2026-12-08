@@ -1,0 +1,28 @@
+# Every push and pull request: the whole of ./build.sh all, with gcc and clang.
+#   host tests and the tune importer's tests, strict (C89..C2x with gcc and clang, and
+#   the sanitizers), firmware for every board, the stimulator and its boot check in
+#   QEMU, and the test suite on an emulated Cortex-M4 matched against the host digest.
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  all:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools (a C compiler, a shell, and for the ARM parts gcc-arm-none-eabi and QEMU)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc clang gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm
+          arm-none-eabi-gcc --version | head -1
+      - name: ./build.sh all
+        run: ./build.sh all
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: |
+            build/fw/*/*.bin
+            build/fw/*/*.elf
