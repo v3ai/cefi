@@ -52,7 +52,10 @@ void     hw_wbo_uart(int on);
 int      hw_wbo_getc(void);
 void     hw_wbo_putc(int c);
 void     hw_wbo_pins(int boot0, int nrst);
-void     hw_reboot(int dfu);
+#define HW_REBOOT_NORMAL 0
+#define HW_REBOOT_DFU    1             /* the ST ROM bootloader (USB DFU) */
+#define HW_REBOOT_BLT    2             /* the OpenBLT bootloader (firmware built with BLT=1) */
+void     hw_reboot(int mode);
 void     hw_dfu_check(void);
 /* tune storage: load returns 1 if a valid tune was found */
 int      hw_tune_load(uint8_t *page, size_t n);

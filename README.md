@@ -77,6 +77,10 @@ STM32CubeProgrammer also works. The firmware occupies flash sectors 0–10. The 
 in sector 11 (0x080E0000), which a `dfu-util` flash of `cefi.bin` does not erase. Flashing
 is not part of the build. Any tool that writes a `.bin` to 0x08000000 will do.
 
+Optionally cefi can sit behind an OpenBLT-compatible bootloader (USB and CAN, rusEFI's ids),
+so later updates need no DFU mode: `./build.sh blt` builds it with the application behind it,
+see [docs/BOOTLOADER.md](docs/BOOTLOADER.md). The plain build above is unchanged.
+
 ## Tuning
 
 Open `ini/cefi.ini` in TunerStudio as a new project and connect over USB. cefi appears as a
