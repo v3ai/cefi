@@ -151,7 +151,8 @@ void ce_limp_fatal_error(ce_limp *l);
 /* allowInjection() / allowIgnition(): returns the permission, *reason the ClearReason */
 p_bool ce_limp_allow_injection(const ce_limp *l, int *reason);
 p_bool ce_limp_allow_ignition(const ce_limp *l, int *reason);
-p_bool ce_limp_allow_etb(const ce_limp *l);
+/* etb_ignore_jam: engine->etbIgnoreJamProtection override */
+p_bool ce_limp_allow_etb(const ce_limp *l, p_bool etb_ignore_jam);
 p_bool ce_limp_allow_trigger(const ce_limp *l);
 float ce_limp_timing_retard(const ce_limp *l, const ce_limp_cfg *c);   /* getLimitingTimingRetard */
 float ce_limp_fuel_correction(const ce_limp *l, const ce_limp_cfg *c); /* getLimitingFuelCorrection */

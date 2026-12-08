@@ -250,14 +250,15 @@ void ce_trq_cfg_defaults(ce_trq_cfg *c)
     c->arming_app = 0.0f;
     c->limit_time = 0;
     for (i = 0; i < CE_TRQ_Y; i++) {
-        c->cut_gear_bins[i] = (float)i;
-        c->time_gear_bins[i] = (float)i;
-        c->retard_gear_bins[i] = (float)i;
+        /* rusEFI sets no default for the gear and X bins: they stay at zero */
+        c->cut_gear_bins[i] = 0.0f;
+        c->time_gear_bins[i] = 0.0f;
+        c->retard_gear_bins[i] = 0.0f;
     }
     for (i = 0; i < CE_TRQ_X; i++) {
-        c->cut_x_bins[i] = (float)i * 20.0f;
-        c->time_x_bins[i] = (float)i * 20.0f;
-        c->retard_x_bins[i] = (float)i * 20.0f;
+        c->cut_x_bins[i] = 0.0f;
+        c->time_x_bins[i] = 0.0f;
+        c->retard_x_bins[i] = 0.0f;
     }
     for (i = 0; i < CE_TRQ_X * CE_TRQ_Y; i++) {
         c->cut_table[i] = 0.0f;
@@ -308,6 +309,7 @@ static void trq_update_trigger(ce_trq *t, const ce_trq_cfg *c, const ce_trq_in *
 void ce_trq_update(ce_trq *t, const ce_trq_cfg *c, const ce_trq_in *in,
                    p_bool time_x_valid, float time_x, int gear)
 {
+    ce_tmr_poll(&t->pin_timer, in->now_us);     /* saturate (ce_prot.h) */
     if (!c->enabled) {
         return;
     }
@@ -349,6 +351,16 @@ float ce_trq_ignition_retard(const ce_trq_cfg *c, p_bool x_valid, float x, int g
     }
     return ce_pr_interp3d(c->retard_table, c->retard_gear_bins, CE_TRQ_Y, (float)gear,
                           c->retard_x_bins, CE_TRQ_X, x);
+}
+
+p_bool ce_trq_timing(const ce_trq *t, const ce_trq_cfg *c, p_bool x_valid, float x, int gear,
+                     float *out)
+{
+    if (c->enabled && t->flat_shift) {
+        *out = ce_trq_ignition_retard(c, x_valid, x, gear);
+        return 1;
+    }
+    return 0;
 }
 
 /* ==================================================================== nitrous control */
@@ -471,6 +483,11 @@ float ce_nos_fuel_coefficient(const ce_nos *n, const ce_nos_cfg *c)
     return result;
 }
 
+float ce_nos_ignition_retard(const ce_nos *n, const ce_nos_cfg *c)
+{
+    return (c->enabled && n->is_nitrous) ? c->ignition_retard : 0.0f;
+}
+
 /* ============================================================================ antilag */
 void ce_als_cfg_defaults(ce_als_cfg *c)
 {
@@ -483,12 +500,11 @@ void ce_als_cfg_defaults(ce_als_cfg *c)
     c->max_clt = 105;
     c->max_tps = 5;
     c->max_duration = 3.0f;
-    for (i = 0; i < CE_ALS_N; i++) {
-        c->fuel_load_bins[i] = (float)i * 10.0f;
-        c->fuel_rpm_bins[i] = (float)i * 1000.0f;
-        c->ign_load_bins[i] = (float)i * 10.0f;
-        c->ign_rpm_bins[i] = (float)i * 1000.0f;
-    }
+    /* engine_configuration.cpp: setLinearCurve(..LoadBins, 2, 10, 1), setRpmTableBin */
+    ce_pr_linear_curve(c->fuel_load_bins, CE_ALS_N, 2.0f, 10.0f, 1.0f);
+    ce_pr_rpm_bin(c->fuel_rpm_bins, CE_ALS_N);
+    ce_pr_linear_curve(c->ign_load_bins, CE_ALS_N, 2.0f, 10.0f, 1.0f);
+    ce_pr_rpm_bin(c->ign_rpm_bins, CE_ALS_N);
     for (i = 0; i < CE_ALS_N * CE_ALS_N; i++) {
         c->fuel_table[i] = 0.0f;
         c->ign_table[i] = 0.0f;
@@ -534,6 +550,7 @@ void ce_als_update(ce_als *a, const ce_als_cfg *c, const ce_als_in *in)
 {
     float rpm = in->rpm;
     float intent = in->intent_valid ? in->intent : 0.0f;
+    ce_tmr_poll(&a->timer, in->now_us);         /* saturate (ce_prot.h) */
     if (c->enabled) {
         p_bool requested;
         a->min_rpm_cond = (float)c->min_rpm < rpm;
@@ -583,12 +600,9 @@ void ce_als_update(ce_als *a, const ce_als_cfg *c, const ce_als_in *in)
 void ce_tc_cfg_defaults(ce_tc_cfg *c)
 {
     int i;
-    for (i = 0; i < CE_TC_SLIP_N; i++) {
-        c->slip_bins[i] = (float)i;
-    }
-    for (i = 0; i < CE_TC_SPEED_N; i++) {
-        c->speed_bins[i] = (float)i * 10.0f;
-    }
+    /* default_base_engine.cpp: setLinearCurve(slip 0.9..1.2 step .05, speed 10..120 by 5) */
+    ce_pr_linear_curve(c->slip_bins, CE_TC_SLIP_N, 0.9f, 1.2f, 0.05f);
+    ce_pr_linear_curve(c->speed_bins, CE_TC_SPEED_N, 10.0f, 120.0f, 5.0f);
     for (i = 0; i < CE_TC_SPEED_N * CE_TC_SLIP_N; i++) {
         c->etb_drop[i] = 0.0f;
         c->timing_drop[i] = 0.0f;

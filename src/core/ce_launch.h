@@ -155,6 +155,11 @@ void  ce_trq_update(ce_trq *t, const ce_trq_cfg *c, const ce_trq_in *in,
 float ce_trq_spark_skip_ratio(const ce_trq *t, const ce_trq_cfg *c, p_bool x_valid, float x,
                               int gear);
 float ce_trq_ignition_retard(const ce_trq_cfg *c, p_bool x_valid, float x, int gear);
+/* The torque reduction part of IgnitionState::getAdvance: while the flat shift
+   condition holds the advance is the table's absolute retard. Returns 1 and the angle in
+   *out when it overrides the timing, 0 when the caller keeps its own. */
+p_bool ce_trq_timing(const ce_trq *t, const ce_trq_cfg *c, p_bool x_valid, float x, int gear,
+                     float *out);
 
 /* ==================================================================== nitrous control */
 #define CE_NOS_SWITCH  0        /* DIGITAL_SWITCH_INPUT */
@@ -204,6 +209,9 @@ void  ce_nos_fast(ce_nos *n, const ce_nos_cfg *c, const ce_nos_in *in);
 /* onSlowCallback: arming and the conditions */
 void  ce_nos_slow(ce_nos *n, const ce_nos_cfg *c, const ce_nos_in *in);
 float ce_nos_fuel_coefficient(const ce_nos *n, const ce_nos_cfg *c);
+/* The nitrous part of IgnitionState::getAdvance: degrees to subtract from the advance
+   (nitrousIgnitionRetard while the nitrous condition holds, else 0). */
+float ce_nos_ignition_retard(const ce_nos *n, const ce_nos_cfg *c);
 
 /* ============================================================================ antilag */
 #define CE_ALS_SWITCH  0        /* SWITCH_INPUT_ANTILAG */

@@ -17,8 +17,9 @@
 void ce_ltft_cfg_defaults(ce_ltft_cfg *c)
 {
     int i;
-    c->enabled = 0;
-    c->correction_enabled = 0;
+    /* default_base_engine.cpp: ltft.enabled = ltft.correctionEnabled = true */
+    c->enabled = 1;
+    c->correction_enabled = 1;
     c->deadband = 0.0f;
     c->max_add = 0.0f;
     c->max_remove = 0.0f;
@@ -186,6 +187,19 @@ void ce_ltft_apply_to_ve(ce_ltft *l, ce_ltft_state *s, float *ve)
     }
     ce_ltft_state_reset(s);
     l->ve_need_refresh = 1;
+}
+
+void ce_ltft_load_begin(ce_ltft *l)
+{
+    l->load_pending = 1;
+}
+
+void ce_ltft_loaded(ce_ltft *l, ce_ltft_state *s, p_bool ok)
+{
+    if (!ok) {
+        ce_ltft_state_reset(s);     /* LtftState::load: reset to defaults */
+    }
+    l->load_pending = 0;
 }
 
 void ce_ltft_slow(ce_ltft *l, ce_ltft_state *s, float secs_since_start)

@@ -5,6 +5,11 @@
  *   test_limp.cpp                    limp.* (the lambda monitor, the trigger-mode
  *                                    phase rule and the engine's fuel math are not
  *                                    ported: their inputs are the caller's)
+ *   launch/test_spark_skip_ratio.cpp, test_ignition_angle_advance.cpp,
+ *   test_rpm_condition.cpp, test_retard_threshold_rpm.cpp   (launch_suites)
+ *   nitrous_control/test_nitrous_ignition_retard.cpp, shift_torque_reduction/
+ *   test_shift_torque_reduction_angle_advance.cpp   (launch_suites)
+ *   ignition_injection/test_fuelCut.cpp fuelCut.coasting   (coasting_tests)
  *   test_launch.cpp                  LaunchControl.* (TpsCondition, VSSCondition,
  *                                    InvalidVehicleSpeed..., RPMCondition,
  *                                    SwitchInputCondition, CombinedCondition,
@@ -21,7 +26,7 @@
  *                                    the engine state machine itself)
  *   controllers/test_long_term_fuel_trim.cpp  LTFT.testLearning, pausedDuringTwoStepLaunch,
  *                                    testSlowCallbackLoadError
- * Tolerances are rusEFI's; ASSERT_FLOAT_EQ (4 ulps) is checked as 1e-4 relative. The
+ * Tolerances are rusEFI's; ASSERT_FLOAT_EQ is a 4-ULP comparison. The
  * results' bits go into the digest. */
 #include <string.h>
 #include "t.h"
@@ -48,11 +53,25 @@ static void fnear(float got, float want, float tol, const char *what, int line)
     t_check(ce_fabs(got - want) <= tol, what, __FILE__, line);
 }
 
-/* ASSERT_FLOAT_EQ */
+/* gtest's sign-magnitude to biased conversion of a float's bits */
+static p_u32 biased_bits(float f)
+{
+    p_u32 u = 0;
+    memcpy(&u, &f, 4);
+    return (u & 0x80000000u) ? (0u - u) : (u | 0x80000000u);
+}
+
+/* ASSERT_FLOAT_EQ: within 4 ULPs (NaN never equal) */
 static void feq(float got, float want, const char *what, int line)
 {
-    float tol = 1e-4f * (ce_fabs(want) > 1.0f ? ce_fabs(want) : 1.0f);
-    fnear(got, want, tol, what, line);
+    p_bool ok = 0;
+    mix_f(got);
+    if (BITS_OK && !ce_fisnan(got) && !ce_fisnan(want)) {
+        p_u32 a = biased_bits(got), b = biased_bits(want);
+        p_u32 d = (a >= b) ? (a - b) : (b - a);
+        ok = (d <= 4u);
+    }
+    t_check(ok, what, __FILE__, line);
 }
 
 #define FNEAR(g, w, tol) fnear((g), (w), (tol), #g, __LINE__)
@@ -112,12 +131,12 @@ static void limp_basic(void)
     lm m;
     /* testFatalError */
     lm_init(&m);
-    TRUE_(ce_limp_allow_etb(&m.l));
+    TRUE_(ce_limp_allow_etb(&m.l, 0));
     TRUE_(IGN(&m));
     TRUE_(INJ(&m));
     TRUE_(ce_limp_allow_trigger(&m.l));
     ce_limp_fatal_error(&m.l);
-    FALSE_(ce_limp_allow_etb(&m.l));
+    FALSE_(ce_limp_allow_etb(&m.l, 0));
     FALSE_(IGN(&m));
     FALSE_(INJ(&m));
     FALSE_(ce_limp_allow_trigger(&m.l));
@@ -591,7 +610,7 @@ static void limp_misc(void)
     lm_init(&m);
     ce_limp_report_etb_jammed(&m.l);
     lm_up(&m, 2000.0f, 0);
-    FALSE_(ce_limp_allow_etb(&m.l));
+    FALSE_(ce_limp_allow_etb(&m.l, 0));
     EQ(inj_reason(&m), CE_CLR_ETB_JAM_REVLIM);
     lm_up(&m, 1000.0f, 0);
     TRUE_(INJ(&m));
@@ -1915,13 +1934,533 @@ static void ltft_tests(void)
 
     /* LTFT.testSlowCallbackLoadError */
     ce_ltft_init(&l, &st);
-    l.load_pending = 1;
+    ce_ltft_load_begin(&l);
     ce_ltft_slow(&l, &st, 1.0f);
     TRUE_(l.load_pending);
     FALSE_(l.load_error);
     ce_ltft_slow(&l, &st, 8.0f);
     FALSE_(l.load_pending);
     TRUE_(l.load_error);
+}
+
+/* ===================================================== launch/ directory suites of rusEFI */
+#define EPS5D 1e-5f
+#define EPS2D 1e-2f
+
+/* launch_test_base: the launch configuration of the suites. satisfy = the activation
+   switch (always active), speed and tps conditions are met (tps threshold 0, tps 1.7) */
+static void lb_setup(la *a, p_bool enabled, p_bool cut, p_bool satisfy, int rpm, int window,
+                     int end_rpm)
+{
+    la_init(a);
+    a->c.enabled = enabled;
+    a->c.rpm = rpm;
+    a->c.rpm_window = window;
+    a->c.corrections_end_rpm = end_rpm;
+    a->c.spark_cut_enable = cut;
+    if (satisfy) {
+        a->c.activation_mode = CE_LAUNCH_ALWAYS;
+        a->c.speed_threshold = 0.0f;
+        a->c.tps_threshold = 0.0f;
+        a->in.tps_valid = 1;
+        a->in.tps = 1.7f;
+    } else {
+        a->c.activation_mode = CE_LAUNCH_SWITCH;    /* the switch pin is off */
+    }
+}
+
+/* test_spark_skip_ratio.cpp: SparkSkipRatioTest */
+static void ss_run(p_bool enabled, p_bool cut, p_bool satisfy, const float *want_ratio,
+                   const int *want_cond)
+{
+    /* TEST_LAUNCH_RPM 3850, window 1850, end 850: spark skip window 2000..3000 */
+    static const int rpms[7] = { 1999, 2000, 2500, 3000, 3001, 3849, 3850 };
+    la a;
+    ce_spark_lim hard;
+    int i;
+    lb_setup(&a, enabled, cut, satisfy, 3850, 1850, 850);
+    a.c.initial_cut_pct = 13.0f;
+    a.c.final_cut_pct = 42.0f;
+    ce_spark_lim_init(&hard, 1);
+    for (i = 0; i < 7; i++) {
+        a.in.rpm = (float)rpms[i];
+        ce_launch_update(&a.l, &a.c, &a.in);
+        /* hardSparkLimiter.getTargetSkipRatio(): the launch ratio feeds the hard limiter */
+        ce_spark_lim_update(&hard, 0, 0.0f, 0.0f, a.l.spark_skip_ratio);
+        EQ(a.l.is_pre_launch, want_cond[i] == CE_LC_PRE_LAUNCH);
+        EQ(a.l.is_launch, want_cond[i] == CE_LC_LAUNCH);
+        FNEAR(hard.target_skip_ratio, want_ratio[i], EPS5D);
+    }
+}
+
+/* IgnitionAngleAdvanceTest: the launch part of getAdvance on the test table (the table
+   advance at each rpm is the input). kind 0: the table, 1: hard retard, 2: smooth retard */
+static void ia_run(p_bool enabled, p_bool retard, p_bool smooth, p_bool satisfy, int kind)
+{
+    static const int rpms[16] = { 650, 800, 1100, 1400, 1700, 2000, 2300, 2600, 2900, 3200,
+                                  3500, 3800, 4100, 4400, 4700, 7000 };
+    static const float adv[16] = { 15.3f, 15.4f, 15.5f, 15.6f, 15.7f, 15.8f, 15.9f, 16.0f,
+                                   16.1f, 16.2f, 16.3f, 16.4f, 16.5f, 16.6f, 16.7f, 16.8f };
+    la a;
+    int i;
+    for (i = 0; i < 16; i++) {
+        float out = 0.0f, want = adv[i];
+        lb_setup(&a, enabled, 1, satisfy, 3800, 1800, 900);
+        a.c.enable_retard = retard;
+        a.c.timing_retard = 17.0f;
+        a.c.smooth_retard = smooth;
+        a.in.rpm = (float)rpms[i];
+        ce_launch_update(&a.l, &a.c, &a.in);
+        if (!ce_launch_timing(&a.l, &a.c, a.in.rpm, adv[i], &out)) {
+            out = adv[i];
+        }
+        if (kind == 1 && rpms[i] >= 2000) {
+            want = 17.0f;               /* without smooth: the whole window */
+        } else if (kind == 2) {
+            if (rpms[i] == 2300 || rpms[i] == 2600) {
+                /* window start 2000, end 2900, window 900 */
+                want = adv[i] + ((float)rpms[i] - 2000.0f) * (17.0f - adv[i]) / 900.0f;
+                FNEAR(out, want, EPS2D);
+                continue;
+            }
+            if (rpms[i] >= 2900) {
+                want = 17.0f;
+            }
+        }
+        FNEAR(out, want, EPS5D);
+    }
+}
+
+/* test_rpm_condition.cpp */
+static void rc_up(la *a, int rpm)
+{
+    a->in.rpm = (float)rpm;
+    ce_launch_update(&a->l, &a->c, &a->in);
+}
+
+static void rc_chk(const la *a, p_bool launch, p_bool pre)
+{
+    EQ(a->l.rpm_launch_condition, launch);
+    EQ(a->l.rpm_pre_launch_condition, pre);
+}
+
+static void launch_suites(void)
+{
+    static const int cond_raising[7] = { CE_LC_NOT_MET, CE_LC_PRE_LAUNCH, CE_LC_PRE_LAUNCH,
+                                         CE_LC_PRE_LAUNCH, CE_LC_PRE_LAUNCH, CE_LC_PRE_LAUNCH,
+                                         CE_LC_LAUNCH };
+    static const float ratio_raising[7] = { 0.0f, 0.13f, (0.13f + 0.42f) / 2.0f, 0.42f, 0.42f,
+                                            0.42f, 1.0f };
+    /* no spark cut: the pre-launch ratio stays 0, at the launch rpm it is still 0 */
+    static const float ratio_zero[7] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    static const int cond_none[7] = { CE_LC_NOT_MET, CE_LC_NOT_MET, CE_LC_NOT_MET,
+                                      CE_LC_NOT_MET, CE_LC_NOT_MET, CE_LC_NOT_MET,
+                                      CE_LC_NOT_MET };
+    la a;
+    ce_spark_lim hard;
+    int i, k;
+
+    /* SparkSkipRatioTest */
+    ss_run(1, 1, 1, ratio_raising, cond_raising);       /* raisingRpmToLaunchCondition */
+    ss_run(1, 1, 0, ratio_zero, cond_none);             /* ...WithoutLaunchCondition */
+    ss_run(1, 0, 1, ratio_zero, cond_raising);          /* ...WithDisabledIgnitionCut */
+    ss_run(0, 1, 1, ratio_zero, cond_none);             /* ...WithDisabledLaunchControl */
+    ss_run(0, 1, 0, ratio_zero, cond_none);
+    ss_run(0, 0, 1, ratio_zero, cond_none);
+    ss_run(0, 0, 0, ratio_zero, cond_none);
+    ss_run(1, 0, 0, ratio_zero, cond_none);
+    /* ECU-016: disabling an active launch clears its hard spark cut */
+    lb_setup(&a, 1, 1, 1, 3000, 500, 0);
+    a.in.rpm = 3100.0f; a.in.tps = 80.0f;
+    a.c.tps_threshold = 50.0f;
+    ce_launch_update(&a.l, &a.c, &a.in);
+    TRUE_(ce_launch_or_pre(&a.l, &a.c));
+    ce_spark_lim_init(&hard, 1);
+    ce_spark_lim_update(&hard, 0, 0.0f, 0.0f, a.l.spark_skip_ratio);
+    FEQ(hard.target_skip_ratio, 1.0f);
+    a.c.enabled = 0;
+    a.in.rpm = 1000.0f; a.in.tps = 0.0f;
+    for (i = 0; i < 10; i++) {
+        ce_launch_update(&a.l, &a.c, &a.in);
+    }
+    FALSE_(ce_launch_or_pre(&a.l, &a.c));
+    FALSE_(a.l.is_launch); FALSE_(a.l.is_pre_launch); FALSE_(a.l.is_launch_latched);
+    FEQ(a.l.spark_skip_ratio, 0.0f);
+    ce_spark_lim_update(&hard, 0, 0.0f, 0.0f, a.l.spark_skip_ratio);
+    FEQ(hard.target_skip_ratio, 0.0f);
+    for (i = 0; i < 10; i++) { FALSE_(ce_spark_lim_skip(&hard)); }
+
+    /* IgnitionAngleAdvanceTest */
+    ia_run(0, 0, 0, 1, 0);      /* disabled launch, no retard */
+    ia_run(1, 1, 0, 1, 1);      /* enabled, retard, not smooth */
+    ia_run(1, 1, 1, 1, 2);      /* enabled, retard, smooth */
+    ia_run(0, 1, 0, 1, 0);      /* #6571: disabled launch with retard */
+    ia_run(0, 1, 1, 1, 0);
+    ia_run(0, 0, 0, 0, 0);      /* conditions not satisfied */
+    ia_run(1, 1, 0, 0, 0);
+    ia_run(1, 1, 1, 0, 0);
+    ia_run(0, 1, 0, 0, 0);
+    ia_run(0, 1, 1, 0, 0);
+
+    /* rpmCondition: launch 2390, window 170 (pre-launch 2220) */
+    lb_setup(&a, 1, 1, 0, 2390, 170, 0);
+    EQ(a.c.rpm - a.c.rpm_window, 2220);
+    rc_chk(&a, 0, 0);                   /* the defaults */
+    rc_up(&a, 2219); rc_chk(&a, 0, 0);  /* increasingRpm */
+    rc_up(&a, 2220); rc_chk(&a, 0, 1);
+    rc_up(&a, 2389); rc_chk(&a, 0, 1);
+    rc_up(&a, 2390); rc_chk(&a, 1, 0);
+    rc_up(&a, 2389); rc_chk(&a, 0, 1);  /* decreasingRpm */
+    rc_up(&a, 2220); rc_chk(&a, 0, 1);
+    rc_up(&a, 2219); rc_chk(&a, 0, 0);
+    rc_up(&a, 2390); rc_chk(&a, 1, 0);  /* rpmOscillation */
+    rc_up(&a, 2389); rc_chk(&a, 0, 1);
+    rc_up(&a, 2391); rc_chk(&a, 1, 0);
+    rc_up(&a, 2220); rc_chk(&a, 0, 1);
+    rc_up(&a, 2392); rc_chk(&a, 1, 0);
+    rc_up(&a, 2219); rc_chk(&a, 0, 0);
+    rc_up(&a, 2220); rc_chk(&a, 0, 1);
+    rc_up(&a, 2389); rc_chk(&a, 0, 1);
+    rc_up(&a, 2390); rc_chk(&a, 1, 0);
+
+    /* test_retard_threshold_rpm.cpp: launch 2500, window 1000, spark cut on, always active */
+    for (k = 0; k < 2; k++) {
+        lb_setup(&a, 1, 1, 1, 2500, 1000, 0);
+        a.c.enable_retard = (p_bool)k;
+        a.in.rpm = 2500.0f;
+        ce_launch_update(&a.l, &a.c, &a.in);
+        FEQ(a.l.retard_threshold_rpm, (float)a.c.rpm);
+        TRUE_(a.l.is_launch);
+        FALSE_(ce_launch_spark_retard(&a.l, &a.c, a.in.rpm));
+        a.in.rpm = 2501.0f;
+        ce_launch_update(&a.l, &a.c, &a.in);
+        FEQ(a.l.retard_threshold_rpm, (float)a.c.rpm);
+        TRUE_(a.l.is_launch);
+        TRUE_(ce_launch_spark_retard(&a.l, &a.c, a.in.rpm));
+    }
+
+    /* NitrousIgnitionRetardTest: base advance 10.5, retard default 0 / zero / 1.78 */
+    {
+        static const float retards[3] = { 0.0f, 0.0f, 1.78f };
+        nz z;
+        for (k = 0; k < 3; k++) {
+            float base = 10.5f;
+            nz_init(&z);
+            z.c.enabled = 1;
+            z.c.ignition_retard = retards[k];
+            ce_nos_slow(&z.n, &z.c, &z.in);
+            FNEAR(base - ce_nos_ignition_retard(&z.n, &z.c), 10.5f, EPS5D);
+            /* all conditions satisfied (within the defaults' limits) */
+            z.in.arming_pin = 1;
+            z.in.speed_valid = 1; z.in.speed = 0.0f;
+            z.in.tps_valid = 1; z.in.tps = 100.0f;
+            z.in.clt_valid = 1; z.in.clt = 90.0f;
+            z.in.map_valid = 1; z.in.map = 50.0f;
+            z.in.lambda_valid = 1; z.in.lambda = 0.8f;
+            z.in.rpm_valid = 1; z.in.rpm = 5000.0f;
+            ce_nos_slow(&z.n, &z.c, &z.in);
+            TRUE_(z.n.is_nitrous);
+            FNEAR(base - ce_nos_ignition_retard(&z.n, &z.c), 10.5f - retards[k], EPS5D);
+            z.in.arming_pin = 0;
+            ce_nos_slow(&z.n, &z.c, &z.in);
+            FALSE_(z.n.is_nitrous);
+            FNEAR(base - ce_nos_ignition_retard(&z.n, &z.c), 10.5f, EPS5D);
+        }
+    }
+
+    /* ShiftTorqueReductionAngleAdvanceTest: table 17.4, torque reduction retard 23 */
+    {
+        ce_trq_cfg c;
+        ce_trq t;
+        ce_trq_in in;
+        int j;
+        float out2;
+        trq_setup(&c, 0, 0.0f);
+        c.arming_app = 25.0f;
+        for (j = 0; j < CE_TRQ_X * CE_TRQ_Y; j++) { c.retard_table[j] = 23.0f; }
+        ce_trq_init(&t);
+        memset(&in, 0, sizeof(in));
+        in.app_valid = 1; in.app = 0.0f;
+        trq_up(&t, &c, &in, 1000u, 0, 1);
+        out2 = 17.4f;
+        FALSE_(ce_trq_timing(&t, &c, 1, 0.0f, 0, &out2));
+        FNEAR(out2, 17.4f, EPS5D);                              /* initial state */
+        in.app = 25.0f;
+        trq_up(&t, &c, &in, 2000u, 1, 1);
+        TRUE_(t.flat_shift);
+        TRUE_(ce_trq_timing(&t, &c, 1, 0.0f, 0, &out2));
+        FNEAR(out2, 23.0f, EPS5D);                              /* flat shift satisfied */
+        trq_up(&t, &c, &in, 3000u, 0, 1);
+        FALSE_(t.flat_shift);
+        out2 = 17.4f;
+        FALSE_(ce_trq_timing(&t, &c, 1, 0.0f, 0, &out2));
+        FNEAR(out2, 17.4f, EPS5D);
+    }
+}
+
+/* ===================================================================== fuelCut.coasting */
+static void coasting_tests(void)
+{
+    df f;
+    df_setup(&f);
+    f.in.map = 0.0f;
+    f.in.clt = 31.0f;
+    f.in.tps = 60.0f;
+    f.in.rpm = 1501.0f;
+    FALSE_(df_up(&f));                          /* throttle open */
+    f.in.tps = 0.0f;
+    TRUE_(df_up(&f));                           /* released: cut */
+    f.in.clt = 29.0f;
+    FALSE_(df_up(&f));                          /* cold */
+    f.in.clt = 31.0f;
+    f.in.rpm = 1400.0f;
+    FALSE_(df_up(&f));                          /* between low and high: nothing changes */
+    f.in.rpm = 1299.0f;
+    FALSE_(df_up(&f));                          /* below low: idling */
+    f.in.rpm = 1499.0f;
+    FALSE_(df_up(&f));                          /* below high: still disabled */
+    f.in.rpm = 1501.0f;
+    TRUE_(df_up(&f));                           /* active again */
+    f.c.vss_high = 50.0f; f.c.vss_low = 40.0f;
+    f.in.has_vss = 1;
+    f.in.vss = 55.0f; TRUE_(df_up(&f));
+    f.in.vss = 45.0f; TRUE_(df_up(&f));
+    f.in.vss = 35.0f; FALSE_(df_up(&f));
+    f.in.vss = 45.0f; FALSE_(df_up(&f));
+    f.in.vss = 55.0f; TRUE_(df_up(&f));
+}
+
+/* ========================================================== defaults against rusEFI's */
+static void defaults_tests(void)
+{
+    static const float als_load[4] = { 2.0f, 5.0f, 7.0f, 10.0f };
+    static const float als_rpm[4] = { 650.0f, 800.0f, 3750.0f, 7000.0f };
+    static const float tc_slip[6] = { 0.9f, 0.95f, 1.0f, 1.1f, 1.15f, 1.2f };
+    static const float tc_speed[6] = { 10.0f, 30.0f, 55.0f, 75.0f, 100.0f, 120.0f };
+    ce_als_cfg ac;
+    ce_tc_cfg tc;
+    ce_trq_cfg qc;
+    ce_ltft_cfg lc;
+    int i;
+    ce_als_cfg_defaults(&ac);
+    for (i = 0; i < 4; i++) {
+        FEQ(ac.fuel_load_bins[i], als_load[i]);
+        FEQ(ac.ign_load_bins[i], als_load[i]);
+        FEQ(ac.fuel_rpm_bins[i], als_rpm[i]);
+        FEQ(ac.ign_rpm_bins[i], als_rpm[i]);
+    }
+    ce_tc_cfg_defaults(&tc);
+    for (i = 0; i < 6; i++) {
+        FEQ(tc.slip_bins[i], tc_slip[i]);
+        FEQ(tc.speed_bins[i], tc_speed[i]);
+    }
+    ce_trq_cfg_defaults(&qc);
+    for (i = 0; i < CE_TRQ_Y; i++) {
+        FEQ(qc.cut_gear_bins[i], 0.0f); FEQ(qc.time_gear_bins[i], 0.0f);
+        FEQ(qc.retard_gear_bins[i], 0.0f);
+    }
+    for (i = 0; i < CE_TRQ_X; i++) {
+        FEQ(qc.cut_x_bins[i], 0.0f); FEQ(qc.time_x_bins[i], 0.0f);
+        FEQ(qc.retard_x_bins[i], 0.0f);
+    }
+    ce_ltft_cfg_defaults(&lc);
+    TRUE_(lc.enabled);
+    TRUE_(lc.correction_enabled);
+    /* setLinearCurve / efiRound / setRpmTableBin themselves */
+    {
+        float a[4];
+        ce_pr_linear_curve(a, 4, 0.0f, 3.0f, 0.01f);
+        FEQ(a[1], 1.0f); FEQ(a[3], 3.0f);
+        ce_pr_linear_curve(a, 4, 3.0f, 0.0f, 1.0f);
+        FEQ(a[1], 2.0f);
+        TRUE_(ce_pr_is0(ce_pr_efi_round(-0.001f, 0.01f)));
+        ce_pr_rpm_bin(a, 4);
+        FEQ(a[0], 650.0f); FEQ(a[1], 800.0f); FEQ(a[2], 3750.0f); FEQ(a[3], 7000.0f);
+    }
+}
+
+/* ======================================================== timers past the clock's wrap */
+static void wrap_tests(void)
+{
+    /* the update functions run every 1000 s (limit: 35 min) over 4296 s: the 32-bit
+       microsecond clock wraps at 4294.97 s; the timers must saturate as rusEFI's do */
+    static const p_u32 STEP = 1000000000u;
+    p_u32 now;
+    int i;
+
+    /* (a) ALS always on, requested continuously at idle: max duration 3 s is over */
+    {
+        ce_als_cfg c;
+        ce_als a;
+        ce_als_in in;
+        ce_als_cfg_defaults(&c);
+        c.enabled = 1;
+        c.activation_mode = CE_ALS_ALWAYS;
+        ce_als_init(&a);
+        memset(&in, 0, sizeof(in));
+        in.rpm = 900.0f; in.clt = 90.0f; in.intent_valid = 1; in.intent = 0.0f;
+        now = 1000000u;
+        in.now_us = now;
+        ce_als_update(&a, &c, &in);
+        TRUE_(a.is_antilag);
+        now += 5000000u;
+        in.now_us = now;
+        ce_als_update(&a, &c, &in);
+        FALSE_(a.is_antilag);
+        for (i = 0; i < 6; i++) {
+            now += STEP;
+            in.now_us = now;
+            ce_als_update(&a, &c, &in);
+            FALSE_(a.is_antilag);
+        }
+    }
+
+    /* (b) DFCO: retard ramp long over, throttle open since the last cut */
+    {
+        df f;
+        df_setup(&f);
+        f.c.retard_deg = 20.0f;
+        f.c.retard_ramp_in = 1.0f;
+        f.in.now_us = 1000000u;
+        TRUE_(df_up(&f));
+        f.in.tps = 50.0f;
+        f.in.now_us = 2000000u;
+        FALSE_(df_up(&f));
+        now = 2000000u;
+        for (i = 0; i < 6; i++) {
+            now += STEP;
+            f.in.now_us = now;
+            FALSE_(df_up(&f));
+            FEQ(ce_dfco_timing_retard(&f.d, &f.c, now), 0.0f);
+        }
+    }
+
+    /* (c) torque reduction: the trigger held past the limited time does not re-arm */
+    {
+        ce_trq_cfg c;
+        ce_trq t;
+        ce_trq_in in;
+        trq_setup(&c, 1, 1000.0f);
+        ce_trq_init(&t);
+        memset(&in, 0, sizeof(in));
+        now = 1000u;
+        trq_up(&t, &c, &in, now, 1, 1);
+        TRUE_(t.time_cond);
+        now += 2000000u;
+        trq_up(&t, &c, &in, now, 1, 1);
+        FALSE_(t.time_cond);
+        for (i = 0; i < 6; i++) {
+            now += STEP;
+            trq_up(&t, &c, &in, now, 1, 1);
+            TRUE_(t.trigger_pin_state);
+            FALSE_(t.time_cond);
+        }
+    }
+
+    /* (d) limp: time since the last cut, and the 30 s warning limiter */
+    {
+        lm m;
+        lm_init(&m);
+        m.c.boost_cut_pressure = 100.0f;
+        m.c.boost_cut_hyst = 10.0f;
+        m.in.map_valid = 1;
+        m.in.map = 110.0f;
+        now = 1000u;
+        lm_up(&m, 1000.0f, now);
+        EQ(m.l.warn, CE_LIMPW_BOOST);
+        m.in.map = 80.0f;
+        now += 1000000u;
+        lm_up(&m, 1000.0f, now);
+        TRUE_(INJ(&m));
+        for (i = 0; i < 4; i++) {
+            now += STEP;
+            lm_up(&m, 1000.0f, now);
+        }
+        TRUE_(ce_limp_time_since_cut(&m.l, now) > 3000.0f);
+        now += STEP;
+        lm_up(&m, 1000.0f, now);
+        TRUE_(ce_limp_time_since_cut(&m.l, now) > 3000.0f);   /* not "just cut" after the wrap */
+        m.in.map = 110.0f;
+        lm_up(&m, 1000.0f, now);
+        EQ(m.l.warn, CE_LIMPW_BOOST);           /* the last warning is long ago */
+    }
+
+    /* the ETB override: allowElectronicThrottle() || etbIgnoreJamProtection */
+    {
+        lm m;
+        lm_init(&m);
+        ce_limp_report_etb_jammed(&m.l);
+        lm_up(&m, 2000.0f, 0u);
+        FALSE_(ce_limp_allow_etb(&m.l, 0));
+        TRUE_(ce_limp_allow_etb(&m.l, 1));
+    }
+}
+
+/* ============================================================ non-saturating LTFT cases */
+static void ltft_ref_tests(void)
+{
+    /* numbers of rusEFI's own LongTermFuelTrim::learn/getTrims (copied verbatim and built
+       with libfirmware's interpolation.h; 30 s time constant, deadband 0.5, +-25 %):
+       region idle, banks 1.1 / 0.9 at rpm 900, load 34 for 150 s; then region cruise
+       (time constant 100), banks 0.96 / 1.04 at rpm 1300, load 41 for 15 s */
+    static ce_ltft_state st;
+    ce_ltft l;
+    ce_ltft_cfg c;
+    ce_cl_result in, r;
+    static const float pts[7][2] = { { 1100.0f, 30.0f }, { 900.0f, 34.0f }, { 1500.0f, 45.0f },
+                                     { 650.0f, 20.0f }, { 1000.0f, 32.0f }, { 1400.0f, 25.0f },
+                                     { 2000.0f, 60.0f } };
+    static const float want1[7][2] = {
+        { 1.05378866f, 0.946211338f }, { 1.01792955f, 0.982070446f }, { 1.0f, 1.0f },
+        { 1.0f, 1.0f }, { 1.03346848f, 0.966531515f }, { 1.00896478f, 0.991035223f },
+        { 1.0f, 1.0f } };
+    static const float want2[7][2] = {
+        { 1.05378866f, 0.946211338f }, { 1.01746762f, 0.982532382f },
+        { 0.999884546f, 1.00011551f }, { 1.0f, 1.0f }, { 1.03314519f, 0.96685487f },
+        { 1.00896478f, 0.991035223f }, { 1.0f, 1.0f } };
+    int i;
+    ltft_bins();
+    ce_ltft_init(&l, &st);
+    ltft_setup(&c, 1, 1);
+    c.deadband = 0.5f;
+    c.max_add = 25.0f;
+    c.max_remove = 25.0f;
+    in.region = CE_FT_IDLE;
+    in.banks[0] = 1.1f; in.banks[1] = 0.9f;
+    ltft_iter(&l, &st, &c, &in, 900.0f, 34.0f, 150, 1, 0);
+    FEQ(l.accumulated[0], 0.0537886322f);
+    FEQ(l.accumulated[1], -0.0537886322f);
+    for (i = 0; i < 7; i++) {
+        r = ce_ltft_get_trims(&l, &st, &c, pts[i][0], pts[i][1], g_load_bins, g_rpm_bins);
+        FEQ(r.banks[0], want1[i][0]);
+        FEQ(r.banks[1], want1[i][1]);
+    }
+    c.time_constant[CE_FT_CRUISE] = 100.0f;
+    in.region = CE_FT_CRUISE;
+    in.banks[0] = 0.96f; in.banks[1] = 1.04f;
+    ltft_iter(&l, &st, &c, &in, 1300.0f, 41.0f, 15, 1, 0);
+    FEQ(l.accumulated[0], 0.0517100468f);
+    FEQ(l.accumulated[1], -0.051710058f);
+    for (i = 0; i < 7; i++) {
+        r = ce_ltft_get_trims(&l, &st, &c, pts[i][0], pts[i][1], g_load_bins, g_rpm_bins);
+        FEQ(r.banks[0], want2[i][0]);
+        FEQ(r.banks[1], want2[i][1]);
+    }
+    /* the load handshake: nothing learns or corrects while the load is pending */
+    ce_ltft_load_begin(&l);
+    TRUE_(l.load_pending);
+    ltft_iter(&l, &st, &c, &in, 900.0f, 34.0f, 1, 1, 0);
+    FALSE_(l.learning);
+    r = ce_ltft_get_trims(&l, &st, &c, 1100.0f, 30.0f, g_load_bins, g_rpm_bins);
+    FEQ(r.banks[0], 1.0f);
+    ce_ltft_loaded(&l, &st, 1);
+    FALSE_(l.load_pending);
+    r = ce_ltft_get_trims(&l, &st, &c, 1100.0f, 30.0f, g_load_bins, g_rpm_bins);
+    FEQ(r.banks[0], 1.05378866f);               /* a good load keeps the trims */
+    ce_ltft_load_begin(&l);
+    ce_ltft_loaded(&l, &st, 0);
+    r = ce_ltft_get_trims(&l, &st, &c, 1100.0f, 30.0f, g_load_bins, g_rpm_bins);
+    FEQ(r.banks[0], 1.0f);                      /* a failed load resets them */
 }
 
 void test_prot(void)
@@ -1937,4 +2476,9 @@ void test_prot(void)
     antilag_tests();
     dfco_tests();
     ltft_tests();
+    launch_suites();
+    coasting_tests();
+    defaults_tests();
+    wrap_tests();
+    ltft_ref_tests();
 }

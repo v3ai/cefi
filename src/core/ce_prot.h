@@ -33,12 +33,18 @@ p_bool ce_pr_hyst_f(ce_hyst *h, float value, float rising, float falling,
 p_bool ce_pr_maxlim(ce_hyst *h, float value, float max_limit, float hysteresis,
                     p_bool unstrict);
 
-/* ---- Timer. Microseconds, p_u32 (wraps after 71 minutes; see the deviation note in
-   ce_prot.c). A fresh timer was "reset far in the past": it has elapsed for any time. */
+/* ---- Timer. Microseconds, p_u32. rusEFI's Timer saturates the elapsed time; here the
+   clock wraps after 71.6 minutes, so ce_tmr_poll must run on every timer at least every
+   35 minutes (the update functions of ce_limp, ce_als, ce_trq and ce_dfco do it): it
+   latches "saturated" once half the range has passed, and a saturated timer reads
+   0xFFFFFFFF until the next reset. A fresh timer was "reset far in the past": it has
+   elapsed for any time. */
 typedef struct ce_tmr {
     p_u32  last;
     p_bool set;
+    p_bool sat;
 } ce_tmr;
+void  ce_tmr_poll(ce_tmr *t, p_u32 now_us);
 void  ce_tmr_init(ce_tmr *t);
 void  ce_tmr_reset(ce_tmr *t, p_u32 now_us);
 p_bool ce_tmr_is_init(const ce_tmr *t);     /* never reset (Timer::InitialState) */
@@ -63,6 +69,14 @@ float ce_pr_interp3d(const float *table, const float *row_bins, int nrows, float
                      const float *col_bins, int ncols, float x);
 /* clampF(min, v, max) */
 float ce_pr_clampf(float lo, float v, float hi);
+
+/* ---- default axis helpers (table_helper.h, efilib.cpp) */
+/* efiRound: round to a multiple of precision (halves away from zero, no -0) */
+float ce_pr_efi_round(float value, float precision);
+/* setLinearCurve(array, from, to, precision): n points from..to, each efiRounded */
+void  ce_pr_linear_curve(float *a, int n, float from, float to, float precision);
+/* setRpmTableBin: 800..7000 rpm axis, first cell 650 (setRpmBin special case) */
+void  ce_pr_rpm_bin(float *a, int n);
 
 /* ---- TinyMT32 (the generator behind SoftSparkLimiter) */
 typedef struct ce_tinymt {

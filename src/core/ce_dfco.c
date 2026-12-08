@@ -111,7 +111,11 @@ static p_bool get_state(ce_dfco *d, const ce_dfco_cfg *c, const ce_dfco_in *in)
 
 void ce_dfco_update(ce_dfco *d, const ce_dfco_cfg *c, const ce_dfco_in *in)
 {
-    p_bool new_state = get_state(d, c, in);
+    p_bool new_state;
+    /* saturate the timers (ce_prot.h): this update must run at least every 35 minutes */
+    ce_tmr_poll(&d->since_cut, in->now_us);
+    ce_tmr_poll(&d->since_no_cut, in->now_us);
+    new_state = get_state(d, c, in);
     /* shift assistance needs fuel; a suppressed cut also restarts the entry delay */
     if (in->sm_enabled && (in->sm_upshifting || in->sm_downshifting)) {
         new_state = 0;

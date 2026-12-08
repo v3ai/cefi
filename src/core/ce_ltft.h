@@ -75,6 +75,12 @@ ce_cl_result ce_ltft_get_trims(ce_ltft *l, const ce_ltft_state *s, const ce_ltft
 /* LtftState::applyToVe + reset: ve[load][rpm] is multiplied by the mean of the banks'
    (1 + trim), the trims are cleared */
 void ce_ltft_apply_to_ve(ce_ltft *l, ce_ltft_state *s, float *ve);
+/* the storage load handshake (production init(): ltftLoadPending = storageReqestReadID).
+   load_begin marks the read as requested; learning and correction wait for it.
+   loaded(ok) is LongTermFuelTrim::load(), called by the storage manager when the record
+   is ready: the caller has filled s->trims when ok, otherwise they are reset. */
+void ce_ltft_load_begin(ce_ltft *l);
+void ce_ltft_loaded(ce_ltft *l, ce_ltft_state *s, p_bool ok);
 /* onSlowCallback: gives up waiting for the stored trims after 5 s of running */
 void ce_ltft_slow(ce_ltft *l, ce_ltft_state *s, float secs_since_start);
 /* the store/load status as in rusEFI: store() marks the save done */

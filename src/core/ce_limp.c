@@ -171,6 +171,13 @@ void ce_limp_update(ce_limp *l, const ce_limp_cfg *c, const ce_limp_in *in)
     p_u32 now = in->now_us;
     float rpm = in->rpm;
 
+    /* saturate the timers (ce_prot.h): this update must run at least every 35 minutes */
+    ce_tmr_poll(&l->last_cut, now);
+    ce_tmr_poll(&l->last_warning, now);
+    ce_tmr_poll(&l->duty_sustained, now);
+    ce_tmr_poll(&l->low_oil, now);
+    ce_tmr_poll(&l->high_oil, now);
+
     l->warn = 0;
     /* ClearReason::Settings: the user disabled injection or ignition in the tune */
     clr_init(&fuel, c->is_injection_enabled);
@@ -417,9 +424,10 @@ p_bool ce_limp_allow_ignition(const ce_limp *l, int *reason)
     return 1;
 }
 
-p_bool ce_limp_allow_etb(const ce_limp *l)
+p_bool ce_limp_allow_etb(const ce_limp *l, p_bool etb_ignore_jam_protection)
 {
-    return l->allow_etb.value;
+    /* allowElectronicThrottle(): m_allowEtb || engine->etbIgnoreJamProtection */
+    return l->allow_etb.value || etb_ignore_jam_protection;
 }
 
 p_bool ce_limp_allow_trigger(const ce_limp *l)

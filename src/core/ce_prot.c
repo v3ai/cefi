@@ -6,8 +6,10 @@
  * (C) rusEFI contributors, GPL v3.
  * Deviations:
  *  - Timer: rusEFI uses 64-bit ticks and saturates the delta at 2^32 ticks; here time is
- *    32-bit microseconds that wrap after 71 minutes, so a timer idle longer than that
- *    reads as young again. The protections using it (seconds) are not affected.
+ *    32-bit microseconds that wrap after 71.6 minutes. To get the same saturation the
+ *    update functions call ce_tmr_poll on each timer (at least every 35 minutes): once
+ *    half the range has elapsed since the last reset the timer latches "saturated" and
+ *    reads the maximum elapsed time until it is reset again.
  *  - Tables are float arrays with the size passed in (rusEFI: templates on the array).
  *  - TinyMT32: the union type pun of the open-interval variants is dropped (unused);
  *    signed mask arithmetic is done unsigned.
@@ -77,12 +79,21 @@ void ce_tmr_init(ce_tmr *t)
 {
     t->last = 0;
     t->set = 0;
+    t->sat = 0;
+}
+
+void ce_tmr_poll(ce_tmr *t, p_u32 now_us)
+{
+    if (t->set && (p_u32)(now_us - t->last) >= 0x80000000u) {
+        t->sat = 1;
+    }
 }
 
 void ce_tmr_reset(ce_tmr *t, p_u32 now_us)
 {
     t->last = now_us;
     t->set = 1;
+    t->sat = 0;
 }
 
 p_bool ce_tmr_is_init(const ce_tmr *t)
@@ -92,7 +103,7 @@ p_bool ce_tmr_is_init(const ce_tmr *t)
 
 p_u32 ce_tmr_elapsed_us(const ce_tmr *t, p_u32 now_us)
 {
-    if (!t->set) {
+    if (!t->set || t->sat) {
         return 0xFFFFFFFFu;
     }
     return (p_u32)(now_us - t->last);
@@ -125,6 +136,37 @@ p_bool ce_tmr_has_ms(const ce_tmr *t, p_u32 now_us, float ms)
 p_bool ce_tmr_has_s(const ce_tmr *t, p_u32 now_us, float s)
 {
     return ce_tmr_has_ms(t, now_us, s * 1000.0f);
+}
+
+/* ---- default axes. Deviation: roundf is ce_f2i_round (the axes are far inside the int
+   range); the interpolation is rusEFI's interpolate(): a * x + b. */
+float ce_pr_efi_round(float value, float precision)
+{
+    float r = (float)ce_f2i_round(value / precision) * precision;
+    return ce_pr_is0(r) ? 0.0f : r;     /* fixNegativeZero */
+}
+
+void ce_pr_linear_curve(float *a, int n, float from, float to, float precision)
+{
+    int i;
+    float k = (to - from) / (float)(n - 1);
+    for (i = 0; i < n; i++) {
+        a[i] = ce_pr_efi_round(k * (float)i + from, precision);
+    }
+}
+
+void ce_pr_rpm_bin(float *a, int n)
+{
+    /* setRpmBin(array, n, 800, DEFAULT_RPM_AXIS_HIGH_VALUE = 7000); rusEFI casts the
+       values to the element type, they are whole numbers here */
+    float idle = 800.0f, top = 7000.0f;
+    int i;
+    float step = ce_pr_efi_round((top - idle) / (float)(n - 2), 50.0f) - 150.0f;
+    a[0] = idle - 150.0f;
+    for (i = 1; i < n - 1; i++) {
+        a[i] = (float)ce_f2i(idle + step * (float)(i - 1));
+    }
+    a[n - 1] = top;
 }
 
 /* ---- interpolation */
