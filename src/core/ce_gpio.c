@@ -102,10 +102,13 @@ int ce_gpio_register(ce_gpio_hub *h, p_u16 base, const char *name, ce_gpio_chip 
         return -101;
     }
     /* Overlap with a registered chip. rusEFI tests (base > b && base < b + s) and
-     * (base + size > b && base + size < b + s), which misses a new chip that starts
-     * below and ends above an old one, and treats a new chip ending exactly at b + s as
-     * overlapping. Deviation: exact interval test; -102 when the new base falls inside
-     * the old chip, -103 when only the new end does or it encloses the old one. */
+     * (base + size > b && base + size < b + s), both strict. That misses a new chip that
+     * starts below and ends above an old one (it encloses it), and a new chip with the
+     * same base as an old one whose size is at least the old one's (neither base nor end
+     * falls strictly inside). A new chip ending exactly at b + s, or starting exactly at
+     * b + s, is correctly not flagged. Deviation: exact interval test; -102 when the new
+     * base falls inside the old chip (including the same base), -103 when only the new end
+     * does or it encloses the old one. */
     for (i = 0; i < CE_GPIO_MAX_CHIPS; i++) {
         const ce_gpio_slot *s = &h->slots[i];
         if (s->base != CE_PIN_UNASSIGNED) {
@@ -382,6 +385,9 @@ static int pg_set_pad_mode(void *ctx, unsigned pin, int mode)
     if (pin >= CE_PROTGPIO_CHANNELS) {
         return -1;
     }
+    if (!pg->cfg) {
+        return -1;      /* no config (rusEFI would dereference m_config) */
+    }
     pg->active[pin] = (mode == CE_PAD_OUTPUT_PUSHPULL) ? 1 : 0;
     if (pg->hw.set_output_mode) {
         pg->hw.set_output_mode(pg->hw.ctx, pin, pg->cfg[pin].pin, pg->active[pin]);
@@ -465,7 +471,7 @@ void ce_protgpio_check(ce_protgpio *pg)
 {
     int i;
 
-    if (!pg->did_init) {
+    if (!pg->did_init || !pg->cfg) {
         return;
     }
     for (i = 0; i < CE_PROTGPIO_CHANNELS; i++) {

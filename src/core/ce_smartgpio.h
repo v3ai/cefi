@@ -19,6 +19,8 @@ typedef struct ce_smartcs {
     ce_outpin pin;
 } ce_smartcs;
 
+/* Precondition: *cs is zeroed (static, or memset) before the first start. A repeated start
+ * on the same pin without stop keeps the claim. */
 /* initPin(name, pin, mode) and setValue(true): the chip is not selected. Does nothing for
  * an invalid pin (the chip is not on this board) */
 void ce_smartcs_start(ce_smartcs *cs, ce_pinrepo *repo, const char *name, p_u16 pin, int mode);

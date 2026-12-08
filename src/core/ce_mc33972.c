@@ -4,6 +4,7 @@
  * Changes: thread and semaphore become the poll state machine (the 3 ms wait after the
  * reset is a state, not a sleep); the SPI is a ce_spi_ops. */
 #include "ce_mc33972.h"
+#include "ce_math.h"
 
 #define CMD(cmd, data)          (((p_u32)(cmd) << 16) | ((p_u32)(data) & 0xFFFFUL))
 #define CMD_SETTINGS(mask)      CMD(0x01, mask)
@@ -54,42 +55,48 @@ int ce_mc33972_update_pullups(ce_mc33972 *m)
     return ce_mc33972_spi_w(m, CMD_TRI_STATE(CE_MC33972_SG_BANK, SG_PINS_EXTRACT(un)));
 }
 
-int ce_mc33972_comm_test(ce_mc33972 *m)
+/* One channel of the communication test (i = 0..21). */
+int ce_mc33972_comm_test_step(ce_mc33972 *m, int i)
 {
-    int i, ret;
+    int ret;
 
     /* After an input has been selected as the analog, the corresponding bit in the next
      * SO data stream will be logic [0]. Go through all inputs, read the input status and
      * check that the muxed input bit is zero. */
+    /* indexed starting from 1 */
+    ret = ce_mc33972_spi_w(m, CMD_ANALOG(0, i + 1));
+    if (ret) {
+        return ret;
+    }
+    ret = update_status(m);
+    if (ret) {
+        return ret;
+    }
+    if (m->i_state & PIN_MASK(i)) {
+        return -1;
+    }
+    return 0;
+}
+
+/* The whole test in one call (rusEFI's loop); the poll state machine uses the steps. */
+int ce_mc33972_comm_test(ce_mc33972 *m)
+{
+    int i, ret;
+
     for (i = 0; i < CE_MC33972_INPUTS; i++) {
-        /* indexed starting from 1 */
-        ret = ce_mc33972_spi_w(m, CMD_ANALOG(0, i + 1));
+        ret = ce_mc33972_comm_test_step(m, i);
         if (ret) {
             return ret;
-        }
-        ret = update_status(m);
-        if (ret) {
-            return ret;
-        }
-        if (m->i_state & PIN_MASK(i)) {
-            return -1;
         }
     }
     return 0;
 }
 
-/* second half of chip_init, after the 3 ms the reset needs */
-static int chip_init_after_reset(ce_mc33972 *m)
+/* rest of chip_init after the communication test passed */
+static int chip_init_after_test(ce_mc33972 *m)
 {
     int ret;
 
-    /* Default settings from Power-ON Reset or the Reset Command: programmable switch set
-     * to switch to battery, all inputs wake-up, wetting current on (16 mA) with timer on
-     * (20 ms), all inputs tri-state, analog select 00000. */
-    ret = ce_mc33972_comm_test(m);          /* there is no other way to check communication */
-    if (ret) {
-        return ret;
-    }
     /* disable tri-state for used pins only */
     ret = ce_mc33972_update_pullups(m);
     if (ret) {
@@ -149,6 +156,7 @@ static int mc_init(void *ctx)
     m->en_pins = 0;             /* no pins enabled yet */
     m->wake = 0;
     m->init_step = 0;
+    m->test_ch = 0;
     m->timer_set = 0;
     m->state = CE_MC33972_WAIT_INIT;
     return 0;
@@ -173,6 +181,12 @@ int ce_mc33972_add(ce_mc33972 *m, ce_gpio_hub *hub, p_u16 base, const ce_spi_ops
     }
     m->spi = *spi;
     m->i_state = 0;
+    m->en_pins = 0;
+    m->wake = 0;
+    m->init_step = 0;
+    m->test_ch = 0;
+    m->t_next = 0;
+    m->timer_set = 0;
     m->state = CE_MC33972_WAIT_INIT;
     m->chip.ctx = m;
     m->chip.init = mc_init;
@@ -193,8 +207,13 @@ void ce_mc33972_poll(ce_mc33972 *m, p_u32 now_ms)
         return;
     }
     if (m->state == CE_MC33972_WAIT_INIT) {
-        /* repeat init until success */
-        if (m->timer_set && (p_s32)(now_ms - m->t_next) < 0) {
+        /* repeat init until success. Deviation: rusEFI runs chip_init (reset, 3 ms, the
+         * 22 channel communication test, pull-ups) in a low priority thread; here the test
+         * is one channel (2 frames) per poll (init_step 2) so the 1 kHz loop is not
+         * stalled by 48 frames. Default settings from Power-ON Reset or the Reset Command:
+         * programmable switch set to switch to battery, all inputs wake-up, wetting current
+         * on (16 mA) with timer on (20 ms), all inputs tri-state, analog select 00000. */
+        if (m->init_step != 2 && m->timer_set && ce_time_before(now_ms, m->t_next)) {
             return;
         }
         if (m->init_step == 0) {
@@ -208,8 +227,24 @@ void ce_mc33972_poll(ce_mc33972 *m, p_u32 now_ms)
             m->timer_set = 1;
             return;
         }
+        if (m->init_step == 1) {
+            m->init_step = 2;           /* the reset wait is over: start the test */
+            m->test_ch = 0;
+        }
+        /* init_step 2: one channel of the communication test (there is no other way to
+         * check communication) */
+        if (ce_mc33972_comm_test_step(m, m->test_ch)) {
+            m->init_step = 0;
+            m->t_next = now_ms + 1000;
+            m->timer_set = 1;
+            return;
+        }
+        m->test_ch++;
+        if (m->test_ch < CE_MC33972_INPUTS) {
+            return;
+        }
         m->init_step = 0;
-        if (chip_init_after_reset(m)) {
+        if (chip_init_after_test(m)) {
             m->t_next = now_ms + 1000;
             m->timer_set = 1;
             return;
@@ -224,7 +259,7 @@ void ce_mc33972_poll(ce_mc33972 *m, p_u32 now_ms)
         m->wake = 0;
         (void)ce_mc33972_update_pullups(m);
         m->t_next = now_ms + CE_MC33972_POLL_MS;
-    } else if ((p_s32)(now_ms - m->t_next) >= 0) {
+    } else if (!ce_time_before(now_ms, m->t_next)) {
         (void)update_status(m);             /* only input state update */
         m->t_next = now_ms + CE_MC33972_POLL_MS;
     }

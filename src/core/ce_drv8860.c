@@ -2,6 +2,7 @@
  * Translated from rusEFI firmware/hw_layer/drivers/gpio/drv8860.cpp at 4185dc5,
  * (C) rusEFI contributors, GPL v3. Thread/semaphore become ce_drv8860_poll(). */
 #include "ce_drv8860.h"
+#include "ce_math.h"
 
 static const char *const pin_names[CE_DRV8860_OUTPUTS] = {
     "drv8860.OUT1",  "drv8860.OUT2",  "drv8860.OUT3",  "drv8860.OUT4",
@@ -67,6 +68,11 @@ int ce_drv8860_add(ce_drv8860 *d, ce_gpio_hub *hub, p_u16 base, const ce_spi_ops
     d->state = CE_DRV8860_WAIT_INIT;
     d->wake = 0;
     d->timer_set = 0;
+    d->t_next = 0;
+    d->chip.status_code = 0;
+    d->chip.need_init = 0;
+    d->chip.init_cnt = 0;
+    d->chip.alive_cnt = 0;
     d->chip.ctx = d;
     d->chip.init = dr_init;
     d->chip.set_pad_mode = 0;
@@ -95,7 +101,7 @@ void ce_drv8860_poll(ce_drv8860 *d, p_u32 now_ms)
         d->t_next = now_ms + CE_DRV8860_POLL_MS;
         d->timer_set = 1;
     }
-    if (d->wake || (p_s32)(now_ms - d->t_next) >= 0) {
+    if (d->wake || !ce_time_before(now_ms, d->t_next)) {
         d->wake = 0;
         ce_drv8860_update_outputs(d);
         d->t_next = now_ms + CE_DRV8860_POLL_MS;

@@ -109,5 +109,14 @@ int ce_tle9201_add(ce_tle9201 *c, unsigned index, const ce_spi_ops *spi)
     c->spi = *spi;
     c->state = CE_TLE9201_READY;
     c->index = index;
+    c->detected_rev = 0;
+    c->saved_diag = 0;
+    c->rev_ok = 0;
+    c->diag_ok_counter = 0;
+    c->diag_changes = 0;
+    c->last_poll_ms = 0;
+    c->polled = 0;
+    c->f_tv = c->f_overcurrent = c->f_overtemp = c->f_disabled = 0;
+    c->out_status = 0;
     return 0;
 }

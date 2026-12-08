@@ -2,6 +2,7 @@
  * Translated from rusEFI firmware/hw_layer/drivers/led/WS2812.cpp at 4185dc5,
  * (C) rusEFI contributors, GPL v3. */
 #include "ce_ws2812.h"
+#include "ce_fmath.h"
 
 void ce_ws2812_defaults(ce_ws2812_cfg *c)
 {
@@ -36,15 +37,17 @@ void ce_ws2812_calc_buf(ce_ws2812 *w)
 {
     size_t pos = 0;
     unsigned num, k, bit;
+    /* as rusEFI: float brightness = WS2812_BRIGHTNESS / 100.0 (single precision float) */
+    float br = (float)w->brightness / 100.0f;
 
     /* set timings for all LEDs */
     for (num = 0; num < w->cfg.led_n; num++) {
         unsigned col[3];
 
         /* the strip wants green, red, blue; each scaled by the brightness */
-        col[0] = (unsigned)w->leds[num].green * w->brightness / 100u;
-        col[1] = (unsigned)w->leds[num].red * w->brightness / 100u;
-        col[2] = (unsigned)w->leds[num].blue * w->brightness / 100u;
+        col[0] = (unsigned)ce_f2u((float)w->leds[num].green * br);
+        col[1] = (unsigned)ce_f2u((float)w->leds[num].red * br);
+        col[2] = (unsigned)ce_f2u((float)w->leds[num].blue * br);
         for (k = 0; k < 3; k++) {
             for (bit = 0x80u; bit != 0; bit >>= 1) {
                 w->buf[pos++] = (col[k] & bit) ? w->duty1 : w->duty0;

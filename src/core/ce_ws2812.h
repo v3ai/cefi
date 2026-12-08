@@ -6,10 +6,7 @@
  * One timer compare value per bit (800 kHz PWM, a "0" bit is a short pulse and a "1" bit a
  * long one), 24 bits per LED in G, R, B order, MSB first, followed by 4 LEDs of zeros (the
  * reset gap). The platform runs a timer PWM channel from this buffer by DMA (circular, so
- * the strip refreshes continuously); only the encoding is here.
- * Deviation: brightness scaling is exact integer arithmetic, c * brightness / 100, where
- * rusEFI multiplies by the double brightness / 100.0 and truncates, which is one lower than
- * the exact value for 12 of the 25856 (colour, brightness) pairs (e.g. 100 at 29% gives 28). */
+ * the strip refreshes continuously); only the encoding is here. */
 #ifndef CE_WS2812_H
 #define CE_WS2812_H
 

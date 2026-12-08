@@ -6,8 +6,10 @@
  * poll from contexts that do not preempt each other, or wraps them in its own lock);
  * the prescaler stays an integer (as rusEFI's expression is) instead of going through a
  * float and rusEFI's (uint8_t)prescaler - 1, which converts 256.0 (out of range,
- * undefined) before the subtraction: the intended 255 is what is written. */
+ * undefined) before the subtraction: the intended 255 is what is written.
+ * update_outputs writes at most CE_PCA9685_PER_POLL channels per call (see there). */
 #include "ce_pca9685.h"
+#include "ce_math.h"
 #include "ce_fmath.h"
 
 static const char *const pin_names[CE_PCA9685_OUTPUTS] = {
@@ -54,7 +56,11 @@ int ce_pca9685_chip_init(ce_pca9685 *p)
     if (write_reg(p, CE_PCA9685_MODE2, mode2) != 0) {
         return -1;
     }
-    /* 3. Calculate PWM frequency (else the chip default is used) */
+    /* 3. Calculate PWM frequency (else the chip default is used).
+     * Suspected rusEFI bug, kept as is: the NXP datasheet blocks PRE_SCALE writes unless
+     * SLEEP = 1, but MODE1 was just written with SLEEP = 0 (and the chip is never put to
+     * sleep around this write), so pwm_freq probably never takes effect and the chip stays
+     * at its default of about 200 Hz. */
     if (p->cfg.pwm_freq) {
         /* rusEFI: INT_CLOCK / DUTY_MAX / pwm_freq is all integer arithmetic (6103 / f),
          * stored in a float, clamped to 1..256 */
@@ -116,10 +122,20 @@ static int update_output(ce_pca9685 *p, unsigned pin, p_u16 duty)
 int ce_pca9685_update_outputs(ce_pca9685 *p)
 {
     unsigned pin;
+    unsigned done = 0;
 
     for (pin = 0; pin < CE_PCA9685_OUTPUTS; pin++) {
         if (p->gpio_need_update & (1u << pin)) {
-            p_u16 duty = p->duties[pin];
+            /* deviation: rusEFI pushes all changed outputs in one go (16 frames, about 3 ms
+             * of bit-banged I2C); here at most CE_PCA9685_PER_POLL channels per call, and the
+             * rest on the next poll (return 1), so the 1 kHz loop is never stalled */
+            p_u16 duty;
+
+            if (done >= CE_PCA9685_PER_POLL) {
+                return 1;
+            }
+            done++;
+            duty = p->duties[pin];
 
             if (update_output(p, pin, duty) == 0) {
                 if (duty == p->duties[pin]) {
@@ -244,6 +260,10 @@ int ce_pca9685_add(ce_pca9685 *p, ce_gpio_hub *hub, p_u16 base, const ce_pca9685
     p->chip.init_cnt = 0;
     p->chip.alive_cnt = 0;
     p->errors = 0;
+    p->more = 0;
+    p->t_next = 0;
+    p->timer_set = 0;
+    p->chip.status_code = 0;
     p->gpio_need_update = 0;
     for (i = 0; i < CE_PCA9685_OUTPUTS; i++) {
         p->duties[i] = 0;
@@ -268,11 +288,28 @@ void ce_pca9685_poll(ce_pca9685 *p, p_u32 now_ms)
         p->t_next = now_ms;         /* first pass at once */
         p->timer_set = 1;
     }
-    if ((p_s32)(now_ms - p->t_next) < 0) {
+    if (ce_time_before(now_ms, p->t_next)) {
         return;
     }
     p->t_next = now_ms + CE_PCA9685_POLL_MS;
 
+    if (p->more) {
+        /* continuing a multi-pass output update: no init/ping, and come back on the next
+         * tick (this also resolves rusEFI's TODO to handle update_outputs() == 1) */
+        ret = ce_pca9685_update_outputs(p);
+        if (ret == 1) {
+            p->t_next = now_ms;
+            return;
+        }
+        p->more = 0;
+        if (ret < 0) {
+            p->chip.need_init = 1;
+            p->errors++;
+        } else {
+            p->chip.alive_cnt++;
+        }
+        return;
+    }
     if (p->chip.need_init) {
         ret = ce_pca9685_chip_init(p);
     } else {
@@ -280,8 +317,14 @@ void ce_pca9685_poll(ce_pca9685 *p, p_u32 now_ms)
     }
     /* skip the output update if the chip failed to init/ping */
     if (ret == 0) {
-        /* TODO in rusEFI too: handle ret = 1, repeat the update */
+        /* rusEFI has a TODO here to handle ret = 1; done: continue on the next tick */
         ret = ce_pca9685_update_outputs(p);
+        if (ret == 1) {
+            p->chip.need_init = 0;
+            p->more = 1;
+            p->t_next = now_ms;
+            return;
+        }
     }
     p->chip.need_init = !(ret >= 0);
     if (ret < 0) {

@@ -584,6 +584,17 @@ static void pb_setup(pca_bus *p)
     p->bus.op_write_read = pb_write_read;
 }
 
+/* one poll plus the follow-up ticks of a multi-pass output update (same time stamp) */
+static void pca_poll_all(ce_pca9685 *c, p_u32 now)
+{
+    int guard = 0;
+
+    ce_pca9685_poll(c, now);
+    while (c->more && guard++ < 32) {
+        ce_pca9685_poll(c, now);
+    }
+}
+
 static void test_pca9685(void)
 {
     pca_bus pb;
@@ -638,6 +649,12 @@ static void test_pca9685(void)
     /* first pass: ping, MODE1 = AI, MODE2 = HIZ | push-pull, prescaler 6103 / 200 - 1 = 29,
      * then every output at 0 */
     ce_pca9685_poll(&pc, 0);
+    /* short steps: the init and only CE_PCA9685_PER_POLL outputs in the first call */
+    EQ(pb.writes, 1 + 1 + 1 + 1 + CE_PCA9685_PER_POLL);
+    EQ(pc.more, 1);
+    EQ(pc.chip.need_init, 0);
+    pca_poll_all(&pc, 0);               /* the remaining outputs, on the following ticks */
+    EQ(pc.more, 0);
     EQ(pc.chip.need_init, 0);
     EQ(pc.chip.init_cnt, 1);
     EQ(pc.chip.alive_cnt, 1);
@@ -679,7 +696,7 @@ static void test_pca9685(void)
     }
     ce_pca9685_poll(&pc, 50);               /* not yet */
     EQ(pb.writes, 0);
-    ce_pca9685_poll(&pc, 100);
+    pca_poll_all(&pc, 100);
     /* ping is a read: it logs the register select, then 2 outputs are written */
     EQ(pb.writes, 1 + 2);
     EQ(pb.len[1], 5);
@@ -708,14 +725,14 @@ static void test_pca9685(void)
                                                 200.0f, 2.0f);
         CHECK(pwm != 0);
         ce_gpio_pwm_set_duty(pwm, -1.0f);
-        ce_pca9685_poll(&pc, 200);
+        pca_poll_all(&pc, 200);
         /* the output went 0 -> full on -> 0 before the pass: it is still flagged, so the
          * (unchanged) value is written once: ping + output */
         EQ(pb.writes, 2);
         EQ(pb.log[1][0], 0x06 + 4 * 5);
         EQ(pb.log[1][4], 0x10);             /* OFF */
         ce_gpio_pwm_set_duty(pwm, 1.0f);
-        ce_pca9685_poll(&pc, 300);
+        pca_poll_all(&pc, 300);
         EQ(pb.writes, 4);                   /* ping + output */
         EQ(pb.log[3][0], 0x06 + 4 * 5);
         EQ(pb.log[3][2], 0x10);
@@ -727,12 +744,12 @@ static void test_pca9685(void)
     /* the chip loses power and comes back reset (MODE1 = 0x11): the ping notices (-2),
      * the next pass re-initialises everything */
     pb.regs[0] = 0x11;
-    ce_pca9685_poll(&pc, 400);
+    pca_poll_all(&pc, 400);
     EQ(pc.chip.need_init, 1);
     EQ(pc.errors, 1);
     EQ(ce_gpio_get_diag(&hub, CE_PIN_EXTIOCHIP_0_IO_1), CE_DIAG_DRIVER_OFF);
     pb.writes = 0;
-    ce_pca9685_poll(&pc, 500);
+    pca_poll_all(&pc, 500);
     EQ(pc.chip.need_init, 0);
     EQ(pc.chip.init_cnt, 2);
     EQ(pb.writes, 1 + 1 + 1 + 1 + 16);      /* everything is written again */
@@ -740,10 +757,10 @@ static void test_pca9685(void)
 
     /* the chip disappears from the bus */
     pb.present = 0;
-    ce_pca9685_poll(&pc, 600);
+    pca_poll_all(&pc, 600);
     EQ(pc.chip.need_init, 1);
     EQ(pc.errors, 2);
-    ce_pca9685_poll(&pc, 700);
+    pca_poll_all(&pc, 700);
     EQ(pc.errors, 3);
     EQ(pc.chip.init_cnt, 3);
 
@@ -767,7 +784,7 @@ static void test_pca9685(void)
             EQ(ce_pca9685_add(&c2, &h2, CE_PIN_EXTIOCHIP_0_IO_1, &cf), CE_PIN_EXTIOCHIP_0_IO_1);
             ce_pca9685_set_bus(&c2, &b2.bus);
             EQ(ce_gpio_init_all(&h2), 16);
-            ce_pca9685_poll(&c2, 0);
+            pca_poll_all(&c2, 0);
             EQ(b2.log[2][0], 0x01);
             EQ(b2.log[2][1], 0x02 | 0x10);      /* HIZ | INVRT, no push-pull bit */
             EQ(b2.log[3][0], 0xFE);
@@ -789,7 +806,7 @@ static void test_pca9685(void)
             EQ(ce_pca9685_add(&c2, &h2, CE_PIN_EXTIOCHIP_0_IO_1, &cf), CE_PIN_EXTIOCHIP_0_IO_1);
             ce_pca9685_set_bus(&c2, &b2.bus);
             EQ(ce_gpio_init_all(&h2), 16);
-            ce_pca9685_poll(&c2, 0);
+            pca_poll_all(&c2, 0);
             EQ(b2.writes, 1 + 1 + 1 + 16);
         }
     }

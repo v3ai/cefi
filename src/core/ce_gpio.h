@@ -13,6 +13,18 @@
  * the 1 kHz loop (the rusEFI driver thread body), and talks to its hardware through the
  * small ops structs in ce_spi.h / ce_i2c.h.
  *
+ * Concurrency contract (for every chip driver): rusEFI protects the pad functions
+ * (writePad, setPadPWM, ...) against its driver thread with critical sections (pca9685,
+ * mc33972, tle8888 ...). cefi has no threads, so the contract is: the chip callbacks
+ * (set_pad_mode, write_pad, read_pad, set_pad_pwm, get_diag, init, deinit) and the
+ * chip's poll function run only in the 1 kHz loop context and never preempt each other.
+ * A pin set from an interrupt must go through the platform, which either queues the
+ * change for the loop or wraps both the callback and the poll in its own lock; the
+ * drivers do read-modify-write their output bookkeeping (DRV8860 o_state, PCA9685
+ * duties/gpio_need_update) without any lock, so an unprotected interrupt could lose an
+ * update. Likewise a poll function does only short, non-blocking steps (see PORTING.md).
+ * Precondition for every chip struct: zeroed (static or memset) before its first add.
+ *
  * Pin numbers are rusEFI's brain pins (p_u16): 0 unassigned, 1 invalid, then the on-chip
  * pins from CE_PIN_ONCHIP_FIRST (A0) to CE_PIN_ONCHIP_LAST (K15), then the external chip
  * pins up to CE_PIN_LAST. The ranges are in the hub, defaulting to rusEFI's STM32 values,
@@ -34,6 +46,17 @@ P_BEGIN_DECLS
 #define CE_PIN_HBRIDGE_1_OUT  361
 #define CE_PIN_HBRIDGE_2_OUT  362
 #define CE_PIN_EXTIOCHIP_0_IO_1 345    /* PCA9685's pins in rusEFI */
+/* First pin of each external chip's range (rusEFI rusefi_hw_stm32_enums.h), so that all
+ * chip drivers share one numbering; the chip's size is what it passes to ce_gpio_register(). */
+#define CE_PIN_MC33972_PIN_1    178    /* 22 pins, to 199 */
+#define CE_PIN_TLE8888_PIN_1    200    /* 31 pins: 1..28, MR, KEY, WAKE, to 230 */
+#define CE_PIN_TLE6240_PIN_1    231    /* 16 pins, to 246 */
+#define CE_PIN_L9779_IGN_1      247    /* IGN 1..4, OUT_1..OUT_28, MRD, KEY: to 280 */
+#define CE_PIN_CAN_PIN_0        281    /* rusEFI CAN pins, to 288 */
+#define CE_PIN_PROTECTED_PIN_0  289    /* to 304 */
+#define CE_PIN_MC33810_0_OUT_0  305    /* chip 0: OUT 0..3, GD 0..3 (8 pins), chip 1 at 313 */
+#define CE_PIN_MC33810_1_OUT_0  313
+#define CE_PIN_TLE9104_0_OUT_0  321    /* 6 chips x 4 outputs, to 344 */
 #define CE_PIN_TOTAL          (CE_PIN_LAST - CE_PIN_ONCHIP_FIRST + 1)
 
 /* ---- pad modes. rusEFI passes ChibiOS iomode_t; only these are told apart ----------- */
@@ -65,6 +88,7 @@ P_BEGIN_DECLS
 #define CE_ERR_PIN_REASSIGN       6   /* "outputPin already assigned, cannot reassign" */
 #define CE_ERR_PIN_MODE           7   /* "invalid pin_output_mode_e" */
 #define CE_ERR_PIN_NO_CHIP        8   /* "no GPIO chip registered for pin" */
+#define CE_ERR_HW_VALIDATION      9   /* "HARDWARE VALIDATION FAILED": pin read back high at init */
 
 typedef struct ce_drv_err {
     int count;                  /* errors reported so far */

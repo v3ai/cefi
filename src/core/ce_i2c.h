@@ -71,7 +71,8 @@ typedef struct ce_i2c_bb {
     int active;
 } ce_i2c_bb;
 
-/* BitbangI2c::init: claims scl and sda as open drain in repo (if any), both lines idle
+/* Precondition: *bb is zeroed (static, or memset) before the first init (active is read).
+ * BitbangI2c::init: claims scl and sda as open drain in repo (if any), both lines idle
  * high. 0 on success; -1 if already initialised or a pin is not valid. speed is not used
  * (as in rusEFI: TODO there). */
 int ce_i2c_bb_init(ce_i2c_bb *bb, const ce_i2c_bb_hw *hw, ce_pinrepo *repo, p_u16 scl,
@@ -82,6 +83,7 @@ ce_i2c_bus *ce_i2c_bb_bus(ce_i2c_bb *bb);
 
 /* ---- bus manager (i2c.cpp) ---- */
 typedef struct ce_i2c_cfg {            /* i2c_config_s */
+    int enabled;                       /* i2c[n].enabled */
     p_u16 scl, sda;
     int speed;
 } ce_i2c_cfg;
@@ -102,6 +104,12 @@ void ce_i2c_mgr_init(ce_i2c_mgr *m, ce_pinrepo *repo);
 /* turnOnI2c: start bus n (1..4) from m->cfg[n], hardware first, bit-bang fallback */
 void ce_i2c_turn_on(ce_i2c_mgr *m, int n);
 void ce_i2c_stop(ce_i2c_mgr *m, int n);
+/* initI2cModules: turn on every bus whose cfg[n].enabled is set */
+void ce_i2c_init_modules(ce_i2c_mgr *m);
+/* stopI2cModules: stop the buses whose enabled flag changed in a configuration change;
+ * changed[i] (i = 0 .. CE_I2C_BUS_COUNT - 1, bus i + 1) is rusEFI's
+ * isConfigurationChanged(i2c[i].enabled) */
+void ce_i2c_stop_modules(ce_i2c_mgr *m, const int *changed);
 /* getI2cBus(i2c_bus_e): NULL if none or not started */
 ce_i2c_bus *ce_i2c_get_bus(ce_i2c_mgr *m, int n);
 /* getI2cBus(scl, sda), the legacy lookup: the started bus on these pins, else a bit-bang

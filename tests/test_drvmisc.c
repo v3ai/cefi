@@ -87,6 +87,15 @@ static void test_ws2812(void)
     EQ(buf[7], 18);
     EQ(buf[6], 48);                     /* 255 * 1 / 100 = 2 = 0b10 */
     EQ(buf[5], 18);
+    /* float scaling as rusEFI: 150 at 42% = 62 (exact integer maths would give 63), 0b00111110 */
+    ce_ws2812_set_brightness(&w, 42);
+    c.red = 150; c.green = 150; c.blue = 150;
+    ce_ws2812_set_all(&w, c);
+    EQ(buf[0], 18); EQ(buf[1], 18); EQ(buf[2], 48); EQ(buf[3], 48);
+    EQ(buf[4], 48); EQ(buf[5], 48); EQ(buf[6], 48); EQ(buf[7], 18);
+    c.red = 255; c.green = 255; c.blue = 255;
+    ce_ws2812_set_brightness(&w, 1);
+    ce_ws2812_set_all(&w, c);
     /* out of range LEDs are ignored (but the buffer is recalculated) */
     ce_ws2812_set_one(&w, 22, c);
     ce_ws2812_clear_one(&w, 1000);
@@ -238,8 +247,28 @@ static void test_button(void)
     CHECK(ce_pin_owner(&repo, PC) != 0);
     EQ(repo.err.count, 0);
 
-    /* the physical state of the button, with its own "inverted" */
-    repo.mock[ia] = 1;
+    /* rusEFI's start.startStop (test_start_stop.cpp:295-309): the start/stop button is a
+     * pull-up input and the mock pin reads low at start. Time is 1 s after the start. */
+    {
+        ce_pinrepo r2;
+        ce_debounce_list l2;
+        ce_debounce ss;
+        p_u16 pss = PA;
+        int mss = CE_PI_PULLUP;
+
+        ce_pinrepo_init(&r2, 0, 0);
+        l2.first = 0;
+        ce_debounce_zero(&ss, "startStop");
+        ce_debounce_init(&ss, &l2, &r2, 100, &pss, &mss, 0);
+        /* pull-up means inverted value: true on start-up */
+        CHECK(ce_debounce_read_state(&ss, 1000000UL));
+        /* the button line goes high ("this is a pull-up, so true on start-up"): remember
+         * about debounce, the same instant still reads pressed */
+        r2.mock[ia] = 1;
+        CHECK(ce_debounce_read_state(&ss, 1000000UL));
+        /* 10 s later the released button is seen */
+        CHECK(!ce_debounce_read_state(&ss, 11000000UL));
+    }
 }
 
 /* ---- timer ---- */

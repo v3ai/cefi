@@ -94,7 +94,8 @@ typedef struct ce_outpin {
 void ce_outpin_zero(ce_outpin *o, ce_pinrepo *repo);
 /* initPin(msg, pin, mode): 0 ok (or nothing to do for an invalid pin), < 0 failed:
  * -1 already on another pin (CE_ERR_PIN_REASSIGN), -2 bad mode (CE_ERR_PIN_MODE),
- * -3 no chip for an external pin (CE_ERR_PIN_NO_CHIP), -4 pin owned by someone else */
+ * -3 no chip for an external pin (CE_ERR_PIN_NO_CHIP), -4 pin owned by someone else,
+ * -5 startup read-back check failed (CE_ERR_HW_VALIDATION; the pin is released again) */
 int ce_outpin_init(ce_outpin *o, const char *msg, p_u16 pin, int mode);
 void ce_outpin_deinit(ce_outpin *o);
 void ce_outpin_set(ce_outpin *o, int logic_value);

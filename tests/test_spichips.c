@@ -318,7 +318,15 @@ static void test_mc33972(void)
     ce_mc33972_poll(&c, 1);
     ce_mc33972_poll(&c, 2);
     EQ(m.ncmds, 1);
+    /* the communication test is one channel per poll: 22 polls of 2 frames each */
     ce_mc33972_poll(&c, 3);
+    EQ(m.ncmds, 1 + 2);
+    EQ(c.state, CE_MC33972_WAIT_INIT);
+    for (i = 1; i < 21; i++) {
+        ce_mc33972_poll(&c, 3);
+    }
+    EQ(m.ncmds, 1 + 2 * 21);
+    ce_mc33972_poll(&c, 3);                 /* the last channel, then pull-ups and wetting */
     EQ(c.state, CE_MC33972_READY);
     /* 22 x (analog select i + 1, status), then tri-state SP and SG banks (all pins unused:
      * everything tri-stated), then the wetting current of both banks */
@@ -388,7 +396,9 @@ static void test_mc33972(void)
         EQ(ce_mc33972_add(&c2, &hub2, BASE0, &ops2), BASE0);
         EQ(ce_gpio_init_all(&hub2), 22);
         ce_mc33972_poll(&c2, 0);
-        ce_mc33972_poll(&c2, 3);
+        for (i = 0; i < 22; i++) {
+            ce_mc33972_poll(&c2, 3);
+        }
         EQ(c2.state, CE_MC33972_WAIT_INIT);
         EQ(m2.ncmds, 1 + 2 * 5);                /* stopped at the stuck input 5 */
         ce_mc33972_poll(&c2, 500);
@@ -396,7 +406,9 @@ static void test_mc33972(void)
         ce_mc33972_poll(&c2, 1003);             /* retry: reset again */
         EQ(m2.cmds[1 + 2 * 5], 0x7F0000UL);
         m2.stuck_bit = -1;
-        ce_mc33972_poll(&c2, 1010);
+        for (i = 0; i < 22; i++) {
+            ce_mc33972_poll(&c2, 1010);
+        }
         EQ(c2.state, CE_MC33972_READY);
     }
 

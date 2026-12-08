@@ -19,6 +19,7 @@ P_BEGIN_DECLS
 
 #define CE_PCA9685_OUTPUTS    16
 #define CE_PCA9685_POLL_MS    100
+#define CE_PCA9685_PER_POLL   2       /* channels written per poll (short non-blocking steps) */
 
 #define CE_PCA9685_MODE1       0x00
 #define CE_PCA9685_MODE2       0x01
@@ -56,10 +57,13 @@ typedef struct ce_pca9685 {
     p_u16 duties[CE_PCA9685_OUTPUTS];
     p_u32 t_next;
     int timer_set;
+    int more;                   /* an output update is continuing on the next poll */
 } ce_pca9685;
 
 /* pca9685_add(base, index, cfg): -1 for a bad config, -13 if already added, else the
  * registration result (the chip base). The pin names are "LED0".."LED15". */
+/* Precondition: *p is zeroed (static, or memset) before the first add; add initialises
+ * every field after the has_cfg check. Concurrency: see ce_gpio.h. */
 int ce_pca9685_add(ce_pca9685 *p, ce_gpio_hub *hub, p_u16 base, const ce_pca9685_cfg *cfg);
 /* The chip's I2C bus: set by the caller before ce_gpio_init_all (rusEFI looks it up with
  * getI2cBus(cfg->i2c_bus) in init). */
@@ -70,7 +74,7 @@ void ce_pca9685_poll(ce_pca9685 *p, p_u32 now_ms);
 /* the pieces */
 int ce_pca9685_chip_init(ce_pca9685 *p);        /* 0 ok, -1 i2c failure */
 int ce_pca9685_ping(ce_pca9685 *p);             /* 0 ok, -1 i2c failure, -2 chip was reset */
-int ce_pca9685_update_outputs(ce_pca9685 *p);   /* 0 done, 1 more to do, -1 i2c failure */
+int ce_pca9685_update_outputs(ce_pca9685 *p);   /* 0 done, 1 more to do (call again), -1 i2c failure; at most CE_PCA9685_PER_POLL channels per call */
 
 P_END_DECLS
 

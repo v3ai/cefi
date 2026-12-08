@@ -9,7 +9,8 @@
  * (command byte, then 16 bit data, MSB first).
  * rusEFI's driver thread (reset, 3 ms wait, comm test, retry every second until it
  * works, then poll / wake) is the state machine in ce_mc33972_poll(), called from the
- * 1 kHz loop. The platform zeroes the struct, then calls ce_mc33972_add(). */
+ * 1 kHz loop; the comm test runs one channel per poll. The platform zeroes the struct
+ * (static or memset) before the first ce_mc33972_add(). Concurrency: see ce_gpio.h. */
 #ifndef CE_MC33972_H
 #define CE_MC33972_H
 
@@ -43,7 +44,8 @@ typedef struct ce_mc33972 {
     int state;                  /* CE_MC33972_* */
     int wake;                   /* pin configuration changed: update the pull-ups */
     int added;
-    int init_step;              /* 0 idle, 1 reset sent, waiting 3 ms */
+    int init_step;              /* 0 idle, 1 reset sent, waiting 3 ms, 2 comm test running */
+    int test_ch;                /* the next channel of the comm test */
     p_u32 t_next;               /* ms of the next step */
     int timer_set;
 } ce_mc33972;
@@ -57,7 +59,8 @@ void ce_mc33972_poll(ce_mc33972 *m, p_u32 now_ms);
 
 /* the pieces, for tests and tools */
 int ce_mc33972_spi_w(ce_mc33972 *m, p_u32 tx);
-int ce_mc33972_comm_test(ce_mc33972 *m);
+int ce_mc33972_comm_test_step(ce_mc33972 *m, int channel);   /* one channel, 0 = ok */
+int ce_mc33972_comm_test(ce_mc33972 *m);        /* all channels in one call */
 int ce_mc33972_update_pullups(ce_mc33972 *m);
 
 P_END_DECLS

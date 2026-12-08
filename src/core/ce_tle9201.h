@@ -54,6 +54,8 @@ typedef struct ce_tle9201 {
     unsigned out_status;        /* diag & 0xF: index into ce_tle9201_out_text() */
 } ce_tle9201;
 
+/* Precondition: *c is zeroed (static, or memset) before the first add, which detects an
+ * already added chip by reading state/spi. */
 /* tle9201_add: 0 on success, -1 if there is no SPI or the chip was already added */
 int ce_tle9201_add(ce_tle9201 *c, unsigned index, const ce_spi_ops *spi);
 /* the ce_tle9201_poll body for one call: read diagnosis and revision and process them;

@@ -36,6 +36,8 @@ typedef struct ce_drv8860 {
     int timer_set;
 } ce_drv8860;
 
+/* Precondition: *d is zeroed (static, or memset) before the first add (the added flag is
+ * read to detect a second add). Concurrency: see ce_gpio.h. */
 /* drv8860_add: returns the chip base, -1 for no SPI or an already added chip, or the
  * registration error */
 int ce_drv8860_add(ce_drv8860 *d, ce_gpio_hub *hub, p_u16 base, const ce_spi_ops *spi);

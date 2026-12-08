@@ -277,6 +277,9 @@ void ce_outpin_set(ce_outpin *o, int logic_value)
     ce_pinrepo *r = o->repo;
     int electrical, index;
 
+    /* Deviation: any non-zero value is logical 1. rusEFI stores the raw int, so setValue(2)
+     * makes getLogicValue() (== 1) false and drives a bogus electrical value; callers here
+     * are bool-like and a pad cannot be driven to 2. */
     logic_value = logic_value ? 1 : 0;
     if (o->logic != logic_value) {
         o->toggles++;
@@ -323,7 +326,6 @@ int ce_outpin_init(ce_outpin *o, const char *msg, p_u16 pin, int mode)
     int pad;
     int ext;
 
-    o->toggles = 0;
     if (!ce_pin_valid(r, pin)) {
         return 0;
     }
@@ -356,10 +358,25 @@ int ce_outpin_init(ce_outpin *o, const char *msg, p_u16 pin, int mode)
      * setting it could drive a brief mystery state (potentially dangerous). */
     o->mode = mode;
     ce_outpin_set(o, 0);
-    o->toggles = 0;
+    /* (as rusEFI the toggle counter is not reset: the INITIAL -> 0 change of the default
+     * state counts, so a freshly initialised pin has pinToggleCounter 1) */
     pad = (mode == CE_OM_DEFAULT || mode == CE_OM_INVERTED) ? CE_PAD_OUTPUT_PUSHPULL
                                                            : CE_PAD_OUTPUT_OPENDRAIN;
     ce_pin_set_pad_mode_noclaim(r, pin, pad);
+    /* rusEFI production startup self-check (DISABLE_PIN_STATE_VALIDATION not set): an
+     * on-chip push-pull pin must read back as logical 0, else criticalError "HARDWARE
+     * VALIDATION FAILED" and the pin is deinitialised so that things don't catch fire.
+     * Needs a ce_pin_hw.read; open drain modes are not checked (a todo in rusEFI too). */
+    if (!ext && r->hw.read && (mode == CE_OM_DEFAULT || mode == CE_OM_INVERTED)) {
+        int actual = r->hw.read(r->hw.ctx, pin) ? 1 : 0;
+        int logical = (mode == CE_OM_INVERTED) ? !actual : actual;
+
+        if (logical) {
+            ce_drv_error(&r->err, CE_ERR_HW_VALIDATION, msg);
+            ce_outpin_deinit(o);
+            return -5;
+        }
+    }
     return 0;
 }
 

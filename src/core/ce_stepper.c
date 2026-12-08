@@ -8,6 +8,7 @@
  * ce_stepper_store hook (backup RAM); without a store the position is not kept and loads
  * as 0 (rusEFI unit tests). waitForSlowAdc() is the platform's business. */
 #include "ce_stepper.h"
+#include "ce_math.h"
 #include "ce_fmath.h"
 
 int ce_steppause_run(ce_steppause *p, p_u32 now_us, p_u32 us)
@@ -16,7 +17,7 @@ int ce_steppause_run(ce_steppause *p, p_u32 now_us, p_u32 us)
         p->active = 1;
         p->until = now_us + us;
     }
-    if ((p_s32)(now_us - p->until) >= 0) {
+    if (!ce_time_before(now_us, p->until)) {
         p->active = 0;
         return 1;
     }
