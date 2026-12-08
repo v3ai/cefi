@@ -172,7 +172,7 @@ static void test_fdcan_element(void)
     t_mix_u32(w[0]);
     /* a one-way round trip of every identifier width */
     for (i = 0; i < 29; i++) {
-        f.id = 1UL << i;
+        f.id = (p_u32)(1UL << i);
         f.ext = i >= 11;
         f.len = 1;
         f.d[0] = (unsigned char)i;

@@ -67,7 +67,7 @@ void ce_h7_fdcan_pack(const ce_can_frame *f, p_u32 w[4])
         lo |= (p_u32)f->d[i] << (8 * i);
         hi |= (p_u32)f->d[4 + i] << (8 * i);
     }
-    w[0] = f->ext ? (f->id & 0x1FFFFFFFUL) | 0x40000000UL : (f->id & 0x7FFUL) << 18;
+    w[0] = f->ext ? (p_u32)((f->id & 0x1FFFFFFFUL) | 0x40000000UL) : (p_u32)((f->id & 0x7FFUL) << 18);
     w[1] = ((p_u32)f->len & 0xFu) << 16;
     w[2] = lo;
     w[3] = hi;
@@ -79,7 +79,7 @@ void ce_h7_fdcan_unpack(const p_u32 w[4], ce_can_frame *f)
     int i;
 
     f->ext = (int)((w[0] >> 30) & 1u);
-    f->id = f->ext ? w[0] & 0x1FFFFFFFUL : (w[0] >> 18) & 0x7FFUL;
+    f->id = f->ext ? (p_u32)(w[0] & 0x1FFFFFFFUL) : (p_u32)((w[0] >> 18) & 0x7FFUL);
     f->len = dlc > 8u ? 8 : (int)dlc;
     for (i = 0; i < 4; i++) {
         f->d[i] = (unsigned char)(w[2] >> (8 * i));
