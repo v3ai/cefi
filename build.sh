@@ -34,6 +34,10 @@ CC=${CC:-cc}
 CROSS=${CROSS:-arm-none-eabi-}
 WARN="-Wall -Wextra -pedantic-errors -Werror -Wconversion -Wsign-conversion -Wshadow \
 -Wformat=2 -Wcast-align -Wstrict-prototypes -Wmissing-prototypes"
+# the engine core and its tests: float rules of docs/PORTING.md (host tools may use double)
+CWARN="$WARN -Wfloat-equal -Wdouble-promotion"
+# no fused multiply-add anywhere: the host and the Cortex-M4 must round alike (docs/PORTING.md)
+FPFLAGS="-ffp-contract=off"
 BOARD=${BOARD:-miata-ecus}
 CORE=$(ls src/core/*.c)
 TESTS=$(ls tests/*.c)
@@ -56,7 +60,7 @@ find_cross() {
 host_test() {
     mkdir -p build/host
     # shellcheck disable=SC2086
-    $CC -std=c89 -O2 -g $WARN -Isrc/core $CORE $TESTS -o build/host/cefi_test
+    $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core $CORE $TESTS -o build/host/cefi_test
     ./build/host/cefi_test | tee build/host/test.out
 }
 
@@ -65,7 +69,7 @@ strict() {
         command -v $c >/dev/null 2>&1 || { echo "strict: $c not found, skipped"; continue; }
         for s in c89 c99 c11 c17 c2x; do
             # shellcheck disable=SC2086
-            $c -std=$s $WARN -Isrc/core -fsyntax-only $CORE $TESTS
+            $c -std=$s $CWARN -Isrc/core -fsyntax-only $CORE $TESTS
             printf '%s ' "$c/$s"
         done
     done
@@ -80,14 +84,15 @@ strict() {
     if command -v gcc >/dev/null 2>&1; then
         mkdir -p build/host
         # shellcheck disable=SC2086
-        gcc -std=c89 -O1 -g -fsanitize=undefined,address -fno-sanitize-recover=all \
+        gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,address -fno-sanitize-recover=all \
             -Isrc/core $CORE $TESTS -o build/host/cefi_test_san
         ./build/host/cefi_test_san | tail -2
     fi
     echo "strict: ok"
 }
 
-ARMFLAGS="-mcpu=cortex-m4 -mthumb -mfloat-abi=soft -ffunction-sections -fdata-sections"
+ARMFLAGS="-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard $FPFLAGS \
+-ffunction-sections -fdata-sections"
 
 # The on-board wideband controller's firmware (a binary for its STM32F103, e.g. the
 # rusEFI wideband project built for this board), linked in for the "flash wideband"
@@ -126,7 +131,7 @@ firmware() {
     # part (UNIVERSAL_C.md section 11) and are built as C99 for the register
     # access idioms, still with every warning an error.
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $WARN -Isrc/core -c $CORE
+    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -c $CORE
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
         -Isrc/core -I"src/boards/$BOARD" -I$PLAT -c $PLAT/*.c
@@ -162,7 +167,7 @@ stim() {
     rm -rf "$FW"
     mkdir -p "$FW"
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $WARN -Isrc/core -c \
+    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -c \
         src/core/ce_stim.c src/core/ce_math.c src/core/p_util.c
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \

@@ -19,6 +19,7 @@ void t_mix_u32(p_u32 v);
 #define NEAR(got, want, tol) t_near((long)(got), (long)(want), (long)(tol), #got, __FILE__, __LINE__)
 
 void test_math(void);
+void test_fmath(void);
 void test_cfg(void);
 void test_fuel(void);
 void test_trig(void);

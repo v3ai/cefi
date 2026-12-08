@@ -16,6 +16,10 @@ void Reset_Handler(void)
 {
     uint32_t *src = &_sidata, *dst = &_sdata;
 
+    /* the FPU first: the code is built for it (-mfloat-abi=hard). Full access for CP10
+       and CP11; lazy stacking of the FP registers in interrupts stays on (reset default). */
+    SCB_CPACR |= 0xFu << 20;
+    __asm__ volatile ("dsb\n\tisb" ::: "memory");
     /* outputs safe before anything else (they reset as inputs; the driver enable is
        pulled up on the board, so the low sides are off already) */
     hw_outputs_safe();

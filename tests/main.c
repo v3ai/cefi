@@ -55,6 +55,7 @@ void t_mix_u32(p_u32 v)
 int main(void)
 {
     test_math();
+    test_fmath();
     test_cfg();
     test_fuel();
     test_trig();

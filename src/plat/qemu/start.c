@@ -19,6 +19,9 @@ void Reset_Handler(void)
 {
     unsigned long *src = &_sidata, *dst = &_sdata;
 
+    /* the FPU first: the tests are built for it (-mfloat-abi=hard). CP10/CP11 full access. */
+    *(volatile unsigned long *)0xE000ED88UL |= 0xFUL << 20;
+    __asm__ volatile ("dsb\n\tisb" ::: "memory");
     while (dst < &_edata)
         *dst++ = *src++;
     for (dst = &_sbss; dst < &_ebss; dst++)

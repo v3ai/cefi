@@ -42,13 +42,16 @@ build and the Cortex-M4 build bit-identical, which `./build.sh armtest` checks b
 - **No C library math** (`sqrtf`, `expf`, `logf`, `powf` are C99 and differ between
   glibc and newlib anyway): use cefi's own `ce_fsqrt`, `ce_fexp`, `ce_flog`, ...
   (`src/core/ce_fmath.c`), written in those operations only.
-- **Build flags:** `-ffp-contract=off` on every target (no fused multiply-add), never
+- **Build flags** (in `build.sh`): `-ffp-contract=off` on every target (no fused multiply-add), never
   `-ffast-math`; the Cortex-M4 build uses the FPU (`-mfpu=fpv4-sp-d16 -mfloat-abi=hard`)
-  with flush-to-zero off (the reset default).
+  with flush-to-zero off (the reset default). Both startups enable the FPU first thing.
+  `tests/test_fmath.c` puts float results' bits in the test digest, so `armtest` fails if
+  the two ever round differently.
 - **Float to integer:** always through `ce_f2i()` / `ce_f2u()`, which clamp to the target
   range (an out-of-range conversion is undefined behaviour) and map NaN to a safe value.
-- **No `==` / `!=`** on computed floats; compare against a tolerance. Check NaN with
-  `x != x`.
+- **No `==` / `!=`** on floats (`-Wfloat-equal` rejects them in the core and tests); compare
+  against a tolerance. Check NaN with `ce_fisnan()`, infinities with `ce_fisfinite()`.
+  `-Wdouble-promotion` catches a `double` slipping into float math (a literal without `f`).
 - **Float literals** carry the `f` suffix (`1.5f`); C89 allows it.
 - **Formatting:** never `printf` a float in anything that is compared (test digests, logs
   read by tests); print fixed-point integers.
