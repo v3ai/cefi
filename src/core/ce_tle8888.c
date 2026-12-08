@@ -314,7 +314,11 @@ static void send_next(ce_tle8888 *c)
             }
         }
         (void)xfer(c, cmd_r(req), &rx);
-        if (c->dump_pos > 0) {
+        if (c->dump_pos == 0) {
+            c->dump_skip = 0;
+        } else if (c->dump_skip) {
+            c->dump_skip = 0;       /* the answer to an inserted WWD frame */
+        } else {
             c->reg_dump[reg_of(rx)] = data_of(rx);
         }
         c->dump_pos++;
@@ -476,6 +480,33 @@ static p_u32 sleep_us(const ce_tle8888 *c, p_u32 now)
     return wwd;
 }
 
+/* the WWD frame went out at c->now: supervise the interval and restamp the deadline */
+static void wwd_done(ce_tle8888 *c)
+{
+    /* wwd_feed() always counts as done */
+    if (c->wwd_have_last) {
+        c->wwd_interval_us = c->now - c->wwd_last_us;
+        if (c->wwd_interval_us < WWD_MIN_US || c->wwd_interval_us > WWD_MAX_US) {
+            c->wwd_window_viol++;   /* extra: the chip would have flagged this */
+        }
+    }
+    c->wwd_have_last = 1;
+    c->wwd_last_us = c->now;
+    c->wwd_ts = c->now + WWD_PERIOD_US;
+}
+
+/* DEVIATION: wd_feed() service at a job boundary or between the frames of the register
+ * dump, whatever iteration step the driver is at. rusEFI runs a whole iteration inside one
+ * tick and sends the WWD frame in its fixed place; here an iteration can take many step()
+ * calls, so waiting for that place could miss the 113.6 ms window. Sending the frame
+ * between jobs is safe for the answer chain: every job reads rx[i + 1], never rx[0]. */
+static void wwd_preempt(ce_tle8888 *c)
+{
+    (void)xfer(c, cmd_w(A_WWDSERVICE, 0x03), 0);
+    c->upd = 1;     /* as in the iteration: the status registers are read afterwards */
+    wwd_done(c);
+}
+
 static void finish_job(ce_tle8888 *c)
 {
     int job = c->job;
@@ -495,16 +526,7 @@ static void finish_job(ce_tle8888 *c)
         }
         break;
     case J_WWD:
-        /* wwd_feed() always counts as done */
-        if (c->wwd_have_last) {
-            c->wwd_interval_us = c->now - c->wwd_last_us;
-            if (c->wwd_interval_us < WWD_MIN_US || c->wwd_interval_us > WWD_MAX_US) {
-                c->wwd_window_viol++;   /* extra: the chip would have flagged this */
-            }
-        }
-        c->wwd_have_last = 1;
-        c->wwd_last_us = c->now;
-        c->wwd_ts = c->now + WWD_PERIOD_US;
+        wwd_done(c);
         break;
     case J_FWDQ:
     {
@@ -615,6 +637,12 @@ static int advance(ce_tle8888 *c)
         c->stage = ST_IDLE;
         return 1;
     case ST_IDLE:
+        /* DEVIATION: rusEFI starts the thread with chSemObjectInit(&wake, 10) and every
+         * writePad() signals it once more, so after boot it runs 9 more back-to-back
+         * iterations (each with its 6 output frames) and queued wakes each cost an
+         * iteration. Here wake is one flag: the boot and any number of writes make at
+         * most one extra iteration. The output frames of those extra iterations are not
+         * sent; the chip state is the same. */
         if (!c->wake && !due(now, c->next_wake)) {
             return 0;
         }
@@ -645,10 +673,10 @@ static int advance(ce_tle8888 *c)
         return 1;
     case IT_WWD:
         c->it = IT_FWD;
+        /* wd_feed()'s WWD service in its place in the iteration; wwd_preempt() sends it
+         * earlier when it falls due at another job boundary */
         if (due(now, c->wwd_ts)) {
-            c->upd = 1;
-            begin(c, J_WWD, 0);
-            add(c, cmd_w(A_WWDSERVICE, 0x03));
+            wwd_preempt(c);
         }
         return 1;
     case IT_FWD:
@@ -745,8 +773,26 @@ void ce_tle8888_step(ce_tle8888 *c, p_u32 now_us)
         budget = CE_TLE8888_MIN_BURST;  /* the 6 output frames must not starve the WWD frame */
     }
     for (;;) {
-        if (c->qpos < c->qn || (c->job == J_DUMP && c->dump_pos < DUMP_FRAMES)) {
-            if (budget <= 0) {
+        int mid_dump = c->job == J_DUMP && c->dump_pos < DUMP_FRAMES;
+
+        /* the WWD service pre-empts other work, so its lateness does not depend on the
+         * burst or on the size of the iteration in progress. Not when the iteration is about
+         * to do the output update (6 frames) or the WWD service itself, to keep rusEFI's
+         * frame order. */
+        if (c->stage == ST_ITER && due(now_us, c->wwd_ts) &&
+            ((c->job == J_NONE && c->it != IT_OUT && c->it != IT_WWD) || mid_dump)) {
+            wwd_preempt(c);
+            if (mid_dump) {
+                /* the answer chain is broken by the extra frame: ask the last register
+                 * again and drop its answer (it is the WWD frame's) */
+                c->dump_pos--;
+                c->dump_skip = 1;
+            }
+            continue;
+        }
+        if (c->qpos < c->qn || mid_dump) {
+            /* a job in progress runs to its end once the WWD is due (at most 21 frames) */
+            if (budget <= 0 && !(c->stage == ST_ITER && due(now_us, c->wwd_ts))) {
                 return;
             }
             budget--;
@@ -775,12 +821,16 @@ p_u32 ce_tle8888_next_us(const ce_tle8888 *c, p_u32 now_us)
     if (c->cfg == 0 || (c->drv != CE_TLE8888_READY && c->drv != CE_TLE8888_WAIT_INIT)) {
         return 0xffffffffu;
     }
-    if (c->job != J_NONE || c->wake) {
+    if (c->job != J_NONE) {
         return 0;
     }
     if (c->stage == ST_RESET_WAIT) {
+        /* a write during the reset wait wakes nothing */
         t = c->reset_ts + RESET_WAIT_US;
     } else if (c->stage == ST_IDLE) {
+        if (c->wake) {
+            return 0;
+        }
         t = c->next_wake;
     } else {
         return 0;

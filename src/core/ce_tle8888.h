@@ -17,9 +17,15 @@
  * Window watchdog: the closed window is 100.8 ms and the open window 12.8 ms, so a service
  * must come 100.8..113.6 ms after the previous one. rusEFI services it every 107 ms
  * (WWD_PERIOD_MS 100.8 + 12.8/2 = 107.2, truncated to ms ticks by TIME_MS2I). The loop
- * must therefore call ce_tle8888_step() at least every 6 ms (the 1 kHz loop does; the
- * past-due deadline clamp and CE_TLE8888_MIN_BURST keep this true for re-init storms);
- * ce_tle8888_next_us() says when the next call is needed. The functional watchdog is
+ * must therefore reach step() before the deadline. The WWD frame pre-empts all other work:
+ * it is sent at the next job boundary or between register dump frames, and a job in
+ * progress is finished past the burst once the WWD is due (at most 21 frames). So its
+ * lateness is at most one step period plus that. The window leaves 6.6 ms, so steps must
+ * come at least every 6.6 ms minus jitter and execution time (the 1 kHz loop does,
+ * whatever the burst, re-init storms and verbose dumps included); ce_tle8888_next_us()
+ * says when the next call is needed.
+ * Deviation: rusEFI's wake semaphore starts at 10 and counts every write, giving 9 extra
+ * output-only iterations after boot and one per write; here wake is a single flag. The functional watchdog is
  * answered every 20 ms, one of the four answers per time. */
 #ifndef CE_TLE8888_H
 #define CE_TLE8888_H
@@ -109,7 +115,7 @@ typedef struct {
     int job_ret;
     p_u16 dump_pos;
     p_u8 reg_dump[128];
-    p_u8 dump_req, dumped;
+    p_u8 dump_req, dumped, dump_skip;
 } ce_tle8888;
 
 /* driver state (rusEFI tle8888_drv_state) */

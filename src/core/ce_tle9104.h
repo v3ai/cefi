@@ -10,7 +10,9 @@
  * rusEFI's thread (blocking SPI, chThdSleep, semaphore) is a non-blocking state machine
  * here: call ce_tle9104_step() from the loop; each call sends at most `burst` frames.
  * One chip per struct; rusEFI's shared thread polls all chips every 100 ms, here every
- * chip keeps its own 100 ms timer.
+ * chip keeps its own 100 ms timer. Deviation: a boot failure (bad ID, parity error) is final
+ * (CE_TLE9104_FAILED, never polled again); in rusEFI the chip stays WAIT_INIT and the shared
+ * thread keeps polling it, so on a multi chip board it can still come up later.
  *
  * SPI: 16 bit frames, MSB first, mode 1 (CPHA=1), chip select around each frame (rusEFI:
  * SPI_CR1_CPHA, div 16). Frame: bit 15 write, bit 14 parity (odd over the frame), bit 13

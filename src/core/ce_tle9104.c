@@ -202,6 +202,12 @@ static void end_prog(ce_tle9104 *c, int err, p_u32 now)
     c->running = 0;
     switch (c->prog) {
     case P_BOOT:
+        /* DEVIATION: in rusEFI a failed Tle9104::init() (bad ID, parity error) leaves
+         * drv_state at TLE9104_WAIT_INIT. On a board with several TLE9104s the shared
+         * thread started by a chip that did come up keeps polling the failed one, and once
+         * it answers its POR status bit makes chip_init() run and the chip READY. Here a
+         * boot failure is final (CE_TLE9104_FAILED, never polled again): this driver is
+         * one instance per chip and there is no shared thread to retry it. */
         if (err != 0) {
             c->drv = CE_TLE9104_FAILED;
             c->init_ret = err;
@@ -266,6 +272,7 @@ static void prog_op(ce_tle9104 *c, p_u32 now, int *used)
         break;
     case K_ID_CHECK:
         /* no chip detected if the ID is wrong */
+        /* deviation: final, see end_prog(P_BOOT) */
         if (c->id != CHIP_ID) {
             c->running = 0;
             c->drv = CE_TLE9104_FAILED;

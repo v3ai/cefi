@@ -301,6 +301,7 @@ static void test_burst(void)
 {
     static ce_tle8888 c1, c2;
     static p_u16 log1[LOGMAX];
+    static p_u32 logt1[LOGMAX];
     static const int bursts[] = {1, 4, 8, 16, 64};
     ce_tle8888_cfg cfg1, cfg2;
     int i, b, n1;
@@ -314,6 +315,7 @@ static void test_burst(void)
     n1 = E.nlog;
     for (i = 0; i < n1; i++) {
         log1[i] = E.log[i];
+        logt1[i] = E.logt[i];
     }
     for (b = 0; b < 5; b++) {
         emu_reset();
@@ -327,6 +329,14 @@ static void test_burst(void)
          * is the same. */
         if (bursts[b] <= CE_TLE8888_MIN_BURST) {
             EQ(E.nlog, n1);
+            for (i = 0; i < n1 && i < E.nlog; i++) {
+                if (logt1[i] != E.logt[i]) {
+                    printf("  burst %d: frame %d at %u, burst 8 at %u\n", bursts[b], i,
+                           (unsigned)E.logt[i], (unsigned)logt1[i]);
+                }
+                EQ(logt1[i], E.logt[i]);
+                EQ(log1[i], E.log[i]);
+            }
         }
         for (i = 0; i < 56 && i < n1 && i < E.nlog; i++) {
             if (log1[i] != E.log[i]) {
@@ -366,6 +376,72 @@ static void jitter_run(p_u32 period, int burst)
     EQ(E.wwd_err, 0);
     EQ(c.wwd_window_viol, 0);
     EQ(c.wwd_err_cnt, 0);
+}
+
+/* Adversarial: the loop period is a deterministic LCG 1000..1199 us, and whenever the WWD
+ * deadline is 0..1500 us away a re-init request and an SPI write land on that step, so a
+ * heavy iteration (init + output + diag) starts right before the deadline; other steps get
+ * random re-init requests and writes. 60 s. */
+static void jitter_adversarial(int burst, int verbose, p_u32 seed)
+{
+    static ce_tle8888 c;
+    ce_tle8888_cfg cfg;
+    p_u32 end = 60000000u;
+    p_u32 r = seed;
+    int hits = 0;
+
+    emu_reset();
+    ce_tle8888_defaults(&cfg);
+    cfg.burst = (p_u8)burst;
+    cfg.verbose = (p_u8)verbose;
+    c.drv = CE_TLE8888_DISABLED;
+    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    while (E.now < end) {
+        p_u32 ahead;
+
+        r = r * 1664525u + 1013904223u;
+        E.now += 1000u + ((r >> 16) % 200u);
+        ahead = c.wwd_ts - E.now;
+        if (c.wwd_have_last && ahead > 0u && ahead < 1500u) {
+            ce_tle8888_req_init(&c);
+            ce_tle8888_write(&c, 13, (int)((r >> 8) & 1u));
+            hits++;
+            if (verbose) {
+                ce_tle8888_request_dump(&c);
+            }
+        } else {
+            if (((r >> 4) % 40u) == 0u) {
+                ce_tle8888_req_init(&c);
+            }
+            if (((r >> 12) % 3u) == 0u) {
+                ce_tle8888_write(&c, 13, (int)((r >> 20) & 1u));
+            }
+            if (verbose && ((r >> 6) % 100u) == 0u) {
+                ce_tle8888_request_dump(&c);
+            }
+        }
+        ce_tle8888_step(&c, E.now);
+    }
+    CHECK(hits > 400);                  /* the adversarial step really happened */
+    CHECK(E.wwd_services > 500);
+    EQ(E.wwd_err, 0);
+    EQ(c.wwd_window_viol, 0);
+    EQ(c.wwd_err_cnt, 0);
+    EQ(c.fwd_err_cnt, 0);
+    EQ(E.fwd_err, 0);
+    if (c.wwd_interval_us > 113600u || E.wwd_max > 113600u) {
+        printf("  burst %d verbose %d: longest WWD interval %u\n", burst, verbose,
+               (unsigned)E.wwd_max);
+    }
+}
+
+static void test_wwd_adversarial(void)
+{
+    jitter_adversarial(0, 0, 1);
+    jitter_adversarial(CE_TLE8888_MIN_BURST, 0, 2);
+    jitter_adversarial(0, 1, 3);
+    jitter_adversarial(CE_TLE8888_MIN_BURST, 1, 4);
+    jitter_adversarial(16, 1, 5);
 }
 
 static void test_wwd_jitter(void)
@@ -807,6 +883,7 @@ void test_tle8888(void)
     test_frames();
     test_burst();
     test_wwd_jitter();
+    test_wwd_adversarial();
     test_write_before_init();
     test_watchdog();
     test_wd_reset();
