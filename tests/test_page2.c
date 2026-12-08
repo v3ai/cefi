@@ -1,7 +1,9 @@
 /* test_page2.c - the second tune page: layout and areas, defaults and checks, loading both
  * pages (old single-page tunes, a corrupt page 2), the flash record log (ce_store.c) on a
  * simulated sector, and the TunerStudio protocol by page. */
+#include <stdio.h>
 #include <string.h>
+#include "ce_version.h"
 #include "t.h"
 #include "ce_cfg.h"
 #include "ce_engine.h"
@@ -142,7 +144,7 @@ static unsigned char ref2[CE_PAGE2_SIZE];
 
 static void test_load(void)
 {
-    static ce_cfg c, r;
+    static ce_cfg c, r, sc;
     int fl;
 
     /* both pages stored and good: both used as they are */
@@ -154,7 +156,7 @@ static void test_load(void)
     memset(pg2, 0, sizeof(pg2));
     ce_cfg_encode(&r, pg1);
     ce_cfg2_encode(&r, pg2);
-    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
+    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
     EQ(fl, 0);
     EQ(c.rev_limit, 6900);
     EQ(c.demo_gain, 1234);
@@ -163,7 +165,7 @@ static void test_load(void)
 
     /* an old tune, page 1 alone: it loads; page 2 is the factory page 2, reported */
     memset(pg2, 0xA5, sizeof(pg2));
-    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1, board_adj);
+    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1, board_adj);
     EQ(fl, CE_LOAD_P2_DEFAULTS);
     EQ(c.rev_limit, 6900);
     EQ(c.demo_gain, 1000);
@@ -179,7 +181,7 @@ static void test_load(void)
     memset(pg2, 0, sizeof(pg2));
     ce_cfg2_encode(&r, pg2);
     pg2[8190] = 9;
-    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
+    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
     EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
     EQ(c.rev_limit, 6900);
     EQ(c.demo_gain, 1000);
@@ -187,12 +189,12 @@ static void test_load(void)
     ce_cfg2_encode(&r, pg2);
     pg2[8064] = 0xFF;                               /* demo_gain 0x04FF = 1279: fine... */
     pg2[8065] = 0x7F;                               /* ... 0x7FFF = 32767: out of range */
-    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
+    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
     EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
     EQ(c.rev_limit, 6900);
     EQ(c.demo_gain, 1000);
     memset(pg2, 0, sizeof(pg2));                    /* an all-zero page: layout 0 */
-    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
+    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
     EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
     EQ(c.rev_limit, 6900);
 
@@ -203,7 +205,7 @@ static void test_load(void)
     ce_cfg_encode(&r, pg1);
     memset(pg2, 0, sizeof(pg2));
     ce_cfg2_encode(&r, pg2);
-    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
+    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
     EQ(fl, CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_PRESET);
     EQ(c.trigger_type, CE_TRIG_NB);
     EQ(c.demo_gain, 1234);
@@ -215,20 +217,36 @@ static void test_load(void)
     memset(pg1, 0, sizeof(pg1));
     ce_cfg_encode(&r, pg1);
     pg2[8190] = 9;
-    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj2);
+    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj2);
     EQ(fl, CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
     EQ(c.demo_gain, 777);
     EQ(pg2[8064], 777 & 0xFF);
-    fl = ce_cfg_load(&c, pg1, pg2, 0, board_adj2);
+    fl = ce_cfg_load(&c, &sc, pg1, pg2, 0, board_adj2);
     EQ(c.demo_gain, 777);
-    /* a good page 1 and a corrupt page 2: the factory page 2 (the board is not applied) */
+    /* a good page 1 and a corrupt page 2: the factory page 2 as the board makes it */
     ce_cfg_defaults(&r);
     memset(pg1, 0, sizeof(pg1));
     ce_cfg_encode(&r, pg1);
     pg2[8190] = 9;
-    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj2);
+    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj2);
     EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
-    EQ(c.demo_gain, 1000);
+    EQ(c.demo_gain, 777);
+    /* a good page 1 and no page 2 (a tune from before page 2): the board reaches page 2 */
+    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1, board_adj2);
+    EQ(fl, CE_LOAD_P2_DEFAULTS);
+    EQ(c.demo_gain, 777);
+    EQ(pg2[8064], 777 & 0xFF);
+    /* the year preset page 1 names is built into the factory page 2 too (the scratch tune
+       is the NB preset) while page 1 stays the stored one */
+    r.year_preset = CE_PRESET_NB1;
+    memset(pg1, 0, sizeof(pg1));
+    ce_cfg_encode(&r, pg1);
+    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1, board_adj2);
+    EQ(fl, CE_LOAD_P2_DEFAULTS);
+    EQ(sc.trigger_type, CE_TRIG_NB);
+    EQ(c.trigger_type, r.trigger_type);
+    EQ(c.demo_gain, 777);
+    ce_cfg_defaults(&r);
 
     /* the year button: both pages are encoded from the preset */
     memset(pg1, 0xA5, sizeof(pg1));
@@ -244,11 +262,24 @@ static void test_load(void)
     CHECK(!ce_cfg_preset_pages(&c, 99, pg1, pg2));
 
     /* nothing stored */
-    fl = ce_cfg_load(&c, pg1, pg2, 0, board_adj);
+    fl = ce_cfg_load(&c, &sc, pg1, pg2, 0, board_adj);
     EQ(fl, CE_LOAD_DEFAULTS | CE_LOAD_P2_DEFAULTS);
     EQ(c.demo_gain, 1000);
     EQ(c.vref, 3310);
     t_mix(pg2 + 8064, 128);
+}
+
+/* the signature names the layout TunerStudio matches the .ini against: it must carry
+   the page sizes and the output channel block size, so a change cannot leave it stale */
+static void test_signature(void)
+{
+    char want[32];
+
+    sprintf(want, "p%d+%d", CE_PAGE_SIZE, CE_PAGE2_SIZE);
+    CHECK(strstr(CE_SIGNATURE, want) != 0);
+    sprintf(want, "och%d", CE_OCH_SIZE);
+    CHECK(strstr(CE_SIGNATURE, want) != 0);
+    CHECK(strstr(CE_SIGNATURE, CE_VERSION) != 0);
 }
 
 /* ---------------------------------------------------------------- the flash record log */
@@ -337,6 +368,13 @@ static void test_store(void)
     EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 0);
     EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 0);
     EQ(ce_store_free(sim, sizeof(sim)), 0);
+
+    /* the 1664-byte CEFI record of firmware before the 4096 page has another layout: it
+       is not page 1 (it would decode as garbage) */
+    fill(sa, sizeof(sa), 5);
+    old_record(0, sa, 1664);
+    EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 0);
+    sim_erase(0);
 
     /* a stored tune from before page 2 (what the old firmware wrote, several burns) */
     fill(sa, sizeof(sa), 1);
@@ -737,6 +775,7 @@ void test_page2(void)
     test_layout();
     test_defaults();
     test_load();
+    test_signature();
     test_store();
     test_ts_pages();
     test_och_block();

@@ -81,7 +81,10 @@ int ce_store_load(const unsigned char *img, size_t size, int id, unsigned char *
     if (id < 0 || id >= CE_STORE_NPAGES)
         return 0;
     (void)scan(img, size, last, len);
-    if (last[id] >= size || len[id] > n)
+    /* page 1 is exactly its size (an older firmware stored a different, shorter CEFI
+       record that must not be read with this layout); a shorter page 2 is zero-filled
+       (page 2 only grows, a field added in free space reads 0) */
+    if (last[id] >= size || len[id] > n || (id == 0 && len[id] != n))
         return 0;
     memcpy(page, img + last[id] + CE_STORE_HEAD, len[id]);
     memset(page + len[id], 0, n - len[id]);
