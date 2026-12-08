@@ -6,11 +6,13 @@
  * through a ce_spi callback. Kept from rusEFI: the W25Q JEDEC ID white list (manufacturer
  * 0xEF, type 0x40 or 0x60, capacity code 0x11..0x1E), the retry sequence for a chip left
  * in an unknown state (wait for busy, 0x66/0x99 reset, up to 3 ID reads), 4 KB sectors
- * and 256 byte pages for W25Q, polling for 100 ms after a program, and for the SST26F the
+ * and 256 byte pages for W25Q, polling for 100 ms after a program, the start_erase / query_erase split, and for the SST26F the
  * configuration register change, global block unlock and SFDP geometry. Deviations:
  * SST26F in rusEFI is quad WSPI only; here it runs in plain SPI mode (no mode
- * switch, no chip reset), erase is synchronous (rusEFI starts it and polls through the
- * HAL), and the SST26F program poll is bounded (rusEFI loops forever). */
+ * switch, no chip reset), the SST26F program poll is bounded (rusEFI loops forever),
+ * ce_sflash_erase_* are blocking conveniences on top of start/query with their own
+ * time limits (rusEFI's HAL layer has none), and the usable size is clamped to 16 MB
+ * (3-byte addresses; rusEFI's SPI mode wraps silently above that). */
 #include "ce_sflash.h"
 
 static int cmd(ce_sflash *f, p_u8 c)
@@ -64,7 +66,21 @@ void ce_sflash_defaults(ce_sflash_cfg *cfg)
 {
     cfg->type = CE_SFLASH_W25Q;
     cfg->dev = 0;
-    cfg->poll_limit = 500;
+    cfg->program_ms = 100;      /* rusEFI: polls for 100 ms after a page program */
+    cfg->sector_erase_ms = 400; /* W25Q datasheet max for 4 KB */
+    cfg->chip_erase_ms = 200000;/* W25Q128 max 200 s */
+}
+
+void ce_sflash_set_type(ce_sflash_cfg *cfg, p_u8 type)
+{
+    cfg->type = type;
+    if (type == CE_SFLASH_SST26F) {
+        cfg->sector_erase_ms = 100; /* datasheet max 25 ms */
+        cfg->chip_erase_ms = 200;   /* datasheet max 50 ms */
+    } else {
+        cfg->sector_erase_ms = 400;
+        cfg->chip_erase_ms = 200000;
+    }
 }
 
 int ce_sflash_busy(ce_sflash *f)
@@ -76,20 +92,23 @@ int ce_sflash_busy(ce_sflash *f)
     return (st & (f->cfg.type == CE_SFLASH_SST26F ? 0x80u : 0x01u)) ? 1 : 0;
 }
 
-static int poll(ce_sflash *f)
+/* wait until not busy, reading the status every 1 ms for at most `ms` ms */
+static int poll(ce_sflash *f, p_u32 ms)
 {
-    p_u32 n;
-    for (n = 0; n < f->cfg.poll_limit; n++) {
+    p_u32 t;
+    for (t = 0; ; t++) {
         int b = ce_sflash_busy(f);
         if (b < 0)
             return CE_SF_ERR_BUS;
         if (!b)
             return 0;
-        if (f->wait)
-            f->wait(1);
+        if (t >= ms)
+            return CE_SF_ERR_TIMEOUT;
+        f->wait(1);
     }
-    return CE_SF_ERR_TIMEOUT;
 }
+
+#define SF_MAX_SIZE 0x1000000u      /* 3-byte addresses */
 
 static int w25q_id_valid(const p_u8 id[3])
 {
@@ -160,8 +179,8 @@ static int sst_init(ce_sflash *f)
     f->sector_size = (p_u32)1 << (le32(tab + 28) & 0xFFu);
     if (size == 0 || f->sector_size == 0 || (le32(tab + 28) & 0xFFu) > 24u)
         return CE_SF_ERR_SFDP;
-    f->size = size;
-    f->sectors = size / f->sector_size;
+    f->size = size > SF_MAX_SIZE ? SF_MAX_SIZE : size;     /* 3-byte addressing only */
+    f->sectors = f->size / f->sector_size;
     return 0;
 }
 
@@ -177,6 +196,8 @@ int ce_sflash_init(ce_sflash *f, const ce_spi *bus, const ce_sflash_cfg *cfg,
     f->size = 0;
     f->sector_size = 0;
     f->sectors = 0;
+    if (!wait_ms)
+        return CE_SF_ERR_NOWAIT;
     id[0] = id[1] = id[2] = 0;
 
     if (cfg->type == CE_SFLASH_SST26F) {
@@ -204,14 +225,12 @@ int ce_sflash_init(ce_sflash *f, const ce_spi *bus, const ce_sflash_cfg *cfg,
                     return CE_SF_ERR_BUS;
                 if ((sts & 0x01u) == 0)
                     break;
-                if (wait_ms)
-                    wait_ms(1);
+                wait_ms(1);
             }
         }
         cmd(f, CE_SF_CMD_RESET_ENABLE);
         cmd(f, CE_SF_CMD_RESET);
-        if (wait_ms)
-            wait_ms(2);               /* tRST is 30 us, margin for a reset during an erase */
+        wait_ms(2);               /* tRST is 30 us, margin for a reset during an erase */
     }
     f->jedec[0] = id[0];
     f->jedec[1] = id[1];
@@ -222,6 +241,8 @@ int ce_sflash_init(ce_sflash *f, const ce_spi *bus, const ce_sflash_cfg *cfg,
     f->sector_size = 0x1000u;
     /* capacity code is log2 of the size in bytes */
     f->size = (p_u32)1 << id[2];
+    if (f->size > SF_MAX_SIZE)
+        f->size = SF_MAX_SIZE;      /* W25Q256 and larger need 4-byte addresses */
     f->sectors = f->size / f->sector_size;
     return 0;
 }
@@ -257,7 +278,7 @@ int ce_sflash_program(ce_sflash *f, p_u32 offset, const p_u8 *buf, size_t n)
         r = cmd_addr(f, CE_SF_CMD_PAGE_PROGRAM, offset, 0, buf, 0, chunk);
         if (r != 0)
             return r;
-        r = poll(f);
+        r = poll(f, f->cfg.program_ms);
         if (r != 0)
             return r;
         offset += (p_u32)chunk;
@@ -267,26 +288,47 @@ int ce_sflash_program(ce_sflash *f, p_u32 offset, const p_u8 *buf, size_t n)
     return 0;
 }
 
-int ce_sflash_erase_sector(ce_sflash *f, p_u32 sector)
+int ce_sflash_start_erase_sector(ce_sflash *f, p_u32 sector)
 {
-    int r;
     if (f->size == 0 || sector >= f->sectors)
         return CE_SF_ERR_RANGE;
     if (cmd(f, CE_SF_CMD_WRITE_ENABLE) != 0)
         return CE_SF_ERR_BUS;
-    r = cmd_addr(f, CE_SF_CMD_SECTOR_ERASE, sector * f->sector_size, 0, 0, 0, 0);
-    if (r != 0)
-        return r;
-    return poll(f);
+    return cmd_addr(f, CE_SF_CMD_SECTOR_ERASE, sector * f->sector_size, 0, 0, 0, 0);
 }
 
-int ce_sflash_erase_all(ce_sflash *f)
+int ce_sflash_start_erase_all(ce_sflash *f)
 {
     if (f->size == 0)
         return CE_SF_ERR_RANGE;
     if (cmd(f, CE_SF_CMD_WRITE_ENABLE) != 0 || cmd(f, CE_SF_CMD_BULK_ERASE) != 0)
         return CE_SF_ERR_BUS;
-    return poll(f);
+    return 0;
+}
+
+int ce_sflash_query_erase(ce_sflash *f, unsigned *retry_ms)
+{
+    int b = ce_sflash_busy(f);
+    if (b < 0)
+        return CE_SF_ERR_BUS;
+    if (b) {
+        if (retry_ms)
+            *retry_ms = 1;      /* snor_device_query_erase: retry in 1 ms */
+        return 1;
+    }
+    return 0;
+}
+
+int ce_sflash_erase_sector(ce_sflash *f, p_u32 sector)
+{
+    int r = ce_sflash_start_erase_sector(f, sector);
+    return r != 0 ? r : poll(f, f->cfg.sector_erase_ms);
+}
+
+int ce_sflash_erase_all(ce_sflash *f)
+{
+    int r = ce_sflash_start_erase_all(f);
+    return r != 0 ? r : poll(f, f->cfg.chip_erase_ms);
 }
 
 int ce_sflash_verify_erased(ce_sflash *f, p_u32 sector)

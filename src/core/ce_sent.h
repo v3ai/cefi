@@ -67,8 +67,11 @@ p_u8 ce_sent_crc6(p_u32 data);
 /* ---- sensor conversions (tps.cpp, init_fluid_pressure.cpp) ---- */
 typedef enum { CE_SENT_ETB_NONE = 0, CE_SENT_ETB_GM1 = 1, CE_SENT_ETB_FORD1 = 2,
                CE_SENT_ETB_CUSTOM = 3 } ce_sent_etb_type;      /* SentEtbType */
+/* SentFuelHighPressureType. rusEFI's tune enum lists "Custom" as the third entry, but its
+ * C++ enum class has only NONE and GM_TYPE and no code handles Custom; so ce_sent_on_frame
+ * does nothing for CE_SENT_FP_CUSTOM (kept only so a tune value of 2 is representable). */
 typedef enum { CE_SENT_FP_NONE = 0, CE_SENT_FP_GM = 1, CE_SENT_FP_CUSTOM = 2 }
-    ce_sent_fp_type;                                           /* SentFuelHighPressureType */
+    ce_sent_fp_type;
 
 typedef struct ce_sent_cfg {
     p_u8 etb_type;              /* sentEtbType */
@@ -89,6 +92,30 @@ float ce_sent_tps(const ce_sent_cfg *cfg, float sig0);
 int ce_sent_fuel_pressure(float sig0, float sig1, float *kpa);
 /* GM fuel pressure as the CAN output of sent_gm_fuel_sensor.h: 0.001 atm. */
 long ce_sent_gm_pressure(long sig0, long sig1);
+
+/* ---- channel routing (sent.cpp SentDecoderThread, with sentTpsDecode/sentPressureDecode) ----
+ * Call after ce_sent_decode() of channel `n` (0-based, SentInput INPUT1 + n) returned 1. */
+typedef struct ce_sent_out {
+    p_u16 value0, value1;       /* sent_state.value0/1: signals of channel 0 only */
+    float error_rate;           /* sent_state.errorRate = 100 * getErrorRate(), channel 0 only */
+    int tps_valid;              /* 1 when tps below was updated by this frame */
+    float tps;                  /* sentTps: decodeTpsSentValue(sig0), percent, not clamped */
+    int fp_valid;               /* 1 when fp_raw below was updated by this frame */
+    float fp_raw;               /* fuelPressureSensorHigh raw value: (sig0 + sig1) / 2 */
+} ce_sent_out;
+/* Clears *out, then fills what rusEFI's thread would publish for this frame: the channel
+ * 0 state, the throttle when sentEtbType != NONE and EtbSentInput == n + 1, the raw fuel
+ * pressure when FuelHighPressureSentInput == n + 1 and the type is GM. */
+void ce_sent_on_frame(const ce_sent_cfg *cfg, const ce_sent *ch, unsigned n, ce_sent_out *out);
+/* getSentValue(): sig0 of the last frame as a float, or -1 and *v untouched without one
+ * (rusEFI returns NaN). */
+int ce_sent_get_value(const ce_sent *ch, float *v);
+
+/* Calling context: a ce_sent has no locking. ce_sent_decode() and everything that writes
+ * the ce_sent must run in ONE context (an ISR, or the consumer of the pulse queue as
+ * rusEFI's SentDecoderThread does: the ISR only queues 16-bit clocks). The getters are
+ * for that same context, or for another one only with the platform masking interrupts /
+ * stopping the decoder around the call. */
 
 P_END_DECLS
 

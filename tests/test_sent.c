@@ -7,6 +7,7 @@
 #include "t.h"
 #include "sent_data.h"
 #include "ce_sent.h"
+#include "sent_fz.h"
 
 typedef struct cap {
     const p_u16 *p;
@@ -141,11 +142,52 @@ static void synthetic(void)
     EQ(ce_sent_get_msg(&c, 0), -1);
     EQ(ce_sent_get_signals(&c, 0, 0, 0), -1);
     EQ(ce_sent_slow_value(&c, 3), -1);
-    /* a tiny pulse cannot make the unit time 0 (rusEFI would divide by zero) */
+    /* tiny pulses leave the unit time 0 in CALIB, exactly as rusEFI does (it is never
+     * divided by then) */
     ce_sent_decode(&c, 3, 0);
     ce_sent_decode(&c, 3, 0);
-    CHECK(ce_sent_tick_time(&c) > 0);
+    EQ(ce_sent_tick_time(&c), 0);
     CHECK(ce_sent_error_rate(&c) < 0.5f);
+}
+
+static void routing(void)
+{
+    ce_sent c;
+    ce_sent_cfg cfg;
+    ce_sent_out o;
+    float v = 0.0f;
+    /* caps[2]: valid frames, last signals 0xad7 / 0x528 */
+    run_cap(&caps[2], &c);
+    ce_sent_defaults(&cfg);
+    ce_sent_on_frame(&cfg, &c, 0, &o);
+    EQ(o.value0, 0xad7);
+    EQ(o.value1, 0x528);
+    CHECK(o.error_rate >= 0.0f);
+    EQ(o.tps_valid, 0);
+    EQ(o.fp_valid, 0);
+    ce_sent_on_frame(&cfg, &c, 1, &o);      /* only channel 0 reports */
+    EQ(o.value0, 0);
+    cfg.etb_type = CE_SENT_ETB_GM1;
+    cfg.etb_input = 2;                      /* channel index 1 */
+    ce_sent_on_frame(&cfg, &c, 0, &o);
+    EQ(o.tps_valid, 0);
+    ce_sent_on_frame(&cfg, &c, 1, &o);
+    EQ(o.tps_valid, 1);
+    NEAR((long)(o.tps * 10.0f), (long)(ce_sent_tps(&cfg, (float)0xad7) * 10.0f), 1);
+    cfg.fp_type = CE_SENT_FP_GM;
+    cfg.fp_input = 1;
+    ce_sent_on_frame(&cfg, &c, 0, &o);
+    EQ(o.fp_valid, 1);
+    NEAR((long)o.fp_raw, (0xad7 + 0x528) / 2, 1);
+    cfg.fp_type = CE_SENT_FP_CUSTOM;
+    ce_sent_on_frame(&cfg, &c, 0, &o);
+    EQ(o.fp_valid, 0);
+    EQ(ce_sent_get_value(&c, &v), 0);
+    NEAR((long)v, 0xad7, 0);
+    ce_sent_init(&c);
+    EQ(ce_sent_get_value(&c, &v), -1);
+    ce_sent_on_frame(&cfg, &c, 0, &o);
+    EQ(o.tps_valid, 0);
 }
 
 static void conversions(void)
@@ -176,10 +218,45 @@ static void conversions(void)
     EQ(ce_sent_gm_pressure(0, 0), -19000);
 }
 
+/* Random pulse streams (tests/sent_fz.h) hashed over the observable state after every
+ * pulse; the expected values come from rusEFI's own sent_decoder.cpp at 4185dc5 run on
+ * the same streams (return value, last message, unit time, statistics). */
+static void fuzz(void)
+{
+    static const unsigned long want[SENT_FZ_MODES] = {1305536118UL, 3169819791UL, 790547425UL};
+    int mode, run, i;
+    for (mode = 0; mode < SENT_FZ_MODES; mode++) {
+        unsigned long h = 2166136261UL;
+        for (run = 0; run < SENT_FZ_RUNS; run++) {
+            ce_sent c;
+            sent_fz g;
+            ce_sent_init(&c);
+            sent_fz_start(&g, mode, run);
+            for (i = 0; i < SENT_FZ_PULSES; i++) {
+                p_u32 rx = 0;
+                int a = ce_sent_decode(&c, (p_u32)sent_fz_pulse(&g, mode), 0);
+                int has = ce_sent_get_msg(&c, &rx) == 0;
+                h = sent_fz_mix(h, (unsigned long)(a + 2));
+                h = sent_fz_mix(h, (unsigned long)has);
+                h = sent_fz_mix(h, rx);
+                h = sent_fz_mix(h, ce_sent_tick_time(&c));
+                h = sent_fz_mix(h, c.stat.frames);
+                h = sent_fz_mix(h, c.stat.restarts);
+                h = sent_fz_mix(h, c.stat.short_err);
+                h = sent_fz_mix(h, c.stat.pause);
+                h = sent_fz_mix(h, c.stat.sc12);
+                h = sent_fz_mix(h, c.stat.sc_crc_err);
+            }
+        }
+        CHECK(h == want[mode]);
+    }
+}
+
 void test_sent(void)
 {
     ce_sent c;
     size_t i;
+    fuzz();
     for (i = 0; i < P_ARRAY_LEN(caps); i++)
         run_cap(&caps[i], &c);
     /* slow channel contents, as rusEFI decodes them */
@@ -199,5 +276,6 @@ void test_sent(void)
     run_cap(&caps[8], &c);
     EQ(ce_sent_slow_value(&c, 35), 785);
     synthetic();
+    routing();
     conversions();
 }

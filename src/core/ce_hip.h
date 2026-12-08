@@ -68,13 +68,13 @@ typedef struct ce_hip {
     p_u8 integrator_idx, band_idx, prescaler, gain_idx, channel_idx;
     float angle_window;
     int adv_mode;
-    int state;                 /* ce_hip_state */
+    volatile int state;        /* ce_hip_state; shared by timer/ADC callbacks and the worker */
     int cylinder, expected_cylinder;
     p_u16 raw[CE_HIP_INPUT_CHANNELS];
     p_u16 rpm_lookup[CE_HIP_INT_LOOKUP];
     p_u32 sample_ts;
     p_u8 rep_mask, rep_value;  /* expected reply to the next command, advanced mode */
-    int wake;                  /* the worker has something to do */
+    volatile int wake;         /* the worker has something to do (rusEFI: hip_wake_driver semaphore) */
     /* statistics (EFI_HIP_9011_DEBUG) */
     int ok_responses, bad_responses, samples, overrun, unsync;
 } ce_hip;
@@ -121,6 +121,20 @@ void ce_hip_prepare(ce_hip *h, int rpm);
 /* The part of the worker after the semaphore: when woken, reads the value (advanced mode)
  * and delivers the sample. Returns 1 when a sample was delivered. */
 int ce_hip_process(ce_hip *h);
+
+/* Calling contexts (rusEFI runs the same split through a semaphore and a worker thread):
+ *  - callbacks, short and non-blocking: ce_hip_on_fire_event (ignition/trigger callback),
+ *    ce_hip_start_integration and ce_hip_end_integration (scheduler timer callbacks),
+ *    ce_hip_adc_callback (ADC end-of-conversion). They touch only `state`, `wake`, the
+ *    counters, `raw`, `sample_ts` and the int_hold hook. They must not preempt each
+ *    other (run them at one interrupt priority, or with interrupts masked).
+ *  - worker (main loop or one thread, never in an interrupt): ce_hip_setup, ce_hip_start,
+ *    ce_hip_prepare, ce_hip_process and everything that talks SPI (ce_hip_send,
+ *    handle_settings, handle_channel, read_value_and_handle_channel).
+ * `state` and `wake` are volatile because both sides write them. As in rusEFI, a
+ * fire event that arrives while the worker is preparing sets NOT_READY and the worker's
+ * ce_hip_prepare then sets READY_TO_INTEGRATE: the next integration is the only loss.
+ * The platform wakes the worker when `wake` is set (the semaphore of hip_wake_driver). */
 
 P_END_DECLS
 

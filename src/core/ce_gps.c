@@ -4,9 +4,9 @@
  * gps_uart.cpp at 4185dc5, (C) rusEFI contributors, GPL v3. Deviations: rusEFI's
  * `strchr(p, ',') + 1` dereferences NULL on a message with too few fields and its
  * checksum reads past the end of a message that ends in '*'; here such messages are
- * dropped. The date/time record starts zeroed (rusEFI leaves it uninitialised when the
- * time or date field is short). atoff is rusEFI's own (efistringutil.cpp) and is
- * translated with its quirks (see atoff_); modff/roundf are done with ce_fmath conversions. */
+ * dropped. (The date/time record starts zeroed as in rusEFI, whose efidatetime_t has {}
+ * member initialisers.) Bytes are read as unsigned char. atoff is rusEFI's own (efistringutil.cpp) and is
+ * translated with its quirks (see ce_atoff); modff/roundf are done with ce_fmath conversions. */
 #include "ce_gps.h"
 #include <string.h>
 #include "ce_fmath.h"
@@ -55,10 +55,13 @@ static long hex2int(const char *a, int len)
     int i;
     long val = 0;
     for (i = 0; i < len; i++) {
-        if (a[i] <= 57)
-            val += (long)(a[i] - 48) * (1L << (4 * (len - 1 - i)));
+        /* bytes are read as unsigned char: plain char signedness is implementation-defined
+         * and would make a byte >= 0x80 differ between host and target */
+        int c = (int)(unsigned char)a[i];
+        if (c <= 57)
+            val += (long)(c - 48) * (1L << (4 * (len - 1 - i)));
         else
-            val += (long)(a[i] - 87) * (1L << (4 * (len - 1 - i)));
+            val += (long)(c - 87) * (1L << (4 * (len - 1 - i)));
     }
     return val;
 }
@@ -112,45 +115,84 @@ static float nan_f(void)
     return f;
 }
 
-/* safe_atoi of rusEFI's efistringutil.h: 1 and the value, or 0 for an invalid string
- * (empty, no digit, a sign without digit, more than 10 digits, out of range) */
-static int safe_atoi_(const char *s, long *out)
+/* is_whitespace of efistringutil.h: space, \f, \n, \r, \t, \v */
+static int is_ws(char c)
 {
-    int neg = 0, digits = 0, ws = 0;
-    long v = 0;
-    if (*s == '\0')
-        return 0;
-    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') {
-        if (ws >= 5)
-            return 0;               /* too much leading white space */
-        ws++;
-        s++;
+    return c == ' ' || c == '\f' || c == '\n' || c == '\r' || c == '\t' || c == '\v';
+}
+
+static int is_dig(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+#define ATOI_ERROR_CODE (-311223344L)
+
+/* safe_atoi of rusEFI's efistringutil.h (default modes: trailing characters allowed),
+ * translated literally: up to 5 leading white space characters, optional sign, leading
+ * zeros skipped before the digit count (at most 10 digits after them), computed in
+ * negatives so that INT32_MIN is valid. Returns the value, or ATOI_ERROR_CODE. */
+static long safe_atoi_(const char *s)
+{
+    const char *str = s;
+    int neg, digits = 0, preceding_zero = 0;
+    long result = 0;
+    const long min32 = -2147483647L - 1L;       /* INT32_MIN */
+    const long max_div10 = min32 / 10L;         /* -214748364 */
+
+    if (*str == '\0')
+        return ATOI_ERROR_CODE;
+    while (is_ws(*str)) {
+        if ((str - s) < 5)
+            str++;
+        else
+            return ATOI_ERROR_CODE;               /* too much leading white space */
     }
-    if (*s == '+' || *s == '-') {
-        neg = (*s == '-');
-        s++;
-        if (!(*s >= '0' && *s <= '9'))
-            return 0;
+    neg = (*str == '-');
+    if (*str == '+' || *str == '-') {
+        str++;
+        if (!is_dig(*str))
+            return ATOI_ERROR_CODE;               /* no digit after the sign */
     }
-    if (!(*s >= '0' && *s <= '9'))
-        return 0;
-    while (*s >= '0' && *s <= '9') {
-        v = v * 10 + (*s - '0');
+    while (*str == '0') {           /* skip preceding zeros */
+        str++;
+        digits = 1;
+        preceding_zero = 1;
+    }
+    while (*str != '\0') {
+        int digit;
+        if (!is_dig(*str)) {
+            if (digits)
+                break;
+            return ATOI_ERROR_CODE;               /* ill-formed string */
+        }
+        if (digits >= 10 + (preceding_zero ? 1 : 0))
+            return ATOI_ERROR_CODE;               /* too many digits for 32 bits */
+        digit = *str - '0';
+        if (result < max_div10)
+            return ATOI_ERROR_CODE;               /* would overflow */
+        result *= 10;
+        if (result < min32 + digit + (neg ? 0 : 1))
+            return ATOI_ERROR_CODE;
+        result -= digit;            /* negatives, to support INT32_MIN */
+        str++;
         digits++;
-        if (digits > 10 || v > 2147483647L)
-            return 0;               /* too many digits, or overflow */
-        s++;
     }
-    *out = neg ? -v : v;
-    return 1;
+    if (!digits && !preceding_zero)
+        return ATOI_ERROR_CODE;
+    return neg ? result : -result;
 }
 
 /* rusEFI's atoff (efistringutil.cpp): integer part + decimals / 10^n as float
- * operations, NaN for anything it cannot read. It loses the sign of a number between
- * -1 and 0 and adds the decimals to a negative integer part: kept as is. */
-static float atoff_(const char *param)
+ * operations. NaN only for strings over 99 characters or containing 'n' / 'N'. A string
+ * safe_atoi rejects does NOT give NaN in rusEFI: atoff tests absI(result) ==
+ * ATOI_ERROR_CODE, and ATOI_ERROR_CODE is negative (-311223344), so the test never fires
+ * and the error code itself is used as the number (checked against rusEFI's own atoff).
+ * Kept as is, like its loss of the sign of a number between -1 and 0 and the adding of
+ * the decimals to a negative integer part. */
+float ce_atoff(const char *param)
 {
-    char buf[CE_GPS_MAX_STRING];
+    char buf[100];                  /* DEFAULT_MAX_EXPECTED_STRING_LENGTH */
     size_t n = slen(param), i, dot = (size_t)-1;
     long ip, dp;
     float divider = 1.0f;
@@ -165,14 +207,11 @@ static float atoff_(const char *param)
             dot = i;
     }
     buf[n] = '\0';
-    if (dot == (size_t)-1) {
-        if (!safe_atoi_(buf, &ip))
-            return nan_f();
-        return (float)ip;
-    }
+    if (dot == (size_t)-1)
+        return (float)safe_atoi_(buf);
     buf[dot] = '\0';
-    if (!safe_atoi_(buf, &ip) || !safe_atoi_(buf + dot + 1, &dp))
-        return nan_f();
+    ip = safe_atoi_(buf);
+    dp = safe_atoi_(buf + dot + 1);
     for (i = 0; i < slen(buf + dot + 1); i++)
         divider = divider * 10.0f;
     return (float)ip + (float)dp / divider;
@@ -217,7 +256,7 @@ static void parse_gpgga(const char *p, ce_gps_loc *loc)
     str_till_comma(p, d);
     if (slen(p) == 0)
         return;                     /* nothing left, empty data */
-    loc->latitude = atoff_(d);
+    loc->latitude = ce_atoff(d);
     p = next_field(p);
     if (!p) return;
     if (p[0] == 'N') loc->lat = 'N';
@@ -226,7 +265,7 @@ static void parse_gpgga(const char *p, ce_gps_loc *loc)
     p = next_field(p);
     if (!p) return;
     str_till_comma(p, d);
-    loc->longitude = atoff_(d);
+    loc->longitude = ce_atoff(d);
     p = next_field(p);
     if (!p) return;
     if (p[0] == 'W') loc->lon = 'W';
@@ -245,7 +284,7 @@ static void parse_gpgga(const char *p, ce_gps_loc *loc)
     if (!p)
         return;
     str_till_comma(p, d);
-    loc->altitude = atoff_(d);
+    loc->altitude = ce_atoff(d);
 }
 
 static void parse_gprmc(const char *p, ce_gps_loc *loc)
@@ -273,7 +312,7 @@ static void parse_gprmc(const char *p, ce_gps_loc *loc)
     p = next_field(p);              /* latitude */
     if (!p) return;
     str_till_comma(p, d);
-    loc->latitude = atoff_(d);
+    loc->latitude = ce_atoff(d);
     p = next_field(p);
     if (!p) return;
     if (p[0] == 'N') loc->lat = 'N';
@@ -282,7 +321,7 @@ static void parse_gprmc(const char *p, ce_gps_loc *loc)
     p = next_field(p);              /* longitude */
     if (!p) return;
     str_till_comma(p, d);
-    loc->longitude = atoff_(d);
+    loc->longitude = ce_atoff(d);
     p = next_field(p);
     if (!p) return;
     if (p[0] == 'W') loc->lon = 'W';
@@ -291,11 +330,11 @@ static void parse_gprmc(const char *p, ce_gps_loc *loc)
     p = next_field(p);              /* speed over ground */
     if (!p) return;
     str_till_comma(p, d);
-    loc->speed = atoff_(d);
+    loc->speed = ce_atoff(d);
     p = next_field(p);              /* course */
     if (!p) return;
     str_till_comma(p, d);
-    loc->course = atoff_(d);
+    loc->course = ce_atoff(d);
     p = next_field(p);              /* date */
     if (!p) return;
     str_till_comma(p, d);
@@ -317,7 +356,7 @@ int ce_nmea_valid_checksum(const char *message)
         return CE_NMEA_CHECKSUM_ERR;
     checksum = hex2int(star + 1, 2);
     for (message++; *message && *message != '*'; message++)
-        sum ^= *message;
+        sum ^= (int)(unsigned char)*message;     /* unsigned view, see hex2int */
     if (sum != checksum)
         return CE_NMEA_CHECKSUM_ERR;
     return 0;

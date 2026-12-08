@@ -11,7 +11,7 @@ void ce_kline_defaults(ce_kline_cfg *cfg)
 {
     cfg->enabled = 0;
     cfg->baud = CE_KLINE_BAUD;
-    cfg->period_us = 1000;
+    cfg->period_us = 300;       /* kLinePeriodUs, default_base_engine.cpp:367 */
     cfg->do_honda_send = 0;
     cfg->verbose = 0;
     cfg->clt_gauge_adder = 50.0f;

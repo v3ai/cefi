@@ -33,7 +33,9 @@ P_BEGIN_DECLS
 typedef struct ce_sflash_cfg {
     p_u8 type;                  /* CE_SFLASH_W25Q or CE_SFLASH_SST26F */
     p_u8 dev;                   /* chip select index passed to the SPI callback */
-    p_u32 poll_limit;           /* status polls before a program/erase gives up */
+    p_u32 program_ms;           /* page program busy limit (rusEFI: 100 ms) */
+    p_u32 sector_erase_ms;      /* blocking sector erase limit (W25Q max 400 ms, SST26 25 ms) */
+    p_u32 chip_erase_ms;        /* blocking chip erase limit (W25Q128 max 200 s, SST26 50 ms) */
 } ce_sflash_cfg;
 
 typedef struct ce_sflash {
@@ -47,17 +49,34 @@ typedef struct ce_sflash {
 } ce_sflash;
 
 typedef enum { CE_SF_OK = 0, CE_SF_ERR_BUS = -1, CE_SF_ERR_ID = -2, CE_SF_ERR_RANGE = -3,
-               CE_SF_ERR_TIMEOUT = -4, CE_SF_ERR_SFDP = -5, CE_SF_ERR_VERIFY = -6 } ce_sf_err;
+               CE_SF_ERR_TIMEOUT = -4, CE_SF_ERR_SFDP = -5, CE_SF_ERR_VERIFY = -6,
+               CE_SF_ERR_NOWAIT = -7 } ce_sf_err;     /* no wait_ms given */
 
+/* Defaults for a W25Q (type, limits). */
 void ce_sflash_defaults(ce_sflash_cfg *cfg);
+/* Sets the type and the datasheet erase/program limits that go with it. */
+void ce_sflash_set_type(ce_sflash_cfg *cfg, p_u8 type);
 /* snor_device_init: finds and checks the chip. Returns 0, or an error with size left 0
- * ("storage unavailable"). `wait_ms` (may be 0) is called for the 1 ms and 2 ms waits. */
+ * ("storage unavailable"). `wait_ms` is REQUIRED (CE_SF_ERR_NOWAIT otherwise): the limits
+ * above are in milliseconds and it is the time base, called for 1 ms and 2 ms waits.
+ * The usable size is clamped to 16 MB: commands carry 3 address bytes (4-byte addressing
+ * of W25Q256 and larger is not implemented; rusEFI's SPI mode has the same limit).
+ * Calling context: main loop / one thread only; nothing here is interrupt safe. */
 int ce_sflash_init(ce_sflash *f, const ce_spi *bus, const ce_sflash_cfg *cfg,
                    void (*wait_ms)(unsigned ms));
 int ce_sflash_read(ce_sflash *f, p_u32 offset, p_u8 *buf, size_t n);
 int ce_sflash_program(ce_sflash *f, p_u32 offset, const p_u8 *buf, size_t n);
+/* Blocking erase: start, then poll every 1 ms up to sector_erase_ms / chip_erase_ms
+ * (CE_SF_ERR_TIMEOUT). A chip erase can take minutes on a W25Q: for a responsive system
+ * use the start/query pair below instead. */
 int ce_sflash_erase_sector(ce_sflash *f, p_u32 sector);
 int ce_sflash_erase_all(ce_sflash *f);
+/* snor_device_start_erase_sector / _start_erase_all: issue the erase and return. */
+int ce_sflash_start_erase_sector(ce_sflash *f, p_u32 sector);
+int ce_sflash_start_erase_all(ce_sflash *f);
+/* snor_device_query_erase: 0 when finished, 1 when still busy (`*retry_ms` is set to 1:
+ * call again after that long), or a negative error. */
+int ce_sflash_query_erase(ce_sflash *f, unsigned *retry_ms);
 /* snor_device_verify_erase: 0 when the whole sector reads 0xFF, else CE_SF_ERR_VERIFY. */
 int ce_sflash_verify_erased(ce_sflash *f, p_u32 sector);
 /* 1 while a program or erase runs (status register busy bit), 0 idle, -1 bus error. */

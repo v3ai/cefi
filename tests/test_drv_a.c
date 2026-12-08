@@ -711,6 +711,12 @@ static void fl_setup(fl_emu *e, ce_spi *bus, int sst)
     }
 }
 
+static unsigned long fl_waited_ms;
+static void fl_wait(unsigned ms)
+{
+    fl_waited_ms += ms;
+}
+
 static void test_flash(void)
 {
     fl_emu *e = (fl_emu *)0;
@@ -727,33 +733,33 @@ static void test_flash(void)
 
     /* W25Q: ID 0xEF 0x40 0x11 -> 128 KB */
     fl_setup(e, &bus, 0);
-    EQ(ce_sflash_init(&f, &bus, &cfg, 0), 0);
+    EQ(ce_sflash_init(&f, &bus, &cfg, fl_wait), 0);
     EQ(f.size, 131072);
     EQ(f.sector_size, 4096);
     EQ(f.sectors, 32);
     EQ(e->cmds[0], 0x9F);
     e->jedec[1] = 0x60;                         /* 0x60 is accepted as well */
-    EQ(ce_sflash_init(&f, &bus, &cfg, 0), 0);
+    EQ(ce_sflash_init(&f, &bus, &cfg, fl_wait), 0);
     /* a capacity code above the white list, a wrong maker: storage unavailable */
     e->jedec[2] = 0x1F;
-    EQ(ce_sflash_init(&f, &bus, &cfg, 0), CE_SF_ERR_ID);
+    EQ(ce_sflash_init(&f, &bus, &cfg, fl_wait), CE_SF_ERR_ID);
     EQ(f.size, 0);
     e->jedec[2] = 0x11;
     e->jedec[0] = 0x01;
-    EQ(ce_sflash_init(&f, &bus, &cfg, 0), CE_SF_ERR_ID);
+    EQ(ce_sflash_init(&f, &bus, &cfg, fl_wait), CE_SF_ERR_ID);
     EQ(e->resets, 4);                           /* 2 retries, each with 66/99, per bad init */
     e->jedec[0] = 0xEF;
     /* a chip left mid-operation: garbage ID, busy; init waits, resets and retries */
     e->resets = 0;
     e->garbage_ids = 1;
     e->busy_polls = 3;
-    EQ(ce_sflash_init(&f, &bus, &cfg, 0), 0);
+    EQ(ce_sflash_init(&f, &bus, &cfg, fl_wait), 0);
     EQ(e->resets, 1);
     EQ(f.size, 131072);
     e->fail = 1;
-    EQ(ce_sflash_init(&f, &bus, &cfg, 0), CE_SF_ERR_BUS);
+    EQ(ce_sflash_init(&f, &bus, &cfg, fl_wait), CE_SF_ERR_BUS);
     e->fail = 0;
-    EQ(ce_sflash_init(&f, &bus, &cfg, 0), 0);
+    EQ(ce_sflash_init(&f, &bus, &cfg, fl_wait), 0);
 
     /* program across a page boundary, read back, AND semantics, erase */
     for (i = 0; i < 600; i++)
@@ -783,16 +789,54 @@ static void test_flash(void)
     EQ(e->mem[5000], 0xFF);
     /* a stuck busy bit times out */
     e->stuck_busy = 1;
-    f.cfg.poll_limit = 5;
+    f.cfg.program_ms = 5;
+    f.cfg.sector_erase_ms = 7;
+    fl_waited_ms = 0;
     EQ(ce_sflash_program(&f, 0, buf, 4), CE_SF_ERR_TIMEOUT);
+    EQ(fl_waited_ms, 5);
+    fl_waited_ms = 0;
     EQ(ce_sflash_erase_sector(&f, 1), CE_SF_ERR_TIMEOUT);
+    EQ(fl_waited_ms, 7);
     EQ(ce_sflash_busy(&f), 1);
+    e->stuck_busy = 0;
+    /* a missing time base is refused */
+    EQ(ce_sflash_init(&f, &bus, &cfg, 0), CE_SF_ERR_NOWAIT);
+    EQ(ce_sflash_init(&f, &bus, &cfg, fl_wait), 0);
+    /* an erase that stays busy for 2000 status reads (about 2 s) still completes with the
+     * default limits, and the start/query pair reports busy with a 1 ms retry */
+    EQ(ce_sflash_program(&f, 5000, buf, 8), 0);
+    e->busy_after_cmd = 2000;
+    EQ(ce_sflash_start_erase_all(&f), 0);
+    {
+        unsigned ms = 0, polls = 0;
+        int q;
+        while ((q = ce_sflash_query_erase(&f, &ms)) == 1)
+            polls++;
+        EQ(q, 0);
+        EQ(ms, 1);
+        EQ(polls, 2000);
+    }
+    EQ(e->mem[5000], 0xFF);
+    e->busy_after_cmd = 2;
+    EQ(ce_sflash_program(&f, 5000, buf, 8), 0);
+    e->busy_after_cmd = 2000;
+    fl_waited_ms = 0;
+    EQ(ce_sflash_erase_all(&f), 0);
+    EQ(fl_waited_ms, 2000);
+    EQ(e->mem[5000], 0xFF);
+    e->busy_after_cmd = 2;
+    /* 3-byte addressing: capacities above 16 MB are clamped */
+    e->jedec[2] = 0x1A;                         /* W25Q256 */
+    EQ(ce_sflash_init(&f, &bus, &cfg, fl_wait), 0);
+    EQ(f.size, 16777216);
+    e->jedec[2] = 0x11;
+    EQ(ce_sflash_init(&f, &bus, &cfg, fl_wait), 0);
     t_mix(e->mem, 512);
 
     /* SST26F: SFDP geometry, configuration register, global unlock */
     fl_setup(e, &bus, 1);
-    cfg.type = CE_SFLASH_SST26F;
-    EQ(ce_sflash_init(&f, &bus, &cfg, 0), 0);
+    ce_sflash_set_type(&cfg, CE_SFLASH_SST26F);
+    EQ(ce_sflash_init(&f, &bus, &cfg, fl_wait), 0);
     EQ(f.size, 65536);
     EQ(f.sector_size, 4096);
     EQ(f.sectors, 16);
@@ -815,12 +859,12 @@ static void test_flash(void)
     EQ(ce_sflash_verify_erased(&f, 0), 0);
     EQ(e->mem[4096], buf[6]);                    /* sector 1 untouched */
     e->sfdp[0] = 'X';
-    EQ(ce_sflash_init(&f, &bus, &cfg, 0), CE_SF_ERR_SFDP);
+    EQ(ce_sflash_init(&f, &bus, &cfg, fl_wait), CE_SF_ERR_SFDP);
     EQ(f.size, 0);
     EQ(ce_sflash_read(&f, 0, rd, 1), CE_SF_ERR_RANGE);
     e->sfdp[0] = 'S';
     e->sfdp[6] = 0;                             /* no parameter header: rusEFI asserts */
-    EQ(ce_sflash_init(&f, &bus, &cfg, 0), CE_SF_ERR_SFDP);
+    EQ(ce_sflash_init(&f, &bus, &cfg, fl_wait), CE_SF_ERR_SFDP);
     t_mix(e->mem, 512);
 }
 

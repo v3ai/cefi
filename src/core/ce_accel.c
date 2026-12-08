@@ -36,7 +36,6 @@ void ce_accel_defaults(ce_accel_cfg *cfg)
 {
     cfg->use_imu = 0;
     cfg->dev = 0;
-    cfg->lis3dsh_antialias = 0xC0;
 }
 
 static int rd(ce_accel *a, p_u8 cmd, p_u8 *out, size_t n)
@@ -97,7 +96,10 @@ int ce_accel_init(ce_accel *a, const ce_spi *bus, const ce_accel_cfg *cfg)
         p_u8 c;
         c = (p_u8)(L3D_CR4_XYZEN | L3D_ODR_50);
         wr(a, L3D_CTRL4, &c, 1);
-        c = (p_u8)(L3D_FS_4G | a->cfg.lis3dsh_antialias);
+        /* rusEFI's lis3dsh.c ORs the anti-aliasing bits in only under LIS3DSH_USE_ADVANCED
+         * (FALSE, no board sets it), so CTRL_REG5 is the full scale alone; no BDU bits in
+         * CTRL_REG4/6 either */
+        c = L3D_FS_4G;
         wr(a, L3D_CTRL5, &c, 1);
         c = L3D_CR6_ADD_INC;
         wr(a, L3D_CTRL6, &c, 1);

@@ -14,7 +14,6 @@ typedef enum { CE_ACCEL_NONE = 0, CE_ACCEL_LIS302DL = 3, CE_ACCEL_LIS3DSH = 4 } 
 typedef struct ce_accel_cfg {
     p_u8 use_imu;               /* useSpiImu: publish the readings */
     p_u8 dev;                   /* chip select index for the SPI callback (accelerometerCsPin) */
-    p_u8 lis3dsh_antialias;     /* LIS3DSH_ACC_BW_50HZ (0xC0) as accelerometer.cpp configures it */
 } ce_accel_cfg;
 
 typedef struct ce_accel {

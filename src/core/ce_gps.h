@@ -44,6 +44,9 @@ void ce_gps_init(ce_gps *g, const ce_gps_hooks *hooks);
 /* nmea_valid_checksum: 0 when the message ("$...*hh", lower case hex) is right, else
  * CE_NMEA_CHECKSUM_ERR. */
 int ce_nmea_valid_checksum(const char *message);
+/* rusEFI's atoff (efistringutil.cpp) with its quirks: NaN for strings over 99 characters
+ * or with an 'n'; the value -311223344 (ATOI_ERROR_CODE) for what safe_atoi rejects. */
+float ce_atoff(const char *param);
 /* nmea_get_message_type */
 int ce_nmea_message_type(const char *message);
 /* gps_location: parses one message into `loc`. GPGGA gives decimal degrees, GPRMC leaves

@@ -1,12 +1,11 @@
 /* ce_sent.c - SENT (SAE J2716) decoder (universal C).
  * Translated from rusEFI firmware/libfirmware/sent/src/sent_decoder.cpp and
- * sent_decoder.h, firmware/hw_layer/drivers/sent/sent.cpp (channel routing),
+ * sent_decoder.h, firmware/hw_layer/drivers/sent/sent.cpp (channel routing, ce_sent_on_frame),
  * firmware/controllers/sensors/tps.cpp (decodeTpsSentValue),
  * firmware/init/sensor/init_fluid_pressure.cpp (GM fuel pressure) and
  * libfirmware/sent/include/sent_gm_fuel_sensor.h at 4185dc5, (C) rusEFI contributors,
  * GPL v3. The class became a struct and functions; the state machine and every
- * constant are unchanged. Deviations: unit-time calculation cannot produce 0 (rusEFI
- * would divide by zero on a pulse under 34 clocks), intervals are computed without
+ * constant are unchanged. Deviations: intervals are computed without
  * out-of-range signed/unsigned conversions, the error rate has no 0/0, the GM pressure
  * uses *50 for *100/2 (same value, no division of a negative number). */
 #include "ce_sent.h"
@@ -124,11 +123,10 @@ void ce_sent_init(ce_sent *c)
 
 static void calc_tpu(ce_sent *c, p_u32 clocks)
 {
-    /* int division with rounding; never 0 (deviation, see the file header) */
+    /* int division with rounding; may be 0 for a pulse under 34 clocks, as in rusEFI
+     * (only reachable in CALIB, where it is guarded; interval_of() guards the rest) */
     c->tick_per_unit = (clocks + (p_u32)((SYNC_INTERVAL + OFFSET_INTERVAL) / 2)) /
                        (p_u32)(SYNC_INTERVAL + OFFSET_INTERVAL);
-    if (c->tick_per_unit == 0)
-        c->tick_per_unit = 1;
 }
 
 static int is_sync(const ce_sent *c, p_u32 clocks)
@@ -141,11 +139,15 @@ static int is_sync(const ce_sent *c, p_u32 clocks)
 /* pulse length in units minus 12, or -1 when under 12 (rusEFI: a negative int) */
 static long interval_of(const ce_sent *c, p_u32 clocks)
 {
-    p_u32 q = (clocks + c->tick_per_unit / 2) / c->tick_per_unit;
+    p_u32 q;
+    if (c->tick_per_unit == 0)   /* unreachable after a sync pulse; guard only */
+        return -1;
+    q = (clocks + c->tick_per_unit / 2) / c->tick_per_unit;
     if (q < (p_u32)OFFSET_INTERVAL)
         return -1;
     q -= (p_u32)OFFSET_INTERVAL;
-    return q > 0x7FFFFFFu ? 0x7FFFFFFL : (long)q;
+    /* rusEFI's (int) of an out-of-range uint32 is implementation-defined; saturate */
+    return q > 0x7FFFFFFFu ? 0x7FFFFFFFL : (long)q;
 }
 
 static int fast_decode(ce_sent *c, p_u32 clocks)
@@ -413,4 +415,42 @@ long ce_sent_gm_pressure(long sig0, long sig1)
 {
     /* sent_gm_fuel_sensor.h gm_GetPressure(): 0.001 atm, about 10 units per atm */
     return (sig0 - 198 + 10 + sig1 - 202 + 10) * 50;
+}
+
+int ce_sent_get_value(const ce_sent *ch, float *v)
+{
+    p_u16 sig0;
+    if (ce_sent_get_signals(ch, 0, &sig0, 0) != 0)
+        return -1;
+    *v = (float)sig0;
+    return 0;
+}
+
+void ce_sent_on_frame(const ce_sent_cfg *cfg, const ce_sent *ch, unsigned n, ce_sent_out *out)
+{
+    p_u16 sig0 = 0, sig1 = 0;
+    out->value0 = 0;
+    out->value1 = 0;
+    out->error_rate = 0.0f;
+    out->tps_valid = 0;
+    out->tps = 0.0f;
+    out->fp_valid = 0;
+    out->fp_raw = 0.0f;
+    if (ce_sent_get_signals(ch, 0, &sig0, &sig1) != 0)
+        return;
+    if (n == 0) {               /* "report only for first channel" */
+        out->value0 = sig0;
+        out->value1 = sig1;
+        out->error_rate = 100.0f * ce_sent_error_rate(ch);
+    }
+    /* sentTpsDecode: only with a digital TPS and this channel selected */
+    if (cfg->etb_type != CE_SENT_ETB_NONE && cfg->etb_input == n + 1u) {
+        out->tps = ce_sent_tps(cfg, (float)sig0);
+        out->tps_valid = 1;
+    }
+    /* sentPressureDecode: GM type only */
+    if (cfg->fp_input == n + 1u && cfg->fp_type == CE_SENT_FP_GM) {
+        out->fp_raw = ((float)sig0 + (float)sig1) / 2.0f;
+        out->fp_valid = 1;
+    }
 }

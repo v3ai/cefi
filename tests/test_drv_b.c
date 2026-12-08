@@ -719,6 +719,38 @@ static void test_gps(void)
     EQ(ce_nmea_valid_checksum("$GPRMC,1"), CE_NMEA_CHECKSUM_ERR);
     EQ(ce_nmea_valid_checksum("$GPRMC,1*"), CE_NMEA_CHECKSUM_ERR);     /* rusEFI reads past the end */
     EQ(ce_nmea_valid_checksum("$GPRMC,1*4"), CE_NMEA_CHECKSUM_ERR);
+    /* a byte >= 0x80 is XORed as unsigned char on every target (checksum 0xce) */
+    EQ(ce_nmea_valid_checksum("$GPXXX,\xb0,1*ce"), 0);
+    EQ(ce_nmea_valid_checksum("$GPXXX,\xb0,1*cf"), CE_NMEA_CHECKSUM_ERR);
+    /* atoff: bit patterns of rusEFI's own atoff (efistringutil.cpp, 4185dc5) */
+    {
+        static const struct { const char *s; p_u32 bits; } af[] = {
+            {"00000000000000000002147483647", 0x4f000000UL}, {"-2147483648", 0xcf000000UL},
+            {"2147483647", 0x4f000000UL}, {"2147483648", 0xcd946722UL},
+            {"311223344", 0x4d946722UL}, {"-311223344", 0xcd946722UL},
+            {"311223344.5", 0x4d946722UL}, {"5.311223344", 0x40a9f58bUL},
+            {"0012.0034", 0x41400dedUL}, {"  12", 0x41400000UL},
+            {"\f\v12.5", 0x41480000UL}, {"      12", 0xcd946722UL},
+            {"12.", 0xcd946722UL}, {".5", 0xcd946722UL}, {"-0.5", 0x3f000000UL},
+            {"-3.25", 0xc0300000UL}, {"1e5", 0x3f800000UL}, {"0", 0UL}, {"000", 0UL},
+            {"-", 0xcd946722UL}, {"+7.5", 0x40f00000UL}, {"12345678901", 0xcd946722UL},
+            {"00012345678901", 0xcd946722UL},
+            {"5.00000000000000000002147483647", 0x40a00000UL}, {"1.2.3", 0x3f804189UL},
+            {"nan", 0x7fc00000UL}, {"abc", 0xcd946722UL}, {"", 0xcd946722UL},
+            {"5.", 0xcd946722UL}, {"10.123456789", 0x4121f9aeUL}, {"49.5", 0x42460000UL},
+            {"003", 0x40400000UL}, {"-0", 0UL}, {"  -2147483648.1", 0xcf000000UL}
+        };
+        size_t k;
+        char big[130];
+        for (k = 0; k < P_ARRAY_LEN(af); k++)
+            EQ(fbits(ce_atoff(af[k].s)), af[k].bits);
+        memset(big, '1', 99);
+        big[99] = '\0';
+        CHECK(fbits(ce_atoff(big)) != 0x7fc00000UL);
+        memset(big, '1', 100);
+        big[100] = '\0';
+        EQ(fbits(ce_atoff(big)), 0x7fc00000UL);
+    }
     /* messages that would crash rusEFI (too few fields) are dropped */
     memset(&loc, 0, sizeof(loc));
     ce_gps_location(&loc, "$GPGGA,123519,*5b");
@@ -1017,7 +1049,7 @@ static void test_accel(void)
     EQ(ce_accel_init(&a, &spi, &cfg), CE_ACCEL_LIS3DSH);
     EQ(e.nw, 3);
     EQ(e.writes[0][0], 0x20); EQ(e.writes[0][1], 0x57);          /* CTRL_REG4: XYZ | 50 Hz */
-    EQ(e.writes[1][0], 0x24); EQ(e.writes[1][1], 0xC8);          /* CTRL_REG5: 4 g | 50 Hz filter */
+    EQ(e.writes[1][0], 0x24); EQ(e.writes[1][1], 0x08);          /* CTRL_REG5: 4 g only (no ADVANCED antialiasing) */
     EQ(e.writes[2][0], 0x25); EQ(e.writes[2][1], 0x10);          /* CTRL_REG6: address increment */
     EQ(ce_accel_read_mg(&a, mg), 0);
     NEAR((long)(mg[0] * 100.0f), 12288, 1);      /* 1024 * 0.12 mg */

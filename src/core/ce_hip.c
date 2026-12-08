@@ -46,10 +46,10 @@ void ce_hip_defaults(ce_hip_cfg *cfg)
 {
     cfg->enabled = 0;
     cfg->use_advanced_mode = 0;
-    cfg->prescaler = 6;              /* hip9011Prescaler: 16 MHz, rusEFI's default */
-    cfg->gain = 1.0f;                /* hip9011Gain */
-    cfg->cylinder_bore = 80.0f;      /* cylinderBore */
-    cfg->window_start = 15.0f;       /* knockDetectionWindowStart */
+    cfg->prescaler = 6;              /* cefi choice: rusEFI has no such tune field (fixed in hip9011_logic) */
+    cfg->gain = 1.0f;                /* cefi choice: rusEFI has no such tune field */
+    cfg->cylinder_bore = 87.5f;      /* cylinderBore: engine_configuration.cpp:574 */
+    cfg->window_start = 20.0f;       /* knockDetectionWindowStart = 15 + 5, engine_configuration.cpp:324 */
     cfg->sampling_duration = 45.0f;  /* knockSamplingDuration */
     cfg->spi_dev = 0;
 }
