@@ -66,6 +66,7 @@ int main(void)
     test_ts();
     test_feat();
     test_rfuel();
+    test_prot();
     test_log();
     test_wbf();
     test_stim();
