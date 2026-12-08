@@ -3,7 +3,9 @@
 #
 #   ./build.sh fw        firmware for one board (arm-none-eabi-gcc), BOARD=name,
 #                        default miata-ecus; boards are src/boards/<name>/board.h
-#                        -> build/fw/<board>/cefi.elf .bin .hex
+#                        -> build/fw/<board>/cefi.elf .bin .hex. A board for another MCU
+#                        family has a file src/boards/<name>/plat (src/plat/stm32h7: the
+#                        STM32H743, Cortex-M7); the default platform is src/plat/stm32f4
 #   ./build.sh boards    firmware for every board
 #   ./build.sh stim      the trigger stimulator firmware (STM32F407 Discovery), see
 #                        docs/BENCH.md -> build/fw/stim/stim.elf .bin .hex
@@ -17,6 +19,8 @@
 #   ./build.sh armtest   the same tests built for the Cortex-M4 and run in QEMU
 #                        (qemu-system-arm, semihosting); the output digest must
 #                        match the host run
+#   ./build.sh armtest7  the same tests for the Cortex-M7 (the STM32H7 core, FPv5 single
+#                        precision) on QEMU mps2-an500: QEMU has no STM32H7 machine
 #   ./build.sh bench     instructions per trigger tooth (12 cyl COP/seq, 60-2, 8000 rpm;
 #                        cefi's decoders against rusEFI's shapes) on the Cortex-M4 in
 #                        QEMU (tools/bench.c)
@@ -25,7 +29,7 @@
 #                        build/trigdump, every trigger shape as rusEFI's triggers.txt;
 #                        build/trigcap, rusEFI's trigger capture tests (tests/capture)
 #   ./build.sh all       test, tools and their tests, strict, every board's fw, the stim
-#                        fw and its QEMU boot, armtest
+#                        fw and its QEMU boot, armtest, armtest7
 #   ./build.sh clean
 #
 # Env: BENCH_OPT (optimisation flag for bench, default -O2), CC (host compiler, default cc), CROSS (default arm-none-eabi-), JOBS, BOARD,
@@ -106,6 +110,10 @@ strict() {
 
 ARMFLAGS="-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard $FPFLAGS \
 -ffunction-sections -fdata-sections"
+# the STM32H7 boards (src/boards/<name>/plat says stm32h7): Cortex-M7 with the
+# single-precision FPv5 (the double-precision unit is not used: UNIVERSAL_C.md)
+ARMFLAGS_M7="-mcpu=cortex-m7 -mthumb -mfpu=fpv5-sp-d16 -mfloat-abi=hard $FPFLAGS \
+-ffunction-sections -fdata-sections"
 
 # The on-board wideband controller's firmware (a binary for its STM32F103, e.g. the
 # rusEFI wideband project built for this board), linked in for the "flash wideband"
@@ -151,7 +159,18 @@ firmware() {
     FW=build/fw/$BOARD
     rm -rf "$FW"
     mkdir -p "$FW"
-    PLAT=src/plat/stm32f4
+    # the platform of the board: STM32F4 unless the board directory says otherwise
+    # (a file "plat" holding the src/plat directory name)
+    PLATNAME=stm32f4
+    [ -f "src/boards/$BOARD/plat" ] && PLATNAME=$(sed -n '1p' "src/boards/$BOARD/plat")
+    PLAT=src/plat/$PLATNAME
+    [ -d "$PLAT" ] || { echo "fw: board $BOARD wants platform '$PLATNAME', no $PLAT" >&2; exit 1; }
+    ARMFLAGS_KEEP=$ARMFLAGS
+    IRQS="EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 CAN1_RX0 CAN2_RX0"
+    if [ "$PLATNAME" = stm32h7 ]; then
+        ARMFLAGS=$ARMFLAGS_M7
+        IRQS="EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 FDCAN1_IT0 FDCAN2_IT0"
+    fi
     # The core is universal C; the platform files are the isolated, chip-specific
     # part (UNIVERSAL_C.md section 11) and are built as C99 for the register
     # access idioms, still with every warning an error.
@@ -165,12 +184,13 @@ firmware() {
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/wbo_image.c" -o "$FW/wbo_image.o"
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
-        -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
+        -T $PLAT/*.ld -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
         "$FW"/*.o -o "$FW/cefi.elf"
+    ARMFLAGS=$ARMFLAGS_KEEP
     # startup.c gives these handlers weak defaults (the stim firmware needs none of
     # them); the engine firmware must define each, or an edge would hang it there
     dh=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "Default_Handler" { print $1 }')
-    for h in EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 CAN1_RX0 CAN2_RX0; do
+    for h in $IRQS; do
         a=$(${CROSS}nm "$FW/cefi.elf" | awk -v n="${h}_IRQHandler" '$3 == n { print $1 }')
         if [ -z "$a" ] || [ "$a" = "$dh" ]; then
             echo "build.sh: ${h}_IRQHandler is not defined in the engine firmware" >&2
@@ -234,6 +254,31 @@ armtest() {
         echo "armtest: Cortex-M4 output identical to the host ($a)"
     else
         echo "armtest: host '$h' differs from Cortex-M4 '$a'" >&2
+        exit 1
+    fi
+}
+
+# The same tests built for the Cortex-M7 of the STM32H7 (single-precision FPv5, as the H7
+# boards are built) and run in QEMU's mps2-an500 (Cortex-M7). QEMU has no STM32H7 machine,
+# so this checks the core on the M7 instruction set and FPU, not the H7 peripherals.
+armtest7() {
+    find_cross
+    command -v qemu-system-arm >/dev/null 2>&1 || { echo "armtest7: qemu-system-arm not found" >&2; exit 1; }
+    mkdir -p build/armtest7
+    # shellcheck disable=SC2086
+    ${CROSS}gcc -std=c89 $ARMFLAGS_M7 -O2 -g -Isrc/core -Itests \
+        -nostartfiles --specs=rdimon.specs -T src/plat/qemu/mps2.ld \
+        src/plat/qemu/start.c $CORE $TESTS -o build/armtest7/cefi_test.elf -lrdimon
+    qemu-system-arm -M mps2-an500 -nographic -monitor none -serial none \
+        -semihosting-config enable=on,target=native \
+        -kernel build/armtest7/cefi_test.elf | tee build/armtest7/test.out
+    [ -f build/host/test.out ] || host_test >/dev/null
+    h=$(grep '^digest' build/host/test.out)
+    a=$(grep '^digest' build/armtest7/test.out)
+    if [ "$h" = "$a" ]; then
+        echo "armtest7: Cortex-M7 output identical to the host ($a)"
+    else
+        echo "armtest7: host '$h' differs from Cortex-M7 '$a'" >&2
         exit 1
     fi
 }
@@ -319,10 +364,11 @@ case ${1:-fw} in
     test)    host_test; tools_test ;;
     strict)  strict ;;
     armtest) armtest ;;
+    armtest7) armtest7 ;;
     bench)   bench ;;
     ini)     ini ;;
     tools)   tools ;;
-    all)     host_test; tools_test; strict; all_boards; stim; stimboot; armtest ;;
+    all)     host_test; tools_test; strict; all_boards; stim; stimboot; armtest; armtest7 ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,28p' "$0"; exit 1 ;;
+    *)       sed -n '2,36p' "$0"; exit 1 ;;
 esac

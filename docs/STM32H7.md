@@ -1,0 +1,80 @@
+# STM32H7 platform
+
+`src/plat/stm32h7/` runs the engine core on an STM32H743 (Cortex-M7, 2 MB flash, 1 MB
+RAM). It mirrors `src/plat/stm32f4/`: the same `hw.h` interface, the same `board.h`
+contract (`board_cfg.h`), the same structure of files. A board selects it with a file
+`src/boards/<name>/plat` containing `stm32h7`; `BOARD=proteus-h7 ./build.sh fw` builds the
+one board there is. **Nothing here has run on a chip yet** (see Verification).
+
+The registers are cefi's own (`stm32h7.h`, from ST RM0433); no ChibiOS or HAL is built.
+rusEFI's `firmware/hw_layer/ports/stm32/stm32h7` is not in the checkout the port reads
+(rusEFI 4185dc5: `rusefi.mk` names it but only `config/stm32h7ems/efifeatures.h` exists),
+so the values come from ChibiOS's STM32H7xx port, which rusEFI builds with
+(`hal_lld.c` clock set-up, `LLD/ADCv4`, `FDCANv2`, `OTGv1`), and from rusEFI's H7 board
+files (uaEFI H723, Atlas). Where a register or bit is written by number it is checked
+against ST's CMSIS `stm32h743xx.h` by `tools/stm32h7_regcheck.c` (static assertions, run
+by hand with a rusEFI checkout; the command is in the file).
+
+## What is where
+
+| | F4 | H7 |
+|---|---|---|
+| Core | 168 MHz Cortex-M4F | 400 MHz Cortex-M7 (VOS1, LDO), HCLK 200, APB 100, timers 200 MHz |
+| Code | flash, 1 MB part: sectors 0-10 | flash bank 1 (first 1 MB) |
+| Variables, stack | SRAM | DTCM (128 KB, zero wait states, uncached, no DMA) |
+| DMA buffers | SRAM | first 32 KB of SRAM1 (`.dma`), MPU region non-cacheable |
+| Caches | ART accelerator | I- and D-cache on; D-cache invalidated over the tune sector after a burn |
+| Tune | sector 11, 128 KB, stalls the CPU while erasing | last sector of bank 2 (0x081E0000), no stall: code runs from bank 1 |
+| Clock | HSE measured on TIM11 (HSE/RTCPRE) | HSE measured on TIM17 (TI1SEL = HSE 1 MHz clock) against the 64 MHz HSI; PLL1 800 MHz VCO /2; PLL3 for 48 MHz USB; either falls back to HSI |
+| ADC | ADC1 12 bit, 21 MHz, DMA2 S0 | ADCv4 12 bit, 16 MHz, linearity-calibrated, DMA2 S0 via DMAMUX1; channels are the H7's INPn numbers |
+| Knock | ADC3 + DMA2 S1, 218.75 kHz | ADC3 + DMA2 S1 via DMAMUX1, 225.35 kHz |
+| CAN | bxCAN | FDCAN, classic frames, 500 kbit/s from an 80 MHz kernel clock (PLL1_Q) |
+| SD | SPI v1 | SPI v2: one frame per transaction, 20 MHz |
+| USB | OTG FS at 0x50000000 | USB2 OTG FS at 0x40080000, same core; GCCFG without VBUS sense, B-session forced valid |
+| DFU | ROM at 0x1FFF0000 | ROM at 0x1FF09800 |
+
+## Flash tune storage
+
+The H7 flash is programmed in 256-bit words, each once: the ECC covers the whole word.
+The F4's record format (magic, length, page, CRC-32) is kept, padded to whole 32-byte
+words and written in one pass (`src/core/ce_flash256.c`, universal C, tested on the host
+against a flash model that fails on a second program of a word and on a power failure at
+every word of a save). Its magic is not written last as on the F4 (a word cannot be
+programmed twice), so a record cut short is rejected by its CRC.
+
+A power failure while a word is being programmed can leave an ECC error that faults on
+read. Every flash access in `flash.c` is guarded by a magic in a no-init RAM word; if the
+CPU resets with it set, the next start erases the sector and boots on the defaults rather
+than faulting in a loop. As on the F4, a power failure between the erase and the first
+record of a full sector loses the tune.
+
+## Verification
+
+QEMU has no STM32H7 machine (`qemu-system-arm -machine help` lists only the F4-class
+`netduinoplus2`/`olimex-stm32-h405` and the generic MPS2 boards), so the platform
+code cannot run. What is checked instead:
+
+- the firmware builds with `arm-none-eabi-gcc` for the Cortex-M7 (`-mcpu=cortex-m7
+  -mfpu=fpv5-sp-d16 -mfloat-abi=hard`: single precision only, no double instruction in the
+  image), every warning an error; the linker script asserts the code fits bank 1 and the
+  stack space;
+- `./build.sh armtest7` runs the whole test suite on QEMU's Cortex-M7 (`mps2-an500`) and
+  its digest must equal the host's: the core on the M7 core and FPv5, not the peripherals;
+- `tools/stm32h7_regcheck.c` checks every register address, IRQ number and bit position
+  against ST's CMSIS header;
+- `tests/test_h7.c` tests the PLL arithmetic, the FDCAN bit timing (against rusEFI's own
+  H7 constants) and message elements, and the flash tune store; `tests/test_board_proteus_h7.c`
+  checks the board header, including that every ADC channel number is the pin the F4
+  header uses for the same function.
+
+Not verifiable without hardware, and so the first things to try on a board: the HSE
+measurement (TIM17 input selection; on a wrong guess the board's `BOARD_HSE_HZ` is used),
+ADC calibration and sample timing, the SPI v2 byte transactions with a real card, FDCAN
+on a bus, USB enumeration (VBUS-less set-up), the ROM-bootloader jump, the flash
+program/erase sequence and the cache and MPU set-up.
+
+## Limits
+
+STM32H743 only (the H723 has a single 1 MB flash bank, a different ADC3 and other RAM);
+LDO supply (not the SMPS option); no ITCM code, no I2C, ICU, hardware PWM, backup SRAM or
+option bytes (as on the F4 platform).
