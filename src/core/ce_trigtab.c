@@ -112,6 +112,9 @@ static int win_fits(const ce_shape *sh, int r, const p_u32 *d)
     p_u64 a, b;
     p_s32 ng[8];
 
+    /* a window of 1..8 gaps; anything else never fits (and would leave ng unset) */
+    if (sh->win < 1 || sh->win > 8)
+        return 0;
     for (j = 0; j < sh->win; j++) {
         ng[j] = sh_gap(sh, r - 1 - j);
         if (d[j] == 0u)
