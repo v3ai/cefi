@@ -99,6 +99,22 @@ static int outputs_changed(const ce_cfg *a, const ce_cfg *b)
 
 /* the trigger, cylinder count and output assignment: changing these restarts the
    engine core */
+/* the cam inputs of the rusEFI trigger (ce_tcam), all but the offsets, which are live */
+static int cams_changed(const ce_cfg *a, const ce_cfg *b)
+{
+    return a->vvt_cam_mode1 != b->vvt_cam_mode1 || a->vvt_cam_mode2 != b->vvt_cam_mode2 ||
+           a->vvt_cam_sync != b->vvt_cam_sync || a->vvt_cam_inv != b->vvt_cam_inv ||
+           a->vvt_cam_in1 != b->vvt_cam_in1 || a->vvt_cam_in2 != b->vvt_cam_in2 ||
+           a->vvt_cam_in3 != b->vvt_cam_in3 || a->vvt_cam_in4 != b->vvt_cam_in4 ||
+           a->vvt_cam_maxrpm != b->vvt_cam_maxrpm || a->vvt_cam_2jz_pos != b->vvt_cam_2jz_pos ||
+           a->vvt_cam_2jz_prec != b->vvt_cam_2jz_prec || a->vvt_cam_gap_on != b->vvt_cam_gap_on ||
+           a->vvt_cam_gap_n != b->vvt_cam_gap_n ||
+           a->vvt_cam_gfrom1 != b->vvt_cam_gfrom1 || a->vvt_cam_gto1 != b->vvt_cam_gto1 ||
+           a->vvt_cam_gfrom2 != b->vvt_cam_gfrom2 || a->vvt_cam_gto2 != b->vvt_cam_gto2 ||
+           a->vvt_cam_gfrom3 != b->vvt_cam_gfrom3 || a->vvt_cam_gto3 != b->vvt_cam_gto3 ||
+           a->vvt_cam_gfrom4 != b->vvt_cam_gfrom4 || a->vvt_cam_gto4 != b->vvt_cam_gto4;
+}
+
 static int layout_changed(const ce_cfg *a, const ce_cfg *b)
 {
     return a->trigger_type != b->trigger_type || a->trigger_invert != b->trigger_invert ||
@@ -107,7 +123,7 @@ static int layout_changed(const ce_cfg *a, const ce_cfg *b)
            a->trig_cam != b->trig_cam || a->trig_shape != b->trig_shape ||
            a->trig_rusefi != b->trig_rusefi || a->trig_rf_cam != b->trig_rf_cam ||
            a->trig_rf_teeth != b->trig_rf_teeth || a->trig_rf_skip != b->trig_rf_skip ||
-           outputs_changed(a, b);
+           cams_changed(a, b) || outputs_changed(a, b);
 }
 
 /* those settings, and the firing order that goes with the cylinder count, from b */
@@ -125,6 +141,27 @@ static void keep_layout(ce_cfg *a, const ce_cfg *b)
     a->trig_rf_cam = b->trig_rf_cam;
     a->trig_rf_teeth = b->trig_rf_teeth;
     a->trig_rf_skip = b->trig_rf_skip;
+    a->vvt_cam_mode1 = b->vvt_cam_mode1;
+    a->vvt_cam_mode2 = b->vvt_cam_mode2;
+    a->vvt_cam_sync = b->vvt_cam_sync;
+    a->vvt_cam_inv = b->vvt_cam_inv;
+    a->vvt_cam_in1 = b->vvt_cam_in1;
+    a->vvt_cam_in2 = b->vvt_cam_in2;
+    a->vvt_cam_in3 = b->vvt_cam_in3;
+    a->vvt_cam_in4 = b->vvt_cam_in4;
+    a->vvt_cam_maxrpm = b->vvt_cam_maxrpm;
+    a->vvt_cam_2jz_pos = b->vvt_cam_2jz_pos;
+    a->vvt_cam_2jz_prec = b->vvt_cam_2jz_prec;
+    a->vvt_cam_gap_on = b->vvt_cam_gap_on;
+    a->vvt_cam_gap_n = b->vvt_cam_gap_n;
+    a->vvt_cam_gfrom1 = b->vvt_cam_gfrom1;
+    a->vvt_cam_gto1 = b->vvt_cam_gto1;
+    a->vvt_cam_gfrom2 = b->vvt_cam_gfrom2;
+    a->vvt_cam_gto2 = b->vvt_cam_gto2;
+    a->vvt_cam_gfrom3 = b->vvt_cam_gfrom3;
+    a->vvt_cam_gto3 = b->vvt_cam_gto3;
+    a->vvt_cam_gfrom4 = b->vvt_cam_gfrom4;
+    a->vvt_cam_gto4 = b->vvt_cam_gto4;
     a->cylinders = b->cylinders;
     a->pin_tach = b->pin_tach;
     a->pin_iacv = b->pin_iacv;
@@ -171,6 +208,10 @@ static void apply_page(void)
     cfg = cand;                           /* the interrupts only read eng.cur, not cfg */
     irq_disable();
     eng.trig.offset = (p_s32)cfg.trigger_offset * 10;   /* live: set timing with a light */
+    eng.trig.rf.cam.cfg.offset[0] = (float)cfg.vvt_cam_off1 * 0.1f;   /* rusEFI vvtOffsets */
+    eng.trig.rf.cam.cfg.offset[1] = (float)cfg.vvt_cam_off2 * 0.1f;
+    eng.trig.rf.cam.cfg.offset[2] = (float)cfg.vvt_cam_off3 * 0.1f;
+    eng.trig.rf.cam.cfg.offset[3] = (float)cfg.vvt_cam_off4 * 0.1f;
     eng.tune_ok = 1;
     irq_enable();
 }

@@ -295,8 +295,11 @@ const char *ce_cfg_check(const ce_cfg *c)
     if (c->trigger_type > CE_TRIG_RUSEFI)
         return "unknown trigger type";
     if (c->trigger_type == CE_TRIG_RUSEFI) {
-        const char *m = ce_trigrf_check(c->trig_rusefi, c->trig_rf_cam, c->trig_rf_teeth,
-                                        c->trig_rf_skip, c->cylinders);
+        const char *m;
+        ce_tcam_cfg k;
+        ce_tcam_cfg_tune(&k, c);
+        m = ce_trigrf_check(c->trig_rusefi, c->trig_rf_cam, c->trig_rf_teeth,
+                            c->trig_rf_skip, c->cylinders, &k);
         if (m)
             return m;
     }

@@ -13,6 +13,7 @@
 #include "ce_trigrf.h"
 #include "ce_tt.h"
 #include "ce_stim.h"
+#include "ce_fmath.h"
 
 #define MAXLOG 6000
 #define MAXPAT (2 * CE_TW_MAX_PHASE + 64)
@@ -579,10 +580,10 @@ static void phase_hook(void)
     rem = s->e.trig.rf.d.sync_counter % 2;
     if (d > CE_REV - 100 && d < CE_REV + 100)
         rem ^= 1;
-    shift = ce_trigrf_sync_phase(&s->e.trig, 2, rem);
+    shift = ce_f2i_round(ce_tcam_sync_phase(&s->e.trig.rf.cam, 2, rem) * 100.0f);
     CHECK(shift == 0 || shift == CE_REV);
-    EQ(ce_trigrf_sync_phase(&s->e.trig, 2, 2), 0);    /* refused, as rusEFI's assert */
-    EQ(ce_trigrf_sync_phase(&s->e.trig, 1, 0), 0);
+    EQ(ce_f2i_round(ce_tcam_sync_phase(&s->e.trig.rf.cam, 2, 2)), 0);   /* refused, as rusEFI's assert */
+    EQ(ce_f2i_round(ce_tcam_sync_phase(&s->e.trig.rf.cam, 1, 0)), 0);
     run(s, 3000, 2);
     EQ(s->e.trig.sync, CE_SYNC_FULL);
     EQ(s->e.trig.syncs, 2);
@@ -768,6 +769,342 @@ static void noise(void)
     EQ(s->bad_angle, 0);
 }
 
+/* ---------------------------------------------------------------- the cam input */
+
+/* channel 1 edges: a rusEFI cam shape (vvt_type, a TT_ number) with its sync event at
+   engine angle `at` (cdeg); vvt_type < 0: one tooth, rising at `at`, 20 deg wide */
+static void add_cam(sim *s, int vvt_type, p_s32 at)
+{
+    static ce_trig ct;
+    static ce_stim_edge ce[2 * CE_TW_MAX_PHASE];
+    int i, n;
+
+    if (vvt_type < 0) {
+        edge_at(s, at, 1, 1);
+        edge_at(s, at + 2000L, 1, 0);
+        sort_pat(s);
+        return;
+    }
+    ce_trig_init(&ct, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+    if (ce_trig_rusefi(&ct, vvt_type, 1, 0, 0) != 0) {
+        CHECK(0);
+        return;
+    }
+    n = ce_trigrf_edges(&ct, at - ct.rf.ph[0], ce, 2 * CE_TW_MAX_PHASE);
+    for (i = 0; i < n && s->npat < MAXPAT; i++) {
+        s->pat[s->npat] = ce[i];
+        s->pat[s->npat++].ch = 1;
+    }
+    sort_pat(s);
+}
+
+static void drop_cam(sim *s)
+{
+    int i, n = 0;
+
+    for (i = 0; i < s->npat; i++)
+        if (s->pat[i].ch != 1)
+            s->pat[n++] = s->pat[i];
+    s->npat = n;
+}
+
+/* sparks and squirts logged from log index `from` */
+static int fires(const sim *s, int from)
+{
+    int i, n = 0;
+
+    for (i = from; i < s->n; i++)
+        if (!s->lon[i] && (CE_IS_INJ(s->lo[i]) || CE_IS_IGN(s->lo[i])))
+            n++;
+    return n;
+}
+
+/* the engine angle of the crank shape's sync point (cdeg) */
+static p_s32 crank_sync(const sim *s)
+{
+    return ce_wrap(s->e.trig.rf.ph[0] + s->e.trig.offset, CE_CYCLE);
+}
+
+static p_s32 vvt10(const sim *s)
+{
+    return ce_f2i_round(ce_tcam_vvt(&s->e.trig.rf.cam, 0, 0) * 10.0f);
+}
+
+/* a crank-only rusEFI shape, cam input 1 (ce_tcam) on channel 1 */
+static void sim_cam(sim *s, int type, p_s32 off, int vvt_mode, int vvt_off10)
+{
+    sim_init(s, type, 0, off);
+    set_order(&s->c, 4, "1342");
+    s->c.ign_mode = CE_IGN_COP;
+    s->c.inj_mode = CE_INJ_SEQ;
+    s->c.vvt_cam_in1 = 1;
+    s->c.vvt_cam_mode1 = (p_u8)vvt_mode;
+    s->c.vvt_cam_off1 = (p_s16)vvt_off10;
+}
+
+/* 60-2 on the crank and a one-tooth cam: half sync until the cam tooth, then full sync,
+   coil on plug and sequential at the right cylinders; the cam position (VVT); the cam
+   lost, a crank error, a stall */
+static void engine_cam_60_2(void)
+{
+    sim *s = &S;
+    p_s32 cs;
+    p_u32 e0, l0;
+    int i, n0;
+
+    sim_cam(s, CE_TT_TOOTHED_WHEEL_60_2, -11400L, CE_VVT_SINGLE_TOOTH, 1000);
+    pat_60_2(s, -11400L);
+    if (!sim_start(s))
+        return;
+    cs = crank_sync(s);
+    EQ(cs, 72000L - 11400L);
+    /* rusEFI's single tooth names the crank turn it is seen in as the first one after
+       the sync point (syncEnginePhase(2, 0)): the cam tooth at 100 deg ATDC 1 */
+    add_cam(s, -1, 10000L);
+    steady(s, 3000, 1, "60-2 + one-tooth cam COP/seq 3000");
+    EQ(s->e.trig.syncs, 2);                       /* half, then full */
+    CHECK(s->e.trig.rf.cam.phase_resyncs <= 1u);
+    EQ(s->e.trig.rf.cam.w_no_mode, 0);
+    /* the cam position: vvt_cam_off1 (100 deg) minus where the tooth came (100 deg) */
+    NEAR((long)vvt10(s), 0L, 5L);
+    CHECK(ce_tcam_vvt_fresh(&s->e.trig.rf.cam, 0, 0, s->now));
+    run_until(s, s->now + 2000u, 1);              /* the slow loop: ce_aux reads it */
+    NEAR((long)s->e.vvt_pos10, 0L, 5L);
+    /* the cam 5 deg later (retarded): -5 deg */
+    drop_cam(s);
+    add_cam(s, -1, 10500L);
+    resume(s);
+    run(s, 3000, 4);
+    NEAR((long)vvt10(s), -50L, 5L);
+    EQ(s->e.trig.sync, CE_SYNC_FULL);
+    EQ(s->e.trig.errors, 0);
+
+    /* the cam signal lost: the engine phase stays (rusEFI keeps it); the position goes
+       stale after a second */
+    drop_cam(s);
+    resume(s);
+    s->n = 0;
+    s->bad_angle = 0;
+    run(s, 3000, 10);
+    EQ(s->e.trig.sync, CE_SYNC_FULL);
+    EQ(s->bad_angle, 0);
+    analyze(s, 0, 1, 1, "60-2, cam lost, COP/seq");
+    run(s, 3000, 30);
+    CHECK(!ce_tcam_vvt_fresh(&s->e.trig.rf.cam, 0, 0, s->now));
+
+    /* a crank tooth lost without the cam: the decoding error forgets the engine phase
+       (rusEFI onTriggerError): half sync, wasted spark and batch fuel, no wrong cylinder */
+    e0 = s->e.trig.rf.cam.trigger_errors;
+    for (i = 0; i < s->npat; i++)
+        if (s->pat[i].ch == 0 && s->pat[i].ang > 2000 && s->pat[i].ang < 2700)
+            s->pat[i].ch = 2;
+    resume(s);
+    run(s, 3000, 1);
+    for (i = 0; i < s->npat; i++)
+        if (s->pat[i].ch == 2)
+            s->pat[i].ch = 0;
+    resume(s);
+    run(s, 3000, 2);
+    CHECK(s->e.trig.rf.cam.trigger_errors > e0);
+    s->n = 0;
+    s->bad_angle = 0;
+    run(s, 3000, 10);
+    EQ(s->e.trig.sync, CE_SYNC_HALF);
+    EQ(s->bad_angle, 0);
+    analyze(s, 0, 0, 0, "60-2, cam lost, crank error, wasted/batch");
+    /* the cam back: full sync at its next tooth */
+    add_cam(s, -1, 10000L);
+    resume(s);
+    run(s, 3000, 2);
+    EQ(s->e.trig.sync, CE_SYNC_FULL);
+    s->n = 0;
+    s->bad_angle = 0;
+    run(s, 3000, 10);
+    EQ(s->bad_angle, 0);
+    analyze(s, 0, 1, 1, "60-2, cam back, COP/seq");
+
+    /* a stall: everything off and forgotten, cam decoders too (ce_tcam's
+       OnTriggerSynchronizationLost at the first edge after it); cranking gives half
+       sync, then full at the cam tooth */
+    l0 = s->e.trig.rf.cam.sync_losses;
+    run_until(s, s->now + 700000UL, 0);
+    EQ(s->e.trig.sync, CE_SYNC_NONE);
+    CHECK(!ce_tcam_phase_synced(&s->e.trig.rf.cam));
+    resume(s);
+    s->n = 0;
+    s->bad_angle = 0;
+    run(s, 300, 4);
+    EQ(s->e.trig.sync, CE_SYNC_FULL);
+    CHECK(s->e.trig.rf.cam.sync_losses > l0);
+    EQ(s->bad_angle, 0);
+    n0 = fires(s, 0);
+    CHECK(n0 > 0);
+
+    /* the cam tooth in the other crank turn is an engine 360 degrees out to rusEFI too:
+       here only the sync, not the angles, is checked */
+    sim_cam(s, CE_TT_TOOTHED_WHEEL_60_2, -11400L, CE_VVT_SINGLE_TOOTH, 1000);
+    pat_60_2(s, -11400L);
+    if (!sim_start(s))
+        return;
+    add_cam(s, -1, 10000L + CE_REV);
+    run(s, 250, 4);
+    EQ(s->e.trig.sync, CE_SYNC_FULL);
+
+    /* cam input on, no VVT mode: refused; a cam input other than 1: refused */
+    sim_cam(s, CE_TT_TOOTHED_WHEEL_60_2, -11400L, CE_VVT_INACTIVE, 0);
+    CHECK(ce_cfg_check(&s->c) != 0);
+    sim_cam(s, CE_TT_TOOTHED_WHEEL_60_2, -11400L, CE_VVT_SINGLE_TOOTH, 0);
+    s->c.vvt_cam_in2 = 1;
+    CHECK(ce_cfg_check(&s->c) != 0);
+    /* a shape that uses channel 1 itself leaves no pin for a cam */
+    sim_cam(s, CE_TT_MAZDA_MIATA_NA, 0L, CE_VVT_SINGLE_TOOTH, 0);
+    CHECK(ce_cfg_check(&s->c) != 0);
+    /* 3 cylinders on a crank-speed shape: only with the cam, and nothing fires before it */
+    sim_cam(s, CE_TT_TOOTHED_WHEEL_60_2, -11400L, CE_VVT_SINGLE_TOOTH, 1000);
+    set_order(&s->c, 3, "123");
+    CHECK(ce_cfg_check(&s->c) == 0);
+    s->c.vvt_cam_in1 = 0;
+    CHECK(ce_cfg_check(&s->c) != 0);
+    s->c.vvt_cam_in1 = 1;
+    pat_60_2(s, -11400L);
+    if (!sim_start(s))
+        return;
+    run(s, 250, 4);
+    CHECK(s->e.trig.rf.d.synced);
+    EQ(s->e.trig.sync, CE_SYNC_NONE);
+    EQ(fires(s, 0), 0);
+    add_cam(s, -1, 10000L);
+    resume(s);
+    run(s, 250, 2);
+    ramp(s, 250, 3000);
+    s->n = 0;
+    s->bad_angle = 0;
+    run(s, 3000, 10);
+    EQ(s->e.trig.sync, CE_SYNC_FULL);
+    EQ(s->bad_angle, 0);
+    analyze(s, 0, 1, 1, "60-2 + cam, 3 cylinders COP/seq");
+}
+
+/* The Miata NB2: the crank (TT_MIATA_VVT) repeats every 180 deg, so nothing fires until
+   the cam (VVT_MIATA_NB) names the quarter (rusEFI noFiringUntilVvtSync); then full
+   sync. Cam lost: the phase stays; a stall: nothing until the cam again. */
+static void engine_cam_nb2(void)
+{
+    sim *s = &S;
+    p_s32 cs, off = -1000L;
+
+    sim_cam(s, CE_TT_MIATA_VVT, off, CE_VVT_MIATA_NB, 0);
+    if (!sim_start(s))
+        return;
+    EQ(s->e.trig.rf.div, 4);
+    if (!pat_lib(s, off))
+        return;
+    cs = crank_sync(s);
+    resume(s);
+    /* crank only (after the key-on priming pulse) */
+    run(s, 250, 1);
+    s->n = 0;
+    run(s, 250, 3);
+    CHECK(s->e.trig.rf.d.synced);
+    EQ(s->e.trig.sync, CE_SYNC_NONE);
+    EQ(fires(s, 0), 0);
+    CHECK(s->e.rpm > 200u);
+    /* the cam's sync tooth in the first quarter after the crank sync point: rusEFI's
+       syncEnginePhase(4, 0) */
+    add_cam(s, CE_TT_VVT_MIATA_NB, cs + 9000L);
+    resume(s);
+    steady(s, 3000, 1, "NB2 crank + cam COP/seq 3000");
+    EQ(s->e.trig.syncs, 1);
+    CHECK(s->e.trig.rf.cam.vvt_pos_set[0][0]);
+    EQ(s->e.trig.rf.cam.shape_error, 0);
+    /* the cam lost: phase kept */
+    drop_cam(s);
+    resume(s);
+    s->n = 0;
+    s->bad_angle = 0;
+    run(s, 3000, 10);
+    EQ(s->e.trig.sync, CE_SYNC_FULL);
+    EQ(s->bad_angle, 0);
+    analyze(s, 0, 1, 1, "NB2, cam lost, COP/seq");
+    /* a stall, then cranking without the cam: nothing fires */
+    run_until(s, s->now + 700000UL, 0);
+    EQ(s->e.trig.sync, CE_SYNC_NONE);
+    resume(s);
+    s->n = 0;
+    run(s, 300, 4);
+    EQ(s->e.trig.sync, CE_SYNC_NONE);
+    EQ(fires(s, 0), 0);
+    /* the cam back */
+    add_cam(s, CE_TT_VVT_MIATA_NB, cs + 9000L);
+    resume(s);
+    run(s, 300, 3);
+    EQ(s->e.trig.sync, CE_SYNC_FULL);
+    ramp(s, 300, 4000);
+    s->n = 0;
+    s->bad_angle = 0;
+    run(s, 4000, 10);
+    EQ(s->bad_angle, 0);
+    analyze(s, 0, 1, 1, "NB2, cam back, COP/seq 4000");
+    /* without a cam input the tune is refused */
+    sim_cam(s, CE_TT_MIATA_VVT, off, CE_VVT_MIATA_NB, 0);
+    s->c.vvt_cam_in1 = 0;
+    CHECK(ce_cfg_check(&s->c) != 0);
+}
+
+/* Every crank-speed or symmetrical shape that can take a cam input, with a one-tooth
+   cam in the first part of the cycle after the crank sync point (syncEnginePhase(div,
+   0)): full sync, coil on plug and sequential at the right angles */
+static void every_shape_cam(void)
+{
+    sim *s = &S;
+    ce_tcam_cfg k;
+    int type, cam, ran = 0, div;
+    p_s32 cs;
+
+    for (type = 0; type < CE_TT_COUNT; type++)
+        for (cam = 0; cam < 2; cam++) {
+            sim_cam(s, type, 500L, CE_VVT_SINGLE_TOOTH, 0);
+            s->c.trig_rf_cam = (p_u8)cam;
+            s->c.trig_rf_teeth = 36;
+            s->c.trig_rf_skip = 1;
+            ce_tcam_cfg_tune(&k, &s->c);
+            if (ce_trigrf_check(type, cam, 36, 1, 4, &k) != 0)
+                continue;
+            ce_engine_init(&s->e, &s->c);
+            div = s->e.trig.rf.div;
+            if (div == 1)
+                continue;                 /* no use for the cam */
+            if (cam == 1) {
+                /* the operation mode matters only to the wheels that may be on either
+                   shaft: run the others once */
+                static ce_trig t0;
+                ce_trig_init(&t0, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+                if (ce_trig_rusefi(&t0, type, 0, 36, 1) == 0 && t0.rf.div == div &&
+                    t0.rf.len == s->e.trig.rf.len)
+                    continue;
+            }
+            if (!sim_start(s))
+                continue;
+            if (!pat_lib(s, 500L)) {
+                CHECK(0);
+                continue;
+            }
+            cs = crank_sync(s);
+            add_cam(s, -1, cs + CE_CYCLE / (p_s32)div / 2);
+            resume(s);
+            {
+                int f0 = t_fail;
+                steady(s, 3000, 1, ce_tt_name(type));
+                if (t_fail != f0)
+                    printf("  ^ rusEFI trigger %d %s (%s) + one-tooth cam\n", type, ce_tt_name(type),
+                           cam ? "cam" : "crank");
+            }
+            ran++;
+        }
+    t_mix_u32((p_u32)ran);
+    CHECK(ran >= 30);
+}
+
 /* Every shape cefi accepts, on 4 cylinders, from the library's own edges at 5 deg after
    TDC: sync, the rpm, and every position, spark and squirt. Shapes on half sync run
    wasted spark and batch fuel, the others coil on plug and sequential. */
@@ -779,7 +1116,7 @@ static void every_shape(void)
 
     for (type = 0; type < CE_TT_COUNT; type++)
         for (cam = 0; cam < 2; cam++) {
-            why = ce_trigrf_check(type, cam, 36, 1, 4);
+            why = ce_trigrf_check(type, cam, 36, 1, 4, 0);
             if (cam == 1) {
                 /* the operation mode matters only to the wheels that may be on either
                    shaft: the others run once */
@@ -902,7 +1239,7 @@ static void decoder(void)
     CHECK(t.rf.d.synced);
     NEAR((long)ce_trig_rpm(&t), 2000L, 20L);   /* the speed is known all the same */
     /* the cam phase decoder names the quarter: full sync */
-    ce_trigrf_sync_phase(&t, 4, 1);
+    (void)ce_tcam_sync_phase(&t.rf.cam, 4, 1);
     EQ(t.rf.d.sync_counter % 4, 1);
     now += 5833u;
     EQ(ce_trig_edge(&t, 0, 1, now), CE_TRIG_TOOTH);
@@ -968,7 +1305,7 @@ static void decoder(void)
             int sk = k < 6 ? k : k == 6 ? i - 1 : k == 7 ? i : i + 1;
             if (sk < 0)
                 continue;
-            r = ce_trigrf_check(CE_TT_TOOTHED_WHEEL, k & 1, i, sk, 4) == 0;
+            r = ce_trigrf_check(CE_TT_TOOTHED_WHEEL, k & 1, i, sk, 4, 0) == 0;
             t_mix_u32((p_u32)(i * 1000 + sk * 2 + r));
         }
 }
@@ -983,4 +1320,7 @@ void test_trigrf(void)
     trouble();
     noise();
     every_shape();
+    engine_cam_60_2();
+    engine_cam_nb2();
+    every_shape_cam();
 }

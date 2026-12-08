@@ -1,13 +1,16 @@
 /* ce_trigrf.h - any rusEFI trigger shape on the running engine (universal C).
  * Translated from rusEFI firmware/controllers/trigger/trigger_central.cpp
  * (TriggerCentral::handleShaftSignal, isToothExpectedNow, findNextTriggerToothAngle,
- * applyShapesConfiguration), trigger_decoder.{h,cpp} (PrimaryTriggerDecoder:
- * syncEnginePhase, resetHasFullSync) and engine_cycle/rpm_calculator.cpp
- * (lookupOperationMode) at 4185dc5, (C) rusEFI contributors, GPL v3.
+ * applyShapesConfiguration), trigger_decoder.{h,cpp} (resetHasFullSync),
+ * limp_manager.cpp (noFiringUntilVvtSync) and engine_cycle/rpm_calculator.cpp
+ * (lookupOperationMode) at 4185dc5, (C) rusEFI contributors, GPL v3. The engine phase
+ * and the cam inputs are rusEFI's TriggerCentral cam side, translated in ce_tcam.
  *
  * CE_TRIG_RUSEFI in ce_trig: the shape of a rusEFI trigger type (ce_tws_init), its sync
  * point found once at set-up (ce_tdec_find_sync, as rusEFI's calculateTriggerSynchPoint),
- * then every edge goes through rusEFI's decoder (ce_tdec_event). Each decoded event is a
+ * then every edge goes through rusEFI's decoder and phase bookkeeping (ce_tcam_crank,
+ * which runs ce_tdec_event and extends the shape to the 720 degree cycle by the sync
+ * counter, as handleShaftSignal does). Each decoded event is a
  * position for the engine, as each one is a mainTriggerCallback in rusEFI: its angle is
  * the event's angle from the sync point (TriggerFormDetails) minus the shape's
  * tdcPosition, plus cefi's trigger_offset (which is rusEFI's globalTriggerAngleOffset
@@ -16,23 +19,35 @@
  * Sync levels (ce_trig.h):
  *   the shape covers the 720 degree cycle (on the cam)      full sync;
  *   the shape covers one crank turn (crank-speed wheel)     half sync, until the cam
- *       phase is known (ce_trigrf_sync_phase), then full;
- *   the shape repeats within a crank turn (symmetrical crank: NB2, Nissan, ...)
- *       no position until the cam phase is known: rusEFI does not fire these either
- *       (limp_manager.cpp, noFiringUntilVvtSync). ce_cfg_check refuses them until
- *       cefi has the cam phase decoder.
+ *       gives the engine phase (ce_tcam_phase_synced), then full;
+ *   the shape repeats within a crank turn (symmetrical crank: NB2, Nissan, ...), or
+ *   one crank turn on an odd cylinder count                no position until the cam
+ *       gives the engine phase: rusEFI does not fire the symmetrical ones either
+ *       (limp_manager.cpp, noFiringUntilVvtSync). ce_cfg_check refuses them without a
+ *       cam input.
  *
  * Channels: 0 is rusEFI's primary trigger input, 1 its secondary. A shape that does not
- * use the secondary input (needSecondTriggerInput) leaves channel 1 to the cam phase
- * hook in ce_trigrf.c. Times are microseconds: the decoder runs at 1 MHz ticks.
+ * use the secondary input (needSecondTriggerInput) leaves channel 1 to the cam: it is
+ * rusEFI's cam input 1 (bank 1 intake, vvt_cam_in1), decoded by ce_tcam with
+ * vvt_cam_mode1; cam inputs 2-4 have no pin. Its edges are inverted by trigger_invert
+ * bit 1 and then by vvt_cam_inv (rusEFI invertCamVVTSignal): set one of them. Times are
+ * microseconds: the decoders run at 1 MHz ticks.
  *
  * Deviations from rusEFI (each also marked where it is in ce_trigrf.c):
  *   - speed: rev_us is measured over about 90 degrees of decoded events (ce_trig_ring,
  *     as cefi's other decoders), not rusEFI's once-per-cycle rpm and instant rpm;
  *   - a stop of 0.5 s (ce_trig_timeout) drops sync, as cefi's other decoders; rusEFI's
  *     decoder drops it after 1 s without an edge, which ce_tdec still does too;
- *   - any loss of sync also forgets the cam phase (rusEFI: on a decoding error and on
- *     a stop);
+ *     ce_tcam's OnTriggerSynchronizationLost then runs at the next crank edge (the
+ *     decoder is reset), so the cam decoders start over after 0.5 s, not 1 s;
+ *   - any loss of sync also forgets the engine phase (rusEFI: on a decoding error and
+ *     on a stop); the cam gives it again at its next sync tooth;
+ *   - ce_tcam's rpm (for the cam position and maxCamPhaseResolveRpm) is 60e6 / rev_us,
+ *     set at each cam edge; rusEFI's cycle-rpm correction after a phase shift
+ *     (onEnginePhaseResync, index_offset) has nothing to correct in cefi: rev_us comes
+ *     from the travel between events, which a shift of the turn count does not change;
+ *   - a crank-speed shape on an odd cylinder count waits for the cam phase (rusEFI
+ *     fires wasted spark on the guessed turn; cefi cannot run it on 360 degree sync);
  *   - the next position is the next reported event (index + 1, + 2 with
  *     useOnlyRisingEdges), not findNextTriggerToothAngle's next event at another
  *     angle, which on two-wheel rising-only shapes can name a fall that is never
@@ -40,8 +55,8 @@
  *   - refused by ce_trigrf_check, though rusEFI runs them: two-stroke shapes, shapes
  *     with no single sync edge (isSynchronizationNeeded off with several edges per
  *     cycle: shapeWithoutTdc shapes such as Mazda SOHC 4, Toyota 3 tooth), the
- *     simulation-only 2JZ shape, and shapes that repeat within a crank turn (until the
- *     cam phase decoder exists);
+ *     simulation-only 2JZ shape, and shapes that repeat within a crank turn when the
+ *     tune has no cam input on cam input 1 that syncs the engine;
  *   - rusEFI's board hooks, trigger debounce and noise filter (all off by default),
  *     the tooth logger, the wave chart and the TDC mark are left out.
  */
@@ -61,20 +76,26 @@ P_BEGIN_DECLS
    shape leaves the decoder off (no position ever). Returns 0 if the shape is usable. */
 int ce_trig_rusefi(ce_trig *t, int type, int on_cam, int total, int skipped);
 
+/* The cam inputs (k: from ce_tcam_cfg_tune; 0 = none) and the cylinder count, after
+   ce_trig_rusefi: sets up ce_tcam (the cam shapes, their sync points: heavy too). The
+   engine phase then comes from the cam: t->rf.cam (ce_tcam_sync_phase also moves it,
+   as rusEFI's syncEnginePhase). */
+void ce_trigrf_cams(ce_trig *t, const ce_tcam_cfg *k, int cylinders);
+
+/* Whether the cam settings give the engine phase on cefi's board: cam input 1
+   connected, with a VVT mode, and the engine sync cam. */
+int ce_trigrf_has_cam(const ce_tcam_cfg *k);
+
 /* used by ce_trig.c */
 int  ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now);
 void ce_trigrf_reset(ce_trig *t);
 
-/* rusEFI PrimaryTriggerDecoder::syncEnginePhase(divider, remainder): the cam phase
-   decoder's way in. Moves the crank-turn count until count % divider == remainder and
-   marks the engine phase known, so the next position is full sync. Returns the shift,
-   cdeg (720 / divider per step). */
-p_s32 ce_trigrf_sync_phase(ce_trig *t, int divider, int remainder);
-
 /* Whether the tune's rusEFI trigger can run: 0, or the reason. cylinders 0 skips the
-   cylinder-count rule. Builds the shape in its own scratch the first time a set of
-   arguments is seen (milliseconds), then answers from memory. */
-const char *ce_trigrf_check(int type, int on_cam, int total, int skipped, int cylinders);
+   cylinder-count rule; cams (0 = none) are the cam inputs. Builds the shape in its own
+   scratch the first time a set of arguments is seen (milliseconds), then answers from
+   memory. */
+const char *ce_trigrf_check(int type, int on_cam, int total, int skipped, int cylinders,
+                            const ce_tcam_cfg *cams);
 
 /* The edges of a set-up rusEFI trigger over one 720 degree cycle, as the sensors would
    give them, in the engine frame (cdeg after TDC 1, trigger_offset `offset` applied),

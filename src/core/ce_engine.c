@@ -34,9 +34,13 @@ void ce_engine_init(ce_engine *e, const ce_cfg *cfg)
     ce_trig_wheel(&e->trig, cfg->trig_teeth, cfg->trig_missing, cfg->trig_on_cam, cfg->trig_cam);
     if (cfg->trigger_type == CE_TRIG_SHAPE)
         ce_trig_shape(&e->trig, cfg->trig_shape);
-    if (cfg->trigger_type == CE_TRIG_RUSEFI)
+    if (cfg->trigger_type == CE_TRIG_RUSEFI) {
+        ce_tcam_cfg k;                    /* the cam inputs: engine phase, VVT position */
         (void)ce_trig_rusefi(&e->trig, cfg->trig_rusefi, cfg->trig_rf_cam, cfg->trig_rf_teeth,
                              cfg->trig_rf_skip);
+        ce_tcam_cfg_tune(&k, cfg);
+        ce_trigrf_cams(&e->trig, &k, cfg->cylinders);
+    }
     e->tune_ok = ce_cfg_check(cfg) == 0;
     e->baro10 = 1013;
     e->bench.out = -1;
