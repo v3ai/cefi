@@ -672,7 +672,7 @@ static int pid_is(const ce_obd_in *in, int pid, int n, int b0, int b1, int b2, i
 {
     unsigned char d[4];
     int got = ce_obd2_pid(in, pid, d);
-    t_mix(d, 4u);
+    t_mix(d, (size_t)(got > 0 ? got : 0));
     if (got != n)
         return 0;
     return (n < 1 || d[0] == b0) && (n < 2 || d[1] == b1) && (n < 3 || d[2] == b2) && (n < 4 || d[3] == b3);
