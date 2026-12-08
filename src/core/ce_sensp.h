@@ -283,6 +283,10 @@ void ce_sensors_time(ce_sensors *S, p_u32 now_us);
 /* AdcSubscription::UpdateSubscribers for one input: the raw MCU voltage of the input that
    feeds sensor type `type` (a no-op if that type has no subscription). */
 void ce_sensors_adc(ce_sensors *S, int type, float mcu_volts, p_u32 now_us);
+/* UpdateSubscribers: for every subscription calls read_volts(channel, ctx) (the raw MCU
+   voltage of that ADC channel) and feeds it to ce_sensors_adc(); no need to know the layout */
+void ce_sensors_adc_update(ce_sensors *S, float (*read_volts)(int ch, void *ctx), void *ctx,
+                           p_u32 now_us);
 /* the voltage a subscription last handed to its sensor (adc->sensorVolts), 0 if none */
 float ce_sensors_adc_volts(const ce_sensors *S, int type);
 /* getAfr(): AFR of the wideband analog input idx (1 or 2) from the MCU voltage; posts

@@ -10,6 +10,9 @@
 #include "ce_fmath.h"
 #include "ce_sensp.h"
 
+/* EXPECT_EQ on floats: exact, no tolerance */
+#define XEQ(got, want) t_check(!((got) < (want)) && !((got) > (want)), #got, __FILE__, __LINE__)
+
 static int tnear(float got, float want, float tol)
 {
     return ce_fabs(got - want) <= tol;
@@ -44,6 +47,7 @@ static float from_bits(p_u32 u)
 }
 
 #define T0 1000000u
+#define MAX_TPS_PPS_DISCREPANCY 5.0f      /* rusEFI's constant, as in ce_sensp.c */
 
 static ce_sreg R;
 static ce_sensors S;
@@ -458,6 +462,28 @@ static void t_func(void)
     ce_sens_set_valid(&dut, 7.0f, 0);
     CHECK(ce_sensor_get(&R, CE_ST_Clt).ok);
     ce_sreg_inhibit_timeouts(&R, 0);
+
+    /* a post stamped ahead of the registry clock (an interrupt with a fresh timestamp) is
+       fresh, not 2^32 us old */
+    ce_sreg_reset(&R);
+    ce_sens_init_func(&dut, CE_ST_Clt, 50000u, &fn);
+    ce_sens_register(&R, &dut);
+    ce_sreg_time(&R, 1000000u);
+    ce_sens_post_raw(&dut, 25.0f, 1000000u + 1000u);
+    CHECK(ce_sensor_get(&R, CE_ST_Clt).ok);
+    ce_sens_post_raw(&dut, 26.0f, 1000000u + 10u);
+    CHECK(ce_sensor_get(&R, CE_ST_Clt).ok);
+    /* the latch does not touch a sensor that was posted after the clock sample */
+    ce_sens_post_raw(&dut, 27.0f, 1000000u + 5u);
+    ce_sreg_time(&R, 1000000u);
+    CHECK(ce_sensor_get(&R, CE_ST_Clt).ok);
+    ce_sreg_time(&R, 1000000u + 20u);
+    CHECK(ce_sensor_get(&R, CE_ST_Clt).ok);
+    /* ... but a real timeout still latches, and a later post revives it */
+    ce_sreg_time(&R, 1000000u + 60000u);
+    EQ(ce_sensor_get(&R, CE_ST_Clt).code, CE_SC_TIMEOUT);
+    ce_sens_post_raw(&dut, 28.0f, 1000000u + 60001u);
+    CHECK(ce_sensor_get(&R, CE_ST_Clt).ok);
 }
 
 /* ------------------------------------------------------------------ redundant.cpp */
@@ -655,27 +681,27 @@ static void t_fuel_level(void)
         f.base.now_us = now;
         r = ce_conv_run(&f.base, inputs[step]);
         CHECK(r.ok);
-        NF(r.v, expected[step], 1e-3f);
+        XEQ(r.v, expected[step]);
         mix_f(r.v);
         /* checkThatNewValueIsIgnoredDuringUpdatePeriod */
         now += 1u;
         f.base.now_us = now;
         r = ce_conv_run(&f.base, 99.9f);
-        CHECK(r.ok); NF(r.v, expected[step], 1e-3f);
+        CHECK(r.ok); XEQ(r.v, expected[step]);
         now += period_us - 1u;
         f.base.now_us = now;
         r = ce_conv_run(&f.base, 11.1f);
-        CHECK(r.ok); NF(r.v, expected[step], 1e-3f);
+        CHECK(r.ok); XEQ(r.v, expected[step]);
         now += 1u;
     }
 
     /* checkThresholds */
     ce_cv_fuel_init(&f, &cfg);
-    r = ce_conv_run(&f.base, 0.01f); CHECK(r.ok); NF(r.v, 12.0f, 1e-3f);
+    r = ce_conv_run(&f.base, 0.01f); CHECK(r.ok); XEQ(r.v, 12.0f);
     r = ce_conv_run(&f.base, 0.01f - EPS5D); CHECK(!r.ok); EQ(r.code, CE_SC_LOW);
-    r = ce_conv_run(&f.base, in0); CHECK(r.ok); NF(r.v, 89.0f, 1e-3f);
+    r = ce_conv_run(&f.base, in0); CHECK(r.ok); XEQ(r.v, 89.0f);
     r = ce_conv_run(&f.base, 100.0f + EPS5D); CHECK(!r.ok); EQ(r.code, CE_SC_HIGH);
-    r = ce_conv_run(&f.base, 100.0f); CHECK(r.ok); NF(r.v, 89.0f, 1e-3f);
+    r = ce_conv_run(&f.base, 100.0f); CHECK(r.ok); XEQ(r.v, 89.0f);
     r = ce_conv_run(&f.base, from_bits(0x7FC00000UL)); CHECK(!r.ok);     /* NaN */
 }
 
@@ -1529,6 +1555,246 @@ static void t_tps_smoothing(void)
     FEQ(ce_sensor_or_zero(&S.reg, CE_ST_AcceleratorPedal), 60.0f);
 }
 
+
+/* the rest of TpsSmoothing (tests/sensor/test_tps_smoothing.cpp); the tune-burn repair of
+   rusEFI's applyDefaultsOrFixAfterBurn has no equivalent here (the filter itself passes a
+   bad alpha through, checked below), so only the defaults are compared */
+static void t_tps_smoothing2(void)
+{
+    ce_smartavg f;
+    ce_scfg d;
+    static const p_u32 bad_bits[5] = {0x00000000UL, 0xBF800000UL, 0x3F8CCCCDUL, 0x7F800000UL, 0x7FC00000UL};
+    int i, k;
+    float a;
+    float rs[2][2];
+
+    /* Defaults */
+    ce_scfg_defaults(&d);
+    FEQ(d.tps_alpha, 1.0f);
+    FEQ(d.tps_reset_thr + 1.0f, 1.0f);
+    FEQ(d.tps_reset_ms + 1.0f, 1.0f);
+
+    /* TransientResetThresholdAndTimeBoundaries (times in us) */
+    ce_smartavg_reset(&f);
+    FEQ(ce_smartavg_update(&f, 20.0f, 0.5f, 10.0f, 50.0f, 0u), 20.0f);
+    /* equality meets the threshold, while the elapsed-time check is strict */
+    FEQ(ce_smartavg_update(&f, 30.0f, 0.5f, 10.0f, 50.0f, 49000u), 30.0f);
+    FEQ(ce_smartavg_update(&f, 40.0f, 0.5f, 10.0f, 50.0f, 99000u), 35.0f);
+    FEQ(ce_smartavg_update(&f, 20.0f, 0.5f, 10.0f, 50.0f, 100000u), 20.0f);
+    a = ce_smartavg_update(&f, 29.0f, 0.5f, 10.0f, 50.0f, 101000u);
+    FEQ(a, 24.5f);
+    mix_f(a);
+
+    /* BothResetSettingsMustBePositive */
+    rs[0][0] = 0.0f; rs[0][1] = 50.0f; rs[1][0] = 10.0f; rs[1][1] = 0.0f;
+    for (k = 0; k < 2; k++) {
+        ce_smartavg_reset(&f);
+        FEQ(ce_smartavg_update(&f, 20.0f, 0.5f, rs[k][0], rs[k][1], 0u), 20.0f);
+        FEQ(ce_smartavg_update(&f, 80.0f, 0.5f, rs[k][0], rs[k][1], 1000u), 50.0f);
+    }
+
+    /* InvalidAlphaPassesThroughUntilBurn: 0, -1, 1.1, inf, nan */
+    for (i = 0; i < 5; i++) {
+        a = from_bits(bad_bits[i]);
+        ce_smartavg_reset(&f);
+        FEQ(ce_smartavg_update(&f, 20.0f, a, 0.0f, 0.0f, 0u), 20.0f);
+        FEQ(ce_smartavg_update(&f, 80.0f, a, 0.0f, 0.0f, 0u), 80.0f);
+    }
+
+    /* IndependentFiltersAndDriverIntent */
+    fresh(); smooth_cfg();
+    C.pedp.ch = 0;
+    C.tps_alpha = 0.5f;
+    ce_sensors_start(&S, &C);
+    ce_sensor_mock(&S.reg, CE_ST_Tps1Primary, 10.0f, 0);
+    ce_sensor_mock(&S.reg, CE_ST_Tps2Primary, 60.0f, 0);
+    FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps1), 10.0f);
+    FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps2), 60.0f);
+    ce_sensor_mock(&S.reg, CE_ST_Tps1Primary, 30.0f, 0);
+    ce_sensor_mock(&S.reg, CE_ST_Tps2Primary, 80.0f, 0);
+    FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps1Unfiltered), 30.0f);
+    FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps2Unfiltered), 80.0f);
+    FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps1), 20.0f);
+    FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps2), 70.0f);
+    /* each resolved read advances the average: the intent reads (20+70)/2 = 45 filtered
+       with the earlier reads, rusEFI's number is 25 */
+    FEQ(ce_sensor_or_zero(&S.reg, CE_ST_DriverThrottleIntent), 25.0f);
+    CHECK(!ce_sensor_redundant(&S.reg, CE_ST_Tps1));
+
+    /* DisagreementIsCheckedBeforeFiltering */
+    fresh(); smooth_cfg();
+    C.tps1s.ch = 2; C.tps1s.closed = 800.0f; C.tps1s.open = 200.0f;
+    C.etb_split = MAX_TPS_PPS_DISCREPANCY;
+    C.tps_alpha = 0.1f;
+    ce_sensors_start(&S, &C);
+    CHECK(ce_sensor_redundant(&S.reg, CE_ST_Tps1));
+    CHECK(ce_sensor_redundant(&S.reg, CE_ST_Tps1Unfiltered));
+    ce_sensor_mock(&S.reg, CE_ST_Tps1Primary, 20.0f, 0);
+    ce_sensor_mock(&S.reg, CE_ST_Tps1Secondary, 20.0f + MAX_TPS_PPS_DISCREPANCY, 0);
+    FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps1), 20.0f + MAX_TPS_PPS_DISCREPANCY / 2.0f);
+    ce_sensor_mock(&S.reg, CE_ST_Tps1Secondary, 20.5f + MAX_TPS_PPS_DISCREPANCY, 0);
+    EQ(ce_sensor_get(&S.reg, CE_ST_Tps1Unfiltered).code, CE_SC_INCONSISTENT);
+    EQ(ce_sensor_get(&S.reg, CE_ST_Tps1).code, CE_SC_INCONSISTENT);
+    ce_sensor_mock(&S.reg, CE_ST_Tps1Primary, 80.0f, 0);
+    ce_sensor_mock(&S.reg, CE_ST_Tps1Secondary, 80.0f, 0);
+    FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps1), 80.0f);
+
+    /* FordRedundancyIsPreserved */
+    fresh(); smooth_cfg();
+    C.tps1s.ch = 2; C.tps1s.closed = 800.0f; C.tps1s.open = 200.0f;
+    C.use_ford_tps = 1;
+    C.tps_sec_max = 50.0f;
+    C.tps_alpha = 0.5f;
+    ce_sensors_start(&S, &C);
+    CHECK(ce_sensor_redundant(&S.reg, CE_ST_Tps1));
+    ce_sensor_mock(&S.reg, CE_ST_Tps1Primary, 20.0f, 0);
+    ce_sensor_mock(&S.reg, CE_ST_Tps1Secondary, 40.0f, 0);
+    FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps1), 20.0f);
+    ce_sensor_mock(&S.reg, CE_ST_Tps1Primary, 30.0f, 0);
+    ce_sensor_mock(&S.reg, CE_ST_Tps1Secondary, 60.0f, 0);
+    FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps1Unfiltered), 30.0f);
+    FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps1), 25.0f);
+}
+
+/* ------------------------------------------------------------------ test_sensor_init.cpp: MapSensorReconfiguration */
+static float adc_v[16];
+
+static float adc_read(int ch, void *ctx)
+{
+    (void)ctx;
+    return adc_v[ch & 15];
+}
+
+/* SLOW_ADC_RATE samples/10: 100 ms of ADC updates through the subscription walk */
+static void map_update_adc(void)
+{
+    int i, n = (int)(C.adc_rate_hz / 10.0f);
+    p_u32 step = (p_u32)(1000000.0f / C.adc_rate_hz);
+
+    for (i = 0; i < n; i++) {
+        p_u32 t = S.reg.now_us + step;
+
+        ce_sensors_time(&S, t);
+        ce_sensors_adc_update(&S, adc_read, 0, t);
+    }
+}
+
+static void map_expect(float kpa)
+{
+    int i;
+    static const int ty[2] = {CE_ST_MapSlow, CE_ST_Map};
+
+    for (i = 0; i < 2; i++) {
+        ce_sres r = ce_sensor_get(&S.reg, ty[i]);
+
+        CHECK(r.ok);
+        NF(r.v, kpa, EPS2D);
+        mix_f(r.v);
+    }
+}
+
+static void map_burn(void)
+{
+    ce_sensors_stop(&S);
+    ce_sensors_start(&S, &C);
+}
+
+static void map_setup(void)
+{
+    int i;
+
+    for (i = 0; i < 16; i++)
+        adc_v[i] = 0.0f;
+    fresh();
+    C.map.ch = 4; C.map.type = CE_MT_CUSTOM;
+    C.map_low_v = 0.0f; C.map_high_v = 5.0f;
+    C.map.low_kpa = 0.0f; C.map.high_kpa = 200.0f;
+    C.map_err_low = 5.0f; C.map_err_high = 400.0f;
+    C.adc_divider = 2.0f;
+    ce_sensors_start(&S, &C);
+    ce_sensors_map_fast_invalidate(&S, 0);
+    adc_v[4] = 0.5f;                                  /* 1 V at the connector = 40 kPa */
+    ce_sensors_adc_update(&S, adc_read, 0, S.reg.now_us);
+    map_expect(40.0f);
+}
+
+static void t_map_reconfig(void)
+{
+    int burn;
+
+    /* UnrelatedBurnKeepsReadingsFresh */
+    map_setup();
+    for (burn = 0; burn < 3; burn++) {
+        map_burn();
+        ce_sensors_time(&S, S.reg.now_us + 60000u);   /* expire the pre-burn value */
+        CHECK(!ce_sensor_get(&S.reg, CE_ST_Map).ok);
+        adc_v[4] = 1.0f + 0.25f * (float)burn;
+        map_update_adc();
+        map_expect(80.0f + 20.0f * (float)burn);
+    }
+
+    /* ChangedChannelResubscribesMap */
+    map_setup();
+    adc_v[4] = 0.75f;
+    adc_v[5] = 1.5f;
+    C.map.ch = 5;
+    ce_sensors_stop(&S);
+    CHECK(!ce_sensor_has(&S.reg, CE_ST_MapSlow));
+    ce_sensors_start(&S, &C);
+    CHECK(ce_sensor_has(&S.reg, CE_ST_MapSlow));
+    map_update_adc();
+    map_expect(120.0f);
+    C.map.ch = 0;                                     /* disable, then restore */
+    map_burn();
+    map_update_adc();
+    CHECK(!ce_sensor_has(&S.reg, CE_ST_MapSlow));
+    CHECK(!ce_sensor_get(&S.reg, CE_ST_Map).ok);
+    C.map.ch = 4;
+    map_burn();
+    map_update_adc();
+    map_expect(60.0f);
+
+    /* CalibrationBurnUpdatesConversion */
+    map_setup();
+    C.map.high_kpa = 300.0f;
+    map_burn();
+    map_update_adc();
+    map_expect(60.0f);          /* same 1 V input, new 0..300 kPa calibration */
+}
+
+/* review fixes: a cutoff the ADC rate cannot support is a configuration error; the
+   frequency sensor's first-edge flag survives a wrapped event counter; edge entry points
+   are safe before start */
+static void t_review(void)
+{
+    ce_sres r;
+    p_u32 t;
+
+    fresh();
+    tps_cfg();
+    C.adc_rate_hz = 100.0f;                  /* the 200 Hz TPS cutoff needs at least 500 Hz */
+    ce_sensors_start(&S, &C);
+    CHECK(S.config_errors > 0);
+
+    memset(&S, 0, sizeof S);                 /* before ce_sensors_start(): no crash */
+    ce_sensors_init(&S);
+    ce_sensors_flex_edge(&S, 1000u, 1);
+    EQ(ce_sensors_afr(&S, 1, 1.0f, 1000u) < 0.5f, 1);
+
+    fresh();
+    C.vss_enabled = 1;
+    ce_sensors_start(&S, &C);
+    /* the wrapped event counter is not taken as the first edge */
+    t = S.reg.now_us;
+    ce_freqsens_edge(&S.vss, t + 1000u);
+    S.vss.events = 0xFFFFFFFFu;
+    ce_freqsens_edge(&S.vss, t + 2000u);
+    EQ((int)S.vss.events, 0);
+    CHECK(S.vss.has_edge);
+    r = ce_sensor_get(&S.reg, CE_ST_VehicleSpeed);
+    mix_f(r.ok ? r.v : -1.0f);
+}
+
 /* ------------------------------------------------------------------ the rest of the setup */
 static void t_setup(void)
 {
@@ -1667,5 +1933,8 @@ void test_sens(void)
     t_init_misc2();
     t_ego();
     t_tps_smoothing();
+    t_tps_smoothing2();
+    t_map_reconfig();
+    t_review();
     t_setup();
 }

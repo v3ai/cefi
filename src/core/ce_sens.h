@@ -15,7 +15,14 @@
  *
  * Time is p_u32 microseconds (the caller's clock), not rusEFI's 64-bit ticks. The caller
  * calls ce_sreg_time() every loop, which also latches timeouts, so a stale sensor does
- * not look valid again when the 32-bit clock wraps. */
+ * not look valid again when the 32-bit clock wraps.
+ *
+ * Interrupt context: ce_sens_set_valid/ce_sens_post_raw, ce_freqsens_edge and
+ * ce_flexsens_callback are meant to be called from edge/ADC interrupts with their own
+ * timestamps; a timestamp ahead of the registry clock counts as fresh. ce_sreg_get and
+ * the other readers may run anywhere. ce_sreg_time (the latch) belongs to the main loop;
+ * a post landing inside its scan can at worst be shown as Timeout until the next post
+ * only if it was already older than the timeout. */
 #ifndef CE_SENS_H
 #define CE_SENS_H
 
@@ -418,7 +425,8 @@ typedef struct {
     p_u32 last_edge_us;
     p_u8 use_biquad;           /* rusEFI useBiQuad, 1 */
     p_u8 active;               /* initIfValid succeeded */
-    p_u32 events;              /* eventCounter */
+    p_u32 events;              /* eventCounter (wraps) */
+    p_u8 has_edge;             /* an edge was seen since init */
 } ce_freqsens;
 
 void ce_freqsens_init(ce_freqsens *f, int type, p_u32 timeout_us);
