@@ -188,7 +188,9 @@ eq "other status" "$rc" 0
 O=$T/other.out
 eq other_cylinders "$(val $O cylinders)" 6
 eq other_firing "$(arr $O firing_order)" "1 5 3 6 2 4 0 0 0 0 0 0"
-eq other_trigger "$(val $O trigger_type)" "Miata NA CAS (1990-97)"
+eq other_trigger "$(val $O trigger_type)" "rusEFI trigger (see trig_rusefi)"
+eq other_trig_rusefi "$(val $O trig_rusefi)" TT_HONDA_K_CRANK_12_1
+eq other_trig_rf_cam "$(val $O trig_rf_cam)" "crank (one turn per revolution)"
 eq other_load "$(val $O load_mode)" "alpha-N (TPS)"
 eq other_flow "$(val $O inj_flow)" 405
 eq other_map_p0 "$(val $O map_p0)" 14.3
@@ -208,6 +210,55 @@ run $T/bad.msq $T/bad.out $T/bad.rep
 eq "rejected tune status" "$rc" 2
 [ -s $T/bad.out ] && ok || bad "rejected tune was not written"
 report_has rejected "$T/bad.rep" 'wasted spark needs an even number'
+
+# rusEFI trigger types: cefi's own decoder where it has one, rusEFI's shape and decoder
+# (trigger_type "rusEFI trigger", trig_rusefi = the rusEFI number) for the rest, and
+# neither for a shape cefi refuses. trig() <name> <extra constants> converts a one-line
+# tune into $T/trig.out / $T/trig.rep.
+trig() {
+    printf '<msq><page><constant name="trigger_type">"%s"</constant>%s</page></msq>\n' "$1" "$2" > $T/trig.msq
+    run $T/trig.msq $T/trig.out $T/trig.rep
+}
+trig "GM_7X" '<constant name="globalTriggerAngleOffset">-12.5</constant>'
+eq "GM 7X status" "$rc" 0
+eq "GM 7X type" "$(val $T/trig.out trigger_type)" "rusEFI trigger (see trig_rusefi)"
+eq "GM 7X number" "$(val $T/trig.out trig_rusefi)" TT_GM_7X
+eq "GM 7X offset" "$(val $T/trig.out trigger_offset)" 12.5
+report_has "GM 7X" $T/trig.rep "rusEFI's own shape and decoder"
+trig "36_2_2_2" '<constant name="vvtMode1">"Single Tooth"</constant>'
+eq "36-2-2-2 status" "$rc" 0
+eq "36-2-2-2 number" "$(val $T/trig.out trig_rusefi)" TT_36_2_2_2
+eq "36-2-2-2 no cam" "$(val $T/trig.out trig_cam)" "none (wasted spark, batch fuel)"
+report_has "36-2-2-2" $T/trig.rep "does not decode the cam phase"
+trig "Mitsu 4G63 Crank" ''
+eq "4G63 crank status" "$rc" 0
+eq "4G63 crank kept" "$(val $T/trig.out trigger_type)" "Miata NA CAS (1990-97)"
+report_has "4G63 crank" $T/trig.rep "needs the cam phase"
+trig "Mazda SOHC 4" ''
+eq "SOHC 4 kept" "$(val $T/trig.out trigger_type)" "Miata NA CAS (1990-97)"
+report_has "SOHC 4" $T/trig.rep "no single sync tooth"
+trig "INVALID" ''
+eq "INVALID kept" "$(val $T/trig.out trigger_type)" "Miata NA CAS (1990-97)"
+report_has "INVALID" $T/trig.rep "not a rusEFI trigger type"
+trig "custom toothed wheel" '<constant name="trigger_customTotalToothCount">36.0</constant><constant name="trigger_customSkippedToothCount">4.0</constant><constant name="skippedWheelOnCam">"On camshaft"</constant>'
+eq "36-4 status" "$rc" 0
+eq "36-4 number" "$(val $T/trig.out trig_rusefi)" TT_TOOTHED_WHEEL
+eq "36-4 teeth" "$(val $T/trig.out trig_rf_teeth)" 36
+eq "36-4 skipped" "$(val $T/trig.out trig_rf_skip)" 4
+eq "36-4 on cam" "$(val $T/trig.out trig_rf_cam)" "cam (one turn per cycle)"
+trig "custom toothed wheel" '<constant name="trigger_customTotalToothCount">12.0</constant><constant name="trigger_customSkippedToothCount">1.0</constant>'
+eq "12-1 native" "$(val $T/trig.out trigger_type)" "missing-tooth wheel (N-M)"
+eq "12-1 teeth" "$(val $T/trig.out trig_teeth)" 12
+trig "36-1" '<constant name="skippedWheelOnCam">"On camshaft"</constant><constant name="vvtMode1">"Single Tooth"</constant>'
+eq "36-1 cam native" "$(val $T/trig.out trigger_type)" "missing-tooth wheel (N-M)"
+eq "36-1 cam wheel" "$(val $T/trig.out trig_on_cam)" "cam (one turn per cycle)"
+eq "36-1 cam no cam tooth" "$(val $T/trig.out trig_cam)" "none (wasted spark, batch fuel)"
+trig "Miata NB" ''
+eq "NB native" "$(val $T/trig.out trigger_type)" "Miata NB crank+cam (1999-2005)"
+trig "Subaru 7+6" '<constant name="cylindersCount">4.0</constant><constant name="firingOrder">"1-3-2-4"</constant><constant name="ignitionMode">"Individual Coils"</constant><constant name="injectionMode">"Sequential"</constant>'
+eq "Subaru 7+6 status" "$rc" 0
+eq "Subaru 7+6 number" "$(val $T/trig.out trig_rusefi)" TT_SUBARU_7_6
+eq "Subaru 7+6 COP" "$(val $T/trig.out ign_mode)" "coil on plug"
 
 # firing order that does not fit the cylinder count
 cat > $T/fo.msq <<'EOF'

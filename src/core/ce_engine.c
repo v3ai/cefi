@@ -3,6 +3,7 @@
  * boost, alternator, fans, A/C, generic PWM, relays, bench test) are in ce_aux.c,
  * knock processing in ce_knock.c. See ce_engine.h for the call pattern. */
 #include "ce_engine.h"
+#include "ce_trigrf.h"
 #include "p_util.h"
 #include "ce_fmath.h"
 
@@ -33,6 +34,9 @@ void ce_engine_init(ce_engine *e, const ce_cfg *cfg)
     ce_trig_wheel(&e->trig, cfg->trig_teeth, cfg->trig_missing, cfg->trig_on_cam, cfg->trig_cam);
     if (cfg->trigger_type == CE_TRIG_SHAPE)
         ce_trig_shape(&e->trig, cfg->trig_shape);
+    if (cfg->trigger_type == CE_TRIG_RUSEFI)
+        (void)ce_trig_rusefi(&e->trig, cfg->trig_rusefi, cfg->trig_rf_cam, cfg->trig_rf_teeth,
+                             cfg->trig_rf_skip);
     e->tune_ok = ce_cfg_check(cfg) == 0;
     e->baro10 = 1013;
     e->bench.out = -1;

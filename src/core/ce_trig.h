@@ -1,7 +1,8 @@
 /* ce_trig.h - crank/cam decoders (universal C): the Miata NA and NB patterns, table-driven
- * shapes (ce_trigtab.h), and
+ * shapes (ce_trigtab.h),
  * generic missing-tooth wheels (36-1, 60-2, 24-1, 12-1, ... any N-M) on the crank or
- * the cam, with an optional one-tooth cam signal for 720-degree sync.
+ * the cam, with an optional one-tooth cam signal for 720-degree sync, and every
+ * rusEFI trigger shape through rusEFI's own decoder (ce_trigrf.h).
  *
  * Channel 0 is the crank signal (NA: CAS SGT, NB: CKP, wheel: the toothed wheel),
  * channel 1 the cam signal (NA: CAS SGC, NB and wheel: CMP). Feed every edge of both
@@ -12,10 +13,29 @@
 #define CE_TRIG_H
 
 #include "ce_math.h"
+#include "ce_tw.h"
+#include "ce_tdec.h"
 
 P_BEGIN_DECLS
 
 struct ce_shape;
+
+/* State of the rusEFI trigger (CE_TRIG_RUSEFI, ce_trigrf.c): the shape, its decoder and
+   the angle of every event, built once by ce_trig_rusefi() */
+typedef struct ce_trigrf {
+    ce_tw s;                       /* rusEFI TriggerWaveform */
+    ce_tdec d;                     /* rusEFI triggerState (PrimaryTriggerDecoder) */
+    ce_tw_angles fa;               /* TriggerFormDetails: event angles from the sync point */
+    p_s32 ph[2 * CE_TW_MAX_PHASE]; /* engine phase of each event of the cycle, cdeg after
+                                      TDC 1 (eventAngles - tdcPosition), before the offset */
+    p_s32 nx[2 * CE_TW_MAX_PHASE]; /* cdeg from that event to the next at another angle */
+    int ok;                        /* the shape is usable */
+    int size, len, div;            /* events in the shape, in the cycle; div = len / size */
+    int phase;                     /* engine phase known (rusEFI m_hasSynchronizedPhase) */
+    int expect;                    /* the last event was decoded (expectedNextPhase valid) */
+    p_s32 last_nx;                 /* cdeg from the last decoded event to the next */
+    p_u32 cam_edges;               /* channel 1 edges handed to the cam phase hook */
+} ce_trigrf;
 
 #define CE_SYNC_NONE 0
 #define CE_SYNC_HALF 1    /* position known modulo 360 deg: wasted spark, batch fuel */
@@ -26,7 +46,7 @@ struct ce_shape;
 
 typedef struct ce_trig {
     /* configuration */
-    int type;              /* CE_TRIG_NA_CAS / CE_TRIG_NB / CE_TRIG_WHEEL / CE_TRIG_SHAPE */
+    int type;              /* CE_TRIG_NA_CAS / NB / WHEEL / SHAPE / RUSEFI (ce_cfg.h) */
     p_s32 offset;          /* cdeg added to every tooth angle (base timing correction);
                               wheel: the angle of the first tooth after the gap */
     p_s32 cam_sync;        /* NB: cycle angle of the cam pair's second rising edge, cdeg;
@@ -93,6 +113,7 @@ typedef struct ce_trig {
     p_u32 tt_t[8];         /* times of the last accepted teeth, [0] newest */
     p_u32 tt_gd;           /* last gap, us, and the table's angle for it, cdeg */
     p_s32 tt_gn;
+    ce_trigrf rf;          /* rusEFI trigger (ce_trigrf.c) */
 } ce_trig;
 
 void ce_trig_init(ce_trig *t, int type, p_s32 offset_cdeg, p_s32 cam_sync_cdeg,

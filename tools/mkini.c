@@ -17,6 +17,7 @@
 #include "ce_cfg.h"
 #include "ce_engine.h"
 #include "ce_version.h"
+#include "ce_tt.h"
 
 /* ---------------------------------------------------------------- constants */
 
@@ -47,6 +48,12 @@ static void constants(FILE *o)
                 fprintf(o, "[%d]", f->rows);
             fprintf(o, ", \"%s\", %s, 0, %s, %s, %d\n", f->units, f->scale, f->lo, f->hi,
                     f->digits);
+        } else if (strcmp(f->opts, CE_OPTS_TT) == 0) {
+            /* the rusEFI trigger types by number, with rusEFI's names (ce_tt.c) */
+            fprintf(o, "   %-16s = bits, %s, %4d, [0:6]", f->name, f->type, f->offset);
+            for (n = 0; n < 128; n++)
+                fprintf(o, ", \"%s\"", n < CE_TT_COUNT && ce_tt_name(n)[0] ? ce_tt_name(n) : "INVALID");
+            fputc('\n', o);
         } else if (f->opts[0]) {
             n = count_opts(f->opts);
             for (bits = 1; (1 << bits) < n; bits++)

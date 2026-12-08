@@ -13,7 +13,8 @@ full one by translating rusEFI's code into Universal C ([docs/PORTING.md](docs/P
 [miata-ecus](https://github.com/v3ai/miata-ecus) boards (STM32F405VG; STM32F407VG up to
 rev 0.11) and rusEFI's Proteus (F4). Adding an STM32F4 board means writing one header;
 see [docs/BOARDS.md](docs/BOARDS.md). Engines with 1–12 cylinders, any firing order, on
-the Miata triggers, any missing-tooth wheel, Toyota 36-2, Subaru 36-2-2-2 or Subaru 6/7.
+the Miata triggers, any missing-tooth wheel, Toyota 36-2, Subaru 36-2-2-2, Subaru 6/7 or
+most of rusEFI's trigger types through its own shapes and decoder.
 
 **Building it needs a POSIX shell and `arm-none-eabi-gcc`. Nothing else.** There is no
 make, no Java, no Python, no RTOS, no vendor HAL, no submodules and no code generator
@@ -108,7 +109,8 @@ what has a cefi counterpart: VE, ignition and lambda/AFR target tables with thei
 (resampled by interpolation to cefi's 16×16 and 8×8, AFR divided by the stoichiometric
 ratio), injector flow and dead time, displacement, cylinder count, firing order, ignition
 and injection mode, load mode, the trigger (Miata NA and NB, 60-2, 36-1, 36-2, 32-2 and
-custom toothed wheels), CLT and IAT thermistors (Steinhart-Hart through rusEFI's three
+custom toothed wheels on cefi's own decoders; any other rusEFI trigger type cefi can run
+on rusEFI's shape and decoder, `trig_rusefi`), CLT and IAT thermistors (Steinhart-Hart through rusEFI's three
 points, voltages for a 5 V pull-up), MAP and TPS calibration, cranking fuel and dwell,
 warm-up, coolant timing and rev-limit curves, idle targets and PID, fans and rev limit.
 
@@ -134,7 +136,7 @@ list, with what is missing and why, is in [docs/FEATURES.md](docs/FEATURES.md).
 | | |
 |---|---|
 | Engines | 1–12 cylinders, any even-fire firing order. Ignition: coil on plug, wasted spark (even counts) or one coil through a distributor. Injection: sequential, batch or simultaneous. Each cylinder's injector and coil can go to any engine output (tune: `inj_pin`, `ign_pin`). Coil on plug and sequential need 720° sync; until then cefi runs wasted spark and batch fuel. |
-| Triggers | Miata NA CAS (1990–97, 4 SGT + 2 SGC windows) and NB (1999–2005, 4-tooth crank + 3-tooth cam, cam phase measured for VVT). Missing-tooth wheels with 3–120 tooth positions and 1–3 missing (36-1, 60-2, 24-1, 12-1, ...), on the crank or the cam. A crank wheel gives 360° sync; add a one-tooth cam for 720° sync and VVT phase. `trigger_offset` is the angle of the first tooth after the gap, from TDC 1. Table-driven shapes (`trigger_type` = table shape, `trig_shape`): Toyota 36-2, Subaru 36-2-2-2 (EJ crank) and Subaru 6/7 (crank + 7-tooth cam); `trigger_offset` is then the angle of the shape's tooth 0. |
+| Triggers | Miata NA CAS (1990–97, 4 SGT + 2 SGC windows) and NB (1999–2005, 4-tooth crank + 3-tooth cam, cam phase measured for VVT). Missing-tooth wheels with 3–120 tooth positions and 1–3 missing (36-1, 60-2, 24-1, 12-1, ...), on the crank or the cam. A crank wheel gives 360° sync; add a one-tooth cam for 720° sync and VVT phase. `trigger_offset` is the angle of the first tooth after the gap, from TDC 1. Table-driven shapes (`trigger_type` = table shape, `trig_shape`): Toyota 36-2, Subaru 36-2-2-2 (EJ crank) and Subaru 6/7 (crank + 7-tooth cam); `trigger_offset` is then the angle of the shape's tooth 0. rusEFI's trigger types (`trigger_type` = rusEFI trigger, `trig_rusefi`, with `trig_rf_cam` and the tooth counts for its custom wheel): rusEFI's shapes and decoder; `trigger_offset` is minus rusEFI's `globalTriggerAngleOffset`. Shapes that turn once per cycle give 720° sync; crank shapes once per turn give 360°; shapes that repeat more often within a turn need the cam phase and are refused for now, as are two-stroke shapes and those without a single sync tooth. |
 | Fuel | Speed density, alpha-N or MAF. VE 16×16, lambda target 8×8, injection-phase table, warm-up, after-start, cranking (with flood clear), priming pulse, TPS-rate acceleration enrichment, per-cylinder trim, closed-loop short-term trim (idle/cruise/power), overrun cut, flex fuel, returnless-rail compensation. |
 | Spark | Advance 16×16 with IAT, coolant, flex and idle corrections, per-cylinder trim, per-cylinder knock retard, soft rev-limit retard, fixed timing for a timing light, dwell vs. battery with a max-dwell cut-off. |
 | Air and actuators | Idle valve (open or closed loop, A/C and fan bumps, cranking taper, coasting minimum), NB2 VVT (PID on cam phase), boost (open or closed loop), NB alternator (PID), fans 1 and 2, A/C, fuel pump, main relay with key sense, O2 heater, nitrous, tach, two generic PWM tables (VICS, purge…). Each auxiliary pin takes any function. |
@@ -151,6 +153,7 @@ src/core/          the engine, in Universal C (C89, no UB, no hardware)
   ce_presets       starting tunes for each NA / NB
   ce_trig          NA / NB and missing-tooth trigger decoders, NB cam phase
   ce_trigtab       table-driven trigger shapes (Toyota 36-2, Subaru 36-2-2-2, 6/7)
+  ce_trigrf        rusEFI's trigger shapes and decoder (ce_tw, ce_tdec) on the engine
   ce_sched         sorted output-event queue
   ce_engine        sensors, fuel and spark, cuts, per-tooth scheduling, output channels
   ce_aux           idle, VVT, boost, alternator, fans, A/C, relays, GPPWM, nitrous, bench test

@@ -17,8 +17,9 @@
 #   ./build.sh armtest   the same tests built for the Cortex-M4 and run in QEMU
 #                        (qemu-system-arm, semihosting); the output digest must
 #                        match the host run
-#   ./build.sh bench     instructions per trigger tooth (12 cyl COP/seq, 60-2, 8000 rpm)
-#                        on the Cortex-M4 in QEMU (tools/bench.c)
+#   ./build.sh bench     instructions per trigger tooth (12 cyl COP/seq, 60-2, 8000 rpm;
+#                        cefi's decoders against rusEFI's shapes) on the Cortex-M4 in
+#                        QEMU (tools/bench.c)
 #   ./build.sh ini       regenerate ini/cefi.ini from the tune layout (cc)
 #   ./build.sh tools     host tools (cc): build/msq2cefi, the rusEFI .msq importer;
 #                        build/trigdump, every trigger shape as rusEFI's triggers.txt;

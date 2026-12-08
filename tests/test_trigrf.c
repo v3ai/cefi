@@ -1,0 +1,986 @@
+/* test_trigrf.c - the engine on rusEFI's trigger shapes (CE_TRIG_RUSEFI, ce_trigrf.c).
+ *
+ * The whole engine core runs on simulated crank and cam signals, as test_engine.c does
+ * for cefi's own decoders, and every spark and squirt is checked against the angle the
+ * tune asks for. The signals for the Mitsubishi 4G63 cam, the 60-2 and the Subaru
+ * 36-2-2-2 are written here from the shapes' descriptions in rusEFI's
+ * trigger_mitsubishi.cpp, trigger_universal.cpp and trigger_subaru.cpp; every other shape
+ * is run from the edges the library itself gives (ce_trigrf_edges), which checks the
+ * decoding, the event angles and the scheduling of each shape cefi accepts. */
+#include <string.h>
+#include "t.h"
+#include "ce_engine.h"
+#include "ce_trigrf.h"
+#include "ce_tt.h"
+#include "ce_stim.h"
+
+#define MAXLOG 6000
+#define MAXPAT (2 * CE_TW_MAX_PHASE + 64)
+
+typedef struct sim {
+    ce_cfg c;
+    ce_engine e;
+    ce_stim_edge pat[MAXPAT];
+    int npat;
+    /* motion: the engine is at absolute angle ang0 at time t_ang0, turning at us_cycle */
+    p_s32 ang0;
+    p_u32 t_ang0, us_cycle;
+    p_u32 now, next_slow;
+    int pi;
+    p_s32 cyc;
+    int n;
+    p_u32 lt[MAXLOG];
+    p_s32 la[MAXLOG];
+    unsigned char lo[MAXLOG], lon[MAXLOG];
+    int on[CE_NOUT];
+    int bad_order;
+    p_u16 adc[CE_NAN];
+    /* every position the decoder reports against the simulated engine's real angle */
+    int bad_angle, good_angle, max_err;
+    int invert;                         /* feed the inverse of every level */
+} sim;
+
+static sim S;
+
+static p_u16 counts(p_s32 mv, p_s32 div)
+{
+    return (p_u16)ce_udiv_round((p_u64)mv * 4095000UL, (p_u64)3300UL * (p_u64)div);
+}
+
+static void sort_pat(sim *s)
+{
+    int i, j;
+
+    for (i = 1; i < s->npat; i++) {
+        ce_stim_edge x = s->pat[i];
+        j = i;
+        while (j > 0 && s->pat[j - 1].ang > x.ang) {
+            s->pat[j] = s->pat[j - 1];
+            j--;
+        }
+        s->pat[j] = x;
+    }
+}
+
+static void edge_at(sim *s, p_s32 a, int ch, int lvl)
+{
+    s->pat[s->npat].ang = ce_wrap(a, CE_CYCLE);
+    s->pat[s->npat].ch = ch;
+    s->pat[s->npat++].lvl = lvl;
+}
+
+static void set_order(ce_cfg *c, int n, const char *order)
+{
+    int k;
+
+    c->cylinders = (p_u8)n;
+    memset(c->firing_order, 0, sizeof(c->firing_order));
+    for (k = 0; k < n; k++)
+        c->firing_order[k] = (p_u8)(order[k] - '0');
+}
+
+static void sim_init(sim *s, int type, int on_cam, p_s32 off)
+{
+    memset(s, 0, sizeof(*s));
+    ce_cfg_defaults(&s->c);
+    s->c.trigger_type = CE_TRIG_RUSEFI;
+    s->c.trig_rusefi = (p_u8)type;
+    s->c.trig_rf_cam = (p_u8)on_cam;
+    s->c.trigger_offset = (p_s16)(off / 10);
+    s->c.ase_time = 0;
+    s->now = 1000000UL;
+    s->next_slow = s->now;
+    s->t_ang0 = s->now;
+    s->ang0 = 1000;
+    s->adc[CE_AN_VBAT] = counts(14000, 5853);
+    s->adc[CE_AN_VIGN] = counts(14000, 5853);
+    s->adc[CE_AN_MAP] = counts(457, 1560);
+    s->adc[CE_AN_CLT] = counts(523, 1560);
+    s->adc[CE_AN_IAT] = counts(2198, 1560);
+    s->adc[CE_AN_TPS] = counts(500, 1560);
+}
+
+/* the first pattern edge after the current angle */
+static void resume(sim *s)
+{
+    p_s32 a = s->ang0, w;
+
+    if (s->us_cycle)
+        a += (p_s32)ce_udiv_round((p_u64)ce_time_since(s->now, s->t_ang0) * CE_CYCLE,
+                                  (p_u64)s->us_cycle);
+    w = a % CE_CYCLE;
+    s->cyc = a / CE_CYCLE;
+    s->pi = 0;
+    while (s->pi < s->npat && s->pat[s->pi].ang <= w)
+        s->pi++;
+    if (s->pi == s->npat) {
+        s->pi = 0;
+        s->cyc++;
+    }
+}
+
+static int sim_start(sim *s)
+{
+    const char *why = ce_cfg_check(&s->c);
+
+    if (why) {
+        printf("  tune refused: %s\n", why);
+        CHECK(0);
+        return 0;
+    }
+    ce_engine_init(&s->e, &s->c);
+    resume(s);
+    return 1;
+}
+
+static p_u32 time_of(const sim *s, p_s32 a)
+{
+    return s->t_ang0 + ce_udiv_round((p_u64)(a - s->ang0) * (p_u64)s->us_cycle, (p_u64)CE_CYCLE);
+}
+
+static p_s32 angle_at(const sim *s, p_u32 t)
+{
+    p_s32 d = (p_s32)ce_udiv_round((p_u64)ce_time_since(t, s->t_ang0) * (p_u64)CE_CYCLE,
+                                   (p_u64)s->us_cycle);
+    return ce_wrap(s->ang0 + d, CE_CYCLE);
+}
+
+static void do_action(sim *s, const ce_act *a)
+{
+    int o = a->out;
+
+    if (s->on[o] && a->on)
+        s->bad_order++;
+    if (s->on[o] != (int)a->on && s->n < MAXLOG) {
+        s->lt[s->n] = a->t;
+        s->la[s->n] = s->us_cycle ? angle_at(s, a->t) : 0;
+        s->lo[s->n] = (unsigned char)o;
+        s->lon[s->n] = a->on;
+        s->n++;
+        t_mix_u32(a->t);
+        t_mix_u32((p_u32)o * 2u + a->on);
+    }
+    s->on[o] = a->on;
+}
+
+static void feed_edge(sim *s, p_u32 te)
+{
+    const ce_trig *t = &s->e.trig;
+    int r = ce_engine_edge(&s->e, s->pat[s->pi].ch, s->pat[s->pi].lvl ^ s->invert, te);
+    p_s32 d;
+
+    if (r == CE_TRIG_TOOTH) {
+        d = ce_wrap(t->angle - angle_at(s, te) + t->period / 2, t->period) - t->period / 2;
+        if (d < 0)
+            d = -d;
+        if (d > s->max_err)
+            s->max_err = d;
+        if (d > 30)
+            s->bad_angle++;
+        else
+            s->good_angle++;
+    }
+}
+
+static void run_until(sim *s, p_u32 until, int edges)
+{
+    ce_act a;
+    p_u32 tq, te;
+    int edge_due;
+
+    for (;;) {
+        edge_due = 0;
+        te = until;
+        if (edges && s->us_cycle && s->npat > 0) {
+            p_u32 tn = time_of(s, s->cyc * CE_CYCLE + s->pat[s->pi].ang);
+            if (!ce_time_before(until, tn)) {
+                te = tn;
+                edge_due = 1;
+            }
+        }
+        for (;;) {
+            p_bool hq = ce_q_next(&s->e.q, &tq);
+            if (hq && !ce_time_before(te, tq) && !ce_time_before(s->next_slow, tq)) {
+                ce_q_pop_due(&s->e.q, tq, &a);
+                do_action(s, &a);
+            } else if (!ce_time_before(te, s->next_slow)) {
+                s->now = s->next_slow;
+                ce_engine_slow(&s->e, (p_u32)((s->now - 1000000UL) / 1000u), s->now, s->adc);
+                ce_engine_publish(&s->e, s->now);
+                if (ce_engine_stall(&s->e, s->now))
+                    t_mix_u32(0xDEADu);
+                s->next_slow += 1000u;
+            } else {
+                break;
+            }
+        }
+        if (!edge_due)
+            break;
+        s->now = te;
+        feed_edge(s, te);
+        if (++s->pi == s->npat) {
+            s->pi = 0;
+            s->cyc++;
+        }
+    }
+    s->now = until;
+}
+
+static void run(sim *s, p_u32 rpm, int cycles)
+{
+    if (s->us_cycle) {
+        s->ang0 += (p_s32)ce_udiv_round((p_u64)ce_time_since(s->now, s->t_ang0) * CE_CYCLE,
+                                        (p_u64)s->us_cycle);
+        s->t_ang0 = s->now;
+    }
+    s->us_cycle = ce_udiv_round((p_u64)120000000UL, (p_u64)rpm);
+    run_until(s, s->now + s->us_cycle * (p_u32)cycles, 1);
+}
+
+static void ramp(sim *s, p_u32 from, p_u32 to)
+{
+    p_u32 r = from;
+    while (r != to) {
+        if (to > r)
+            r = r + r / 20u + 1u > to ? to : r + r / 20u + 1u;
+        else
+            r = r - r / 20u - 1u < to ? to : r - r / 20u - 1u;
+        run(s, r, 1);
+    }
+}
+
+static p_s32 want_tdc(const ce_cfg *c, int k)
+{
+    int i;
+    for (i = 0; i < c->cylinders; i++)
+        if (c->firing_order[i] == k + 1)
+            return (p_s32)i * CE_CYCLE / (p_s32)c->cylinders;
+    return -1;
+}
+
+/* every spark and squirt logged from log index `from`: at the angle the tune asks for
+   (as test_engine.c's analyze: cop 1 = coil on plug, seq 1 = sequential) */
+static int analyze(sim *s, int from, int cop, int seq, const char *what)
+{
+    const ce_targets *g = &s->e.cur;
+    int i, j, fires = 0, squirts = 0, bad = 0;
+    p_s32 evp, tdc, want, got, d;
+
+    for (i = from; i < s->n; i++) {
+        int o = s->lo[i];
+        if (s->lon[i] || !(CE_IS_INJ(o) || CE_IS_IGN(o)))
+            continue;
+        for (j = i - 1; j >= from && !(s->lo[j] == o && s->lon[j]); j--)
+            ;
+        if (j < from)
+            continue;
+        if (CE_IS_IGN(o)) {
+            evp = cop ? CE_CYCLE : CE_REV;
+            want = ce_wrap(want_tdc(&s->c, o - CE_OUT_IGN1) - g->adv, evp);
+            d = (p_s32)ce_time_since(s->lt[i], s->lt[j]) - (p_s32)g->dwell_us;
+            /* a few us: the speed of a coarse shape is measured over one gap of whole
+               microseconds, and the coil is switched from two different events */
+            if (d > 3 + (p_s32)g->dwell_us / 400 || d < -3 - (p_s32)g->dwell_us / 400) {
+                if (!bad)
+                    printf("  %s: IGN%d dwell %ld us, want %ld\n", what, o - CE_OUT_IGN1 + 1,
+                           (long)ce_time_since(s->lt[i], s->lt[j]), (long)g->dwell_us);
+                bad++;
+            }
+            fires++;
+        } else {
+            evp = seq ? CE_CYCLE : CE_REV;
+            tdc = s->c.inj_mode == CE_INJ_SIMUL && !seq ? 0 : want_tdc(&s->c, o);
+            want = ce_wrap(tdc - g->inj_end, evp);
+            d = (p_s32)ce_time_since(s->lt[i], s->lt[j]) - (p_s32)s->e.squirt_us;
+            if (d > 1 || d < -1) {
+                if (!bad)
+                    printf("  %s: INJ%d %ld us, want %ld\n", what, o + 1,
+                           (long)ce_time_since(s->lt[i], s->lt[j]), (long)s->e.squirt_us);
+                bad++;
+            }
+            squirts++;
+        }
+        got = ce_wrap(s->la[i], evp);
+        d = ce_wrap(got - want + evp / 2, evp) - evp / 2;
+        if (d > 15 || d < -15) {
+            if (!bad)
+                printf("  %s: out %d at %ld cdeg, want %ld\n", what, o, (long)got, (long)want);
+            bad++;
+        }
+    }
+    if (fires < 9 || squirts < 9 || bad || s->bad_order)
+        printf("  %s: %d sparks, %d squirts, %d wrong, %d out of order\n", what, fires, squirts,
+               bad, s->bad_order);
+    CHECK(fires >= 9);
+    CHECK(squirts >= 9);
+    EQ(bad, 0);
+    EQ(s->bad_order, 0);
+    return fires;
+}
+
+/* ---------------------------------------------------------------- the signals */
+
+/* Mitsubishi 4G63 cam (trigger_mitsubishi.cpp, initializeMitsubishi4g63Cam): one cam
+   turn per cycle, two windows, both edges used: rise 131 deg BTDC 1, fall 49 deg ATDC 1,
+   rise 131 deg BTDC 4, fall 41 deg BTDC 4 (cylinder 4 at 360 in 1-3-4-2). The sync point
+   is the first rise, so trigger_offset = -131 deg puts the shape on the engine. */
+static void pat_4g63(sim *s, p_s32 off)
+{
+    s->npat = 0;
+    edge_at(s, off, 0, 1);
+    edge_at(s, off + 18000L, 0, 0);
+    edge_at(s, off + 36000L, 0, 1);
+    edge_at(s, off + 45000L, 0, 0);
+    sort_pat(s);
+}
+
+/* 60-2 (trigger_universal.cpp): 58 teeth 6 deg apart, rising edges used; the sync point
+   is the first tooth after the gap, at trigger_offset */
+static void pat_60_2(sim *s, p_s32 off)
+{
+    ce_stim_pat p;
+    int i;
+
+    EQ(ce_stim_pat_wheel(&p, 60, 2, 0, off, -1, 0), 0);
+    for (i = 0; i < p.n; i++)
+        s->pat[i] = p.e[i];
+    s->npat = p.n;
+}
+
+/* Subaru 36-2-2-2 (trigger_subaru.cpp, initialize_one_of_36_2_2_2(12, 15)): low pulses
+   ending in the rising edge the decoder uses; from the sync tooth (the one after the two
+   30 deg gaps) 12 teeth 10 deg apart, a 30 deg gap, 15 teeth, then two 30 deg gaps.
+   Pulses are 5 deg low, the one after the first gap 15 deg. */
+static void pat_36_2_2_2(sim *s, p_s32 off)
+{
+    p_s32 a;
+    int r, i;
+
+    s->npat = 0;
+    for (r = 0; r < 2; r++) {
+        a = off + (p_s32)r * CE_REV;
+        for (i = 0; i < 12; i++) {
+            edge_at(s, a + (p_s32)i * (p_s32)1000 - (p_s32)500, 0, 0);
+            edge_at(s, a + (p_s32)i * (p_s32)1000, 0, 1);
+        }
+        edge_at(s, a + 14000L - 1500L, 0, 0);
+        edge_at(s, a + 14000L, 0, 1);
+        for (i = 0; i < 15; i++) {
+            edge_at(s, a + (p_s32)15000 + (p_s32)i * (p_s32)1000 - (p_s32)500, 0, 0);
+            edge_at(s, a + (p_s32)15000 + (p_s32)i * (p_s32)1000, 0, 1);
+        }
+        edge_at(s, a + 32000L - 500L, 0, 0);
+        edge_at(s, a + 32000L, 0, 1);
+        edge_at(s, a + 35000L - 500L, 0, 0);
+        edge_at(s, a + 35000L, 0, 1);
+    }
+    sort_pat(s);
+}
+
+/* the library's own edges of the set-up shape */
+static int pat_lib(sim *s, p_s32 off)
+{
+    s->npat = ce_trigrf_edges(&s->e.trig, off, s->pat, MAXPAT);
+    if (s->npat < 0) {
+        s->npat = 0;
+        return 0;
+    }
+    return 1;
+}
+
+/* ---------------------------------------------------------------- engine runs */
+
+/* run up to rpm and check every spark, squirt and position; full: the sync level */
+static void steady(sim *s, p_u32 rpm, int full, const char *what)
+{
+    int mark;
+    long r;
+
+    run(s, 250, 4);
+    CHECK(s->e.trig.sync != CE_SYNC_NONE);
+    ramp(s, 250, rpm);
+    run(s, rpm, 6);
+    s->n = 0;
+    mark = 0;
+    s->bad_angle = 0;
+    s->good_angle = 0;
+    run(s, rpm, 10);
+    EQ(s->e.trig.sync, full ? CE_SYNC_FULL : CE_SYNC_HALF);
+    analyze(s, mark, s->c.ign_mode == CE_IGN_COP && full, s->c.inj_mode == CE_INJ_SEQ && full, what);
+    r = (long)ce_trig_rpm(&s->e.trig);
+    if (r < (long)rpm - (long)rpm / 100 - 2 || r > (long)rpm + (long)rpm / 100 + 2)
+        printf("  %s: rpm %ld, want %lu\n", what, r, (unsigned long)rpm);
+    NEAR(r, (long)rpm, (long)rpm / 100 + 2);
+    NEAR((long)s->e.rpm, (long)rpm, (long)rpm / 100 + 2);
+    EQ(s->e.trig.errors, 0);
+    EQ(s->e.trig.noise, 0);
+    EQ(s->e.q.dropped, 0);
+    EQ(s->bad_angle, 0);
+    CHECK(s->good_angle >= 10);
+}
+
+static void engine_4g63(void)
+{
+    sim *s = &S;
+
+    sim_init(s, CE_TT_MITSU_4G63_CAM, 0, -13100L);
+    set_order(&s->c, 4, "1342");
+    s->c.ign_mode = CE_IGN_COP;
+    s->c.inj_mode = CE_INJ_SEQ;
+    pat_4g63(s, -13100L);
+    if (!sim_start(s))
+        return;
+    steady(s, 3000, 1, "4G63 cam COP/seq 3000");
+    EQ(s->e.trig.syncs, 1);
+    t_mix_u32(s->e.trig.teeth);
+
+    /* the same with the signal inverted and trigger_invert set: identical */
+    sim_init(s, CE_TT_MITSU_4G63_CAM, 0, -13100L);
+    set_order(&s->c, 4, "1342");
+    s->c.ign_mode = CE_IGN_COP;
+    s->c.inj_mode = CE_INJ_SEQ;
+    s->c.trigger_invert = 1;
+    s->invert = 1;
+    pat_4g63(s, -13100L);
+    if (sim_start(s))
+        steady(s, 6500, 1, "4G63 cam inverted 6500");
+
+    /* inverted without trigger_invert: this shape uses both edges and syncs on edge
+       times alone (syncEdge Both), so the polarity does not matter */
+    sim_init(s, CE_TT_MITSU_4G63_CAM, 0, -13100L);
+    set_order(&s->c, 4, "1342");
+    s->c.ign_mode = CE_IGN_COP;
+    s->c.inj_mode = CE_INJ_SEQ;
+    s->invert = 1;
+    pat_4g63(s, -13100L);
+    if (sim_start(s))
+        steady(s, 2000, 1, "4G63 cam inverted, not set 2000");
+}
+
+static void engine_60_2(void)
+{
+    sim *s = &S;
+
+    sim_init(s, CE_TT_TOOTHED_WHEEL_60_2, 0, -11400L);
+    set_order(&s->c, 4, "1342");
+    s->c.ign_mode = CE_IGN_WASTED;
+    s->c.inj_mode = CE_INJ_BATCH;
+    pat_60_2(s, -11400L);
+    if (!sim_start(s))
+        return;
+    steady(s, 7000, 0, "60-2 crank wasted/batch 7000");
+    EQ(s->e.trig.rf.div, 2);
+
+    /* coil on plug and sequential asked for: wasted spark and batch on half sync */
+    sim_init(s, CE_TT_TOOTHED_WHEEL_60_2, 0, -11400L);
+    set_order(&s->c, 4, "1342");
+    s->c.ign_mode = CE_IGN_COP;
+    s->c.inj_mode = CE_INJ_SEQ;
+    pat_60_2(s, -11400L);
+    if (sim_start(s))
+        steady(s, 2500, 0, "60-2 crank, COP asked, half sync 2500");
+
+    /* the 60-2 decodes rising edges only: inverted, with trigger_invert set, the same;
+       without it the decoder takes the falls, half a tooth (3 deg) late */
+    sim_init(s, CE_TT_TOOTHED_WHEEL_60_2, 0, -11400L);
+    set_order(&s->c, 4, "1342");
+    s->c.trigger_invert = 1;
+    s->invert = 1;
+    pat_60_2(s, -11400L);
+    if (sim_start(s))
+        steady(s, 3000, 0, "60-2 inverted 3000");
+    sim_init(s, CE_TT_TOOTHED_WHEEL_60_2, 0, -11400L);
+    set_order(&s->c, 4, "1342");
+    s->invert = 1;
+    pat_60_2(s, -11400L);
+    if (sim_start(s)) {
+        run(s, 250, 4);
+        ramp(s, 250, 3000);
+        s->bad_angle = 0;
+        s->good_angle = 0;
+        s->max_err = 0;
+        run(s, 3000, 4);
+        EQ(s->e.trig.sync, CE_SYNC_HALF);
+        EQ(s->good_angle, 0);
+        NEAR(s->max_err, 300, 5);
+    }
+
+    /* TT_TOOTHED_WHEEL with the tooth counts from the tune: the same wheel */
+    sim_init(s, CE_TT_TOOTHED_WHEEL, 0, -11400L);
+    s->c.trig_rf_teeth = 60;
+    s->c.trig_rf_skip = 2;
+    set_order(&s->c, 4, "1342");
+    pat_60_2(s, -11400L);
+    if (sim_start(s))
+        steady(s, 5000, 0, "custom 60-2 5000");
+
+    /* 36-1 on the cam (skippedWheelOnCam): full sync, 6 cylinders COP/seq */
+    sim_init(s, CE_TT_TOOTHED_WHEEL_36_1, 1, 3000L);
+    set_order(&s->c, 6, "153624");
+    s->c.ign_mode = CE_IGN_COP;
+    s->c.inj_mode = CE_INJ_SEQ;
+    if (sim_start(s)) {
+        ce_stim_pat p;
+        int i;
+        EQ(ce_stim_pat_wheel(&p, 36, 1, 1, 3000L, -1, 0), 0);
+        for (i = 0; i < p.n; i++)
+            s->pat[i] = p.e[i];
+        s->npat = p.n;
+        resume(s);
+        steady(s, 4000, 1, "36-1 on the cam I6 COP/seq");
+    }
+}
+
+static void engine_36_2_2_2(void)
+{
+    sim *s = &S;
+
+    sim_init(s, CE_TT_36_2_2_2, 0, -8000L);
+    set_order(&s->c, 4, "1342");
+    s->c.ign_mode = CE_IGN_WASTED;
+    s->c.inj_mode = CE_INJ_BATCH;
+    pat_36_2_2_2(s, -8000L);
+    if (!sim_start(s))
+        return;
+    steady(s, 6500, 0, "36-2-2-2 6500 wasted/batch");
+    sim_init(s, CE_TT_36_2_2_2, 0, -8000L);
+    set_order(&s->c, 4, "1342");
+    s->c.inj_mode = CE_INJ_SIMUL;
+    pat_36_2_2_2(s, -8000L);
+    if (sim_start(s))
+        steady(s, 1200, 0, "36-2-2-2 1200 simultaneous");
+}
+
+/* the cam phase hook: a crank-speed shape on half sync, then the cam phase decoder
+   (here the test, which knows the true angle) names the crank turn: full sync, coil on
+   plug and sequential at the right cylinders */
+static void phase_hook(void)
+{
+    sim *s = &S;
+    p_s32 shift, d;
+    int rem;
+
+    sim_init(s, CE_TT_TOOTHED_WHEEL_60_2, 0, -11400L);
+    set_order(&s->c, 4, "1342");
+    s->c.ign_mode = CE_IGN_COP;
+    s->c.inj_mode = CE_INJ_SEQ;
+    pat_60_2(s, -11400L);
+    if (!sim_start(s))
+        return;
+    run(s, 250, 3);
+    ramp(s, 250, 3000);
+    run(s, 3000, 4);
+    EQ(s->e.trig.sync, CE_SYNC_HALF);
+    /* the true cycle angle of the last position against the one a full-sync decoder
+       would give for each turn */
+    d = ce_wrap(angle_at(s, s->e.trig.t_tooth) - ce_wrap(s->e.trig.rf.ph[s->e.trig.idx] - 11400L, CE_CYCLE),
+                CE_CYCLE);
+    CHECK(d < 100 || d > CE_CYCLE - 100 || (d > CE_REV - 100 && d < CE_REV + 100));
+    rem = s->e.trig.rf.d.sync_counter % 2;
+    if (d > CE_REV - 100 && d < CE_REV + 100)
+        rem ^= 1;
+    shift = ce_trigrf_sync_phase(&s->e.trig, 2, rem);
+    CHECK(shift == 0 || shift == CE_REV);
+    EQ(ce_trigrf_sync_phase(&s->e.trig, 2, 2), 0);    /* refused, as rusEFI's assert */
+    EQ(ce_trigrf_sync_phase(&s->e.trig, 1, 0), 0);
+    run(s, 3000, 2);
+    EQ(s->e.trig.sync, CE_SYNC_FULL);
+    EQ(s->e.trig.syncs, 2);
+    s->n = 0;
+    s->bad_angle = 0;
+    run(s, 3000, 10);
+    EQ(s->e.trig.sync, CE_SYNC_FULL);
+    EQ(s->bad_angle, 0);
+    analyze(s, 0, 1, 1, "60-2 + cam phase hook COP/seq");
+    /* a stall forgets the phase: half sync again after the restart */
+    run_until(s, s->now + 700000UL, 0);
+    EQ(s->e.trig.sync, CE_SYNC_NONE);
+    resume(s);
+    run(s, 300, 4);
+    EQ(s->e.trig.sync, CE_SYNC_HALF);
+    /* channel 1 goes to the hook when the shape does not use it */
+    {
+        p_u32 n0 = s->e.trig.rf.cam_edges;
+        ce_engine_edge(&s->e, 1, 1, s->now);
+        ce_engine_edge(&s->e, 1, 0, s->now + 10u);
+        EQ(s->e.trig.rf.cam_edges, n0 + 2u);
+        EQ(s->e.trig.errors, 0);
+    }
+}
+
+/* stall and restart, a lost tooth, a sudden slow-down */
+static void trouble(void)
+{
+    sim *s = &S;
+    int k, i;
+    p_u32 e0;
+
+    for (k = 0; k < 2; k++) {
+        if (k == 0) {
+            sim_init(s, CE_TT_MITSU_4G63_CAM, 0, -13100L);
+            pat_4g63(s, -13100L);
+            s->c.ign_mode = CE_IGN_COP;
+            s->c.inj_mode = CE_INJ_SEQ;
+        } else {
+            sim_init(s, CE_TT_TOOTHED_WHEEL_60_2, 0, -11400L);
+            pat_60_2(s, -11400L);
+        }
+        set_order(&s->c, 4, "1342");
+        if (!sim_start(s))
+            return;
+        run(s, 250, 4);
+        ramp(s, 250, 4000);
+        run(s, 4000, 4);
+        CHECK(s->e.trig.sync != CE_SYNC_NONE);
+        /* the engine stops: sync and speed go, every output is off */
+        run_until(s, s->now + 700000UL, 0);
+        EQ(s->e.trig.sync, CE_SYNC_NONE);
+        EQ(s->e.trig.rev_us, 0);
+        EQ(s->e.rpm, 0);
+        for (i = 0; i < CE_NOUT; i++)
+            if (s->on[i] && (CE_IS_IGN(i) || CE_IS_INJ(i)))
+                CHECK(0);
+        /* and cranks again: sync comes back with no error, positions right */
+        resume(s);
+        s->bad_angle = 0;
+        s->good_angle = 0;
+        run(s, 300, 4);
+        CHECK(s->e.trig.sync != CE_SYNC_NONE);
+        EQ(s->e.trig.errors, 0);
+        EQ(s->bad_angle, 0);
+        CHECK(s->good_angle > 0);
+        ramp(s, 300, 3000);
+        run(s, 3000, 4);
+        EQ(s->e.trig.syncs, 2);
+        EQ(s->bad_angle, 0);
+    }
+
+    /* 60-2: a tooth lost. rusEFI's decoder counts the teeth between sync points: the
+       next gap has one too few, which is an error, and sync is found again at the gap
+       after. Until that gap the positions are a tooth late (rusEFI's behaviour). */
+    sim_init(s, CE_TT_TOOTHED_WHEEL_60_2, 0, -11400L);
+    set_order(&s->c, 4, "1342");
+    pat_60_2(s, -11400L);
+    if (!sim_start(s))
+        return;
+    run(s, 250, 4);
+    ramp(s, 250, 4000);
+    run(s, 4000, 2);
+    for (i = 0; i < s->npat; i++)
+        if (s->pat[i].ch == 0 && s->pat[i].ang > 2000 && s->pat[i].ang < 2700)
+            s->pat[i].ch = 2;                   /* a tooth (both edges) the engine never sees */
+    resume(s);
+    s->bad_angle = 0;
+    run(s, 4000, 1);
+    CHECK(s->e.trig.errors >= 1u);
+    for (i = 0; i < s->npat; i++)
+        if (s->pat[i].ch == 2)
+            s->pat[i].ch = 0;
+    resume(s);
+    run(s, 4000, 2);
+    e0 = s->e.trig.errors;
+    s->bad_angle = 0;
+    run(s, 4000, 6);
+    EQ(s->e.trig.sync, CE_SYNC_HALF);
+    EQ(s->e.trig.errors, e0);
+    EQ(s->bad_angle, 0);
+
+    /* a sudden slow-down from 4000 to 1000 rpm in one tooth: the gap ratios go out of
+       the shape's tolerance, so sync may drop; it comes back at the new speed */
+    run(s, 1000, 3);
+    s->bad_angle = 0;
+    run(s, 1000, 6);
+    EQ(s->e.trig.sync, CE_SYNC_HALF);
+    EQ(s->bad_angle, 0);
+    NEAR((long)ce_trig_rpm(&s->e.trig), 1000L, 12L);
+}
+
+/* noise on the 60-2 */
+static void noise(void)
+{
+    sim *s = &S;
+    int i, n0, teeth_turn = 58;
+    p_u32 e0;
+
+    sim_init(s, CE_TT_TOOTHED_WHEEL_60_2, 0, -11400L);
+    set_order(&s->c, 4, "1342");
+    pat_60_2(s, -11400L);
+    if (!sim_start(s))
+        return;
+    run(s, 250, 4);
+    ramp(s, 250, 4000);
+    run(s, 4000, 2);
+    /* a doubled edge 0.2 deg after every 5th tooth (a ringing sensor): above 1000 rpm
+       rusEFI drops an edge under half a degree after the last one */
+    n0 = s->npat;
+    for (i = 0; i < n0; i++)
+        if (s->pat[i].ch == 0 && s->pat[i].lvl == 1 && i % 10 == 0) {
+            edge_at(s, s->pat[i].ang + 10L, 0, 0);
+            edge_at(s, s->pat[i].ang + 20L, 0, 1);
+        }
+    sort_pat(s);
+    resume(s);
+    s->bad_angle = 0;
+    s->good_angle = 0;
+    run(s, 4000, 10);
+    CHECK(s->e.trig.noise >= 100u);
+    EQ(s->e.trig.errors, 0);
+    EQ(s->e.trig.sync, CE_SYNC_HALF);
+    EQ(s->bad_angle, 0);
+    CHECK(s->good_angle > 500);
+
+    /* one stray tooth in the middle of a gap: it is decoded as a tooth (rusEFI has no
+       timing check that rejects it), the positions after it are a tooth early until the
+       next gap, where the tooth count is wrong: an error, and sync from the gap after */
+    pat_60_2(s, -11400L);
+    edge_at(s, -11400L + 10L * 600L + 300L, 0, 1);
+    edge_at(s, -11400L + 10L * 600L + 400L, 0, 0);
+    sort_pat(s);
+    resume(s);
+    e0 = s->e.trig.errors;
+    s->bad_angle = 0;
+    s->max_err = 0;
+    run(s, 4000, 1);
+    pat_60_2(s, -11400L);
+    resume(s);
+    run(s, 4000, 1);
+    CHECK(s->e.trig.errors > e0);
+    CHECK(s->bad_angle <= teeth_turn);
+    CHECK(s->max_err <= 650);
+    e0 = s->e.trig.errors;
+    s->bad_angle = 0;
+    run(s, 4000, 4);
+    EQ(s->e.trig.sync, CE_SYNC_HALF);
+    EQ(s->e.trig.errors, e0);
+    EQ(s->bad_angle, 0);
+
+    /* noise on the unused cam input changes nothing */
+    for (i = 0; i < 40; i++) {
+        edge_at(s, (p_s32)i * (p_s32)1700, 1, 1);
+        edge_at(s, (p_s32)i * (p_s32)1700 + (p_s32)300, 1, 0);
+    }
+    sort_pat(s);
+    resume(s);
+    s->bad_angle = 0;
+    run(s, 4000, 4);
+    EQ(s->e.trig.sync, CE_SYNC_HALF);
+    EQ(s->e.trig.errors, e0);
+    EQ(s->bad_angle, 0);
+}
+
+/* Every shape cefi accepts, on 4 cylinders, from the library's own edges at 5 deg after
+   TDC: sync, the rpm, and every position, spark and squirt. Shapes on half sync run
+   wasted spark and batch fuel, the others coil on plug and sequential. */
+static void every_shape(void)
+{
+    sim *s = &S;
+    int type, cam, ran = 0, refused = 0, full;
+    const char *why;
+
+    for (type = 0; type < CE_TT_COUNT; type++)
+        for (cam = 0; cam < 2; cam++) {
+            why = ce_trigrf_check(type, cam, 36, 1, 4);
+            if (cam == 1) {
+                /* the operation mode matters only to the wheels that may be on either
+                   shaft: the others run once */
+                static ce_trig t0;
+                int m0 = -1, m1 = -1;
+                ce_trig_init(&t0, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+                if (ce_trig_rusefi(&t0, type, 0, 36, 1) == 0)
+                    m0 = t0.rf.s.mode;
+                if (ce_trig_rusefi(&t0, type, 1, 36, 1) == 0)
+                    m1 = t0.rf.s.mode;
+                if (m0 == m1)
+                    continue;
+            }
+            if (why) {
+                refused++;
+                continue;
+            }
+            sim_init(s, type, cam, 500L);
+            s->c.trig_rf_teeth = 36;
+            s->c.trig_rf_skip = 1;
+            set_order(&s->c, 4, "1342");
+            if (!sim_start(s))
+                continue;
+            full = s->e.trig.rf.div == 1;
+            if (full) {
+                s->c.ign_mode = CE_IGN_COP;
+                s->c.inj_mode = CE_INJ_SEQ;
+            }
+            if (!pat_lib(s, 500L)) {
+                CHECK(0);
+                continue;
+            }
+            resume(s);
+            {
+                int f0 = t_fail;
+                steady(s, 3000, full, ce_tt_name(type));
+                if (t_fail != f0)
+                    printf("  ^ rusEFI trigger %d %s (%s)\n", type, ce_tt_name(type), cam ? "cam" : "crank");
+            }
+            ran++;
+        }
+    /* the 104 numbers minus the unused ones and those ce_trigrf_check refuses
+       (symmetrical crank shapes, two-stroke, no single sync tooth) */
+    t_mix_u32((p_u32)ran);
+    t_mix_u32((p_u32)refused);
+    CHECK(ran >= 80);
+}
+
+/* ---------------------------------------------------------------- decoder level */
+
+static void decoder(void)
+{
+    static ce_trig t;
+    static ce_cfg c;
+    p_u32 now = 1000u;
+    int i, k, r;
+
+    /* 60-2 at 6000 rpm (6 deg = 166.7 us), rising edges at 167 / 500 us */
+    ce_trig_init(&t, CE_TRIG_RUSEFI, 1000, 0, 0, 0);
+    EQ(ce_trig_rusefi(&t, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0), 0);
+    EQ(t.rf.size, 116);
+    EQ(t.rf.len, 232);
+    EQ(t.rf.div, 2);
+    EQ(t.rf.ph[0], 0);
+    EQ(t.rf.nx[0], 600);                  /* a fall has its rise's angle: next is a rise */
+    EQ(t.rf.ph[2], 600);
+    EQ(t.rf.nx[114], 1800);               /* across the gap */
+    EQ(t.rf.ph[116], 36000);              /* the second turn */
+    for (i = 0; i < 3 * 58; i++) {
+        k = i % 58;
+        now += k == 0 ? 500u : 167u;
+        r = ce_trig_edge(&t, 0, 1, now);
+        ce_trig_edge(&t, 0, 0, now + 80u);
+    }
+    /* the first gap only gives the decoder its sync point; the second one counts */
+    EQ(t.sync, CE_SYNC_HALF);
+    EQ(t.period, CE_REV);
+    EQ(t.angle, 1000 + 57 * 600);
+    EQ(t.next, t.angle + 1800);
+    EQ(r, CE_TRIG_TOOTH);
+    NEAR((long)ce_trig_rpm(&t), 6000L, 30L);
+    EQ(t.errors, 0);
+    EQ(t.syncs, 1);
+    now += 500u;
+    EQ(ce_trig_edge(&t, 0, 1, now), CE_TRIG_TOOTH);
+    EQ(t.angle, 1000);
+    /* falls are not decoded (useOnlyRisingEdges), and a repeated level is not an edge */
+    EQ(ce_trig_edge(&t, 0, 0, now + 80u), CE_TRIG_NOTHING);
+    EQ(ce_trig_edge(&t, 0, 0, now + 90u), CE_TRIG_NOTHING);
+    EQ(t.noise, 0);
+    /* a doubled edge 0.1 deg after the tooth: noise */
+    EQ(ce_trig_edge(&t, 0, 1, now + 3u), CE_TRIG_NOTHING);
+    EQ(t.noise, 1);
+    ce_trig_edge(&t, 0, 0, now + 110u);
+    now += 167u;
+    EQ(ce_trig_edge(&t, 0, 1, now), CE_TRIG_TOOTH);
+    EQ(t.angle, 1600);
+    /* a stop */
+    EQ(ce_trig_timeout(&t, now + 600000UL), 1);
+    EQ(t.sync, CE_SYNC_NONE);
+    EQ(t.rf.d.synced, 0);
+
+    /* the Miata NA through rusEFI's decoder, both edges and the cam level: full sync */
+    ce_trig_init(&t, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+    EQ(ce_trig_rusefi(&t, CE_TT_MAZDA_MIATA_NA, 0, 0, 0), 0);
+    EQ(t.rf.div, 1);
+    CHECK(t.rf.s.need_second);
+
+    /* the NB2 crank (symmetrical, 4 per cycle): no position without the cam phase */
+    ce_trig_init(&t, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+    EQ(ce_trig_rusefi(&t, CE_TT_MIATA_VVT, 0, 0, 0), 0);
+    EQ(t.rf.div, 4);
+    now = 1000u;
+    for (i = 0; i < 40; i++) {
+        now += (i % 2) ? 5833u : 9167u;   /* 70 / 110 deg at 2000 rpm */
+        EQ(ce_trig_edge(&t, 0, 1, now), CE_TRIG_NOTHING);
+        ce_trig_edge(&t, 0, 0, now + 200u);
+    }
+    EQ(t.sync, CE_SYNC_NONE);
+    CHECK(t.rf.d.synced);
+    NEAR((long)ce_trig_rpm(&t), 2000L, 20L);   /* the speed is known all the same */
+    /* the cam phase decoder names the quarter: full sync */
+    ce_trigrf_sync_phase(&t, 4, 1);
+    EQ(t.rf.d.sync_counter % 4, 1);
+    now += 5833u;
+    EQ(ce_trig_edge(&t, 0, 1, now), CE_TRIG_TOOTH);
+    EQ(t.sync, CE_SYNC_FULL);
+    EQ(t.period, CE_CYCLE);
+
+    /* not usable shapes: no edge ever gives a position */
+    ce_trig_init(&t, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+    EQ(ce_trig_rusefi(&t, CE_TT_TOOTHED_WHEEL, 0, 0, 0), -1);
+    EQ(ce_trig_rusefi(&t, CE_TT_COUNT, 0, 0, 0), -1);
+    EQ(ce_trig_rusefi(&t, CE_TT_ARCTIC_CAT, 0, 0, 0), -1);     /* two-stroke */
+    for (i = 0; i < 20; i++)
+        EQ(ce_trig_edge(&t, 0, i & 1, 1000u + (p_u32)i * 100u), CE_TRIG_NOTHING);
+    EQ(t.sync, CE_SYNC_NONE);
+
+    /* the sync counter stays in range, and its residues stay right */
+    t.rf.d.sync_counter = 29999;
+    ce_tdec_inc_sync(&t.rf.d);
+    EQ(t.rf.d.sync_counter, 30000);
+    ce_tdec_inc_sync(&t.rf.d);
+    EQ(t.rf.d.sync_counter, 121);
+    EQ(30001 % 120, 121 % 120);
+
+    /* the tune */
+    ce_cfg_defaults(&c);
+    c.trigger_type = CE_TRIG_RUSEFI;
+    c.trig_rusefi = CE_TT_TOOTHED_WHEEL_60_2;
+    CHECK(ce_cfg_check(&c) == 0);
+    c.trig_rusefi = CE_TT_COUNT;
+    CHECK(ce_cfg_check(&c) != 0);
+    c.trig_rusefi = CE_TT_TOOTHED_WHEEL;
+    CHECK(ce_cfg_check(&c) != 0);                 /* no teeth */
+    c.trig_rf_teeth = 36;
+    c.trig_rf_skip = 1;
+    CHECK(ce_cfg_check(&c) == 0);
+    c.trig_rf_skip = 40;
+    CHECK(ce_cfg_check(&c) != 0);
+    c.trig_rf_teeth = 300;                        /* more teeth than a shape holds */
+    c.trig_rf_skip = 2;
+    CHECK(ce_cfg_check(&c) != 0);
+    c.trig_rf_teeth = 36;
+    c.trig_rf_cam = 2;
+    CHECK(ce_cfg_check(&c) != 0);
+    c.trig_rf_cam = 0;
+    c.trig_rusefi = CE_TT_MIATA_VVT;              /* needs the cam phase */
+    CHECK(ce_cfg_check(&c) != 0);
+    c.trig_rusefi = CE_TT_ARCTIC_CAT;             /* two-stroke */
+    CHECK(ce_cfg_check(&c) != 0);
+    c.trig_rusefi = CE_TT_GM_7X;                  /* crank: half sync, even cylinders */
+    CHECK(ce_cfg_check(&c) == 0);
+    set_order(&c, 3, "123");
+    c.ign_mode = CE_IGN_COP;
+    CHECK(ce_cfg_check(&c) != 0);
+    c.trig_rusefi = CE_TT_MITSU_4G63_CAM;         /* cam: full sync */
+    CHECK(ce_cfg_check(&c) == 0);
+    c.trigger_type = CE_TRIG_RUSEFI + 1;
+    CHECK(ce_cfg_check(&c) != 0);
+
+    /* custom wheel counts all over the range: a usable shape or a refusal, never a
+       crash (the sanitizer build runs this too) */
+    for (i = 0; i <= 300; i += 13)
+        for (k = 0; k <= 8; k++) {
+            int sk = k < 6 ? k : k == 6 ? i - 1 : k == 7 ? i : i + 1;
+            if (sk < 0)
+                continue;
+            r = ce_trigrf_check(CE_TT_TOOTHED_WHEEL, k & 1, i, sk, 4) == 0;
+            t_mix_u32((p_u32)(i * 1000 + sk * 2 + r));
+        }
+}
+
+void test_trigrf(void)
+{
+    decoder();
+    engine_4g63();
+    engine_60_2();
+    engine_36_2_2_2();
+    phase_hook();
+    trouble();
+    noise();
+    every_shape();
+}

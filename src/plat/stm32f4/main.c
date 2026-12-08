@@ -105,6 +105,8 @@ static int layout_changed(const ce_cfg *a, const ce_cfg *b)
            a->cam_sync_angle != b->cam_sync_angle || a->trig_teeth != b->trig_teeth ||
            a->trig_missing != b->trig_missing || a->trig_on_cam != b->trig_on_cam ||
            a->trig_cam != b->trig_cam || a->trig_shape != b->trig_shape ||
+           a->trig_rusefi != b->trig_rusefi || a->trig_rf_cam != b->trig_rf_cam ||
+           a->trig_rf_teeth != b->trig_rf_teeth || a->trig_rf_skip != b->trig_rf_skip ||
            outputs_changed(a, b);
 }
 
@@ -119,6 +121,10 @@ static void keep_layout(ce_cfg *a, const ce_cfg *b)
     a->trig_on_cam = b->trig_on_cam;
     a->trig_cam = b->trig_cam;
     a->trig_shape = b->trig_shape;
+    a->trig_rusefi = b->trig_rusefi;
+    a->trig_rf_cam = b->trig_rf_cam;
+    a->trig_rf_teeth = b->trig_rf_teeth;
+    a->trig_rf_skip = b->trig_rf_skip;
     a->cylinders = b->cylinders;
     a->pin_tach = b->pin_tach;
     a->pin_iacv = b->pin_iacv;

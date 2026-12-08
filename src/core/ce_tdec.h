@@ -63,6 +63,8 @@ void ce_tdec_reset(ce_tdec *d);
 /* decodeTriggerEvent: returns 1 and the event index (*index) when synced, else 0 */
 int ce_tdec_event(ce_tdec *d, const ce_tw *s, int signal, p_u32 now, p_u32 *index);
 p_bool ce_tdec_is_sync_point(const ce_tdec *d, const ce_tw *s);
+/* incrementShaftSynchronizationCounter (kept below 30000, see ce_tdec.c) */
+void ce_tdec_inc_sync(ce_tdec *d);
 
 /* The sync point of a shape (findTriggerZeroEventIndex): feeds the shape's own edges at
    a constant speed until the decoder syncs, checks it stays synced for 6 cycles, and

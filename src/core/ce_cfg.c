@@ -4,6 +4,7 @@
 #include "ce_fuel.h"
 #include "ce_trigtab.h"
 #include "ce_tcam.h"
+#include "ce_trigrf.h"
 #include "p_util.h"
 
 #define CE_X_SFIELD(name, type, off, u, sc, lo, hi, dg, opts) \
@@ -291,8 +292,14 @@ const char *ce_cfg_check(const ce_cfg *c)
     why = check_ranges(c);
     if (why != 0)
         return why;
-    if (c->trigger_type > CE_TRIG_SHAPE)
+    if (c->trigger_type > CE_TRIG_RUSEFI)
         return "unknown trigger type";
+    if (c->trigger_type == CE_TRIG_RUSEFI) {
+        const char *m = ce_trigrf_check(c->trig_rusefi, c->trig_rf_cam, c->trig_rf_teeth,
+                                        c->trig_rf_skip, c->cylinders);
+        if (m)
+            return m;
+    }
     if (c->trigger_type == CE_TRIG_SHAPE) {
         const char *m = ce_trigtab_check(ce_trigtab_shape(c->trig_shape), c->cylinders);
         if (m)

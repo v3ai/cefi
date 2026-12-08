@@ -25,10 +25,12 @@
  * after the first gap; a cam tooth once per cycle at cam_sync_angle then gives 720.
  * On the cam the wheel gives 720 at the first gap. Rising edges only.
  *
- * Table shapes (CE_TRIG_SHAPE) are in ce_trigtab.c.
+ * Table shapes (CE_TRIG_SHAPE) are in ce_trigtab.c, rusEFI's shapes and decoder
+ * (CE_TRIG_RUSEFI) in ce_trigrf.c.
  */
 #include "ce_trig.h"
 #include "ce_trigtab.h"
+#include "ce_trigrf.h"
 #include "ce_cfg.h"
 
 typedef struct na_tooth {
@@ -89,6 +91,8 @@ static void lose_sync(ce_trig *t)
     t->mt_nr = 0;
     t->mt_camless = 0;
     ce_trigtab_reset(t);
+    if (t->type == CE_TRIG_RUSEFI)
+        ce_trigrf_reset(t);
 }
 
 /* returns P_FALSE if the edge came too soon after the last tooth to be real */
@@ -527,6 +531,8 @@ int ce_trig_edge(ce_trig *t, int ch, int level, p_u32 now)
     if (lv == t->lvl[ch] && t->teeth != 0u)
         return CE_TRIG_NOTHING;      /* not an edge (bounce, or a missed one) */
     t->lvl[ch] = lv;
+    if (t->type == CE_TRIG_RUSEFI)
+        return ce_trigrf_edge(t, ch, lv, now);
     if (t->type == CE_TRIG_WHEEL) {
         if (!lv)
             return CE_TRIG_NOTHING;

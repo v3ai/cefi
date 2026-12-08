@@ -1,30 +1,37 @@
 /* bench.c - cost of one trigger tooth in the engine core, in instructions.
  *
- * Runs a 12-cylinder coil-on-plug, sequential-fuel engine on a 60-2 wheel with a cam
- * tooth at 8000 rpm and times ce_engine_edge() with the SysTick counter. Built for the
- * Cortex-M4 and run in QEMU with -icount shift=0, one instruction takes one
+ * Runs engines at 8000 rpm and times ce_engine_edge() with the SysTick counter: a
+ * 12-cylinder coil-on-plug, sequential-fuel engine on a 60-2 wheel with a cam tooth (the
+ * reference case), then the same wheels, a Subaru 36-2-2-2 and the Miata NA through
+ * cefi's own decoders and through rusEFI's shapes and decoder (CE_TRIG_RUSEFI), tooth
+ * for tooth. Also the one-off cost of setting up a rusEFI shape (building it and finding
+ * its sync point), which runs when the engine core is (re)initialised, never per tooth.
+ * Built for the Cortex-M4 and run in QEMU with -icount shift=0, one instruction takes one
  * nanosecond of virtual time and SysTick counts that time. The ticks per instruction
  * are calibrated on a block of nops first, so the result is in instructions.
  * Run it with ./build.sh bench. Not part of the firmware or the tests. */
 #include <stdio.h>
 #include <string.h>
 #include "ce_engine.h"
+#include "ce_trigrf.h"
+#include "ce_trigtab.h"
+#include "ce_tt.h"
 
 #define SYST_CSR  (*(volatile unsigned long *)0xE000E010UL)
 #define SYST_RVR  (*(volatile unsigned long *)0xE000E014UL)
 #define SYST_CVR  (*(volatile unsigned long *)0xE000E018UL)
 
-#define NTOOTH 58
-#define MAXEDGE (2 * NTOOTH * 2 + 4)
+#define MAXEDGE (2 * CE_TW_MAX_PHASE)
 #define US_CYCLE 15000UL                /* 8000 rpm */
 #define T_START 1000000UL
 
-typedef struct { p_s32 ang; int ch, lvl; } edge;
-
 static ce_cfg cfg;
 static ce_engine eng;
-static edge pat[MAXEDGE];
+static ce_trig scratch;
+static ce_stim_pat sp;
+static ce_stim_edge pat[MAXEDGE];
 static int npat;
+static unsigned long cal;
 
 static unsigned long ticks(void)
 {
@@ -39,61 +46,27 @@ static void nops_1000(void)
     __asm__ volatile (N100 N100 N100 N100 N100 N100 N100 N100 N100 N100);
 }
 
-static void add_edge(p_s32 ang, int ch, int lvl)
+static unsigned long instr(unsigned long t)
 {
-    int j = npat++;
-
-    while (j > 0 && pat[j - 1].ang > ang) {
-        pat[j] = pat[j - 1];
-        j--;
-    }
-    pat[j].ang = ang;
-    pat[j].ch = ch;
-    pat[j].lvl = lvl;
+    return cal ? (unsigned long)((p_u64)t * 20000u / cal) : 0UL;
 }
 
-static void build_pattern(void)
+static void set_order(int n)
 {
-    int k, r;
-    p_s32 a;
-
-    for (r = 0; r < 2; r++)
-        for (k = 0; k < NTOOTH; k++) {
-            a = 2000 + (p_s32)k * CE_REV / 60 + (p_s32)r * CE_REV;
-            add_edge(a, 0, 1);
-            add_edge(a + CE_REV / 60 / 2, 0, 0);
-        }
-    add_edge(30000, 1, 1);
-    add_edge(32000, 1, 0);
-}
-
-static void set_order(void)
-{
-    static const unsigned char order[12] = { 1, 7, 5, 11, 3, 9, 6, 12, 2, 8, 4, 10 };
+    static const unsigned char order12[12] = { 1, 7, 5, 11, 3, 9, 6, 12, 2, 8, 4, 10 };
+    static const unsigned char order4[4] = { 1, 3, 4, 2 };
     int i;
 
     memset(cfg.firing_order, 0, sizeof(cfg.firing_order));
-    for (i = 0; i < 12; i++)
-        cfg.firing_order[i] = order[i];
+    for (i = 0; i < n; i++)
+        cfg.firing_order[i] = n == 12 ? order12[i] : order4[i];
+    cfg.cylinders = (p_u8)n;
 }
 
-int main(void)
+/* the factory tune, made to run at 8000 rpm */
+static void base(int cyl, int seq)
 {
-    p_u16 adc[CE_NAN];
-    p_u32 now, next_slow = T_START, t, te;
-    unsigned long t0, t1, cal, cost = 0, teeth = 0;
-    ce_act a;
-    int i, pi = 0, cyc = 0, r;
-
-    SYST_RVR = 0xFFFFFFUL;
-    SYST_CVR = 0;
-    SYST_CSR = 5;                       /* enabled, processor clock, no interrupt */
-    nops_1000();                        /* let the counter load */
-
-    t0 = ticks();
-    for (i = 0; i < 20; i++)
-        nops_1000();
-    cal = (ticks() - t0) & 0xFFFFFFUL;                 /* ticks for about 20000 instructions */
+    int i;
 
     ce_cfg_defaults(&cfg);
     cfg.ase_time = 0;
@@ -101,20 +74,42 @@ int main(void)
     for (i = 0; i < 8; i++)
         cfg.clt_rev[i] = 12000;
     cfg.dfco_on = 0;
-    cfg.trigger_type = CE_TRIG_WHEEL;
-    cfg.trig_teeth = 60;
-    cfg.trig_missing = 2;
-    cfg.trig_on_cam = 0;
-    cfg.trig_cam = 1;
-    cfg.trigger_offset = 200;
-    cfg.cam_sync_angle = 3000;
-    cfg.cylinders = 12;
-    set_order();
-    cfg.ign_mode = CE_IGN_COP;
-    cfg.inj_mode = CE_INJ_SEQ;
-    if (ce_cfg_check(&cfg)) {
-        printf("bench: tune refused: %s\n", ce_cfg_check(&cfg));
-        return 2;
+    set_order(cyl);
+    cfg.ign_mode = seq ? CE_IGN_COP : CE_IGN_WASTED;
+    cfg.inj_mode = seq ? CE_INJ_SEQ : CE_INJ_BATCH;
+}
+
+static void take(void)
+{
+    int i;
+
+    for (i = 0; i < sp.n && i < MAXEDGE; i++)
+        pat[i] = sp.e[i];
+    npat = i;
+}
+
+/* the edges of a rusEFI shape, from the library, at trigger_offset off (cdeg) */
+static void lib_pattern(int type, int on_cam, p_s32 off)
+{
+    ce_trig_init(&scratch, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+    ce_trig_rusefi(&scratch, type, on_cam, 0, 0);
+    npat = ce_trigrf_edges(&scratch, off, pat, MAXEDGE);
+    if (npat < 0)
+        npat = 0;
+}
+
+static void run_case(const char *what)
+{
+    p_u16 adc[CE_NAN];
+    p_u32 now, next_slow = T_START, t, te;
+    unsigned long t0, t1, cost = 0, teeth = 0;
+    const char *why = ce_cfg_check(&cfg);
+    ce_act a;
+    int pi = 0, cyc = 0, r;
+
+    if (why || npat == 0) {
+        printf("%-40s not run: %s\n", what, why ? why : "no edges");
+        return;
     }
     memset(adc, 0, sizeof(adc));
     adc[CE_AN_VBAT] = 2968u;
@@ -123,7 +118,6 @@ int main(void)
     adc[CE_AN_CLT] = 416u;
     adc[CE_AN_IAT] = 1748u;
     adc[CE_AN_TPS] = 398u;
-    build_pattern();
     ce_engine_init(&eng, &cfg);
 
     /* 40 cycles at 8000 rpm; the last 20 are counted */
@@ -147,7 +141,7 @@ int main(void)
         t0 = ticks();
         r = ce_engine_edge(&eng, pat[pi].ch, pat[pi].lvl, te);
         t1 = ticks();
-        if (cyc >= 20 && r == CE_TRIG_TOOTH && eng.trig.sync == CE_SYNC_FULL) {
+        if (cyc >= 20 && r == CE_TRIG_TOOTH && eng.trig.sync != CE_SYNC_NONE) {
             cost += (t1 - t0) & 0xFFFFFFUL;
             teeth++;
         }
@@ -156,10 +150,116 @@ int main(void)
             cyc++;
         }
     }
-    printf("sync=%d rpm=%lu\n", eng.trig.sync, (unsigned long)eng.rpm);
-    printf("fuel_cut=%d status=%lx revlim=%d lam_cut=%d ob=%d key=%d tune=%d\n", (int)eng.cur.fuel_cut, (unsigned long)eng.status, (int)eng.revlim, (int)eng.lam_cut, (int)eng.ob_cut, (int)eng.key_on, (int)eng.tune_ok);
-    printf("teeth=%lu ticks=%lu calib=%lu\n", teeth, cost, cal);
-    if (teeth && cal)
-        printf("instructions per tooth: %lu\n", (unsigned long)((p_u64)cost * 20000u / cal / teeth));
+    printf("%-40s sync=%d rpm=%lu teeth/cycle=%lu", what, eng.trig.sync, (unsigned long)eng.rpm,
+           teeth / 20u);
+    if (teeth)
+        printf(" instructions/tooth=%lu", instr(cost) / teeth);
+    printf("\n");
+}
+
+/* setting up a rusEFI shape: building it and finding its sync point */
+static void init_cost(int type)
+{
+    unsigned long t0, t1;
+
+    ce_trig_init(&scratch, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+    t0 = ticks();
+    ce_trig_rusefi(&scratch, type, 0, 0, 0);
+    t1 = ticks();
+    printf("set-up of %-30s %lu instructions (%d events per cycle)\n", ce_tt_name(type),
+           instr((t1 - t0) & 0xFFFFFFUL), scratch.rf.len);
+}
+
+int main(void)
+{
+    unsigned long t0;
+    int i;
+
+    SYST_RVR = 0xFFFFFFUL;
+    SYST_CVR = 0;
+    SYST_CSR = 5;                       /* enabled, processor clock, no interrupt */
+    nops_1000();                        /* let the counter load */
+
+    t0 = ticks();
+    for (i = 0; i < 20; i++)
+        nops_1000();
+    cal = (ticks() - t0) & 0xFFFFFFUL;                 /* ticks for about 20000 instructions */
+    printf("calibration: %lu ticks per 20000 instructions\n", cal);
+
+    /* the reference: 12 cylinders COP/seq, 60-2 crank wheel + one-tooth cam */
+    base(12, 1);
+    cfg.trigger_type = CE_TRIG_WHEEL;
+    cfg.trig_teeth = 60;
+    cfg.trig_missing = 2;
+    cfg.trig_cam = 1;
+    cfg.trigger_offset = 200;
+    cfg.cam_sync_angle = 3000;
+    (void)ce_stim_pat_wheel(&sp, 60, 2, 0, 2000, 30000, 0);
+    take();
+    run_case("cefi 60-2 + cam, 12 cyl COP/seq");
+
+    /* 60-2 on the cam, 12 cylinders COP/seq */
+    base(12, 1);
+    cfg.trigger_type = CE_TRIG_WHEEL;
+    cfg.trig_teeth = 60;
+    cfg.trig_missing = 2;
+    cfg.trig_on_cam = 1;
+    cfg.trigger_offset = 200;
+    (void)ce_stim_pat_wheel(&sp, 60, 2, 1, 2000, -1, 0);
+    take();
+    run_case("cefi 60-2 on cam, 12 cyl COP/seq");
+    base(12, 1);
+    cfg.trigger_type = CE_TRIG_RUSEFI;
+    cfg.trig_rusefi = CE_TT_TOOTHED_WHEEL_60_2;
+    cfg.trig_rf_cam = 1;
+    cfg.trigger_offset = 200;
+    lib_pattern(CE_TT_TOOTHED_WHEEL_60_2, 1, 2000);
+    run_case("rusEFI 60-2 on cam, 12 cyl COP/seq");
+
+    /* 60-2 crank only, 4 cylinders wasted/batch */
+    base(4, 0);
+    cfg.trigger_type = CE_TRIG_WHEEL;
+    cfg.trig_teeth = 60;
+    cfg.trig_missing = 2;
+    cfg.trigger_offset = 200;
+    (void)ce_stim_pat_wheel(&sp, 60, 2, 0, 2000, -1, 0);
+    take();
+    run_case("cefi 60-2 crank, 4 cyl wasted/batch");
+    base(4, 0);
+    cfg.trigger_type = CE_TRIG_RUSEFI;
+    cfg.trig_rusefi = CE_TT_TOOTHED_WHEEL_60_2;
+    cfg.trigger_offset = 200;
+    lib_pattern(CE_TT_TOOTHED_WHEEL_60_2, 0, 2000);
+    run_case("rusEFI 60-2 crank, 4 cyl wasted/batch");
+
+    /* Subaru 36-2-2-2 crank, 4 cylinders wasted/batch: cefi's table shape, rusEFI's */
+    base(4, 0);
+    cfg.trigger_type = CE_TRIG_SHAPE;
+    cfg.trig_shape = CE_SHAPE_SUBARU_36_2_2_2;
+    cfg.trigger_offset = -800;
+    lib_pattern(CE_TT_36_2_2_2, 0, -8000);
+    run_case("cefi table 36-2-2-2, 4 cyl wasted/batch");
+    base(4, 0);
+    cfg.trigger_type = CE_TRIG_RUSEFI;
+    cfg.trig_rusefi = CE_TT_36_2_2_2;
+    cfg.trigger_offset = -800;
+    lib_pattern(CE_TT_36_2_2_2, 0, -8000);
+    run_case("rusEFI 36-2-2-2, 4 cyl wasted/batch");
+
+    /* Miata NA, 4 cylinders COP/seq: cefi's NA decoder, rusEFI's NA shape */
+    base(4, 1);
+    ce_stim_pat_na(&sp);
+    take();
+    run_case("cefi Miata NA, 4 cyl COP/seq");
+    base(4, 1);
+    cfg.trigger_type = CE_TRIG_RUSEFI;
+    cfg.trig_rusefi = CE_TT_MAZDA_MIATA_NA;
+    lib_pattern(CE_TT_MAZDA_MIATA_NA, 0, (p_s32)cfg.trigger_offset * 10);
+    run_case("rusEFI Miata NA, 4 cyl COP/seq");
+
+    init_cost(CE_TT_TOOTHED_WHEEL_60_2);
+    init_cost(CE_TT_36_2_2_2);
+    init_cost(CE_TT_MAZDA_MIATA_NA);
+    init_cost(CE_TT_RENIX_66_2_2_2);
     return 0;
 }

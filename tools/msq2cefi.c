@@ -28,6 +28,8 @@
 #include <string.h>
 #include "ce_cfg.h"
 #include "ce_version.h"
+#include "ce_tt.h"
+#include "ce_trigrf.h"
 
 #define MAX_FILE   (64L * 1024L * 1024L)
 #define MAX_CONST  20000
@@ -527,6 +529,8 @@ static const ce_field *field(const char *name)
 static int opt_count(const char *s)
 {
     int n = 0, inq = 0;
+    if (!strcmp(s, CE_OPTS_TT))
+        return CE_TT_COUNT;              /* the rusEFI trigger type names */
     for (; *s; s++)
         if (*s == '"') {
             if (!inq)
@@ -541,6 +545,15 @@ static int opt_get(const char *s, int idx, char *out, size_t cap)
 {
     int n = -1, inq = 0;
     size_t k = 0;
+    if (!strcmp(s, CE_OPTS_TT)) {
+        const char *nm = idx >= 0 && idx < CE_TT_COUNT ? ce_tt_name(idx) : "";
+        if (!nm[0])
+            return 0;
+        for (; *nm && k + 1 < cap; nm++)
+            out[k++] = *nm;
+        out[k] = 0;
+        return 1;
+    }
     for (; *s; s++) {
         if (*s == '"') {
             if (!inq)
@@ -1134,16 +1147,64 @@ static void map_engine(void)
     }
 }
 
+/* rusEFI's names of its trigger types in TunerStudio (rusefi_config.txt
+   trigger_type_e_enum at 4185dc5), by number: what a rusEFI .msq holds as trigger_type */
+static const char *const rusefi_tt_names[CE_TT_COUNT] = {
+    "custom toothed wheel", "Ford Aspire", "Dodge Neon 1995", "Miata NA", "INVALID", "GM_7X",
+    "Daihatsu 3 cylinder", "Mazda SOHC 4", "60-2", "36-1", "Mercedes Two Segment",
+    "Single Tooth", "EZ30", "INVALID", "Dodge Neon 2003 Cam", "Mazda DOHC 1+4", "1+1",
+    "INVALID", "Half Moon", "Dodge Ram 1+16", "60-2 Wrong Polarity", "Benelli Tre",
+    "Dodge Stratus", "36_2_2_2", "Nissan Primera", "INVALID", "Rover K", "GM 24x 5 degree",
+    "Honda CBR 600 Cam", "Nissan K11", "probably broken ChryslerNGC 36-2-2", "3-1 skipped",
+    "Dodge Neon 2003 crank", "Miata NB", "INVALID", "INVALID", "Subaru 7+6", "Jeep 18-2-2-2",
+    "12crank/24cam", "Ford PIP6", "Jeep XJ 4 cyl", "FiatIAQ_P8", "Mazda Z5", "INVALID",
+    "Renix 44-2-2", "Renix 66-2-2-2", "Honda K 12+1", "INVALID", "36-2", "Subaru SVX",
+    "Suzuki K6A", "Subaru 7 without 6", "INVALID", "INVALID", "GM 60-2-2-2", "Skoda Favorit",
+    "INVALID", "Kawa KX450F", "Nissan VQ35", "INVALID", "Nissan VQ30", "Nissan QR25",
+    "INVALID", "Subaru SVX Crank 1", "Subaru SVX Cam VVT", "Ford PIP8", "Suzuki G13B",
+    "Honda K 4+1", "Nissan MR18 Crank", "32-2", "36-2-1", "36-2-1-1", "3-0", "INVALID",
+    "GM 24x 3 degree", "60-2-2 F3R", "Mitsu 4G63 Crank", "x2 30 Deg camshaft BTDC", "INVALID",
+    "INVALID", "6-0", "Daihatsu 4 cylinder", "INVALID", "dev", "Nissan HR", "Arctic Cat",
+    "HR12 in", "HONDA J30A2", "trg88", "trg89", "Dodge/Chrysler/Jeep V8 5.7L",
+    "Toyota UZ 3 tooth", "Jeep EVD 36-2-2", "Jeep 66-2-2-2", "Subaru 6 tooth Crank",
+    "Suzuki G16B", "Viper", "INVALID", "INVALID", "GM LT1 Optispark (8-slot only)",
+    "36-2-2 Suzuki", "Nissan VK56DE (36-1-1)", "INVALID", "Chrysler Phaser V6 3.6L"
+};
+
+/* the rusEFI trigger type number of a (lower-cased) TunerStudio name, -1 if none */
+static int rusefi_tt(const char *s)
+{
+    int i, k;
+    for (i = 0; i < CE_TT_COUNT; i++) {
+        const char *n = rusefi_tt_names[i];
+        if (!strcmp(n, "INVALID"))
+            continue;
+        for (k = 0; n[k] && tolower((unsigned char)n[k]) == (unsigned char)s[k]; k++)
+            ;
+        if (!n[k] && !s[k])
+            return i;
+    }
+    return -1;
+}
+
 static void map_trigger(void)
 {
-    char s[96], vm[64];
-    double v, tot, skp;
-    int type = -1, teeth = 0, miss = 0;
+    static ce_trig rt;
+    char s[96], vm[64], wc[64];
+    double v, tot = 0.0, skp = 0.0;
+    int type = -1, teeth = 0, miss = 0, rtype = -1, on_cam = 0, have_counts;
+    const char *why;
 
     if (!get_str("trigger_type", s, sizeof(s))) {
         missing("trigger_type");
         return;
     }
+    /* rusEFI skippedWheelOnCam: where a wheel that may be on either shaft is */
+    if (get_str("skippedWheelOnCam", wc, sizeof(wc)) && strstr(wc, "cam"))
+        on_cam = 1;
+    have_counts = get_num("trigger_customTotalToothCount", &tot) &&
+                  get_num("trigger_customSkippedToothCount", &skp);
+    /* cefi's own decoders first: the Miata patterns and the missing-tooth wheels */
     if (!strcmp(s, "miata na")) {
         type = CE_TRIG_NA_CAS;
     } else if (!strcmp(s, "miata nb")) {
@@ -1157,36 +1218,77 @@ static void map_trigger(void)
     } else if (!strcmp(s, "32-2")) {
         type = CE_TRIG_WHEEL; teeth = 32; miss = 2;
     } else if (!strcmp(s, "custom toothed wheel")) {
-        if (get_num("trigger_customTotalToothCount", &tot) && get_num("trigger_customSkippedToothCount", &skp) &&
-            tot >= 3 && skp >= 1) {
+        /* cefi's wheel: 3-120 places, 1-3 missing, 2 or more teeth; any other count
+           goes to rusEFI's decoder below */
+        if (have_counts && tot >= 3 && tot <= 120 && skp >= 1 && skp <= 3 && tot - skp >= 2) {
             type = CE_TRIG_WHEEL;
             teeth = (int)floor(tot + 0.5);
             miss = (int)floor(skp + 0.5);
         }
     }
+    /* every other rusEFI trigger: the same shape through rusEFI's decoder */
     if (type < 0) {
-        rpt(&r_skipped, "trigger_type \"%s\": cefi decodes Miata NA, Miata NB and missing-tooth wheels with 1-3 missing teeth; kept cefi's trigger. Pick the trigger by hand.",
-            s);
-        return;
+        rtype = rusefi_tt(s);
+        if (rtype < 0) {
+            rpt(&r_skipped, "trigger_type \"%s\": not a rusEFI trigger type cefi knows; kept cefi's trigger. Pick the trigger by hand.",
+                s);
+            return;
+        }
+        if (!have_counts || !(tot >= 0.0 && tot <= 300.0))
+            tot = 0.0;
+        if (!have_counts || !(skp >= 0.0 && skp <= 300.0))
+            skp = 0.0;
+        why = ce_trigrf_check(rtype, on_cam, (int)floor(tot + 0.5), (int)floor(skp + 0.5), 0);
+        if (why) {
+            rpt(&r_skipped, "trigger_type \"%s\" (rusEFI trigger %d, %s): %s; kept cefi's trigger. Pick the trigger by hand.",
+                s, rtype, ce_tt_name(rtype), why);
+            return;
+        }
+        type = CE_TRIG_RUSEFI;
     }
     store("trigger_type", 0, (double)type);
     mapped("trigger_type", "trigger_type", s);
-    if (type == CE_TRIG_WHEEL) {
+    if (type == CE_TRIG_RUSEFI) {
+        store("trig_rusefi", 0, (double)rtype);
+        store("trig_rf_cam", 0, (double)on_cam);
+        store("trig_rf_teeth", 0, floor(tot + 0.5));
+        store("trig_rf_skip", 0, floor(skp + 0.5));
+        mapped("trigger_type (rusEFI number)", "trig_rusefi", ce_tt_name(rtype));
+        if (has("skippedWheelOnCam"))
+            mapped("skippedWheelOnCam", "trig_rf_cam", "");
+        if (rtype == CE_TT_TOOTHED_WHEEL)
+            mapped("trigger_custom*ToothCount", "trig_rf_teeth, trig_rf_skip", "total, skipped");
+        ce_trig_init(&rt, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+        if (ce_trig_rusefi(&rt, rtype, on_cam, (int)floor(tot + 0.5), (int)floor(skp + 0.5)) == 0 &&
+            rt.rf.div == 2) {
+            if (get_str("vvtMode1", vm, sizeof(vm)) && strcmp(vm, "inactive") != 0)
+                rpt(&r_notes, "trigger_type \"%s\" turns with the crank and the tune has a cam input (vvtMode1 \"%s\"): cefi does not decode the cam phase for rusEFI triggers yet, so it runs on 360-degree sync (wasted spark, batch fuel).",
+                    s, vm);
+        }
+    } else if (type == CE_TRIG_WHEEL) {
         store("trig_teeth", 0, (double)teeth);
         store("trig_missing", 0, (double)miss);
-        store("trig_on_cam", 0, 0.0);
+        store("trig_on_cam", 0, (double)on_cam);
         mapped("trigger tooth count (name or custom)", "trig_teeth, trig_missing", "total positions, missing");
-        if (get_str("vvtMode1", vm, sizeof(vm)) && !strcmp(vm, "single tooth")) {
+        if (on_cam)
+            mapped("skippedWheelOnCam", "trig_on_cam", "the wheel turns with the cam");
+        if (!on_cam && get_str("vvtMode1", vm, sizeof(vm)) && !strcmp(vm, "single tooth")) {
             store("trig_cam", 0, 1.0);
             mapped("vvtMode1 = Single Tooth", "trig_cam", "one-tooth cam on the second input");
         } else {
             store("trig_cam", 0, 0.0);
         }
+    }
+    if (type == CE_TRIG_WHEEL || type == CE_TRIG_RUSEFI) {
         if (get_num("globalTriggerAngleOffset", &v)) {
             store("trigger_offset", 0, v == 0.0 ? 0.0 : -v);
             mapped("globalTriggerAngleOffset", "trigger_offset", "sign reversed (rusEFI: before TDC is positive)");
-            rpt(&r_notes, "trigger_offset = %g from globalTriggerAngleOffset = %g: the two programs define the reference tooth and edge differently. Check with a timing light before the engine runs under load.",
-                v == 0.0 ? 0.0 : -v, v);
+            if (type == CE_TRIG_WHEEL)
+                rpt(&r_notes, "trigger_offset = %g from globalTriggerAngleOffset = %g: the two programs define the reference tooth and edge differently. Check with a timing light before the engine runs under load.",
+                    v == 0.0 ? 0.0 : -v, v);
+            else
+                rpt(&r_notes, "trigger_offset = %g from globalTriggerAngleOffset = %g: cefi runs rusEFI's own shape and decoder for this trigger, so the offset means the same. Still check with a timing light.",
+                    v == 0.0 ? 0.0 : -v, v);
         }
     } else {
         rpt(&r_notes, "trigger_offset was not carried over for the Miata trigger; cefi's own base value stays. Check timing with a timing light.");
