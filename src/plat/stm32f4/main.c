@@ -85,8 +85,8 @@ static void ts_exec(void *ctx, char *line)
     ce_con_exec(&con, line);
 }
 
-/* console commands: "tooth_logger 0|1|2" (off, composite, primary tooth), "sniffer_rpm N"
-   (engineSnifferRpmThreshold), "sd_rate N" (sdCardLogFrequency), "uptime" */
+/* console commands: "tooth_logger 0|1|2" (off, composite, primary tooth),
+   "engineSnifferRpmThreshold N", "sd_rate N" (sdCardLogFrequency), "uptime" */
 static int cmd_tooth(ce_con *c, int argc, char **argv)
 {
     int ok;

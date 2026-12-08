@@ -98,27 +98,28 @@ static size_t put_str(char *o, size_t at, size_t cap, const char *str)
     return at;
 }
 
-static size_t put_dec(char *o, size_t at, size_t cap, long v)
+static size_t put_udec(char *o, size_t at, size_t cap, p_u32 u)
 {
     char t[24];
     size_t n = 0;
-    unsigned long u;
 
-    if (v < 0) {
-        at = put_str(o, at, cap, "-");
-        u = (unsigned long)(-(v + 1)) + 1u;
-    } else {
-        u = (unsigned long)v;
-    }
     do {
         t[n++] = (char)('0' + (int)(u % 10u));
         u /= 10u;
     } while (u != 0u && n < sizeof(t) - 1u);
-    t[n] = 0;
     while (n > 0u && at + 1u < cap)
         o[at++] = t[--n];
     o[at] = 0;
     return at;
+}
+
+static size_t put_dec(char *o, size_t at, size_t cap, long v)
+{
+    if (v < 0) {
+        at = put_str(o, at, cap, "-");
+        return put_udec(o, at, cap, (p_u32)(-(v + 1)) + 1u);
+    }
+    return put_udec(o, at, cap, (p_u32)v);
 }
 
 /* ---------------------------------------------------------------- pages */
@@ -196,18 +197,28 @@ static void do_crc(ce_ts *s, p_u32 page, p_u32 off, p_u32 cnt)
     tx_data(s, b, 4);
 }
 
-/* cmdOutputChannels */
+/* cmdOutputChannels. rusEFI has no size limit here: the block is built straight into the
+   frame, in chunks of CE_TS_BLOCK for the output-channel callback. */
 static void do_och(ce_ts *s, size_t off, size_t cnt)
 {
-    unsigned char buf[CE_TS_BLOCK];
+    size_t done = 0, n;
 
-    if (cnt > CE_TS_BLOCK || (s->h.och_size && (off > s->h.och_size || cnt > s->h.och_size - off))) {
+    if ((s->h.och_size && (off > s->h.och_size || cnt > s->h.och_size - off)) ||
+        cnt > CE_TS_TXMAX - 7u) {
         tx_status(s, CE_TS_RANGE);
         return;
     }
     s->st.output++;
-    s->h.och(s->h.ctx, buf, off, cnt);
-    tx_data(s, buf, cnt);
+    tx_begin(s, CE_TS_OK);
+    while (done < cnt) {
+        n = cnt - done;
+        if (n > CE_TS_BLOCK)
+            n = CE_TS_BLOCK;
+        s->h.och(s->h.ctx, s->tx + s->txn, off + done, n);
+        s->txn += n;
+        done += n;
+    }
+    tx_end(s);
 }
 
 /* handleScatteredReadCommand: page 2 holds up to 128 entries, a 3-bit type (0 unused,
@@ -254,14 +265,16 @@ static void do_test(ce_ts *s)
     const char *err = s->h.error ? s->h.error(s->h.ctx, &code) : 0;
 
     s->st.test++;
+    /* deviation: rusEFI's reply also carries the signature's terminating NUL
+       (sizeof(QUOTE(SIGNATURE_HASH))); cefi leaves it out, TunerStudio reads up to the tag */
     o[0] = 0;
     at = put_str(o, at, cap, s->h.signature);
     at = put_str(o, at, cap, " ");
     at = put_dec(o, at, cap, code);
     at = put_str(o, at, cap, " ");
-    at = put_dec(o, at, cap, (long)s->st.test);
+    at = put_udec(o, at, cap, s->st.test);
     at = put_str(o, at, cap, " uptime=");
-    at = put_dec(o, at, cap, s->h.uptime ? (long)s->h.uptime(s->h.ctx) : 0L);
+    at = put_udec(o, at, cap, s->h.uptime ? s->h.uptime(s->h.ctx) : 0u);
     at = put_str(o, at, cap, "s ");
     at = put_str(o, at, cap, s->h.build ? s->h.build : "");
     at = put_str(o, at, cap, " ts_p_alive\r\n");     /* PROTOCOL_TEST_RESPONSE_TAG */

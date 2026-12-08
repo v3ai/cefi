@@ -112,7 +112,7 @@ int ce_tlog_enable(ce_tlog *t, int mode)
     t->mode = mode;
     t->circular = mode == CE_TLM_BACKGROUND;
     t->enabled = 1;
-    t->t_init = 0;
+    /* deviation: the 64-bit time keeps its epoch across enables */
     t->ready = 0;
     unlock(t, s);
     return 1;
@@ -158,7 +158,7 @@ static p_u64 ext_time(ce_tlog *t, p_u32 now)
 {
     p_u32 d;
 
-    if (!t->t_init) {                       /* the first event since the logger was enabled */
+    if (!t->t_init) {                       /* the first event ever */
         t->t_init = 1;
         t->hi = 0u;
         t->last_us = now;
@@ -176,6 +176,13 @@ static p_u64 ext_time(ce_tlog *t, p_u32 now)
     if (now > t->last_us && t->hi > 0u)
         return ((p_u64)(t->hi - 1u) << 32) | now;
     return ((p_u64)t->hi << 32) | now;
+}
+
+/* Every event passes the clock, enabled or not, so the epoch keeps up with the 32-bit wrap.
+   Deviation: the 64-bit time counts from the first event, rusEFI's is since boot. */
+static void touch(ce_tlog *t, p_u32 now_us)
+{
+    (void)ext_time(t, now_us);
 }
 
 /* ToothLoggerBufferPool::postCurrentI */
@@ -230,7 +237,8 @@ static void append(ce_tlog *t, p_u32 now_us)
 
     if (!t->circular) {
         /* more than 5 seconds gap in events: start a new buffer */
-        if (t->cur >= 0 && t->buf[t->cur].n > 0u && now - t->cur_start >= (p_u64)CE_TL_STALE_US) {
+        if (t->cur >= 0 && t->buf[t->cur].n > 0u && now > t->cur_start &&
+            now - t->cur_start >= (p_u64)CE_TL_STALE_US) {
             post_current(t);
             t->ready = 1;
         }
@@ -243,7 +251,8 @@ static void append(ce_tlog *t, p_u32 now_us)
     idx = b->n;
     b->n = idx + 1u;
     if (idx < CE_TL_ENTRIES) {
-        ts = (p_u32)(now - t->cur_start);   /* offset to the buffer's start, us */
+        /* an event stamped before the buffer's start (interrupt order) gets offset 0 */
+        ts = now > t->cur_start ? (p_u32)(now - t->cur_start) : 0u;
         e = b->ent + (size_t)idx * CE_TL_PACKET;
         /* rusEFI swaps the whole 64-bit record: ACR byte first, the time last, big-endian */
         e[0] = (unsigned char)(t->acr & 1u);
@@ -283,6 +292,7 @@ static void set_flag(ce_tlog *t, unsigned f, int on)
 
 void ce_tlog_primary(ce_tlog *t, p_u32 now_us, int level)
 {
+    touch(t, now_us);
     set_flag(t, CE_TLF_TRIG, 0);
     set_flag(t, CE_TLF_PRI, level);
     /* in tooth mode we are interested in rising edges of primary only */
@@ -295,6 +305,7 @@ void ce_tlog_cam(ce_tlog *t, p_u32 now_us, int cam, int level)
 {
     static const unsigned bit[4] = { CE_TLF_CAM1, CE_TLF_CAM2, CE_TLF_CAM3, CE_TLF_CAM4 };
 
+    touch(t, now_us);
     if (cam < 0 || cam >= 4)
         return;
     set_flag(t, CE_TLF_TRIG, 1);
@@ -306,6 +317,7 @@ void ce_tlog_cam(ce_tlog *t, p_u32 now_us, int cam, int level)
 
 void ce_tlog_tdc(ce_tlog *t, p_u32 now_us)
 {
+    touch(t, now_us);
     if (t->mode == CE_TLM_PRIMARY)
         return;
     set_flag(t, CE_TLF_TDC, !(t->flags & CE_TLF_TDC));   /* just toggle: looks good on a graph */
@@ -314,12 +326,14 @@ void ce_tlog_tdc(ce_tlog *t, p_u32 now_us)
 
 void ce_tlog_sync(ce_tlog *t, p_u32 now_us, int is_sync)
 {
+    touch(t, now_us);
     set_flag(t, CE_TLF_SYNC, is_sync);
     log_tooth(t, now_us);
 }
 
 void ce_tlog_coil(ce_tlog *t, p_u32 now_us, int index, int state)
 {
+    touch(t, now_us);
     if (index < 0 || index >= 8)
         return;
     if (state)
@@ -333,6 +347,7 @@ void ce_tlog_coil(ce_tlog *t, p_u32 now_us, int index, int state)
 
 void ce_tlog_inj(ce_tlog *t, p_u32 now_us, int index, int state)
 {
+    touch(t, now_us);
     if (index < 0 || index >= 8)
         return;
     if (state)
@@ -346,6 +361,7 @@ void ce_tlog_inj(ce_tlog *t, p_u32 now_us, int index, int state)
 
 void ce_tlog_acr(ce_tlog *t, p_u32 now_us, int state)
 {
+    touch(t, now_us);
     if ((t->acr != 0) == (state != 0))
         return;
     t->acr = (unsigned char)(state ? 1 : 0);
@@ -359,8 +375,9 @@ void ce_tlog_edge(ce_tlog *t, const struct ce_trig *tr, int ch, int level, int r
 {
     int sync;
 
-    if (!t->enabled && !t->circular)
-        return;
+    /* the level after the decoder's inversion, as rusEFI logs it (signal == SHAFT_PRIMARY_RISING).
+       The state is tracked while the logger is off too: only the append is gated. */
+    level = (level ? 1 : 0) ^ (tr->invert[ch ? 1 : 0] ? 1 : 0);
     if (ch == 0)
         ce_tlog_primary(t, now_us, level);
     else
@@ -380,8 +397,6 @@ void ce_tlog_edge(ce_tlog *t, const struct ce_trig *tr, int ch, int level, int r
 
 void ce_tlog_out(ce_tlog *t, int out, int on, p_u32 now_us)
 {
-    if (!t->enabled && !t->circular)
-        return;
     if (out >= 0 && out < CE_NCYL_MAX)
         ce_tlog_inj(t, now_us, out, on);
     else if (out >= CE_NCYL_MAX && out < 2 * CE_NCYL_MAX)

@@ -115,7 +115,8 @@ void ce_log_options(ce_log *l, const ce_logopt *o);
    and disabled when it stops. */
 void ce_log_tooth(ce_log *l, ce_tlog *tl);
 /* While paused (the conditional logging says no) the file stays open and no records are
-   written. */
+   written. DEVIATION from rusEFI: its sdCardRunIteration closes the file when !shouldLog()
+   and opens a new one later, so each session is a file of its own; cefi keeps one file. */
 void ce_log_pause(ce_log *l, int paused);
 
 /* Mount the card and open a new log; sets e->log_status. With a block device that

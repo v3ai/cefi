@@ -251,7 +251,7 @@ void TIM2_IRQHandler(void)
         TIM2_SR = ~(1u << 1);
         while (ce_q_pop_due(&eng.q, TIM2_CNT, &a)) {
             hw_out(a.out, a.on);
-            ce_tlog_out(&tlog, a.out, a.on, a.t);   /* coil and injector bits for the logger */
+            ce_tlog_out(&tlog, a.out, a.on, TIM2_CNT);   /* when it changed, as rusEFI's getTimeNowNt() */
         }
         hw_timer_arm();
     }

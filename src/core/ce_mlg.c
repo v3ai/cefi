@@ -164,6 +164,8 @@ static void set_state(ce_log *l, ce_engine *e, int st)
 
 void ce_logopt_defaults(ce_logopt *o)
 {
+    /* NOT rusEFI's default: rusEFI never sets sdLoggerMode, so it is 0 (Off). MLG keeps
+       cefi's existing behaviour of logging when sd_log is on. */
     o->mode = CE_SDM_MLG;
     o->rate_hz = 50u;               /* engine_configuration.cpp: sdCardLogFrequency */
     o->cond = 0;                    /* sdCardConditionalLogging = false */
@@ -411,6 +413,7 @@ static void log_step(ce_log *l, ce_engine *e, p_u32 ms, p_u32 now_us, int start_
             if (tooth_mode(l)) {
                 /* sdLoggerStart: EnableToothLogger() for the tooth modes; no MLG header */
                 l->tl_on = ce_tlog_enable(l->tl, CE_TLM_FULL) || ce_tlog_is_enabled(l->tl);
+                l->data_ms = ms;            /* the 3 s idle rule counts from the start */
                 l->csv_hdr = l->opt.mode == CE_SDM_TOOTH_CSV;
                 l->hdr_i = ce_och_nfields;
             }

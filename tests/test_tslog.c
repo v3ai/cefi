@@ -12,6 +12,7 @@
 #include "ce_con.h"
 #include "ce_tlog.h"
 #include "ce_mlg.h"
+#include "ce_engine.h"
 #include "p_util.h"
 
 /* ---------------------------------------------------------------- tooth logger */
@@ -1335,9 +1336,13 @@ static void test_sdlog_tooth(void)
 static void test_mlg_field_layout(void)
 {
     unsigned char h[CE_MLG_FIELD];
-    int i;
+    int i, f = -1;
 
-    EQ(ce_mlg_hdr(1, h), 89);                           /* field 1: map, U16, "kPa", 0.1, 1 */
+    for (i = 0; i < ce_och_nfields; i++)
+        if (strcmp(ce_och_fields[i].name, "map") == 0)
+            f = i;
+    CHECK(f >= 0);
+    EQ(ce_mlg_hdr(f, h), 89);                           /* map: U16, "kPa", 0.1, 1 */
     EQ(h[0], 2);                                        /* type: uint16_t */
     CHECK(memcmp(h + 1, "map", 4) == 0);                /* name, 34 bytes, 0 padded */
     for (i = 4; i < 35; i++)
@@ -1353,8 +1358,188 @@ static void test_mlg_field_layout(void)
     for (i = 50; i < 54; i++)
         EQ(h[i], 0);                                    /* translation 0 */
     EQ(h[54], 1);                                       /* digits */
+    CHECK(memcmp(h + 55, "cefi", 5) == 0);              /* category, 34 bytes, 0 padded */
+    for (i = 59; i < 89; i++)
+        EQ(h[i], 0);
     EQ(ce_mlg_hdr(-1, h), 24);
     t_mix(h, 24);
+}
+
+/* ce_tlog_edge / ce_tlog_out with a real decoder: a 36-1 wheel, invert 0 and 1. rusEFI logs
+   the level after inversion (signal == SHAFT_PRIMARY_RISING), the TDC flag toggles once a
+   revolution, and sync is logged once when it is gained. */
+static void run_wheel(ce_tlog *t, ce_trig *tr, int inv, p_u32 *now, int revs)
+{
+    int i, k, r;
+    int lv_hi = inv ? 0 : 1;            /* pin level of a tooth's start (before inversion) */
+
+    for (i = 0; i < revs * 35; i++) {
+        k = i % 35;
+        *now += (k == 0) ? 556u : 278u;
+        r = ce_trig_edge(tr, 0, lv_hi, *now);
+        ce_tlog_edge(t, tr, 0, lv_hi, r, *now);
+        r = ce_trig_edge(tr, 0, !lv_hi, *now + 100u);
+        ce_tlog_edge(t, tr, 0, !lv_hi, r, *now + 100u);
+    }
+}
+
+static void test_tlog_edge(void)
+{
+    static ce_tlog t;
+    static ce_trig tr;
+    ce_tl_buf *b;
+    p_u32 now;
+    unsigned i, rises, falls, tdc_changes, sync_entries, last_tdc, last_sync;
+    unsigned char ref[256];
+    int inv;
+
+    for (inv = 0; inv < 2; inv++) {
+        ce_tlog_init(&t);
+        t.cfg.sniffer_rpm = 100000u;
+        ce_tlog_slow(&t, 0u);
+        ce_trig_init(&tr, CE_TRIG_WHEEL, 0, 14200, inv, 0);
+        ce_trig_wheel(&tr, 36, 1, 0, 1);
+        now = 1000u;
+        /* the logger is off for the first revolutions: the state is tracked anyway */
+        run_wheel(&t, &tr, inv, &now, 3);
+        EQ(ce_tlog_has_data(&t), 0);
+        CHECK(ce_tlog_enable(&t, CE_TLM_FULL));
+        run_wheel(&t, &tr, inv, &now, 3);
+        b = ce_tlog_flush(&t);
+        CHECK(b != 0);
+        CHECK(b->n > 100u);
+        rises = falls = tdc_changes = sync_entries = 0;
+        last_tdc = ent_flags(b, 0) & CE_TLF_TDC;
+        last_sync = ent_flags(b, 0) & CE_TLF_SYNC;
+        for (i = 0; i < b->n; i++) {
+            unsigned f = ent_flags(b, i);
+
+            if (i > 0u && (f & CE_TLF_PRI) != (ent_flags(b, i - 1u) & CE_TLF_PRI)) {
+                if (f & CE_TLF_PRI)
+                    rises++;
+                else
+                    falls++;
+            }
+            if (inv == 0 && i < sizeof(ref))
+                ref[i] = (unsigned char)f;
+            else if (i < sizeof(ref))
+                EQ(f, ref[i]);              /* inverted wheel on inverted pins: same log */
+            if ((f & CE_TLF_TDC) != last_tdc) {
+                tdc_changes++;
+                last_tdc = f & CE_TLF_TDC;
+            }
+            if ((f & CE_TLF_SYNC) != last_sync) {
+                sync_entries++;
+                last_sync = f & CE_TLF_SYNC;
+            }
+        }
+        /* the logged level is the one the decoder uses: each tooth is a rising edge after
+           inversion, the pin level is what is inverted */
+        CHECK(rises > 0u && falls > 0u);
+        CHECK(rises + 1u >= falls && falls + 1u >= rises);
+        /* the first event after enabling is the decoded rising edge, with invert on or off */
+        EQ(ent_flags(b, 0) & CE_TLF_PRI, CE_TLF_PRI);
+        /* TDC toggles once per period (35 teeth, 3 periods, plus sync/TDC entries) */
+        CHECK(tdc_changes >= 2u && tdc_changes <= 3u);
+        CHECK(sync_entries <= 1u);          /* already synced: sync stays, no new change */
+        t_mix((const unsigned char *)&tdc_changes, sizeof(tdc_changes));
+    }
+
+    /* the sync entry when it is gained, with the logger on from the start */
+    ce_tlog_init(&t);
+    t.cfg.sniffer_rpm = 100000u;
+    ce_tlog_slow(&t, 0u);
+    ce_trig_init(&tr, CE_TRIG_WHEEL, 0, 14200, 0, 0);
+    ce_trig_wheel(&tr, 36, 1, 0, 1);
+    CHECK(ce_tlog_enable(&t, CE_TLM_FULL));
+    now = 1000u;
+    run_wheel(&t, &tr, 0, &now, 3);
+    b = ce_tlog_flush(&t);
+    CHECK(b != 0);
+    sync_entries = 0;
+    last_sync = 0;
+    for (i = 0; i < b->n; i++) {
+        unsigned f = ent_flags(b, i) & CE_TLF_SYNC;
+
+        if (f != last_sync)
+            sync_entries++;
+        last_sync = f;
+    }
+    EQ(sync_entries, 1u);
+    CHECK(last_sync != 0u);
+}
+
+static void test_tlog_out(void)
+{
+    static ce_tlog t;
+    ce_tl_buf *b;
+
+    ce_tlog_init(&t);
+    t.cfg.sniffer_rpm = 100000u;
+    ce_tlog_slow(&t, 0u);
+    /* off: the bits are tracked all the same */
+    ce_tlog_out(&t, CE_OUT_INJ(2), 1, 100u);
+    ce_tlog_out(&t, CE_OUT_IGN(1), 1, 110u);
+    EQ(t.inj, 4);
+    EQ(t.coil, 2);
+    CHECK(ce_tlog_enable(&t, CE_TLM_FULL));
+    ce_tlog_out(&t, CE_OUT_INJ(5), 1, 200u);
+    ce_tlog_out(&t, CE_OUT_IGN(3), 1, 210u);
+    ce_tlog_out(&t, CE_OUT_TACH, 1, 220u);          /* not an engine output of the logger */
+    ce_tlog_out(&t, CE_OUT_KNOCK(0), 1, 230u);
+    ce_tlog_out(&t, CE_OUT_INJ(2), 0, 300u);
+    b = ce_tlog_flush(&t);
+    CHECK(b != 0);
+    EQ(b->n, 3u);                                    /* only injector and coil changes */
+    EQ(b->ent[1], 4 | 32);                           /* injector mask of the first entry */
+    EQ(b->ent[2], 2);
+    EQ(b->ent[8 + 1], 4 | 32);
+    EQ(b->ent[8 + 2], 2 | 8);
+    EQ(b->ent[16 + 1], 32);
+    EQ(b->ent[16 + 2], 2 | 8);
+    EQ(ent_ts(b, 0), 0u);
+    EQ(ent_ts(b, 1), 10u);
+    EQ(ent_ts(b, 2), 100u);
+    /* an output stamped before the buffer's start gets offset 0, not a wrapped value */
+    ce_tlog_return(&t, b);
+    ce_tlog_primary(&t, 5000u, 1);
+    ce_tlog_out(&t, CE_OUT_INJ(0), 1, 4000u);
+    ce_tlog_primary(&t, 5100u, 0);
+    b = ce_tlog_flush(&t);
+    CHECK(b != 0);
+    EQ(b->n, 3u);
+    EQ(ent_ts(b, 0), 0u);
+    EQ(ent_ts(b, 1), 0u);
+    EQ(ent_ts(b, 2), 100u);
+}
+
+/* an output block larger than 256 bytes ('A' and a bare 'O' have no limit in rusEFI) */
+static void test_ts_big_och(void)
+{
+    static ce_ts s;
+    ce_ts_hooks h;
+    size_t n;
+    int st;
+
+    memset(&h, 0, sizeof(h));
+    h.page = tp;
+    h.page_size = sizeof(tp);
+    h.signature = "cefi test sig";
+    h.och = h_och;
+    h.och_size = 300;
+    ce_ts_init(&s, &h);
+    st = cmd1(&s, 'A', &n);
+    EQ(st, CE_TS_OK);
+    EQ(n, 300);
+    EQ(rsp[0], 0);
+    EQ(rsp[255], 255);
+    EQ(rsp[256], 0);
+    EQ(rsp[299], 43);
+    st = cmd1(&s, 'O', &n);
+    EQ(st, CE_TS_OK);
+    EQ(n, 300);
+    EQ(rsp[299], 43);
+    t_mix(rsp, 300);
 }
 
 void test_tslog(void)
@@ -1370,4 +1555,7 @@ void test_tslog(void)
     test_sdlog_trigger();
     test_sdlog_rate();
     test_sdlog_tooth();
+    test_tlog_edge();
+    test_tlog_out();
+    test_ts_big_och();
 }
