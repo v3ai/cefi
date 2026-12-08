@@ -1328,8 +1328,38 @@ static void test_sdlog_tooth(void)
     CHECK(strstr((const char *)out + n, "6.000200, ") != 0);
 }
 
+/* rusEFI test_binary_log.cpp BinaryLogField.FieldHeader: the layout of a field's 89 bytes,
+   for a 16-bit field with scale 0.1 and 1 digit (rusEFI's test uses an int8 with 2 digits;
+   the layout is the same). Only the category differs: rusEFI writes one per field, cefi
+   writes "cefi". */
+static void test_mlg_field_layout(void)
+{
+    unsigned char h[CE_MLG_FIELD];
+    int i;
+
+    EQ(ce_mlg_hdr(1, h), 89);                           /* field 1: map, U16, "kPa", 0.1, 1 */
+    EQ(h[0], 2);                                        /* type: uint16_t */
+    CHECK(memcmp(h + 1, "map", 4) == 0);                /* name, 34 bytes, 0 padded */
+    for (i = 4; i < 35; i++)
+        EQ(h[i], 0);
+    CHECK(memcmp(h + 35, "kPa", 4) == 0);               /* units, 10 bytes, 0 padded */
+    for (i = 38; i < 45; i++)
+        EQ(h[i], 0);
+    EQ(h[45], 0);                                       /* display style: float */
+    EQ(h[46], 0x3d);                                    /* scale 0.1 as a big-endian float */
+    EQ(h[47], 0xcc);
+    EQ(h[48], 0xcc);
+    EQ(h[49], 0xcd);
+    for (i = 50; i < 54; i++)
+        EQ(h[i], 0);                                    /* translation 0 */
+    EQ(h[54], 1);                                       /* digits */
+    EQ(ce_mlg_hdr(-1, h), 24);
+    t_mix(h, 24);
+}
+
 void test_tslog(void)
 {
+    test_mlg_field_layout();
     test_buffers();
     test_snapshot();
     test_producers();
