@@ -127,13 +127,6 @@ static void test_helpers(void)
 {
     unsigned i, k;
     ce_l9779_regs r;
-    static const unsigned long st[7] = {
-        0UL, 0xffffffffUL, 0x10UL, 0x80000000UL, 0x12345678UL, 0x0a5a5a5aUL, 0x00fff800UL
-    };
-    static const unsigned long oe[6] = {
-        0UL, 0x7ffUL, 0xfffff800UL, 0xffffffffUL, 0xf0UL, 0x555UL
-    };
-    static const int dl[5] = {17, 22, 27, 32, 38};
     unsigned shift;
     int reg;
 
@@ -150,12 +143,9 @@ static void test_helpers(void)
         t_mix_u32(r.enabled_state);
     }
     EQ(sizeof gold_pack / sizeof gold_pack[0], 42);
-    (void)st;
-    (void)oe;
     for (i = 0; i < sizeof gold_adj / sizeof gold_adj[0]; i++) {
         EQ(ce_l9779_adjust_wda_delay(gold_adj[i][0], (p_u8)gold_adj[i][1]), gold_adj[i][2]);
     }
-    (void)dl;
     for (i = 0; i < 34; i++) {
         reg = ce_l9779_diag_location(i, &shift);
         EQ(reg, gold_loc[i][0]);
@@ -387,13 +377,40 @@ static void test_outputs(void)
     EQ(m.tx[n0 + 3], pw((0x0bu << 10) | ((unsigned)r.control[3] << 1)));
     EQ(c.o_data_cached, r.enabled_state);
 
-    /* a failed write (bad parity in the reply) is retried */
+    /* a failed write (bad parity in the reply) is retried from its first frame */
     k.corrupt = 1;
+    n0 = m.n;
     EQ(ce_l9779_write(&c, &m.hw, 17, 1), 0);
     steps(&c, &m, &ms, 2);
     steps(&c, &m, &ms, 30);
     EQ(c.spi_err_parity, 1);
     EQ(c.o_dirty, 0);
+    ce_l9779_pack_output(&r, c.o_state, c.o_oe_mask);
+    {
+        unsigned i, j, found[4];
+
+        for (j = 0; j < 4; j++) {
+            found[j] = 0;
+            for (i = n0; i < m.n; i++)
+                if (m.tx[i] == pw((0x08u + j) << 10 | (unsigned)r.control[j] << 1))
+                    found[j]++;
+        }
+        /* the chip answers a frame with the next one: the corrupted reply (to CONTR0)
+         * arrives while CONTR1 completes, which is where the update fails. The retry
+         * sends all four frames again from the start, so CONTR0 and 1 appear twice */
+        EQ(found[0], 2);
+        EQ(found[1], 2);
+        EQ(found[2], 1);
+        EQ(found[3], 1);
+        for (j = 0; j < 6; j++) {
+            static const unsigned order[6] = {0, 1, 0, 1, 2, 3};
+
+            EQ(m.tx[n0 + j], pw((0x08u + order[j]) << 10 | (unsigned)r.control[order[j]] << 1));
+        }
+        EQ(m.rx[n0 + 1] != pw(m.rx[n0 + 1]), 1);        /* the bad parity word */
+        EQ(m.rx[n0 + 2], pw(m.rx[n0 + 2]));
+    }
+    EQ(c.o_data_cached, r.enabled_state);
     mix_frames(&m);
 }
 
@@ -451,7 +468,7 @@ static void test_heal(void)
     static ce_l9779 c;
     p_u32 ms = 0;
     unsigned n0;
-    int h;
+    p_u32 h;
 
     setup(&k, &m, &c, 1, 0);
     EQ(ce_l9779_start(&c, &m.hw, 0), 0);
@@ -622,6 +639,118 @@ static void test_watchdog(void)
     mix_frames(&m);
 }
 
+
+/* the watchdog interrupt fires between the frames of the thread's scripts, with a slow
+ * bus (a frame needs a done() call more) and chips answering one or two frames late: the
+ * diagnostics, the key-on input and the answer bytes all stay right */
+static p_u32 interleave(unsigned delay, unsigned latency, unsigned phase)
+{
+    static l9 k;
+    static mock m;
+    static ce_l9779 c;
+    p_u32 ms = 0, us = 500000UL;
+    unsigned i, n;
+    ce_l9779_wda w;
+
+    setup(&k, &m, &c, delay, 0);
+    m.latency = latency;
+    k.reg[8] = 0x3 | (0x2 << 2) | (0x1 << 4) | (0x0 << 6);
+    k.reg[1] = 0x3 | (0x3 << 2) | (0x1 << 4) | (0x2 << 6);
+    k.reg[9] = 0x80;
+    k.wd_q = 5;
+    EQ(ce_l9779_start(&c, &m.hw, 0), 0);
+    for (n = 0; n < 3000; n++) {
+        /* the interrupt every 27 steps (27 ms), at a different place of the scripts for
+         * each phase */
+        if (n % 27 == phase) {
+            us += 27000;
+            ce_l9779_wd_isr(&c, &m.hw, us);
+        }
+        ce_l9779_step(&c, &m.hw, ms);
+        ms++;
+    }
+    EQ(c.ready, 1);
+    EQ(m.overlap, 0);
+    EQ(m.burst_depth, 0);
+    EQ(ce_l9779_get_wda(&c, &w), 1);
+    CHECK(w.ok + w.defer_count > 80);
+    EQ(w.fail, 0);
+    EQ(w.wrong_count, 0);
+    EQ(c.dia10_valid, 1);
+    EQ(c.key_on_valid, 1);
+    EQ(ce_l9779_read(&c, 33), 1);
+    EQ(ce_l9779_diag(&c, 0), CE_PIN_OK);
+    EQ(ce_l9779_diag(&c, 1), CE_PIN_SHORT_TO_BAT);
+    EQ(ce_l9779_diag(&c, 2), CE_PIN_OPEN);
+    EQ(ce_l9779_diag(&c, 3), CE_PIN_SHORT_TO_GND);
+    EQ(ce_l9779_diag(&c, 6), CE_PIN_OPEN);
+    EQ(ce_l9779_diag(&c, 7), CE_PIN_SHORT_TO_BAT);
+    /* the answer bytes arrive in groups of four, the table row of question 5 */
+    CHECK(k.nans >= 4);
+    for (i = 0; i + 3 < k.nans && i + 3 < 64; i += 4) {
+        unsigned j;
+
+        for (j = 0; j < 4; j++)
+            EQ(k.answers[i + j], ce_l9779_wda_responses[5][j]);
+    }
+    return w.defer_count;
+}
+
+static void test_watchdog_interleave(void)
+{
+    unsigned phase;
+    p_u32 deferred = 0;
+
+    for (phase = 0; phase < 27; phase++) {
+        (void)interleave(1, 0, phase);
+        deferred += interleave(1, 1, phase);
+        (void)interleave(2, 0, phase);
+        deferred += interleave(2, 1, phase);
+        deferred += interleave(2, 2, phase);
+    }
+    /* with a frame in flight at the interrupt (latency > 0) the burst is deferred 1 ms
+     * and not lost: it did happen for some phases */
+    CHECK(deferred > 0);
+}
+
+/* the diagnostic refresh keeps the bus free when the burst is less than 2 ms (500 ticks)
+ * away, and runs when it is not */
+static void test_burst_imminent(void)
+{
+    static l9 k;
+    static mock m;
+    static ce_l9779 c;
+    p_u32 ms = 0;
+    unsigned n0;
+
+    setup(&k, &m, &c, 1, 0);
+    EQ(ce_l9779_start(&c, &m.hw, 0), 0);
+    steps(&c, &m, &ms, 100);
+    EQ(c.ready, 1);
+    EQ(c.wd_running, 1);
+
+    /* let the pending refresh finish, then the next one is due at diag_ts */
+    steps(&c, &m, &ms, 300);
+    m.wd_left_v = 499;
+    n0 = m.n;
+    steps(&c, &m, &ms, 400);
+    /* no diag read (address 0x10) frames while the burst is imminent */
+    {
+        unsigned i, reads = 0;
+
+        for (i = n0; i < m.n; i++)
+            if (((m.tx[i] >> 10) & 0x1fu) == 0x10u)
+                reads++;
+        EQ(reads, 0);
+    }
+    EQ(c.diag_pending > 0, 1);
+    m.wd_left_v = 500;
+    n0 = m.n;
+    steps(&c, &m, &ms, 100);
+    CHECK(m.n > n0);
+    EQ(((m.tx[n0] >> 10) & 0x1fu), 0x10u);
+}
+
 void test_l9779(void)
 {
     test_helpers();
@@ -633,4 +762,6 @@ void test_l9779(void)
     test_diag();
     test_heal();
     test_watchdog();
+    test_watchdog_interleave();
+    test_burst_imminent();
 }

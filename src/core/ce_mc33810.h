@@ -13,9 +13,16 @@
  *
  * Use: ce_mc33810_defaults, set the fields, ce_mc33810_add + ce_mc33810_start, then
  * ce_mc33810_step() from the 1 kHz loop. ce_mc33810_write(pin, value) is rusEFI's
- * writePad() (call it from the ignition/injection output code; it may run in an
- * interrupt as long as step is not preempted in the middle of a frame handler: the
- * fields it touches are single bytes), ce_mc33810_diag(pin) its getDiag(). */
+ * writePad() (call it from the ignition/injection output code, task or interrupt),
+ * ce_mc33810_diag(pin) its getDiag().
+ *
+ * Concurrency: the fields shared with interrupts are volatile, but write() and on_spkdur()
+ * both do read-modify-write on coil_state, active_coil_idx and spark_fault_mask. rusEFI
+ * runs the ignition part of writePad() in a critical section against the SPKDUR EXTI.
+ * Here the platform must either run ce_mc33810_write() and ce_mc33810_on_spkdur() at the
+ * same interrupt priority (neither can preempt the other), or mask the SPKDUR interrupt
+ * around ce_mc33810_write(). (The step clears the two spark masks once per chip_init,
+ * before any spark is expected.) */
 #ifndef CE_MC33810_H
 #define CE_MC33810_H
 
@@ -64,7 +71,7 @@ typedef struct ce_mc33810 {
     int last_fail;                  /* why the SPI check failed: 0 none, 1 no power
                                      * (reply 0xffff), 2 COR, 3 unexpected */
 
-    p_u8 o_state;                   /* state to be sent to the chip */
+    volatile p_u8 o_state;                 /* state to be sent to the chip */
     p_u8 o_state_cached;
     p_u8 o_direct_mask;             /* directly driven channels */
     p_u8 o_gpgd_mask;               /* IGN/GPGD mode bits: [7:4] = GP3..GP0 */
@@ -77,21 +84,22 @@ typedef struct ce_mc33810 {
     p_u16 recent_tx;
 
     /* SPKDUR handling */
-    int coil_state;                 /* CE_MC33810_COIL_* */
-    p_u8 active_coil_idx;
-    p_u8 spark_fault_mask;          /* 4 LSB bits are not used */
-    p_u8 spark_fired_mask;
+    volatile int coil_state;               /* CE_MC33810_COIL_* */
+    volatile p_u8 active_coil_idx;
+    volatile p_u8 spark_fault_mask;         /* 4 LSB bits are not used */
+    volatile p_u8 spark_fired_mask;
     p_u32 spark_start_us[CE_MC33810_IGN_OUTPUTS];
-    int spark_sync_err;
+    p_u32 spark_sync_err;
     float spark_duration[CE_MC33810_IGN_OUTPUTS];   /* ms: output channel sparkDuration */
 
     /* statistics */
-    int rst_cnt, cor_cnt, sor_cnt, ov_cnt, lv_cnt;
-    int init_cnt;                   /* smartChipRestartCounter */
-    int alive_cnt;                  /* smartChipAliveCounter */
-    int spi_error_cnt;              /* mc33810spiErrorCounter */
+    p_u32 rst_cnt, cor_cnt, sor_cnt, ov_cnt, lv_cnt;   /* unsigned: wrapping is defined */
+    p_u32 init_cnt;                   /* smartChipRestartCounter */
+    p_u32 alive_cnt;                  /* smartChipAliveCounter */
+    p_u32 spi_error_cnt;              /* mc33810spiErrorCounter */
 
-    int stage, dirty;
+    int stage;
+    volatile int dirty;
     p_u32 next_ms;
     ce_seq seq;
 } ce_mc33810;

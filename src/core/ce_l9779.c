@@ -376,8 +376,10 @@ static void add_update(ce_l9779 *c)
     ce_l9779_regs packed;
     unsigned n;
 
-    ce_l9779_pack_output(&packed, c->o_state, c->o_oe_mask);
+    /* clear the flag first: a write from an interrupt after this point sets it again
+     * and is sent by the next update (rusEFI has the same race, cefi closes it) */
     c->o_dirty = 0;
+    ce_l9779_pack_output(&packed, c->o_state, c->o_oe_mask);
     c->upd_pending = 1;
     c->pend_enabled = packed.enabled_state;
     for (n = 0; n < 4; n++)
@@ -427,6 +429,7 @@ static void store_read(ce_l9779 *c, unsigned dest, p_u16 rx)
 static int script_run(ce_l9779 *c, const ce_chip_hw *hw)
 {
     unsigned k;
+    p_u8 sub;
 
     for (;;) {
         ce_l9779_op *op;
@@ -487,6 +490,9 @@ static int script_run(ce_l9779 *c, const ce_chip_hw *hw)
         rx = c->seq.rx[0];
         ce_seq_clear(&c->seq);
         ret = account_frame(c, tx, rx);
+        /* take the answered sub-address while spi_busy still keeps the watchdog interrupt
+         * from overwriting it (deviation: rusEFI reads it under its mutex-less thread) */
+        sub = c->rx_subaddress;
         c->spi_busy = 0;
 
         if (op->kind == K_W) {
@@ -501,7 +507,7 @@ static int script_run(ce_l9779 *c, const ce_chip_hw *hw)
             c->pc++;
         } else {
             /* read_diag_reg(): the same request until its reply arrives, 3 tries */
-            if (ret == 0 && c->rx_subaddress == op->a) {
+            if (ret == 0 && sub == op->a) {
                 store_read(c, op->b, rx);
                 c->attempt = 0;
                 c->pc++;
@@ -535,8 +541,15 @@ static int script_end(ce_l9779 *c)
 
 static void wd_arm(ce_l9779 *c, const ce_chip_hw *hw, int delay_ms)
 {
-    p_u32 interval_us = (p_u32)(delay_ms * 1000 - WDA_BURST_LEAD_US);
-    p_u32 ticks = (interval_us + 3u) / 4u;
+    /* deviation: unsigned math (rusEFI's int delay_ms * 1000 reaches 38000, more than a
+     * 16 bit int holds); delay_ms is at least 1 so the result is at least 920 */
+    p_u32 interval_us;
+    p_u32 ticks;
+
+    if (delay_ms < 1)
+        delay_ms = 1;
+    interval_us = (p_u32)delay_ms * 1000u - (p_u32)WDA_BURST_LEAD_US;
+    ticks = (interval_us + 3u) / 4u;
 
     (void)c;
     /* the 16 bit timer: wdaTimerArm() clamps */
@@ -742,7 +755,8 @@ int ce_l9779_add(ce_l9779 *c, const ce_l9779_cfg *cfg)
     c->wd_delay_ms = CE_L9779_WDA_DELAY_INIT_MS;
     c->wd_ok_cnt = c->wd_fail_cnt = c->wd_timing_miss_cnt = 0;
     c->wd_wrong_cnt = c->wd_cnt_bad = c->wd_defer_cnt = 0;
-    c->wd_kill_cnt = c->wd_poll_timeouts = c->wd_ec_sat_cycles = 0;
+    c->wd_kill_cnt = c->wd_poll_timeouts = 0;
+    c->wd_ec_sat_cycles = 0;
     c->wd_last_requhi = 0;
     c->wd_prev_int = 0;
     c->wd_prev_cycle_clean = 0;

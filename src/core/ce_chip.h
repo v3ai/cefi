@@ -12,7 +12,15 @@
  * 16-bit write: its choice) and returns; done returns 1 once the reply word is in and
  * chip select is released again. rusEFI's rule for the MC33810 ("CS may only change
  * while SCK is low") and the L9779 timing (tlead 525 ns, tcsn 640 ns) are the platform's
- * business inside those two callbacks. */
+ * business inside those two callbacks.
+ *
+ * L9779 timing: its VDA watchdog is fed from an interrupt that defers by 1 ms when a
+ * thread frame is in flight (spi_busy). With a non-blocking xfer whose done() only
+ * completes on the next step, about 7..23 % of the feeds meet a frame in flight and are
+ * deferred by about 0.92 ms; one deferral still fits the 64 kHz watchdog window (15.8 ..
+ * 28.4 ms at the 27 ms period) but with little margin. So for the L9779 the platform
+ * should complete the frame inside xfer (polled: about 40 us, done() returns 1 at once);
+ * rusEFI only defers during such a short array transfer too. */
 #ifndef CE_CHIP_H
 #define CE_CHIP_H
 
@@ -58,7 +66,12 @@ typedef struct ce_chip_hw {
     /* raise (1) / restore (0) the interrupt mask around a watchdog frame burst
      * (rusEFI sets BASEPRI to priority 4); optional */
     void (*burst)(void *ctx, int begin);
-    /* (re)start the watchdog timer to fire in `ticks` 4 us ticks; stop it */
+    /* Start the watchdog timer to fire in `ticks` 4 us ticks. Contract (rusEFI's
+     * wdaTimerArm): a timer that is running with the same reload value is left alone, so
+     * the interrupt period stays exactly delay - 80 us; only when the reload changes (or
+     * the timer is stopped) is it reloaded and restarted. A platform that restarts the
+     * counter on every call adds the burst time (about 0.5 ms) to every period. wd_stop
+     * stops it. */
     void (*wd_arm)(void *ctx, p_u32 ticks);
     void (*wd_stop)(void *ctx);
     /* 1 while the timer runs; ticks left until it fires (large if not running) */

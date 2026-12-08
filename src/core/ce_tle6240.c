@@ -121,9 +121,12 @@ static unsigned io_mask(p_u16 rx)
 /* update_output_and_diag(): sets the OR-mode outputs of both banks, collects the diag */
 static void build_update(ce_tle6240 *c)
 {
-    unsigned out_data = (unsigned)c->o_state & ~(unsigned)c->o_direct_mask & 0xffffu;
+    unsigned out_data;
 
+    /* clear the flag before the state is read: a write from an interrupt in between
+     * sets it again and is not lost (deviation: rusEFI signals a semaphore) */
     c->dirty = 0;
+    out_data = (unsigned)c->o_state & ~(unsigned)c->o_direct_mask & 0xffffu;
     ce_seq_clear(&c->seq);
     /* without diag_8_requested the reply to the second frame holds 0..7 and the third
      * frame (the second one again) fetches 8..15 */

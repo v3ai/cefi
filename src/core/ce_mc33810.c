@@ -207,9 +207,12 @@ static int poll(ce_mc33810 *c, const ce_chip_hw *hw)
  * registers and the all-status reply; each reply arrives with the next frame */
 static void build_update(ce_mc33810 *c)
 {
-    unsigned out_data = (unsigned)c->o_state & ~(unsigned)c->o_direct_mask & 0xffu;
+    unsigned out_data;
 
+    /* clear the flag before the state is read: a write from an interrupt in between
+     * sets it again and is not lost (deviation: rusEFI signals a semaphore) */
     c->dirty = 0;
+    out_data = (unsigned)c->o_state & ~(unsigned)c->o_direct_mask & 0xffu;
     /* we need to get an updated status */
     c->all_status_updated = 0;
     ce_seq_clear(&c->seq);
@@ -442,10 +445,20 @@ void ce_mc33810_on_spkdur(ce_mc33810 *c, p_u32 now_us, int level)
         c->coil_state = CE_MC33810_COIL_WAIT_SPARK_END;
     } else if (level && c->coil_state == CE_MC33810_COIL_WAIT_SPARK_END) {
         /* expected rising edge */
-        c->spark_duration[c->active_coil_idx] =
-            (float)(p_u32)(now_us - c->spark_start_us[c->active_coil_idx]) / 1000.0f;
-        /* clear the fault flag */
-        c->spark_fault_mask = (p_u8)(c->spark_fault_mask & ~(1u << (CE_MC33810_INJ_OUTPUTS + c->active_coil_idx)));
+        p_u32 delta = (p_u32)(now_us - c->spark_start_us[c->active_coil_idx]);
+
+        if (delta > 1000000u) {
+            /* deviation: more than 1 s cannot be a spark (the engine stopped mid-spark);
+             * treated as a fault, which also keeps the float conversion exact (a p_u32 above
+             * 2^24 would round in an implementation-defined direction) */
+            c->spark_sync_err++;
+            c->spark_duration[c->active_coil_idx] = 0.0f;
+            c->spark_fault_mask = (p_u8)(c->spark_fault_mask | (1u << (CE_MC33810_INJ_OUTPUTS + c->active_coil_idx)));
+        } else {
+            c->spark_duration[c->active_coil_idx] = (float)delta / 1000.0f;
+            /* clear the fault flag */
+            c->spark_fault_mask = (p_u8)(c->spark_fault_mask & ~(1u << (CE_MC33810_INJ_OUTPUTS + c->active_coil_idx)));
+        }
         c->coil_state = CE_MC33810_COIL_IDLE;
     } else {
         /* unexpected event */

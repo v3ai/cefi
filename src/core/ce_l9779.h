@@ -69,42 +69,45 @@ typedef struct ce_l9779 {
     p_u32 o_state;                  /* state to be sent to the chip */
     p_u32 o_oe_mask;                /* output enabled mask */
     p_u32 o_data_cached;            /* value last sent to the output registers */
-    int o_dirty;
+    volatile int o_dirty;           /* volatile: written by write(), maybe from an interrupt */
 
     /* read replies arrive later than the next frame: matched by sub-address */
     p_u8 pending[CE_L9779_TRACK_MAX];
     unsigned pending_n;
     p_u8 rx_subaddress;             /* sub-address answered by the last validated frame */
-    int spi_busy, spi_configured;
+    volatile int spi_busy;          /* volatile: the watchdog interrupt reads it (as rusEFI) */
+    int spi_configured;
 
     /* VDA 2.0 level 3 watchdog */
-    int wd_running;
+    volatile int wd_running;
     p_u8 wd_last_req, wd_last_ec;
     int wd_int;
     int wd_delay_ms;
-    int wd_ok_cnt, wd_fail_cnt, wd_timing_miss_cnt, wd_wrong_cnt, wd_cnt_bad;
-    int wd_defer_cnt, wd_kill_cnt, wd_poll_timeouts, wd_ec_sat_cycles;
+    p_u32 wd_ok_cnt, wd_fail_cnt, wd_timing_miss_cnt, wd_wrong_cnt, wd_cnt_bad;
+    p_u32 wd_defer_cnt, wd_kill_cnt, wd_poll_timeouts;
+    int wd_ec_sat_cycles;
     p_u8 wd_last_requhi;
     int wd_prev_int, wd_prev_cycle_clean;
     p_u32 wda_last_fire_us, wda_fire_period_us, wda_previous_period_us;
     int wda_previous_delay_ms;
 
     /* statistics */
-    int init_cnt;
-    int spi_cnt, spi_err_parity, spi_err_frame, spi_err;
+    p_u32 init_cnt;                 /* statistics: unsigned so that wrapping is defined */
+    p_u32 spi_cnt, spi_err_parity, spi_err_frame, spi_err;
     p_u16 recent_tx, recent_rx;
     p_u16 ident_reg, resptime_reg;
     p_u16 dia_cache[8];
     int dia_valid[8];
     p_u8 dia10_cache;
     int dia10_valid;
-    int key_on_status, key_on_valid;
+    volatile int key_on_status, key_on_valid;
     p_u32 diag_ts;
     int diag_next_reg, diag_pending;
     int out_dis_latched;
     p_u32 out_dis_heal_ts;
-    int heal_cnt, heal_fail_cnt;
-    int power_stage_on, power_stage_applied;
+    p_u32 heal_cnt, heal_fail_cnt;
+    volatile int power_stage_on;
+    int power_stage_applied;
     unsigned init_attempts;
     int init_error;
     int need_init, ready;
@@ -112,7 +115,8 @@ typedef struct ce_l9779 {
     unsigned log_count, log_next;
 
     /* the step */
-    int stage, wake;
+    int stage;
+    volatile int wake;
     p_u32 next_ms, now_ms;
     ce_seq seq;
     ce_l9779_op ops[CE_L9779_OPS_MAX];
@@ -125,11 +129,13 @@ typedef struct ce_l9779 {
 /* the snapshot l9779_getWdaCounters() gives */
 typedef struct ce_l9779_wda {
     p_u8 ec;
-    int wda_int, ok, fail, timing_miss;
+    int wda_int;
+    p_u32 ok, fail, timing_miss;
     p_u8 dia10;
-    int delay_ms, defer_count, kill_count;
+    int delay_ms;
+    p_u32 defer_count, kill_count;
     p_u8 requhi;
-    int wrong_count, count_bad;
+    p_u32 wrong_count, count_bad;
 } ce_l9779_wda;
 
 void ce_l9779_defaults(ce_l9779_cfg *cfg);

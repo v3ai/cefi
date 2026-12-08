@@ -31,12 +31,13 @@ typedef struct ce_tle6240 {
     ce_tle6240_cfg cfg;
     int drv_state;                  /* CE_CHIP_* */
     int init_err;                   /* 0, or -2..-4 as chip_init() returns them */
-    p_u16 o_state;                  /* state to be sent to the chip */
+    volatile p_u16 o_state;                /* state to be sent to the chip */
     p_u16 o_state_cached;           /* the state last sent */
     p_u16 o_direct_mask;            /* outputs that are driven by their direct input */
     p_u16 diag[2];                  /* full diagnostic, outputs 0..7 and 8..15 */
     int diag_8_requested;           /* diag of 8..15 was requested by the last access */
-    int stage, dirty;
+    int stage;
+    volatile int dirty;
     p_u32 next_ms;
     ce_seq seq;
     p_u32 update_cnt;               /* completed output/diag cycles */

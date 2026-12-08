@@ -312,7 +312,7 @@ static void test_diag(void)
     k.regs[1] = 0x0045u;        /* OUT1: ON open, short to bat; OUT2: short to bat? see below */
     k.regs[2] = 0x0008u;        /* OUT3: overtemp */
     k.regs[3] = 0x0000u | (0x1u << 0) | (0x2u << 2) | (0x3u << 6);
-    k.regs[4] = 0x0002u | (0x4u << 3) | (0x1u << 9);
+    k.regs[4] = 0x0002u | (0x4u << 3) | (0x1u << 6) | (0x1u << 9);
     EQ(ce_mc33810_start(&c, &m.hw, 0), 0);
     steps(&c, &m, &ms, 30);
     steps(&c, &m, &ms, 110);
@@ -322,10 +322,11 @@ static void test_diag(void)
     EQ(ce_mc33810_diag(&c, 2), CE_PIN_DRIVER_OVERTEMP);
     EQ(ce_mc33810_diag(&c, 3), CE_PIN_OK);
     /* GP faults: GD0 open, GD1 short to ground, GD3 open + short to ground */
-    /* IGN faults: GD0 max dwell (bit 1), GD1 maxi (bit 2 << 3), GD2 open (bit 0 << 6 = bit 6) */
+    /* IGN faults: GD0 max dwell (bit 1), GD1 maxi (bit 2 << 3), GD2 open (bit 0 << 6 = bit 6),
+     * GD3 open (bit 0 << 9 = bit 9: ignored, GD3 is in GPGD mode) */
     EQ(ce_mc33810_diag(&c, 4), CE_PIN_OPEN | CE_PIN_OVERLOAD);
     EQ(ce_mc33810_diag(&c, 5), CE_PIN_SHORT_TO_GND | CE_PIN_OVERLOAD);
-    EQ(ce_mc33810_diag(&c, 6), CE_PIN_OK);
+    EQ(ce_mc33810_diag(&c, 6), CE_PIN_OPEN);
     /* GD3 is in GPGD mode: only the common GP faults */
     EQ(ce_mc33810_diag(&c, 7), CE_PIN_OPEN | CE_PIN_SHORT_TO_GND);
     EQ(ce_mc33810_diag(&c, 8), CE_PIN_UNKNOWN);
