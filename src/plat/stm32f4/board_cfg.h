@@ -16,6 +16,8 @@
  *   BOARD_SAFE_LOW      { pin, ... }  more pins to drive low from reset (LEDs, enables)
  *   PIN_DRV_EN          open-drain driver enable, low = drivers on
  *   PIN_LED_RUN/COMM/WARN/ERR
+ *   PIN_CAM2, PIN_CAM3, PIN_CAM4   cam inputs 2-4 (bank 1 exhaust, bank 2 intake, bank 2
+ *                       exhaust; EXTI, both edges, each on its own line number)
  *   PIN_VSS, PIN_FLEX   frequency inputs (EXTI, rising edges)
  *   PIN_SW_AC, PIN_SW_CLU, PIN_N2O  switch inputs
  *   PIN_KNOCK, BOARD_KNOCK_CH        knock input on ADC3
@@ -50,6 +52,15 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #endif
 #ifndef PIN_LED_ERR
 #define PIN_LED_ERR PIN_NONE
+#endif
+#ifndef PIN_CAM2
+#define PIN_CAM2 PIN_NONE
+#endif
+#ifndef PIN_CAM3
+#define PIN_CAM3 PIN_NONE
+#endif
+#ifndef PIN_CAM4
+#define PIN_CAM4 PIN_NONE
 #endif
 #ifndef PIN_VSS
 #define PIN_VSS PIN_NONE

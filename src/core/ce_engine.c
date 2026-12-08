@@ -835,10 +835,45 @@ static void schedule(ce_engine *e)
 
 int ce_engine_edge(ce_engine *e, int ch, int level, p_u32 now_us)
 {
-    int r = ce_trig_edge(&e->trig, ch, level, now_us);
+    /* rusEFI: handleShaftSignal / hwHandleVvtCamSignal: "if (directSelfStimulation ||
+       !hwTriggerInputEnabled) return": the sensors are ignored while the trigger emulator
+       plays the signals into the decoder */
+    if (e->trig.rf.self_stim)
+        return CE_TRIG_NOTHING;
+    return ce_engine_stim_edge(e, ch, level, now_us);
+}
+
+void ce_engine_self_stim(ce_engine *e, int on)
+{
+    e->trig.rf.self_stim = on ? P_TRUE : P_FALSE;
+}
+
+int ce_engine_stim_edge(ce_engine *e, int ch, int level, p_u32 now_us)
+{
+    int r;
+
+    /* for the MAP cam (VVT_MAP_V_TWIN), whose phase comes from the MAP at a crank angle:
+       cefi's MAP reading (rusEFI: the unfiltered instantMAPValue) */
+    if (ch == 0 && e->trig.type == CE_TRIG_RUSEFI && e->trig.rf.cam.cfg.mode[0] == CE_VVT_MAP_V_TWIN)
+        ce_trigrf_map(&e->trig, (float)e->map10 * 0.1f);
+    r = ce_trig_edge(&e->trig, ch, level, now_us);
     if (r == CE_TRIG_TOOTH)
         schedule(e);
     return r;
+}
+
+void ce_engine_cam_edge(ce_engine *e, int input, int level, p_u32 now_us)
+{
+    if (e->trig.rf.self_stim)
+        return;
+    if (e->trig.type == CE_TRIG_RUSEFI)
+        ce_trigrf_cam_edge(&e->trig, input, level, now_us);
+}
+
+void ce_engine_cam_front(ce_engine *e, int input, int level, p_u32 now_us)
+{
+    if (e->trig.type == CE_TRIG_RUSEFI)
+        ce_trigrf_cam_front(&e->trig, input, level, now_us);
 }
 
 int ce_engine_stall(ce_engine *e, p_u32 now_us)

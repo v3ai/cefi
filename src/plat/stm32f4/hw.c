@@ -13,6 +13,8 @@ static const pin safe_low[] = BOARD_SAFE_LOW;
 static const pin p_drv = PIN_DRV_EN;
 static const pin p_led[4] = { PIN_LED_RUN, PIN_LED_COMM, PIN_LED_WARN, PIN_LED_ERR };
 static const pin p_crank = PIN_CRANK, p_cam = PIN_CAM, p_vss = PIN_VSS, p_flex = PIN_FLEX;
+/* cam inputs 2-4 (rusEFI camInputs[1..3]): a board that wires them defines PIN_CAM2..4 */
+static const pin p_cams[3] = { PIN_CAM2, PIN_CAM3, PIN_CAM4 };
 static const uint8_t adc_ch[CE_NAN] = BOARD_ADC_CH;
 static volatile uint16_t adc_buf[CE_NAN];
 
@@ -21,6 +23,7 @@ static volatile uint8_t chan_out[CE_NPIN];          /* CE_OUT_INJ/IGN channels a
 static volatile uint8_t aux_out[CE_NAUX];
 /* EXTI line masks of the inputs (0 = not fitted or line already taken) */
 static uint32_t m_crank, m_cam, m_vss, m_flex;
+static uint32_t m_cams[3];
 
 /* a pin with port 0 is "not fitted": every helper ignores it */
 static void pin_write(pin p, int on)
@@ -257,7 +260,8 @@ void TIM2_IRQHandler(void)
 static void exti_dispatch(void)
 {
     uint32_t now = TIM2_CNT;
-    uint32_t pr = EXTI_PR & (m_crank | m_cam | m_vss | m_flex);
+    uint32_t pr = EXTI_PR & (m_crank | m_cam | m_vss | m_flex | m_cams[0] | m_cams[1] | m_cams[2]);
+    int k;
 
     EXTI_PR = pr;
     if (pr & m_vss)                                /* vehicle speed (rising edges) */
@@ -268,6 +272,9 @@ static void exti_dispatch(void)
         ce_engine_edge(&eng, 1, pin_read(p_cam), now);
     if (pr & m_crank)
         ce_engine_edge(&eng, 0, pin_read(p_crank), now);
+    for (k = 0; k < 3; k++)                        /* cam inputs 2-4: engine phase, VVT position */
+        if (pr & m_cams[k])
+            ce_engine_cam_edge(&eng, k + 1, pin_read(p_cams[k]), now);
     if (pr & (m_cam | m_crank))
         hw_timer_arm();
 }
@@ -312,6 +319,7 @@ static uint32_t exti_route(pin p, int both_edges, uint32_t taken)
 void hw_trigger_start(void)
 {
     uint32_t a, b, c, d;
+    int k;
 
     RCC_APB2ENR |= 1u << 14;                       /* SYSCFG */
     (void)RCC_APB2ENR;
@@ -326,6 +334,11 @@ void hw_trigger_start(void)
     m_cam = b;
     m_vss = c;
     m_flex = d;
+    d = a | b | c | d;
+    for (k = 0; k < 3; k++) {                      /* cam inputs 2-4, if the board has them */
+        m_cams[k] = exti_route(p_cams[k], 1, d);
+        d |= m_cams[k];
+    }
     irq_enable();
     nvic_enable(IRQ_TIM2, 2u);
 }

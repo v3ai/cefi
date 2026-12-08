@@ -29,7 +29,8 @@
  * Channels: 0 is rusEFI's primary trigger input, 1 its secondary. A shape that does not
  * use the secondary input (needSecondTriggerInput) leaves channel 1 to the cam: it is
  * rusEFI's cam input 1 (bank 1 intake, vvt_cam_in1), decoded by ce_tcam with
- * vvt_cam_mode1; cam inputs 2-4 have no pin. Its edges are inverted by trigger_invert
+ * vvt_cam_mode1; cam inputs 2-4 (CE_TCAM_INPUTS in all) have pins of their own and come in
+ * through ce_trigrf_cam_edge. Its edges are inverted by trigger_invert
  * bit 1 and then by vvt_cam_inv (rusEFI invertCamVVTSignal): set one of them. Times are
  * microseconds: the decoders run at 1 MHz ticks.
  *
@@ -88,6 +89,22 @@ int ce_trigrf_has_cam(const ce_tcam_cfg *k);
 
 /* used by ce_trig.c */
 int  ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now);
+
+/* rusEFI: hwHandleVvtCamSignal(bool) for cam input `input` (0..3: bank * 2 + cam), lv = the
+   pin level. Input 0 is also what channel 1 gives when the shape does not use it. The
+   tune's vvt_cam_inv inversion is applied here; the engine phase, if the cam is the engine
+   sync cam, and the cam's VVT position (ce_trigrf_vvt) follow, as in rusEFI. */
+void ce_trigrf_cam_edge(ce_trig *t, int input, int lv, p_u32 now);
+/* rusEFI: handleVvtCamSignal(front, ..., index): the same after the inversion (the trigger
+   emulator plays the signals as the decoder is to see them) */
+void ce_trigrf_cam_front(ce_trig *t, int input, int lv, p_u32 now);
+/* getVVTPosition of cam input `input`, tenths of a degree in *deg10, as the VVT control
+   uses it; returns 1 if the position was updated within the last second
+   (isVvtPositionFresh) and 0 if not (then *deg10 is the last or 0). */
+int  ce_trigrf_vvt(const ce_trig *t, int input, p_u32 now, p_s32 *deg10);
+/* rusEFI: engine->outputChannels.instantMAPValue, for VVT_MAP_V_TWIN: the fast (unfiltered)
+   MAP in kPa, set by the engine before each crank edge. */
+void ce_trigrf_map(ce_trig *t, float instant_map_kpa);
 void ce_trigrf_reset(ce_trig *t);
 
 /* Whether the tune's rusEFI trigger can run: 0, or the reason. cylinders 0 skips the

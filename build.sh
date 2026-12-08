@@ -78,14 +78,14 @@ strict() {
             # shellcheck disable=SC2086
             $c -std=$s $CWARN -Isrc/core -fsyntax-only $CORE $TESTS
             # shellcheck disable=SC2086
-            $c -std=$s $CWARN -Isrc/core -Itests/capture -fsyntax-only $CAPTURE
+            $c -std=$s $CWARN -Isrc/core -Itests/capture -fsyntax-only $CAPTURE tests/trigadc/trigadc.c
             printf '%s ' "$c/$s"
         done
     done
     echo
     # C95 headers and trigraphs, which -std=c89 does not reject (UNIVERSAL_C.md 13.5)
     if grep -nE '#[[:space:]]*include[[:space:]]*<(iso646|wchar|wctype)\.h>|\?\?[=(/)'"'"'<!>-]' \
-        src/core/*.[ch] tests/*.[ch] tests/capture/*.[ch]; then
+        src/core/*.[ch] tests/*.[ch] tests/capture/*.[ch] tests/trigadc/*.c; then
         echo "strict: non-universal construct found" >&2
         exit 1
     fi
@@ -301,7 +301,11 @@ tools() {
     # rusEFI's trigger capture tests on cefi's trigger library (core float rules)
     # shellcheck disable=SC2086
     $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core -Itests/capture $CAPTURE $CORE -o build/trigcap
-    echo "tools: build/msq2cefi build/trigdump build/trigcap"
+    # rusEFI's ADC trigger input test (the detector, the trigger path of tests/capture)
+    # shellcheck disable=SC2086
+    $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core -Itests/capture tests/trigadc/trigadc.c \
+        tests/capture/cap.c $CORE -o build/trigadc
+    echo "tools: build/msq2cefi build/trigdump build/trigcap build/trigadc"
 }
 
 tools_test() {
@@ -309,6 +313,7 @@ tools_test() {
     CC=$CC sh tests/msq2cefi_test.sh
     sh tests/triggers_test.sh
     sh tests/captures_test.sh
+    sh tests/trigadc_test.sh
 }
 
 case ${1:-fw} in

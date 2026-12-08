@@ -41,6 +41,7 @@ typedef struct eng {
     p_bool faster;            /* isFasterEngineSpinUpEnabled */
     p_bool always_inst;       /* alwaysInstantRpm */
     float cranking_rpm;
+    float instant_map;        /* outputChannels.instantMAPValue, kPa */
     /* RpmCalculator */
     float rpm, prev_rpm;
     int state;
@@ -358,6 +359,9 @@ static void shaft(eng *e, int channel, p_bool rise)
     if (r) {
         rpm_callback(e, idx);
         tdc_mark(e, idx);
+        /* decodeMapCam, after the main trigger callback */
+        if (ce_tcam_map(&e->cam, e->instant_map, e->rpm, e->now))
+            take_offset(e);
     }
 }
 
@@ -1011,8 +1015,82 @@ static void all_modes(void)
     EQ(ce_tcam_vvt_type(CE_VVT_MIATA_NB), CE_TT_VVT_MIATA_NB);
 }
 
+/* smartFireTriggerEvents2(count, delayMs): count rise/fall pairs; the scheduler part of
+   smartFire* (executing the queue) is not modelled */
+static void fire_pairs(eng *e, int count, float ms)
+{
+    int i;
+    for (i = 0; i < count; i++) {
+        fire_rise(e, ms);
+        fire_fall(e, ms);
+    }
+}
+
+/* TEST(trigger, map_cam_by_magic_point) (test_map_cam.cpp): TEST_CRANK_ENGINE (half moon
+   on the crank), a cam "input" in VVT_MAP_V_TWIN mode, the phase from the instant MAP.
+   Not translated: the limp manager's allowIgnition / allowInjection and the scheduler
+   contents (spark events at 193333 / 187333 us), which are the engine's. */
+static void map_cam_magic_point(void)
+{
+    ce_tcam_cfg k;
+
+    cfg_init(&k);
+    k.mode[0] = CE_VVT_MAP_V_TWIN;
+    k.present[0] = P_TRUE;                /* camInputs[0] = A0 */
+    k.map_angle = 90.0f;                  /* mapCamDetectionAnglePosition */
+    k.cranking_rpm = 550.0f;
+    eng_init(&E, CE_TT_HALF_MOON, CE_OM_CRANK, 0, 0, 0.0f, &k, P_FALSE, P_FALSE, 550.0f);
+    CHECK(!ce_tcam_phase_synced(&E.cam));     /* EnginePhase: ignition and injection clear */
+    E.instant_map = 100.0f;
+    fire_pairs(&E, 10, 200.0f);
+    EQ(rnd(E.rpm), 150);
+    EQ(E.cam.map_syncs, 1);
+    EQ(E.cam.phase_resyncs, 0);
+    E.instant_map = 120.0f;
+    fire_pairs(&E, 4, 200.0f);
+    EQ(E.cam.map_syncs, 2);
+    EQ(E.cam.phase_resyncs, 1);
+    EQ(E.cam.map_cycle_count, 10);
+    CHECK(ce_tcam_phase_synced(&E.cam));      /* ClearReason::None */
+    mix_f(E.cam.map_at_point);
+    mix_f(E.cam.map_at_diff);
+}
+
+/* TEST(trigger, rpmDuringEnginePhaseResync): the rpm stays 150 through the MAP re-sync */
+static void map_cam_rpm_resync(void)
+{
+    ce_tcam_cfg k;
+    int i;
+    float max_rpm = 0.0f;
+
+    cfg_init(&k);
+    k.mode[0] = CE_VVT_MAP_V_TWIN;
+    k.present[0] = P_TRUE;
+    k.map_angle = 90.0f;
+    k.cranking_rpm = 550.0f;
+    eng_init(&E, CE_TT_HALF_MOON, CE_OM_CRANK, 0, 0, 0.0f, &k, P_FALSE, P_FALSE, 550.0f);
+    E.instant_map = 100.0f;
+    fire_pairs(&E, 10, 200.0f);
+    EQ(rnd(E.rpm), 150);
+    EQ(E.cam.phase_resyncs, 0);
+    /* the MAP pattern now disagrees with the assumed phase: the next detection re-syncs
+       mid-cycle; the crank speed does not change, so rpm must stay at 150 */
+    E.instant_map = 120.0f;
+    for (i = 0; i < 8; i++) {
+        fire_pairs(&E, 1, 200.0f);
+        if (E.rpm > max_rpm)
+            max_rpm = E.rpm;
+        NEAR(rnd(E.rpm), 150, 1);
+    }
+    EQ(E.cam.phase_resyncs, 1);
+    EQ(rnd(max_rpm), 150);
+    EQ(rnd(E.rpm), 150);
+}
+
 void test_tcam(void)
 {
+    map_cam_magic_point();
+    map_cam_rpm_resync();
     cam_input();
     nb2_cam_input();
     toyota_2jz();
