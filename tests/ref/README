@@ -1,0 +1,18 @@
+tests/ref: programs that run rusEFI's own code, to get the numbers cefi's tests expect.
+They are not part of build.sh (they need rusEFI's source and a C++ compiler).
+
+pt2001_harness.cpp   rusEFI's Pt2001Base (firmware/libfirmware/pt2001/src/pt2001.cpp,
+                     rusefi/rusefi 4185dc5) driven against a scripted chip; prints, for ten
+                     scenarios, the CRC-32 and line count of the transcript of every SPI word,
+                     block, pin change and sleep. tests/test_pt2001.c holds those CRCs.
+
+  L=<rusefi checkout>/firmware/libfirmware
+  gcc -c -I$L/pt2001/project/rusefi/sample_code \
+      $L/pt2001/project/rusefi/sample_code/PT2001_LoadData.c -o ld.o
+  g++ -std=c++17 -I$L/pt2001/include -I$L/pt2001/project/rusefi/sample_code \
+      -I$L/util/include $L/pt2001/src/pt2001.cpp pt2001_harness.cpp ld.o -o harness
+  ./harness          (add any argument to print the transcripts)
+
+The unit test cases HPFP.* of rusEFI (unit_tests/tests/test_hpfp.cpp) are translated
+into tests/test_hpfp.c with the same expected values and were run in rusEFI's own
+unit test binary (rusefi_test --gtest_filter='HPFP.*:*gdi*').
