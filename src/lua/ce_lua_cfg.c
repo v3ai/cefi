@@ -14,6 +14,36 @@
 #include "ce_lua_int.h"
 #include "ce_fmath.h"
 
+/* table_helper.h setLinearCurve(): interpolateMsg from (0, from) to (n - 1, to), rounded to
+   precision with efiRound (roundf(v / precision) * precision, negative zero fixed) */
+static float lin_curve_at(int n, float from, float to, float precision, int i)
+{
+    float a = (from - to) / (0.0f - (float)(n - 1));
+    float b = from - a * 0.0f;
+    float v = a * (float)i + b;
+    float r = (float)ce_f2i_round(v / precision) * precision;
+
+    return r;
+}
+
+/* table_helper.h setRpmBin(): the first cell idle - 150, a nice round step, the last cell
+   the top; setRpmTableBin() uses 800 and DEFAULT_RPM_AXIS_HIGH_VALUE (7000) */
+static void rpm_bins(short *a, int size)
+{
+    float idle = 800.0f, top = 7000.0f;
+    int step, i;
+
+    a[0] = (short)(idle - 150.0f);
+    step = (int)ce_f2i_round((top - idle) / (float)(size - 2) / 50.0f) * 50 - 150;
+    for (i = 1; i < size - 1; i++)
+        a[i] = (short)((int)idle + step * (i - 1));
+    a[size - 1] = (short)top;
+}
+
+/* engine_configuration.cpp setDefaultScriptParameters() and setDefaultEngineConfiguration():
+   every script table gets load bins 20..120 (step rounded to 10) and rpm bins as above;
+   script curves 1..6 get bins 0..100 (precision 1), curve 1 values 0..100, curve 2 values
+   30..170, the others 0; the CAN baud rates are B500KBPS (enum value 6); the rest is 0. */
 void ce_lua_cfg_defaults(ce_lua_cfg *c)
 {
     int i, j;
@@ -22,19 +52,25 @@ void ce_lua_cfg_defaults(ce_lua_cfg *c)
     c->script = "";
     for (i = 0; i < CE_LUA_NCURVE; i++) {
         c->curve[i].n = i < 2 ? 16 : 8;
-        for (j = 0; j < c->curve[i].n; j++)
-            c->curve[i].bins[j] = (float)j;      /* rusEFI leaves them zero: not a curve */
+        for (j = 0; j < c->curve[i].n; j++) {
+            c->curve[i].bins[j] = lin_curve_at(c->curve[i].n, 0.0f, 100.0f, 1.0f, j);
+            if (i == 0)
+                c->curve[i].val[j] = lin_curve_at(c->curve[i].n, 0.0f, 100.0f, 1.0f, j);
+            else if (i == 1)
+                c->curve[i].val[j] = lin_curve_at(c->curve[i].n, 30.0f, 170.0f, 1.0f, j);
+        }
     }
     for (i = 0; i < CE_LUA_NTABLE; i++) {
         c->table[i].nx = i == 3 ? 10 : 8;
         c->table[i].ny = 8;
-        for (j = 0; j < c->table[i].nx; j++)
-            c->table[i].xbins[j] = (short)j;
+        rpm_bins(c->table[i].xbins, c->table[i].nx);
         for (j = 0; j < c->table[i].ny; j++)
-            c->table[i].ybins[j] = (short)j;
+            c->table[i].ybins[j] = (short)lin_curve_at(c->table[i].ny, 20.0f, 120.0f, 10.0f, j);
     }
-    c->can_baud[0] = 500;
-    c->can_baud[1] = 500;
+    c->can_baud[0] = 6;                   /* B500KBPS */
+    c->can_baud[1] = 6;
+    c->poll_limit_us = 2000u;             /* not rusEFI: see ce_lua.h */
+    c->start_limit_us = 50000u;
 }
 
 static int ieq(const char *a, const char *b)

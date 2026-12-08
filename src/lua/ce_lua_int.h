@@ -6,6 +6,7 @@
 #include "lua.h"
 #include "lauxlib.h"
 #include "ce_lua.h"
+#include "ce_lua_fmt.h"
 
 P_BEGIN_DECLS
 
@@ -28,7 +29,7 @@ void ce_lua_register_classes(lua_State *L);
 
 /* ce_lua_can.c: filters and the frame queue (can_filter.cpp, lua_can_rx.cpp) */
 void ce_lua_can_reset(ce_lua *rt);
-int  ce_lua_can_add_filter(ce_lua *rt, p_s32 id, p_u32 mask, int bus, int callback);
+int  ce_lua_can_add_filter(ce_lua *rt, p_u32 id, p_u32 mask, int bus, int callback);
 int  ce_lua_can_process(ce_lua *rt);             /* returns the number of frames handled */
 
 /* tune objects by name / index (script_impl.cpp); -1 = not found; names ignore case */

@@ -80,10 +80,17 @@ typedef struct ce_lua_cfg {
     char  vin[CE_LUA_VIN];                              /* vinNumber */
     unsigned char can_rx_workaround;                    /* luaCanRxWorkaround */
     unsigned char ext_can_broadcast;                    /* enableExtendedCanBroadcast */
-    int   can_baud[CE_LUA_NBUS];                        /* canBaudRate, can2BaudRate (kbit/s) */
+    unsigned char can_baud[CE_LUA_NBUS];                /* canBaudRate, can2BaudRate: can_baudrate_e */
+    /* not in rusEFI (it runs the script in its own thread): the time one poll (CAN
+       callbacks, interactive command, onTick) and one start (compile and run the chunk)
+       may take by the host clock, microseconds; 0 = no limit. Not tune fields. */
+    p_u32 poll_limit_us, start_limit_us;
 } ce_lua_cfg;
 
-/* rusEFI's defaults: empty script, settings 0, curves and tables 0 on 0..1 bins */
+/* rusEFI's defaults (setDefaultScriptParameters and the curve bins and values of
+   setDefaultEngineConfiguration): empty script, settings 0, table load bins 20..120 and rpm
+   bins from setRpmTableBin, curve bins 0..100, curve 1 values 0..100, curve 2 values 30..170,
+   both CAN rates 500 kbit/s (can_baudrate_e 6); plus this library's time limits */
 void ce_lua_cfg_defaults(ce_lua_cfg *c);
 
 /* ---- what a script set ---- */
@@ -122,6 +129,7 @@ void ce_lua_env_reset(ce_lua_env *e);   /* engine->resetLua() */
 #define CE_LUA_SOP_REDUNDANT  3   /* v: 0 or 1 */
 #define CE_LUA_SOP_TIMEOUT    4   /* v: ms */
 #define CE_LUA_SOP_UNREGISTER 5
+#define CE_LUA_SOP_UNREGISTER_ALL 6   /* idx 0: forget every script sensor (the VM is gone) */
 
 /* ---- the engine side ---- */
 typedef struct ce_lua_frame {
@@ -197,7 +205,7 @@ size_t ce_lua_heap_size(const ce_lua_heap *h);
 #define CE_LUA_NO_CALLBACK (-1)
 #define CE_LUA_FILTER_SPECIFIC 0x1FFFFFFFUL
 typedef struct ce_lua_filter {
-    p_s32 id, mask;
+    p_u32 id, mask;
     int bus, callback;
 } ce_lua_filter;
 
@@ -229,6 +237,7 @@ typedef struct ce_lua {
     int in_panic_scope;
     long budget;                            /* VM instructions a script may use per poll (0: no limit) */
     long steps;
+    p_u32 t_start, limit_us;                /* the clock limit running now (see budget_hook) */
 } ce_lua;
 
 /* heap: memory the runtime owns for the interpreter, aligned for double */

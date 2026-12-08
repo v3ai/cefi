@@ -214,7 +214,7 @@ firmware() {
         # Lua scripting: the runtime like the core, the interpreter with its own warning
         # set; LUA_HEAP bytes of heap (CCM RAM); the script is the file LUA_SCRIPT, built in
         # shellcheck disable=SC2086
-        ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN $LUA_STD -DCE_LUA -Isrc/core -Isrc/lua \
+        ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN $LUA_STD -DCE_LUA -DCE_LUA_HALT -Isrc/core -Isrc/lua \
             -c $(ls src/lua/ce_lua*.c)
         LUA_LIB=$(ls src/lua/l*.c)
         lua_objs "${CROSS}gcc" "$FW/lua" "$ARMFLAGS -Os -g"
@@ -222,7 +222,8 @@ firmware() {
         lua_script "$FW/lua_script.c"
         ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/lua_script.c" -o "$FW/lua_script.o"
         LFW_PLAT="-DCE_LUA_FW -DLUA_HEAP=${LUA_HEAP:-49152} -Isrc/lua"
-        LFW_LD="-lm -Wl,-u,_printf_float"
+        # no float printf: ce_lua_fmt.c formats the numbers (bounded, no heap)
+        LFW_LD="-lm"
     fi
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
@@ -234,6 +235,16 @@ firmware() {
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
         -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
         "$FW"/*.o $LFW_LIB -o "$FW/cefi.elf" $LFW_LD
+    # The Lua firmware has a fixed heap and no operating system: nothing may reach newlib's
+    # malloc (an unbounded _sbrk heap that grows toward the stack) or its stdio, which
+    # float formatting through printf would pull in.
+    if [ "${LUA_FW:-0}" = 1 ]; then
+        bad=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 ~ /^(malloc|_malloc_r|free|_free_r|realloc|_sbrk|_sbrk_r|_write|_read|_dtoa_r|_vfprintf_r|_svfprintf_r|_printf_float)$/ { print $3 }' | tr '\n' ' ')
+        if [ -n "$bad" ]; then
+            echo "build.sh: the Lua firmware links the C library's heap or stdio: $bad" >&2
+            exit 1
+        fi
+    fi
     # startup.c gives these handlers weak defaults (the stim firmware needs none of
     # them); the engine firmware must define each, or an edge would hang it there
     dh=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "Default_Handler" { print $1 }')

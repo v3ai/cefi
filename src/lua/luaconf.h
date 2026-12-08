@@ -288,8 +288,9 @@
 
 #define l_floor(x)		(l_mathop(floor)(x))
 
+/* CEFI: bounded, heap-free formatter (ce_lua_fmt.c) printing what "%.7f" prints */
 #define lua_number2str(s,sz,n)  \
-	l_sprintf((s), sz, LUA_NUMBER_FMT, (LUAI_UACNUMBER)(n))
+	ce_lua_fmt_num((s), (sz), (n))
 
 /*
 @@ lua_numbertointeger converts a float number with an integral value
@@ -347,7 +348,7 @@ float strtof_rusefi(const char*, char**);
 #define LUAI_UACINT		LUA_INTEGER
 
 #define lua_integer2str(s,sz,n)  \
-	l_sprintf((s), sz, LUA_INTEGER_FMT, (LUAI_UACINT)(n))
+	ce_lua_fmt_int((s), (sz), (long)(n))
 
 /*
 ** use LUAI_UACINT here to avoid problems with promotions (which
@@ -379,15 +380,25 @@ float strtof_rusefi(const char*, char**);
 @@ l_sprintf is equivalent to 'snprintf' or 'sprintf' in C89.
 ** (All uses in Lua have only one format item.)
 */
-/* CEFI: rusEFI uses snprintf in its unit tests and ChibiOS chsnprintf on the target.
-** cefi uses the C library's: snprintf unless LUA_USE_C89 is defined (the standard build,
-** see build.sh), then sprintf (Lua only formats into buffers that are large enough). The
-** firmware links newlib-nano with its float printf/scanf enabled. */
+/* CEFI: rusEFI uses snprintf in its unit tests and ChibiOS chsnprintf on the target. */
 #if !defined(LUA_USE_C89)
 #define l_sprintf(s,sz,f,i)	snprintf(s,sz,f,i)
-#else
-#define l_sprintf(s,sz,f,i)	((void)(sz), sprintf(s,f,i))
 #endif
+/* CEFI: the standard (C89) build has no snprintf and C89 sprintf ignores the size, which
+** overflowed the buffer for floats of 1e36 and more. Lua's own conversions (numbers and
+** pointers) go through ce_lua_fmt.c, which is bounded; l_sprintf is left undefined so any
+** other use fails to build. */
+#include <stddef.h>
+int ce_lua_fmt_int(char *s, size_t sz, long v);
+int ce_lua_fmt_num(char *s, size_t sz, float x);
+int ce_lua_fmt_ptr(char *s, size_t sz, const void *p);
+
+/* CEFI: no operating system, no C heap: lauxlib.c leaves out file and process functions and
+** luaL_newstate (CEFI_NO_OS); the string-hash seed is a constant (the original reads the
+** clock and converts addresses to integers, which is implementation-defined) */
+#define CEFI_NO_OS
+void ce_lua_abort(void);
+#define luai_makeseed(L)	((void)(L), 0xce17u)
 
 /* CEFI: no stdout/stderr on the controller: Lua's print and error output go to
 ** hooks the host program supplies (src/lua/ce_lua.c) */
@@ -412,7 +423,7 @@ void ce_lua_err(const char *fmt, const char *p);
 @@ lua_pointer2str converts a pointer to a readable string in a
 ** non-specified way.
 */
-#define lua_pointer2str(buff,sz,p)	l_sprintf(buff,sz,"%p",p)
+#define lua_pointer2str(buff,sz,p)	ce_lua_fmt_ptr(buff,sz,p)
 
 
 /*

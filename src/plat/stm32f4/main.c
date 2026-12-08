@@ -125,6 +125,13 @@ static int cams_changed(const ce_cfg *a, const ce_cfg *b)
            a->vvt_cam_gfrom4 != b->vvt_cam_gfrom4 || a->vvt_cam_gto4 != b->vvt_cam_gto4;
 }
 
+#ifdef CE_LUA_FW
+static p_u32 lua_clock(void)
+{
+    return (p_u32)hw_us();                /* the script's time limits and cycle times */
+}
+#endif
+
 static int layout_changed(const ce_cfg *a, const ce_cfg *b)
 {
     return a->trigger_type != b->trigger_type || a->trigger_invert != b->trigger_invert ||
@@ -263,6 +270,11 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
             ce_log_stop(&logger, &eng);
             log_tried = 0;
             return CE_TS_OK;
+#ifdef CE_LUA_FW
+        case CE_SYS_LUA_RESET:
+            ce_lua_reset(&lua.rt);        /* rusEFI "luareset": reload at the next pass */
+            return CE_TS_OK;
+#endif
         default:
             return CE_TS_RANGE;
         }
@@ -450,7 +462,9 @@ int main(void)
     restart_engine();
     ce_can_init(&can);
 #ifdef CE_LUA_FW
-    ce_lua_eng_init(&lua, &eng, &cfg, lua_heap.b, sizeof(lua_heap.b));
+    ce_lua_eng_init(&lua, &eng, &cfg, lua_heap.b, sizeof(lua_heap.b), lua_clock);
+    lua.layout_changed = layout_changed;   /* setCalibration keeps the layout rules */
+    lua.scratch = &cand;
     lua.lcfg.script = ce_lua_script;
 #endif
     ce_wbf_init(&wbf);

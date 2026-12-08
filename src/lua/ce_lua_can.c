@@ -20,7 +20,7 @@ void ce_lua_can_reset(ce_lua *rt)
     rt->rx_count = 0;
 }
 
-int ce_lua_can_add_filter(ce_lua *rt, p_s32 id, p_u32 mask, int bus, int callback)
+int ce_lua_can_add_filter(ce_lua *rt, p_u32 id, p_u32 mask, int bus, int callback)
 {
     ce_lua_filter *f;
     char b[80];
@@ -29,11 +29,11 @@ int ce_lua_can_add_filter(ce_lua *rt, p_s32 id, p_u32 mask, int bus, int callbac
         return 0;                       /* rusEFI: criticalError("Too many Lua CAN RX filters") */
     f = &rt->filter[rt->nfilter++];
     f->id = id;
-    f->mask = (p_s32)mask;
+    f->mask = mask;
     f->bus = bus;
     f->callback = callback;
     if (rt->host.print != NULL) {
-        sprintf(b, "Added Lua CAN RX filter id 0x%x mask 0x%x with%s custom function",
+        ce_lua_snprintf(b, sizeof b, "Added Lua CAN RX filter id 0x%x mask 0x%x with%s custom function",
                 (unsigned)id, (unsigned)mask, callback == CE_LUA_NO_CALLBACK ? "out" : "");
         rt->host.print(rt->host.ctx, b);
     }
@@ -47,7 +47,7 @@ static const ce_lua_filter *filter_for(const ce_lua *rt, int bus, p_u32 id)
     for (i = 0; i < rt->nfilter; i++) {
         const ce_lua_filter *f = &rt->filter[i];
 
-        if (((p_s32)id & f->mask) == f->id && (f->bus == CE_LUA_ANY_BUS || f->bus == bus))
+        if ((id & f->mask) == f->id && (f->bus == CE_LUA_ANY_BUS || f->bus == bus))
             return f;
     }
     return NULL;
@@ -86,7 +86,7 @@ static int frame_cb(lua_State *L)
         if (rt->host.print != NULL) {
             char b[64];
 
-            sprintf(b, "LUA CAN rx missing function onCanRx ID=%ld", (long)d->f.id);
+            ce_lua_snprintf(b, sizeof b, "LUA CAN rx missing function onCanRx ID=%ld", (long)d->f.id);
             rt->host.print(rt->host.ctx, b);
         }
         return 0;

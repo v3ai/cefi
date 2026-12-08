@@ -22,6 +22,7 @@ void test_lua(void)
 #include "ce_lua_int.h"
 #include "ce_lua_lib.h"
 #include "ce_fmath.h"
+#include <stdio.h>
 
 /* ---- a mock host ---- */
 typedef struct mk {
@@ -37,6 +38,7 @@ typedef struct mk {
     char last_print[200];
     char last_warn[200];
     int nprint;
+    p_u32 cost;                 /* what a getSensor() call takes on the clock, us */
 } mk;
 
 static mk M;
@@ -58,6 +60,7 @@ static int k_sensor(void *c, int idx, float *v)
 {
     mk *m = (mk *)c;
 
+    m->now += m->cost;          /* a C call that takes time: no VM instruction to count */
     if (idx < 0 || idx >= CE_LUA_NSENSOR || !m->sok[idx])
         return 0;
     *v = m->sv[idx];
@@ -576,7 +579,7 @@ static void test_can_filter(void)
         int i;
 
         for (i = 0; i < CE_LUA_MAXFILTER; i++)
-            EQ(ce_lua_can_add_filter(r, i, 0, CE_LUA_ANY_BUS, -1), 1);
+            EQ(ce_lua_can_add_filter(r, (p_u32)i, 0, CE_LUA_ANY_BUS, -1), 1);
         EQ(ce_lua_can_add_filter(r, 1, 0, CE_LUA_ANY_BUS, -1), 0);
         ce_lua_can_reset(r);
         EQ(ce_lua_can_add_filter(r, 0, 0, CE_LUA_ANY_BUS, -1), 1);
@@ -726,7 +729,7 @@ static void test_runtime(void)
     mix_str(M.last_print);
     ce_lua_interactive(&RT, "return 1 / 3");
     ce_lua_poll(&RT, 600002);
-    CHECK(strstr(M.last_print, "returned number: 0.3333333") != NULL);
+    CHECK(strstr(M.last_print, "returned number: 0.333333") != NULL);
     mix_str(M.last_print);
     ce_lua_interactive(&RT, "return nil");
     ce_lua_poll(&RT, 600003);
@@ -785,6 +788,14 @@ static ce_engine EENG;
 static ce_lua_eng GL;
 static union { double d; unsigned char b[32 * 1024]; } GHEAP;
 
+static ce_cfg SCR;
+
+/* the platform's rule, reduced to two fields */
+static int t_layout(const ce_cfg *a, const ce_cfg *b)
+{
+    return a->cylinders != b->cylinders || a->trigger_type != b->trigger_type;
+}
+
 static int egl_run(const char *script, float *out)
 {
     return ce_lua_run_number(&GL.rt, script, out);
@@ -808,7 +819,9 @@ static void test_engine_glue(void)
 
     ce_cfg_defaults(&ECFG);
     ce_engine_init(&EENG, &ECFG);
-    ce_lua_eng_init(&GL, &EENG, &ECFG, GHEAP.b, sizeof GHEAP.b);
+    ce_lua_eng_init(&GL, &EENG, &ECFG, GHEAP.b, sizeof GHEAP.b, NULL);
+    GL.layout_changed = t_layout;
+    GL.scratch = &SCR;
     EENG.clt10 = 853;
     EENG.iat10 = 321;
     EENG.rpm = 2500;
@@ -842,8 +855,15 @@ static void test_engine_glue(void)
     CHECK(egl_run("function testFunc() return getSensor('Tps2') end", &v) == 4);       /* gone with the VM */
     /* calibration by the tune's field names */
     EQ(egl_milli("function testFunc() return getCalibration('cylinders') end"), 4000L);
-    EQ(egl_milli("function testFunc() setCalibration('cylinders', 6, true) return getCalibration('cylinders') end"), 6000L);
-    EQ(ECFG.cylinders, 6);
+    /* a layout field (the cylinder count) is refused: the engine restarts for it, a script cannot */
+    EQ(egl_milli("function testFunc() setCalibration('cylinders', 6, false) return getCalibration('cylinders') end"), 4000L);
+    EQ(ECFG.cylinders, 4);
+    /* a value the tune check refuses (inj_flow 50..3000) is refused, an allowed one applied */
+    EQ(egl_milli("function testFunc() setCalibration('inj_flow', 10, false) return getCalibration('inj_flow') end"), 212000L);
+    EQ(ECFG.inj_flow, 212);
+    EQ(egl_milli("function testFunc() setCalibration('inj_flow', 300, true) return getCalibration('inj_flow') end"), 300000L);
+    EQ(ECFG.inj_flow, 300);
+    ECFG.inj_flow = 212;
     EQ(GL.config_version, 1);
     EQ(egl_milli("function testFunc() setCalibration('trigger_offset', -12.5, false) return getCalibration('trigger_offset') end"), -12500L);
     EQ(ECFG.trigger_offset, -125);
@@ -894,7 +914,11 @@ static void test_engine_glue(void)
     EENG.next.seq_us = 4000UL;
     EENG.next.batch_us = 2000UL;
     ce_lua_eng_apply(&GL);
-    CHECK(EENG.next.fuel_us > 4000UL);
+    /* inj_flow 212 cc/min, fuel_density 740 g/L: 6e10 / (212 * 740) = 382457 us per gram,
+       so 0.01 g is 3824.6 us: 4000 + 3824.6 = 7824 (truncated); batch: 2000 + 3824.6 */
+    EQ(EENG.next.fuel_us, 7824UL);
+    EQ(EENG.next.seq_us, 7824UL);
+    EQ(EENG.next.batch_us, 5824UL);
     t_mix_u32((p_u32)EENG.next.fuel_us);
     /* a script that sets nothing changes nothing, to the last microsecond */
     GL.lcfg.script = "function onTick() end";
@@ -915,6 +939,524 @@ static void test_engine_glue(void)
     EQ(EENG.next.fuel_us, 4000UL);
 }
 
+/* ---- the adjustments clamped and applied before the injector model ---- */
+static void egl_tick(const char *script, p_u32 now)
+{
+    GL.lcfg.script = script;
+    ce_lua_reset(&GL.rt);
+    ce_lua_eng_poll(&GL, now, now / 1000u);
+}
+
+static void next_set(p_u32 fuel, p_s32 adv)
+{
+    EENG.next.fuel_us = fuel;
+    EENG.next.seq_us = fuel;
+    EENG.next.batch_us = (fuel + 1u) / 2u;
+    EENG.next.adv = adv;
+    EENG.next.cranking = 0;
+    EENG.next.fuel_cut = 0;
+    EENG.next.spark_cut = 0;
+}
+
+static void test_apply(void)
+{
+    p_u32 base_pulse, p8000, p4000;
+
+    /* what a script sets is clamped to the ranges the engine guarantees: the interrupt does
+       signed arithmetic on them (an infinite or NaN float must not reach it) */
+    egl_tick("function onTick() setTimingAdd(1/0) end", 10000);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.adv, 6000L);
+    egl_tick("function onTick() setTimingAdd(-1/0) end", 20000);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.adv, -2000L);
+    egl_tick("function onTick() setTimingMult(10^30) end", 30000);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.adv, 6000L);
+    egl_tick("function onTick() setTimingMult(0 - 10^30) end", 40000);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.adv, -2000L);
+    egl_tick("function onTick() setTimingAdd(0/0) end", 50000);     /* NaN counts as neutral */
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.adv, 2000L);
+    egl_tick("function onTick() setTimingMult(1/0) setTimingAdd(0 - 1/0) end", 55000);   /* inf - inf */
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.adv, 0L);
+    egl_tick("function onTick() setFuelMult(10^30) end", 60000);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_us, 100000UL);
+    EQ(EENG.next.seq_us, 100000UL);
+    EQ(EENG.next.batch_us, 100000UL);
+    egl_tick("function onTick() setFuelAdd(1/0) end", 70000);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_us, 100000UL);
+    egl_tick("function onTick() setFuelMult(0/0) end", 80000);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_us, 4000UL);
+    EQ(EENG.next.seq_us, 4000UL);
+    egl_tick("function onTick() setFuelMult(0 - 5) end", 90000);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_us, 0UL);
+
+    /* the fuel add per injection: 0.001 g is 382.5 us; batch squirts get the full add each */
+    egl_tick("function onTick() setFuelAdd(0.001) end", 100000);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_us, 4382UL);
+    EQ(EENG.next.seq_us, 4382UL);
+    EQ(EENG.next.batch_us, 2382UL);
+    /* cranking: the cranking mass is adjusted too (rusEFI's getInjectionMass covers it) */
+    egl_tick("function onTick() setFuelMult(1.5) end", 110000);
+    next_set(4000UL, 2000L);
+    EENG.next.cranking = 1;
+    EENG.fx.crank_us = 6000UL;
+    EENG.next.crank_us = 6000UL;
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.crank_us, 9000UL);
+
+    /* with the injector's small-pulse correction: the multiplier acts on the mass, the pulse
+       model after it (pulse(base * m), not pulse(base) * m); the add likewise */
+    ECFG.inj_nl_mode = CE_INJNL_POLY;
+    ECFG.inj_nl_below = 8000;
+    ECFG.inj_poly0 = 5000;
+    ECFG.inj_poly1 = 3000;
+    ECFG.inj_poly2 = -2000;
+    p4000 = ce_fx_pulse(&EENG, 4000UL);
+    p8000 = ce_fx_pulse(&EENG, 8000UL);
+    CHECK(p8000 != 2UL * p4000);             /* the model is not linear: the test means something */
+    t_mix_u32((p_u32)p4000);
+    t_mix_u32((p_u32)p8000);
+    egl_tick("function onTick() setFuelMult(2) end", 120000);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_us, 8000UL);
+    EQ(EENG.next.seq_us, p8000);
+    EQ(EENG.next.batch_us, ce_fx_pulse(&EENG, 4000UL));   /* half * 2 */
+    egl_tick("function onTick() setFuelAdd(0.001) end", 130000);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    base_pulse = ce_fx_pulse(&EENG, 4382UL);
+    EQ(EENG.next.seq_us, base_pulse);
+    CHECK(base_pulse != p4000 + 382UL);      /* not pulse(base) + add */
+    EQ(EENG.next.batch_us, ce_fx_pulse(&EENG, 2382UL));
+    ECFG.inj_nl_mode = CE_INJNL_NONE;
+    ce_lua_stop(&GL.rt);
+}
+
+/* the formatter behind tostring, concatenation and print: exact "%.7f", never over the buffer */
+typedef struct fcase {
+    float v;
+    const char *s7, *s6;
+} fcase;
+
+static void test_fmt(void)
+{
+    static const fcase tab[] = {
+        { 0.0f, "0.0000000", "0.000000" },
+        { 1.0f, "1.0000000", "1.000000" },
+        { -1.0f, "-1.0000000", "-1.000000" },
+        { 0.1f, "0.1000000", "0.100000" },
+        { 0.33333334f, "0.3333333", "0.333333" },
+        { 123456.789f, "123456.7890625", "123456.789062" },
+        { 16777216.0f, "16777216.0000000", "16777216.000000" },
+        { 3.4028235e38f, "340282346638528859811704183484516925440.0000000", "340282346638528859811704183484516925440.000000" },
+        { 1.9f * 1.7014118e38f, "323268244518409619559871792270729543680.0000000", "323268244518409619559871792270729543680.000000" },
+        { 1e-7f, "0.0000001", "0.000000" },
+        { 5e-8f, "0.0000001", "0.000000" },
+        { 0.99999999f, "1.0000000", "1.000000" },
+        { 0.5f, "0.5000000", "0.500000" },
+        { 8388608.5f, "8388608.0000000", "8388608.000000" },
+        { 100.25f, "100.2500000", "100.250000" },
+        { 1e-8f, "0.0000000", "0.000000" },
+        { 1e10f, "10000000000.0000000", "10000000000.000000" },
+        { 2.5e-7f, "0.0000002", "0.000000" },
+        { 0.12345675f, "0.1234567", "0.123457" },
+        { -4e-7f, "-0.0000004", "-0.000000" },
+        { 0.00000015f, "0.0000002", "0.000000" },
+        { 1.4e-45f, "0.0000000", "0.000000" },
+        { 9999999.9f, "10000000.0000000", "10000000.000000" },
+        { 0.0000000501f, "0.0000001", "0.000000" },
+        { 2.5f, "2.5000000", "2.500000" },
+        { 0.99999995f, "0.9999999", "1.000000" }
+    };
+    char b[80], g[16];
+    size_t i;
+    int n;
+
+    /* the strings are glibc's printf("%.7f") / ("%.6f") of the same floats */
+    for (i = 0; i < sizeof tab / sizeof tab[0]; i++) {
+        n = ce_lua_fmt_fixed(b, sizeof b, tab[i].v, 7);
+        CHECK(strcmp(b, tab[i].s7) == 0);
+        EQ(n, (long)strlen(tab[i].s7));
+        n = ce_lua_fmt_fixed(b, sizeof b, tab[i].v, 6);
+        CHECK(strcmp(b, tab[i].s6) == 0);
+        mix_str(b);
+    }
+    /* never beyond the size given: 8 bytes hold 7 characters and the NUL */
+    memset(g, 'X', sizeof g);
+    n = ce_lua_fmt_num(g, 8, 3.4028235e38f);
+    EQ(n, 7);
+    CHECK(strcmp(g, "3402823") == 0);
+    EQ(g[8], 'X');
+    memset(g, 'X', sizeof g);
+    n = ce_lua_fmt_num(g, 1, 1.5f);
+    EQ(n, 0);
+    EQ(g[0], 0);
+    EQ(g[1], 'X');
+    memset(g, 'X', sizeof g);
+    n = ce_lua_fmt_int(g, 4, -123456L);
+    EQ(n, 3);
+    CHECK(strcmp(g, "-12") == 0);
+    EQ(g[4], 'X');
+    n = ce_lua_snprintf(g, 6, "ab%dcd%s", 42, "xyz");
+    EQ(n, 5);
+    CHECK(strcmp(g, "ab42c") == 0);
+    n = ce_lua_fmt_int(b, sizeof b, -2147483647L - 1L);
+    CHECK(strcmp(b, "-2147483648") == 0);
+
+    /* in Lua: a float of 1e36 and more used to overflow the 44-byte buffer of tostring */
+    setup();
+    EQ(run_milli("function testFunc() local x = 2^127 * 1.9 local s = x .. '' return #s end"), 47000L);
+    EQ(run_milli("function testFunc() local x = 2^127 * 1.9 local s = 'v=' .. x .. '!' return #s end"), 50000L);
+    EQ(run_milli("function testFunc() local s = (1/0) .. '' return #s end"), 3000L);       /* inf */
+    EQ(run_milli("function testFunc() local s = (0 - 1/0) .. '' return #s end"), 4000L);   /* -inf */
+    EQ(run_milli("function testFunc() local s = (0/0) .. '' return #s end"), 3000L);       /* nan */
+    EQ(run_milli("function testFunc() local s = (1/3) .. '' return #s end"), 9000L);       /* 0.3333333 */
+    EQ(run_milli("function testFunc() local s = 12 .. '' return #s end"), 2000L);
+    EQ(run_milli("function testFunc() local s = 3.0 .. '' return #s end"), 9000L);        /* 3.0000000 */
+    EQ(run_milli("function testFunc() local s = (2^40) .. '' return #s end"), 21000L);     /* 1099511627776.0000000 */
+    EQ(run_milli("function testFunc() local s = 2^31 .. '' return #s end"), 18000L);       /* 2147483648.0000000 */
+    EQ(run_milli("function testFunc() local s = 12 .. ' ' .. -1.5 return #s end"), 13000L);
+}
+
+/* the wall-clock limit: a loop of C calls has few VM instructions, but takes time */
+static void test_time_limit(void)
+{
+    p_u32 t0;
+
+    setup();
+    M.cost = 500;
+    CFG.poll_limit_us = 2000;
+    CFG.start_limit_us = 50000;
+    CFG.script = "function onTick() while true do getSensor('Rpm') end end";
+    M.now = 1000;
+    t0 = M.now;
+    ce_lua_poll(&RT, M.now);                        /* starts, onTick is due at once */
+    CHECK(strstr(M.last_warn, "time limit exceeded") != NULL);
+    CHECK(M.now - t0 >= 2000u);                     /* it ran up to the limit ... */
+    CHECK(M.now - t0 <= 2000u + 40u * 500u);        /* ... and not far past it */
+    CHECK(RT.env.last_cycle_us >= 2000u && RT.env.last_cycle_us <= 2000u + 40u * 500u);
+    EQ(RT.env.max_cycle_us, RT.env.last_cycle_us);
+    EQ(RT.env.invocations, 1);
+    t_mix_u32(RT.env.last_cycle_us);
+    ce_lua_stop(&RT);
+
+    /* a limit of 0 is none: then the instruction budget stops a loop that takes no time */
+    setup();
+    CFG.poll_limit_us = 0;
+    CFG.script = "function onTick() while true do end end";
+    M.now = 1000;
+    ce_lua_poll(&RT, M.now);
+    CHECK(strstr(M.last_warn, "instruction budget exceeded") != NULL);
+    ce_lua_stop(&RT);
+
+    /* the cycle time is measured on the clock: three calls of 500 us */
+    setup();
+    M.cost = 500;
+    CFG.script = "function onTick() getSensor('Rpm') getSensor('Rpm') getSensor('Rpm') end";
+    M.now = 1000;
+    ce_lua_poll(&RT, M.now);
+    EQ(RT.env.last_cycle_us, 1500);
+    ce_lua_stop(&RT);
+
+    /* the start: compiling and running the chunk has its own limit */
+    setup();
+    M.cost = 500;
+    CFG.start_limit_us = 3000;
+    CFG.script = "while true do getSensor('Rpm') end";
+    M.now = 1000;
+    CHECK(ce_lua_start(&RT, CFG.script) == 0);
+    CHECK(strstr(M.last_warn, "time limit exceeded") != NULL);
+    ce_lua_stop(&RT);
+
+    /* advanceTimeUs is not run time (the unit-test clock jumps) */
+    setup();
+    CFG.start_limit_us = 3000;
+    EQ(run_milli("function testFunc() advanceTimeUs(1000000) return 1 end"), 1000L);
+}
+
+static void test_defaults(void)
+{
+    ce_lua_cfg c;
+
+    /* engine_configuration.cpp: setDefaultScriptParameters and setDefaultEngineConfiguration;
+       setLinearCurve(bins, 20, 120, 10) over 8 cells, setRpmTableBin = setRpmBin(800, 7000) */
+    ce_lua_cfg_defaults(&c);
+    EQ(c.table[0].ybins[0], 20);
+    EQ(c.table[0].ybins[1], 30);
+    EQ(c.table[0].ybins[2], 50);
+    EQ(c.table[0].ybins[3], 60);
+    EQ(c.table[0].ybins[4], 80);
+    EQ(c.table[0].ybins[5], 90);
+    EQ(c.table[0].ybins[6], 110);
+    EQ(c.table[0].ybins[7], 120);
+    EQ(c.table[2].ybins[3], 60);
+    EQ(c.table[0].xbins[0], 650);          /* idle - 150 */
+    EQ(c.table[0].xbins[1], 800);
+    EQ(c.table[0].xbins[2], 1700);         /* step: efiRound(6200 / 6, 50) - 150 = 900 */
+    EQ(c.table[0].xbins[6], 5300);
+    EQ(c.table[0].xbins[7], 7000);
+    EQ(c.table[3].nx, 10);                 /* scriptTable4: 10 RPM bins, step efiRound(6200 / 8, 50) - 150 = 650 */
+    EQ(c.table[3].xbins[0], 650);
+    EQ(c.table[3].xbins[1], 800);
+    EQ(c.table[3].xbins[2], 1450);
+    EQ(c.table[3].xbins[8], 5350);
+    EQ(c.table[3].xbins[9], 7000);
+    /* script curves: bins 0..100 precision 1; curve 1 values 0..100, curve 2 values 30..170 */
+    EQ(c.curve[0].n, 16);
+    EQ(milli(c.curve[0].bins[0]), 0L);
+    EQ(milli(c.curve[0].bins[1]), 7000L);   /* 100 / 15 = 6.67 */
+    EQ(milli(c.curve[0].bins[2]), 13000L);
+    EQ(milli(c.curve[0].bins[15]), 100000L);
+    EQ(milli(c.curve[0].val[1]), 7000L);
+    EQ(milli(c.curve[0].val[15]), 100000L);
+    EQ(milli(c.curve[1].val[0]), 30000L);
+    EQ(milli(c.curve[1].val[1]), 39000L);   /* 30 + 140 / 15 = 39.33 */
+    EQ(milli(c.curve[1].val[15]), 170000L);
+    EQ(c.curve[2].n, 8);
+    EQ(milli(c.curve[2].bins[1]), 14000L);  /* 100 / 7 = 14.29 */
+    EQ(milli(c.curve[2].bins[7]), 100000L);
+    EQ(milli(c.curve[2].val[3]), 0L);
+    EQ(milli(c.curve[5].bins[7]), 100000L);
+    EQ(c.can_baud[0], 6);                   /* can_baudrate_e: B500KBPS */
+    EQ(c.can_baud[1], 6);
+    t_mix_u32((p_u32)c.table[3].xbins[8]);
+
+    setup();
+    EQ(run_milli("function testFunc() return getCanBaudRate(1) end"), 6000L);
+    EQ(run_milli("function testFunc() return getCanBaudRate(2) end"), 6000L);
+    /* curve 2 at 50: bins 47 and 53, values 95 and 105 */
+    EQ(run_milli("function testFunc() return curve(2, 50) end"), 100000L);
+}
+
+static void test_reseed_and_misc(void)
+{
+    float a = 0.0f, b = 0.0f;
+    ce_lua_frame f;
+
+    /* rusEFI seeds tinymt32 (1534525) at every VM start: the sequence restarts after a reset */
+    setup();
+    CHECK(num("function testFunc() random() random() return random() end", &a) == 0);
+    CHECK(num("function testFunc() random() random() return random() end", &b) == 0);
+    EQ(ce_f2i(a * 16777216.0f), ce_f2i(b * 16777216.0f));
+    EQ(ce_f2i(a * 16777216.0f), 535270L);   /* the third number of test_random's sequence */
+
+    /* a mask with the top bit set (-1 in Lua's 32-bit integers) is kept unsigned */
+    CHECK(ce_lua_start(&RT, "canRxAddMask(0x123, 0xFFFFFFFF, function(bus, id, dlc, data) end)") == 1);
+    EQ(RT.nfilter, 1);
+    CHECK(RT.filter[0].mask == 0xFFFFFFFFUL);
+    CHECK(RT.filter[0].id == 0x123UL);
+    memset(&f, 0, sizeof f);
+    f.id = 0x123;
+    f.len = 1;
+    ce_lua_can_rx(&RT, 0, &f);
+    EQ(RT.rx_count, 1);
+    f.id = 0x80000123UL;
+    ce_lua_can_rx(&RT, 0, &f);
+    EQ(RT.rx_count, 1);
+    ce_lua_stop(&RT);
+
+    /* getAuxAnalog with any integer: an index outside the inputs gives nil, no overflow */
+    setup();
+    CHECK(num("function testFunc() return getAuxAnalog(2147483647) end", &a) == 4);
+    CHECK(num("function testFunc() return getAuxAnalog(0 - 2147483647 - 1) end", &a) == 4);
+    CHECK(num("function testFunc() return getAuxAnalog(8) end", &a) == 4);
+    CHECK(num("function testFunc() return getAuxAnalog(0 - 1) end", &a) == 4);
+}
+
+/* rusEFI's table3d(): bilinear over the script table's bins. The table is a plane,
+   z = 10 * RPM index + load index, so the interpolation has a closed form (rusEFI's
+   interpolate3d gives the same for a plane) */
+static void test_table3d(void)
+{
+    int x, y;
+
+    setup();
+    for (y = 0; y < 8; y++)
+        for (x = 0; x < 8; x++)
+            CFG.table[0].val[y * 8 + x] = (float)(10 * x + y);
+    /* bins: RPM 650 800 1700 2600 3500 4400 5300 7000; load 20 30 50 60 80 90 110 120 */
+    EQ(run_milli("function testFunc() return table3d(1, 1250, 40) end"), 16500L);      /* 1.5, 1.5 */
+    NEAR(run_milli("function testFunc() return table3d(1, 3000, 70) end"), 37944L, 2L); /* 3.444, 3.5 */
+    EQ(run_milli("function testFunc() return table3d(1, 100, 10) end"), 0L);            /* below both: the corner */
+    EQ(run_milli("function testFunc() return table3d(1, 9000, 200) end"), 77000L);      /* above both */
+    EQ(run_milli("function testFunc() return table3d(1, 800, 30) end"), 11000L);        /* on a node */
+    EQ(run_milli("function testFunc() return table3d(1, 7000, 20) end"), 70000L);
+}
+
+/* rusEFI tests of lua, util and pid that need the library's classes */
+static float rf_pid_series(int k, int loss_mode)
+{
+    char s[700];
+    float v = 0.0f;
+
+    /* PidIndustrial against rusEFI's test_pid.cpp pidIndustrial: P = I = D = 1 over 0..100,
+       period 1 ms, which Pid::getOutput limits to 5 ms (GET_PERIOD_LIMITED); the Lua class takes the time between get() calls: 5 ms here */
+    sprintf(s, "function testFunc() local p = IndustrialPid.new(1, 1, 1, 0, 100) "
+               "p:setDerivativeFilterLoss(%s) p:setAntiwindupFreq(%s) local r = {} "
+               "for i = 1, 3 do advanceTimeUs(5000) r[i] = p:get(1, 0) end return r[%d] end",
+            loss_mode == 1 ? "0.01" : (loss_mode == 2 ? "0.1" : "0"),
+            loss_mode == 3 ? "0.1" : "0", k);
+    if (num(s, &v) != 0)
+        return -999.0f;
+    return v;
+}
+
+static int rel(float got, float want, float ulps)
+{
+    float d = got - want;
+    float tol = want < 0.0f ? -want : want;
+
+    tol = tol * ulps * 1.1920929e-7f;
+    return (d < 0.0f ? -d : d) <= tol;
+}
+
+static void test_rf_classes(void)
+{
+    float v = 0.0f;
+    setup();
+    /* LuaPid.Offset, LuaSensor.Timeout, LuaBasic.MathLib / MathLibFloor */
+    EQ(run_milli("function testFunc() pid = Pid.new(2, 0, 0, -100, 100) pid:setOffset(20) return pid:get(20, 21) end"), 18000L);
+    CHECK(num("function testFunc() cltSensor = Sensor.new(\"clt\") cltSensor:setTimeout(3000) end", &v) == 4);   /* returns nil */
+    EQ(run_milli("function testFunc() return math.min(3, 1, 2) end"), 1000L);
+    EQ(run_milli("function testFunc() return math.floor(3.2) end"), 3000L);
+    /* util.luaBiQuad100_1 and 100_10 (EPS2D = 0.01); 1000_01 is a fatal error in rusEFI */
+    CHECK(num("function testFunc() local b = Biquad.new() b:configureLowpass(100, 1) return b:filter(25) end", &v) == 0);
+    CHECK(v > 24.99f && v < 25.01f);
+    CHECK(num("function testFunc() local b = Biquad.new() b:configureLowpass(100, 1) b:filter(25) return b:filter(20) end", &v) == 0);
+    CHECK(v > 24.99f && v < 25.01f);
+    CHECK(num("function testFunc() local b = Biquad.new() b:configureLowpass(100, 1) b:filter(25) b:filter(20) return b:filter(20) end", &v) == 0);
+    CHECK(v > 24.97f && v < 24.99f);
+    CHECK(num("function testFunc() local b = Biquad.new() b:configureLowpass(100, 1) b:filter(25) b:filter(20) b:filter(20) return b:filter(20) end", &v) == 0);
+    CHECK(v > 24.93f && v < 24.95f);
+    CHECK(num("function testFunc() local b = Biquad.new() b:configureLowpass(100, 10) b:filter(25) return b:filter(20) end", &v) == 0);
+    CHECK(v > 24.68f && v < 24.70f);
+    CHECK(num("function testFunc() local b = Biquad.new() b:configureLowpass(100, 10) b:filter(25) b:filter(20) return b:filter(20) end", &v) == 0);
+    CHECK(v > 23.73f && v < 23.75f);
+    CHECK(num("function testFunc() local b = Biquad.new() b:configureLowpass(1000, 0.1) return 1 end", &v) != 0);   /* EXPECT_FATAL_ERROR */
+
+    /* util.pidIndustrial: with no extra features the first output is clamped, and equal
+       to the plain Pid's; then the derivative filter loss and the anti-windup */
+    CHECK(rel(rf_pid_series(1, 0), 100.0f, 4.0f));
+    CHECK(num("function testFunc() local a = IndustrialPid.new(1, 1, 1, 0, 100) local b = Pid.new(1, 1, 1, 0, 100) "
+              "a:setDerivativeFilterLoss(0) a:setAntiwindupFreq(0) "
+              "for i = 1, 11 do advanceTimeUs(5000) local x = a:get(1, 0) local y = b:get(1, 0) "
+              "if x ~= y then return i end end return 0 end", &v) == 0);
+    EQ(milli(v), 0L);
+    CHECK(rel(rf_pid_series(1, 1), 67.671669f, 4.0f));
+    CHECK(rel(rf_pid_series(2, 1), 45.4544487f, 4.0f));
+    CHECK(rel(rf_pid_series(3, 1), 30.6446342f, 4.0f));
+    t_mix_u32((p_u32)milli(rf_pid_series(1, 1)));
+    v = rf_pid_series(1, 2);
+    CHECK(v > 10.5287f && v < 10.5289f);
+    v = rf_pid_series(2, 2);
+    CHECK(v > 10.0802f && v < 10.0804f);
+    v = rf_pid_series(3, 2);
+    CHECK(v > 9.6533f && v < 9.6535f);
+    CHECK(rel(rf_pid_series(1, 3), 100.0f, 4.0f));
+    v = rf_pid_series(2, 3);
+    CHECK(v > 0.9594f && v < 0.9596f);
+    t_mix_u32((p_u32)milli(v));
+}
+
+/* LuaBasic.ProtectedNonStringError and ScriptSourceMemory */
+static int raise_number(lua_State *L)
+{
+    (void)L;
+    lua_pushinteger(L, 42);
+    return lua_error(L);
+}
+
+static void test_rf_basic(void)
+{
+    lua_State *L;
+    ce_lua_heap hp;
+    int before, after;
+    lua_Debug info;
+    static char src[8000];
+    size_t n = 7900, i;
+
+    /* a numeric error object is reported without allocating (lua_tostring would) */
+    setup();
+    CHECK(ce_lua_start(&RT, "x = 1") == 1);
+    CHECK(ce_lua_pcall(&RT, raise_number, NULL, "callback failed") == 0);
+    EQ(RT.heap.denied, 0);
+    EQ(lua_gettop(RT.L), 0);
+    CHECK(M.nwarn >= 1);
+    ce_lua_stop(&RT);
+    EQ(ce_lua_heap_used(&RT.heap), 0);
+
+    /* comments of a near-limit script do not become a second copy of its source in the heap */
+    ce_lua_heap_init(&hp, HEAP.b, sizeof HEAP.b);
+    L = lua_newstate(ce_lua_heap_alloc, &hp);
+    CHECK(L != NULL);
+    if (L == NULL)
+        return;
+    strcpy(src, "--");
+    for (i = 0; i < n; i++)
+        src[2u + i] = 'x';
+    strcpy(src + 2u + n, "\nfunction onTick() end");
+    lua_gc(L, LUA_GCCOLLECT, 0);
+    before = lua_gc(L, LUA_GCCOUNT, 0) * 1024 + lua_gc(L, LUA_GCCOUNTB, 0);
+    CHECK(luaL_loadbufferx(L, src, strlen(src), "@script.lua", "t") == LUA_OK);
+    CHECK(lua_pcall(L, 0, 0, 0) == LUA_OK);
+    lua_gc(L, LUA_GCCOLLECT, 0);
+    after = lua_gc(L, LUA_GCCOUNT, 0) * 1024 + lua_gc(L, LUA_GCCOUNTB, 0);
+    CHECK(after - before < 1024);
+    lua_getglobal(L, "onTick");
+    memset(&info, 0, sizeof info);
+    CHECK(lua_getinfo(L, ">S", &info) != 0);
+    CHECK(strcmp(info.source, "@script.lua") == 0);
+    EQ(info.linedefined, 2);
+    EQ(hp.denied, 0);
+    lua_close(L);
+
+}
+
+/* test_lua_bit_range_msb.cpp: setBitRangeMsb / getBitRangeMsbInternal round trips */
+static void rf_msb(int start, int len, long val)
+{
+    char s[256];
+
+    sprintf(s, "function testFunc() data = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00} "
+               "setBitRangeMsb(data, %d, %d, %ld) return getBitRangeMsbInternal(data, %d, %d) end",
+            start, len, val, start, len);
+    EQ(run_milli(J(SET_BIT_RANGE_MSB_1, SET_BIT_RANGE_MSB_2, GET_BIT_RANGE_MSB, "\n", s)), val * 1000L);
+}
+
+static void test_rf_msb(void)
+{
+    setup();
+    rf_msb(24, 4, 0xB);
+    rf_msb(24, 7, 0x59);
+    rf_msb(24, 8, 0xB3);
+    rf_msb(24, 10, 0x2C9);
+    rf_msb(24, 9, 0x173);
+    rf_msb(22, 8, 0xB3);
+    rf_msb(22, 9, 0x167);
+    rf_msb(23, 8, 0xB3);
+}
+
 void test_lua(void)
 {
     test_basic();
@@ -928,6 +1470,15 @@ void test_lua(void)
     test_runtime();
     test_lib();
     test_engine_glue();
+    test_apply();
+    test_fmt();
+    test_time_limit();
+    test_defaults();
+    test_reseed_and_misc();
+    test_table3d();
+    test_rf_classes();
+    test_rf_basic();
+    test_rf_msb();
 }
 
 #endif

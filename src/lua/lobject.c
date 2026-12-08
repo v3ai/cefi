@@ -346,7 +346,7 @@ int luaO_utf8esc (char *buff, unsigned long x) {
 ** the dot, an exponent letter, an exponent sign, 5 exponent digits,
 ** and a final '\0', adding to 43.)
 */
-#define MAXNUMBER2STR	44
+#define MAXNUMBER2STR	64  /* CEFI: 64, %.7f of 3e38 has 48 characters */
 
 
 /*

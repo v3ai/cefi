@@ -25,6 +25,7 @@ typedef struct ce_lua_eng {
     ce_engine *e;
     ce_cfg *cfg;                     /* the running tune: getCalibration / setCalibration */
     p_u32 now_us, ms;
+    p_u32 (*clock_us)(void);         /* real clock, see ce_lua_eng_init */
     /* sensors made by scripts (Sensor.new) */
     float s_val[CE_LUA_NSENSOR];
     p_u32 s_ms[CE_LUA_NSENSOR];      /* when set */
@@ -43,11 +44,21 @@ typedef struct ce_lua_eng {
     int burn_requested, config_version;
     int ts_seconds;                  /* seconds since the tuner last asked (platform sets) */
     int buttons[CE_LUA_NBUTTON];     /* TunerStudio lua buttons (platform counts) */
+    /* setCalibration: the platform's layout rule (main.c layout_changed): a change of the
+       trigger, cylinder count or output assignment needs the engine stopped and restarted,
+       which a script cannot do, so setCalibration refuses it. Both must be set for
+       setCalibration to work; scratch is a ce_cfg the call may overwrite. */
+    int (*layout_changed)(const ce_cfg *a, const ce_cfg *b);
+    ce_cfg *scratch;
     void (*log)(void *ctx, const char *line);   /* print() and script errors; may be 0 */
     void *log_ctx;
 } ce_lua_eng;
 
-void ce_lua_eng_init(ce_lua_eng *g, ce_engine *e, ce_cfg *cfg, void *heap, size_t heap_bytes);
+/* clock_us: a free-running microsecond clock (the platform's hw_us); the runtime's time
+   limits and the script's cycle times are measured with it. NULL: no limits, the clock
+   stands still between polls. */
+void ce_lua_eng_init(ce_lua_eng *g, ce_engine *e, ce_cfg *cfg, void *heap, size_t heap_bytes,
+                     p_u32 (*clock_us)(void));
 void ce_lua_eng_poll(ce_lua_eng *g, p_u32 now_us, p_u32 ms);
 void ce_lua_eng_apply(ce_lua_eng *g);
 void ce_lua_eng_can_rx(ce_lua_eng *g, int bus, const ce_can_frame *f);

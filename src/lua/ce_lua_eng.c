@@ -25,6 +25,7 @@
 #include "ce_engine.h"
 #include "ce_can.h"
 #include "ce_fmath.h"
+#include "ce_math.h"
 #include "ce_lua_eng.h"
 #include "ce_lua_int.h"
 
@@ -227,7 +228,11 @@ int ce_lua_eng_sensor(ce_lua_eng *g, int idx, float *v)
 /* ---- the host callbacks ---- */
 static p_u32 h_now(void *c)
 {
-    return ((ce_lua_eng *)c)->now_us;
+    ce_lua_eng *g = (ce_lua_eng *)c;
+
+    /* the real clock when there is one: the cycle times and the time limits need time
+       that passes inside a poll; else the time of the pass */
+    return g->clock_us != NULL ? g->clock_us() : g->now_us;
 }
 
 static int h_sensor(void *c, int idx, float *v)
@@ -320,7 +325,19 @@ static int h_config_set(void *c, const char *name, float v)
 {
     ce_lua_eng *g = (ce_lua_eng *)c;
 
-    return g->cfg != NULL && ce_lua_eng_cfg_set(g->cfg, name, v);
+    /* CEFI: rusEFI writes the live configuration. cefi's tune has rules (ce_cfg_check, and
+       the trigger, cylinder count and outputs only change with the engine stopped, applied
+       by the platform), so the value is set on a copy, which must pass the check and keep
+       the layout before it replaces the running tune. */
+    if (g->cfg == NULL || g->scratch == NULL || g->layout_changed == NULL)
+        return 0;
+    *g->scratch = *g->cfg;
+    if (!ce_lua_eng_cfg_set(g->scratch, name, v))
+        return 0;
+    if (ce_cfg_check(g->scratch) != NULL || g->layout_changed(g->scratch, g->cfg))
+        return 0;
+    *g->cfg = *g->scratch;
+    return 1;
 }
 
 static void h_config_bump(void *c)
@@ -366,7 +383,17 @@ static int h_since_trigger(void *c)
 {
     ce_lua_eng *g = (ce_lua_eng *)c;
 
-    return (int)(g->ms - g->e->last_tooth_ms);
+    p_u32 d = ce_time_since(g->ms, g->e->last_tooth_ms);
+
+    return d > 0x7FFFFFFFUL ? 0x7FFFFFFF : (int)d;   /* clamped: a larger value is not an int */
+}
+
+/* getAirmass(): the cylinder air mass in grams. cefi has one air model (its own, e->air_ug,
+   micrograms per cylinder per cycle), so every mode returns it */
+static float h_airmass(void *c, int mode)
+{
+    (void)mode;
+    return (float)((ce_lua_eng *)c)->e->air_ug / 1000000.0f;
 }
 
 static float h_gp_pwm(void *c, int idx)
@@ -398,7 +425,7 @@ static float h_since_ac(void *c)
 {
     ce_lua_eng *g = (ce_lua_eng *)c;
 
-    return (float)(g->ms - g->e->ac_since);
+    return (float)ce_time_since(g->ms, g->e->ac_since);
 }
 
 static int h_ts_seconds(void *c)
@@ -492,7 +519,8 @@ static void h_burn(void *c)
     ((ce_lua_eng *)c)->burn_requested = 1;
 }
 
-void ce_lua_eng_init(ce_lua_eng *g, ce_engine *e, ce_cfg *cfg, void *heap, size_t heap_bytes)
+void ce_lua_eng_init(ce_lua_eng *g, ce_engine *e, ce_cfg *cfg, void *heap, size_t heap_bytes,
+                     p_u32 (*clock_us)(void))
 {
     ce_lua_host h;
     int i;
@@ -500,6 +528,7 @@ void ce_lua_eng_init(ce_lua_eng *g, ce_engine *e, ce_cfg *cfg, void *heap, size_
     memset(g, 0, sizeof *g);
     g->e = e;
     g->cfg = cfg;
+    g->clock_us = clock_us;
     ce_lua_cfg_defaults(&g->lcfg);
     for (i = 0; i < CE_LUA_NBUS; i++)
         g->listen_req[i] = -1;
@@ -519,6 +548,7 @@ void ce_lua_eng_init(ce_lua_eng *g, ce_engine *e, ce_cfg *cfg, void *heap, size_
     h.aux_digital = h_aux_digital;
     h.engine_state = h_engine_state;
     h.time_since_trigger_ms = h_since_trigger;
+    h.airmass = h_airmass;
     h.gp_pwm = h_gp_pwm;
     h.consumed_grams = h_consumed;
     h.fan = h_fan;
@@ -546,9 +576,33 @@ void ce_lua_eng_poll(ce_lua_eng *g, p_u32 now_us, p_u32 ms)
     ce_lua_poll(&g->rt, now_us);
 }
 
-/* The script's adjustments onto the targets of this pass (e->next). The fuel add is
-   grams per cycle per cylinder, as rusEFI's injection mass; it becomes time with the
-   injector flow and the fuel density of the tune. */
+/* The script's adjustments onto the targets of this pass (e->next).
+ * Fuel: rusEFI (engine2.cpp, getInjectionMass) applies fuelMult and fuelAdd (g per
+ * injection) to the injection mass, before the injector model turns the mass into a
+ * pulse. cefi's fuel_us is that mass as time at the reference flow, so the multiplier and
+ * the add (grams to us with inj_flow and fuel_density) go onto fuel_us (and the cranking
+ * mass), and the injector's small-pulse correction (ce_fx_pulse) is applied after, as
+ * rusEFI does. Deviations: the add is not run through the wall-wetting model and the
+ * short-term trim (their order differs from rusEFI's), and the gram to us conversion
+ * ignores the rail pressure compensation (fps_comp) that cefi already folded into fuel_us.
+ * In batch mode each squirt carries half the cycle's fuel: half * mult + add per
+ * injection. Timing: ignition_state.cpp, base * mult + add.
+ * cefi clamps the results to the ranges its engine guarantees (adv -2000..6000 cdeg, fuel
+ * 0..100000 us, as ce_engine.c does): the interrupt does signed arithmetic on them, and a
+ * script can set any float (1/0, NaN). rusEFI wraps the angle instead. */
+#define APPLY_ADV_MIN (-2000L)
+#define APPLY_ADV_MAX 6000L
+#define APPLY_US_MAX 100000.0f
+
+static p_u32 us_clamped(float f)
+{
+    if (!(f >= 0.0f))                  /* negative, or NaN */
+        return 0u;
+    if (f > APPLY_US_MAX)
+        return (p_u32)APPLY_US_MAX;
+    return ce_f2u(f);
+}
+
 void ce_lua_eng_apply(ce_lua_eng *g)
 {
     ce_engine *e = g->e;
@@ -559,23 +613,32 @@ void ce_lua_eng_apply(ce_lua_eng *g)
         return;
     if (e->cfg != NULL && e->cfg->inj_flow > 0 && e->cfg->fuel_density > 0)
         us_per_g = 60000000000.0f / ((float)e->cfg->inj_flow * (float)e->cfg->fuel_density);
-    /* untouched while the script leaves the values at neutral (mult 1, add 0) */
+    /* untouched while the script leaves the values at neutral (mult 1, add 0); a NaN from
+       the script (0/0) counts as neutral */
     if (v->fuel_mult > 1.0f || v->fuel_mult < 1.0f || v->fuel_add > 0.0f || v->fuel_add < 0.0f) {
-        float m = v->fuel_mult;
-        float add = v->fuel_add * us_per_g;
+        float m = ce_fisnan(v->fuel_mult) ? 1.0f : v->fuel_mult;
+        float add = ce_fisnan(v->fuel_add) ? 0.0f : v->fuel_add * us_per_g;
         float f = (float)e->next.fuel_us * m + add;
-        float s = (float)e->next.seq_us * m + add;
-        float b = (float)e->next.batch_us * m + add / 2.0f;
+        p_u32 fu = us_clamped(f);
+        p_u32 half = e->next.fuel_us / 2u + (e->next.fuel_us & 1u);   /* (fuel_us + 1) / 2 */
+        p_u32 hb = us_clamped((float)half * m + add);
+        p_u32 cr = us_clamped((float)e->fx.crank_us * m + add);
 
-        e->next.fuel_us = ce_f2u(f);
-        e->next.seq_us = ce_f2u(s);
-        e->next.batch_us = ce_f2u(b);
+        e->next.fuel_us = fu;
+        e->next.seq_us = ce_fx_pulse(e, fu);
+        e->next.batch_us = ce_fx_pulse(e, hb);
+        if (e->next.cranking)
+            e->next.crank_us = ce_fx_pulse(e, cr);
     }
     if (v->timing_mult > 1.0f || v->timing_mult < 1.0f || v->timing_add > 0.0f ||
         v->timing_add < 0.0f) {
-        float a = (float)e->next.adv * v->timing_mult + v->timing_add * 100.0f;
+        float tm = ce_fisnan(v->timing_mult) ? 1.0f : v->timing_mult;
+        float ta = ce_fisnan(v->timing_add) ? 0.0f : v->timing_add;
+        float a = (float)e->next.adv * tm + ta * 100.0f;
 
-        e->next.adv = ce_f2i(a);                       /* ignition_state.cpp: base * mult + add */
+        if (ce_fisnan(a))
+            a = 0.0f;                                  /* inf - inf */
+        e->next.adv = ce_clamp(ce_f2i(a), APPLY_ADV_MIN, APPLY_ADV_MAX);
     }
     if (v->fuel_cut)
         e->next.fuel_cut = 1;

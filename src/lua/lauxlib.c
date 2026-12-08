@@ -243,6 +243,7 @@ LUALIB_API int luaL_error (lua_State *L, const char *fmt, ...) {
 }
 
 
+#if !defined(CEFI_NO_OS)
 LUALIB_API int luaL_fileresult (lua_State *L, int stat, const char *fname) {
   int en = errno;  /* calls to Lua API may change this value */
   if (stat) {
@@ -300,6 +301,7 @@ LUALIB_API int luaL_execresult (lua_State *L, int stat) {
     return 3;  /* return true/fail,what,code */
   }
 }
+#endif  /* CEFI_NO_OS */
 
 /* }====================================================== */
 
@@ -709,6 +711,7 @@ LUALIB_API void luaL_unref (lua_State *L, int t, int ref) {
 ** =======================================================
 */
 
+#if !defined(CEFI_NO_OS)
 typedef struct LoadF {
   int n;  /* number of pre-read characters */
   FILE *f;  /* file being read */
@@ -822,6 +825,7 @@ LUALIB_API int luaL_loadfilex (lua_State *L, const char *filename,
   lua_remove(L, fnameindex);
   return status;
 }
+#endif  /* CEFI_NO_OS */
 
 
 typedef struct LoadS {
@@ -1023,6 +1027,7 @@ LUALIB_API const char *luaL_gsub (lua_State *L, const char *s,
 }
 
 
+#if !defined(CEFI_NO_OS)
 static void *l_alloc (void *ud, void *ptr, size_t osize, size_t nsize) {
   (void)ud; (void)osize;  /* not used */
   if (nsize == 0) {
@@ -1113,6 +1118,7 @@ LUALIB_API lua_State *luaL_newstate (void) {
   }
   return L;
 }
+#endif  /* CEFI_NO_OS */
 
 
 LUALIB_API void luaL_checkversion_ (lua_State *L, lua_Number ver, size_t sz) {

@@ -8,6 +8,13 @@
  * University and The University of Tokyo, 3-clause BSD.
  *
  * Deviations from rusEFI:
+ *  - a wall-clock limit per poll and per start (ce_lua_cfg poll_limit_us / start_limit_us,
+ *    checked every BUDGET_STEP instructions) and an instruction budget: rusEFI's thread
+ *    cannot stop the engine, this loop can (see budget_hook)
+ *  - CAN frames are given to the script every poll (1 kHz loop), not once per tick as in
+ *    rusEFI's runOneLua; interactive output prints a number with the same "%f" rounding
+ *    (6 decimals); the RNG is re-seeded at each VM start as rusEFI does
+ *  - all formatting goes through ce_lua_fmt.c (bounded, no heap), not snprintf
  *  - no thread: ce_lua_poll() is called from the main loop and does what one pass of
  *    runOneLua()'s while loop does, when the tick period has elapsed; the sleep between
  *    ticks became a deadline (setTickRate keeps its meaning)
@@ -21,6 +28,7 @@
  *  - efiPrintf and warning() go through host callbacks */
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "lua.h"
 #include "lauxlib.h"
 #include "lualib.h"
@@ -265,7 +273,7 @@ static void warn(ce_lua *rt, const char *what, const char *msg)
 {
     char b[160];
 
-    sprintf(b, "Lua %.40s: %.100s", what, msg);
+    ce_lua_snprintf(b, sizeof b, "Lua %.40s: %.100s", what, msg);
     strncpy(rt->last_error, msg, sizeof rt->last_error - 1u);
     rt->last_error[sizeof rt->last_error - 1u] = '\0';
     if (rt->host.warning != NULL)
@@ -299,8 +307,14 @@ int ce_lua_pcall(ce_lua *rt, lua_CFunction cb, void *context, const char *what)
    control: every BUDGET_STEP VM instructions the count hook adds them up and raises a
    Lua error once ce_lua.budget is used within one poll (or one start). The error ends
    the callback like any other; a C function that does not return is not covered. */
-#define BUDGET_STEP 1000
+#define BUDGET_STEP 100
 
+/* Wall-clock limit (the instruction count alone is not a time: a loop of C calls such as
+   getOutput(), or one that allocates, takes far longer per instruction, and the watchdog
+   counts time). rt->limit_us is the time the current poll or start may take from
+   rt->t_start on, by the host clock (host.now_us), 0 = no limit. The same hook checks it
+   every BUDGET_STEP instructions, so the overshoot is that many instructions plus the
+   C function running at the time. */
 static void budget_hook(lua_State *L, lua_Debug *ar)
 {
     ce_lua *rt = ce_lua_of(L);
@@ -309,6 +323,8 @@ static void budget_hook(lua_State *L, lua_Debug *ar)
     rt->steps += BUDGET_STEP;
     if (rt->budget > 0 && rt->steps > rt->budget)
         luaL_error(L, "instruction budget exceeded");
+    if (rt->limit_us != 0u && (p_u32)(ce_lua_now(rt) - rt->t_start) >= rt->limit_us)
+        luaL_error(L, "time limit exceeded");
 }
 
 static int on_panic(lua_State *L)
@@ -322,16 +338,37 @@ static int on_panic(lua_State *L)
     return 0;                  /* Lua aborts */
 }
 
+/* Lua's last resort when an error has no handler and the panic function returned (cannot
+   happen through this file's entry points). The firmware halts: the watchdog resets the
+   controller (CE_LUA_HALT, set by build.sh); the host aborts. */
+void ce_lua_abort(void)
+{
+#ifdef CE_LUA_HALT
+    for (;;) {
+    }
+#else
+    abort();
+#endif
+}
+
 /* rusEFI lua_setTickRate: 1..2000 Hz (clamped) */
 static int lua_set_tick_rate(lua_State *L)
 {
     ce_lua *rt = ce_lua_of(L);
-    float f = luaL_checknumber(L, 1);
+    float uf = luaL_checknumber(L, 1);
+    float f = uf;
 
     if (!(f >= 1.0f))
         f = 1.0f;
     if (f > 2000.0f)
         f = 2000.0f;
+    if ((f < uf || f > uf) && rt->host.print != NULL) {   /* "clamping tickrate %f" */
+        char nb[64], b[96];
+
+        ce_lua_fmt_fixed(nb, sizeof nb, f, 6);
+        ce_lua_snprintf(b, sizeof b, "LUA clamping tickrate %s", nb);
+        rt->host.print(rt->host.ctx, b);
+    }
     if (f > 150.0f && !rt->cfg->can_rx_workaround && rt->host.print != NULL)
         rt->host.print(rt->host.ctx, "LUA luaCanRxWorkaround recommended at high tick rate!");
     rt->env.tick_period_us = (int)(1000000.0f / f);
@@ -377,7 +414,15 @@ void ce_lua_init(ce_lua *rt, void *heap, size_t heap_bytes, const ce_lua_host *h
     rt->cfg = cfg;
     ce_lua_heap_init(&rt->heap, heap, heap_bytes);
     ce_lua_env_reset(&rt->env);
-    ce_lua_rng_seed(rt, 1534525UL);       /* rusEFI: tinymt32_init(&tinymt, 1534525) */
+    ce_lua_rng_seed(rt, 1534525UL);       /* rusEFI: tinymt32_init(&tinymt, 1534525); again at each VM start */
+}
+
+/* the sensors scripts made: gone with the VM (a VM abandoned after a panic never ran their
+   finalisers) */
+static void ce_lua_forget_sensors(ce_lua *rt)
+{
+    if (rt->host.sensor_op != NULL)
+        (void)rt->host.sensor_op(rt->host.ctx, 0, CE_LUA_SOP_UNREGISTER_ALL, 0.0f);
 }
 
 void ce_lua_stop(ce_lua *rt)
@@ -394,6 +439,7 @@ void ce_lua_stop(ce_lua *rt)
        run does not overflow */
     if (ce_lua_heap_used(&rt->heap) != 0)
         ce_lua_heap_init(&rt->heap, rt->heap.mem, ce_lua_heap_size(&rt->heap));
+    ce_lua_forget_sensors(rt);
     /* resetLua(): de-init pins, forget the CAN filters, put the adjustments back */
     ce_lua_can_reset(rt);
     if (rt->host.pwm_stop_all != NULL)
@@ -423,6 +469,10 @@ static int start_inner(ce_lua *rt, const char *script)
     }
     *(ce_lua **)lua_getextraspace(L) = rt;
     rt->L = L;
+    /* rusEFI configureRusefiLuaHooks(): tinymt32_init(&tinymt, 1534525) on every VM start */
+    ce_lua_rng_seed(rt, 1534525UL);
+    rt->t_start = ce_lua_now(rt);
+    rt->limit_us = rt->host.now_us != NULL ? rt->cfg->start_limit_us : 0u;
     lua_atpanic(L, on_panic);
     lua_sethook(L, budget_hook, LUA_MASKCOUNT, BUDGET_STEP);
     if (!ce_lua_pcall(rt, init_state, NULL, "initialization failed")) {
@@ -433,6 +483,7 @@ static int start_inner(ce_lua *rt, const char *script)
     }
     rt->env.tick_period_us = 5000;      /* "Reset default tick rate" */
     rt->steps = 0;
+    rt->t_start = ce_lua_now(rt);
     status = do_string(L, script, "@script.lua");
     if (status != LUA_OK) {
         const char *m = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "non-string error";
@@ -506,21 +557,26 @@ static void do_interactive(ce_lua *rt)
     status = do_string(L, rt->interactive, "@interactive.lua");
     if (status == LUA_OK) {
         if (lua_isinteger(L, -1))
-            sprintf(b, "LUA interactive returned integer: %ld", (long)lua_tointeger(L, -1));
-        else if (lua_isnumber(L, -1))
-            sprintf(b, "LUA interactive returned number: %.60s", lua_tostring(L, -1));
+            ce_lua_snprintf(b, sizeof b, "LUA interactive returned integer: %ld", (long)lua_tointeger(L, -1));
+        else if (lua_isnumber(L, -1)) {
+            /* rusEFI prints "%f" (6 decimals; here exact for a float) */
+            char nb[64];
+
+            ce_lua_fmt_fixed(nb, sizeof nb, (float)lua_tonumber(L, -1), 6);
+            ce_lua_snprintf(b, sizeof b, "LUA interactive returned number: %s", nb);
+        }
         else if (lua_isstring(L, -1))
-            sprintf(b, "LUA interactive returned string: '%.60s'", lua_tostring(L, -1));
+            ce_lua_snprintf(b, sizeof b, "LUA interactive returned string: '%.60s'", lua_tostring(L, -1));
         else if (lua_isboolean(L, -1))
-            sprintf(b, "LUA interactive returned bool: %s", lua_toboolean(L, -1) ? "true" : "false");
+            ce_lua_snprintf(b, sizeof b, "LUA interactive returned bool: %s", lua_toboolean(L, -1) ? "true" : "false");
         else if (lua_isnil(L, -1))
-            sprintf(b, "LUA interactive returned nil.");
+            ce_lua_snprintf(b, sizeof b, "LUA interactive returned nil.");
         else
-            sprintf(b, "LUA interactive returned nothing.");
+            ce_lua_snprintf(b, sizeof b, "LUA interactive returned nothing.");
     } else {
         if (status == LUA_ERRMEM)
             warn(rt, "interactive", "command failed: not enough memory");
-        sprintf(b, "LUA interactive error: %.100s",
+        ce_lua_snprintf(b, sizeof b, "LUA interactive error: %.100s",
                 lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "non-string error");
     }
     if (rt->host.print != NULL)
@@ -542,19 +598,23 @@ static int tick_cb(lua_State *L)
 
 static void poll_inner(ce_lua *rt, p_u32 now_us)
 {
-    p_u32 end;
+    p_u32 end, t0;
 
     rt->steps = 0;                      /* the budget is per poll */
+    t0 = ce_lua_now(rt);
+    rt->t_start = t0;
+    rt->limit_us = rt->host.now_us != NULL ? rt->cfg->poll_limit_us : 0u;
 
     /* "First, process any pending can RX messages" */
     rt->rx_total += (unsigned long)ce_lua_can_process(rt);
     do_interactive(rt);
-    if ((p_s32)(now_us - rt->next_tick_us) < 0)
+    /* not yet due: now before next_tick_us, compared modulo 2^32 without a signed cast */
+    if ((p_u32)(now_us - rt->next_tick_us) > 0x7FFFFFFFUL)
         return;
     ce_lua_pcall(rt, tick_cb, NULL, "onTick failed");
     lua_settop(rt->L, 0);
     end = ce_lua_now(rt);
-    rt->env.last_cycle_us = end - now_us;
+    rt->env.last_cycle_us = (p_u32)(end - t0);   /* by the host clock; the host passes a real one */
     if (rt->env.last_cycle_us > rt->env.max_cycle_us)
         rt->env.max_cycle_us = rt->env.last_cycle_us;
     rt->env.invocations++;
@@ -576,6 +636,7 @@ void ce_lua_poll(ce_lua *rt, p_u32 now_us)
         rt->L = NULL;
         rt->started = 0;
         rt->failed = 1;
+        ce_lua_forget_sensors(rt);
         ce_lua_heap_init(&rt->heap, rt->heap.mem, ce_lua_heap_size(&rt->heap));
     }
     rt->in_panic_scope = 0;

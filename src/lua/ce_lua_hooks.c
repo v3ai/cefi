@@ -66,7 +66,7 @@ static int h_readpin(lua_State *L)
     if (v < 0) {
         char b[80];
 
-        sprintf(b, "LUA: invalid pin [%.40s]", name);
+        ce_lua_snprintf(b, sizeof b, "LUA: invalid pin [%.40s]", name);
         say(L, b);
         lua_pushnil(L);
     } else {
@@ -90,7 +90,15 @@ static int push_sensor(lua_State *L, int idx)
 
 static int h_get_aux_analog(lua_State *L)
 {
-    return push_sensor(L, (int)luaL_checkinteger(L, 1) + CE_LUA_S_AUXANALOG1);
+    lua_Integer i = luaL_checkinteger(L, 1);
+
+    /* CEFI: range checked before the addition (a script may pass any integer; the sum
+       would overflow); outside the auxiliary inputs the value is nil */
+    if (i < 0 || i >= CE_LUA_NAUXA) {
+        lua_pushnil(L);
+        return 1;
+    }
+    return push_sensor(L, (int)i + CE_LUA_S_AUXANALOG1);
 }
 
 static int h_get_sensor_by_index(lua_State *L)
@@ -400,9 +408,9 @@ static int h_set_calibration(lua_State *L)
     char b[100];
 
     if (h->config_set != NULL && h->config_set(h->ctx, name, v))
-        sprintf(b, "LUA: applying [%.40s]", name);
+        ce_lua_snprintf(b, sizeof b, "LUA: applying [%.40s]", name);
     else
-        sprintf(b, "LUA: invalid calibration key [%.40s]", name);
+        ce_lua_snprintf(b, sizeof b, "LUA: invalid calibration key [%.40s]", name);
     say(L, b);
     if (incr && h->config_version_bump != NULL)
         h->config_version_bump(h->ctx);
@@ -748,7 +756,7 @@ static int get_func(lua_State *L)
     return luaL_ref(L, LUA_REGISTRYINDEX);
 }
 
-static void add_filter(lua_State *L, p_s32 id, p_u32 mask, int bus, int cb)
+static void add_filter(lua_State *L, p_u32 id, p_u32 mask, int bus, int cb)
 {
     if (!ce_lua_can_add_filter(ce_lua_of(L), id, mask, bus, cb))
         luaL_error(L, "Too many Lua CAN RX filters");
@@ -756,28 +764,28 @@ static void add_filter(lua_State *L, p_s32 id, p_u32 mask, int bus, int cb)
 
 static int h_can_rx_add(lua_State *L)
 {
-    p_s32 eid;
+    p_u32 eid;
     int bus = CE_LUA_ANY_BUS;
     int cb = CE_LUA_NO_CALLBACK;
     int n = lua_gettop(L);
 
     switch (n) {
     case 1:                                   /* canRxAdd(id) */
-        eid = (p_s32)luaL_checkinteger(L, 1);
+        eid = (p_u32)luaL_checkinteger(L, 1);
         break;
     case 2:
         if (is_function(L, 2)) {              /* canRxAdd(id, callback) */
-            eid = (p_s32)luaL_checkinteger(L, 1);
+            eid = (p_u32)luaL_checkinteger(L, 1);
             lua_remove(L, 1);
             cb = get_func(L);
         } else {                              /* canRxAdd(bus, id) */
             bus = can_bus(L);
-            eid = (p_s32)luaL_checkinteger(L, 2);
+            eid = (p_u32)luaL_checkinteger(L, 2);
         }
         break;
     case 3:                                   /* canRxAdd(bus, id, callback) */
         bus = can_bus(L);
-        eid = (p_s32)luaL_checkinteger(L, 2);
+        eid = (p_u32)luaL_checkinteger(L, 2);
         lua_remove(L, 1);
         lua_remove(L, 1);
         cb = get_func(L);
@@ -791,7 +799,7 @@ static int h_can_rx_add(lua_State *L)
 
 static int h_can_rx_add_mask(lua_State *L)
 {
-    p_s32 eid;
+    p_u32 eid;
     p_u32 mask;
     int bus = CE_LUA_ANY_BUS;
     int cb = CE_LUA_NO_CALLBACK;
@@ -799,25 +807,25 @@ static int h_can_rx_add_mask(lua_State *L)
 
     switch (n) {
     case 2:                                   /* canRxAddMask(id, mask) */
-        eid = (p_s32)luaL_checkinteger(L, 1);
+        eid = (p_u32)luaL_checkinteger(L, 1);
         mask = (p_u32)luaL_checkinteger(L, 2);
         break;
     case 3:
         if (is_function(L, 3)) {              /* canRxAddMask(id, mask, callback) */
-            eid = (p_s32)luaL_checkinteger(L, 1);
+            eid = (p_u32)luaL_checkinteger(L, 1);
             mask = (p_u32)luaL_checkinteger(L, 2);
             lua_remove(L, 1);
             lua_remove(L, 1);
             cb = get_func(L);
         } else {                              /* canRxAddMask(bus, id, mask) */
             bus = can_bus(L);
-            eid = (p_s32)luaL_checkinteger(L, 2);
+            eid = (p_u32)luaL_checkinteger(L, 2);
             mask = (p_u32)luaL_checkinteger(L, 3);
         }
         break;
     case 4:                                   /* canRxAddMask(bus, id, mask, callback) */
         bus = can_bus(L);
-        eid = (p_s32)luaL_checkinteger(L, 2);
+        eid = (p_u32)luaL_checkinteger(L, 2);
         mask = (p_u32)luaL_checkinteger(L, 3);
         lua_remove(L, 1);
         lua_remove(L, 1);
@@ -887,7 +895,7 @@ static int h_print(lua_State *L)
     char b[260];
 
     /* one line holds 255 characters with the "LUA: " prefix (LogLineBuffer) */
-    sprintf(b, "LUA: %.245s", msg);
+    ce_lua_snprintf(b, sizeof b, "LUA: %.245s", msg);
     if (h->print != NULL)
         h->print(h->ctx, b);
     return 0;
@@ -916,8 +924,13 @@ static int h_advance_time_us(lua_State *L)
     const ce_lua_host *h = HOST(L);
     float us = luaL_checknumber(L, 1);
 
-    if (h->advance_us != NULL)
-        h->advance_us(h->ctx, (int)ce_f2i(us));
+    if (h->advance_us != NULL) {
+        int n = (int)ce_f2i(us);
+
+        h->advance_us(h->ctx, n);
+        /* a jump of the (test) clock is not script run time: the time limit starts again */
+        ce_lua_of(L)->t_start += (p_u32)n;
+    }
     return 0;
 }
 

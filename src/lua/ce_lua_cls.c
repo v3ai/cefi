@@ -11,8 +11,10 @@
  *
  * Deviations:
  *  - time is the host's microsecond clock (32 bit), not 64-bit ticks: a Timer that is not
- *    reset for 71 minutes wraps; a Timer never reset reads 2^32 us (rusEFI: the largest
- *    value its 32-bit tick count holds)
+ *    reset for 71 minutes wraps (a longer elapsed time reads as a shorter one); a Timer
+ *    never reset reads 2^32 us, where rusEFI reads the largest value its 32-bit tick count
+ *    holds converted to us (a different number: 2^32 ticks of 1/168 us or so). Both are
+ *    "a very long time"; a 64-bit clock is not used because the core has none.
  *  - criticalError() / criticalAssertVoid() (fatal in rusEFI) are Lua errors here: a Pid
  *    with min >= max, a Biquad with a sampling rate outside 2.5x..1000x the cutoff
  *  - a division by a zero dTime, by a zero P factor, or by a zero denominator is skipped
@@ -118,7 +120,7 @@ static int sensor_new(lua_State *L)
     if (rt->host.print != NULL) {
         char b[80];
 
-        sprintf(b, "LUA registered sensor of type %.40s", ce_lua_sensor_name(idx));
+        ce_lua_snprintf(b, sizeof b, "LUA registered sensor of type %.40s", ce_lua_sensor_name(idx));
         rt->host.print(rt->host.ctx, b);
     }
     return 1;
