@@ -130,4 +130,5 @@ any function, as rusEFI's pin assignments do.
 | Multiple tunes / table switching / blending | Not done | |
 | Real-time clock | Not applicable | Log files carry a fixed date |
 | Missing-tooth trigger wheels | Done | N-M on crank or cam, optional one-tooth cam; three table shapes too (Toyota 36-2, Subaru 36-2-2-2, Subaru 6/7; `ce_trigtab.c`, not yet mapped by msq2cefi); the rest of rusEFI's per docs/PARITY.md |
+| All of rusEFI's trigger shapes (104 types) | Library only | Translated from rusEFI (`ce_tw.c`, `ce_tws_*.c`, decoder `ce_tdec.c`); types 1-103 checked byte for byte against rusEFI's own trigger export by `./build.sh test` (type 0, the custom N-M wheel, is not in that export); not selectable in the tune yet |
 | Other boards | Started | miata-ecus and Proteus F4; outputs assigned in the tune; docs/BOARDS.md |

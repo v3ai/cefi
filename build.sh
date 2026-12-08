@@ -9,7 +9,8 @@
 #                        docs/BENCH.md -> build/fw/stim/stim.elf .bin .hex
 #   ./build.sh stimboot  boot the stim image in QEMU (netduinoplus2) and check it runs
 #   ./build.sh test      engine core + tests on this computer (cc), run them, then
-#                        build the tools and run their tests (tests/msq2cefi_test.sh)
+#                        build the tools and run their tests (tests/msq2cefi_test.sh,
+#                        tests/triggers_test.sh: every trigger shape against rusEFI's)
 #   ./build.sh strict    the universal-C check: core + tests under gcc and clang,
 #                        -std=c89 c99 c11 c17 c2x, every warning an error
 #   ./build.sh armtest   the same tests built for the Cortex-M4 and run in QEMU
@@ -18,7 +19,8 @@
 #   ./build.sh bench     instructions per trigger tooth (12 cyl COP/seq, 60-2, 8000 rpm)
 #                        on the Cortex-M4 in QEMU (tools/bench.c)
 #   ./build.sh ini       regenerate ini/cefi.ini from the tune layout (cc)
-#   ./build.sh tools     host tools (cc): build/msq2cefi, the rusEFI .msq importer
+#   ./build.sh tools     host tools (cc): build/msq2cefi, the rusEFI .msq importer;
+#                        build/trigdump, every trigger shape as rusEFI's triggers.txt
 #   ./build.sh all       test, tools and their tests, strict, every board's fw, the stim
 #                        fw and its QEMU boot, armtest
 #   ./build.sh clean
@@ -282,12 +284,16 @@ tools() {
     # C99 host tool: standard library only, plus the tune layout from the core
     # shellcheck disable=SC2086
     $CC -std=c99 -O2 -g $WARN -Isrc/core tools/msq2cefi.c $CORE -o build/msq2cefi -lm
-    echo "tools: build/msq2cefi"
+    # the trigger library's output in the format of rusEFI's triggers.txt (core float rules)
+    # shellcheck disable=SC2086
+    $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core tools/trigdump.c $CORE -o build/trigdump
+    echo "tools: build/msq2cefi build/trigdump"
 }
 
 tools_test() {
     tools
     CC=$CC sh tests/msq2cefi_test.sh
+    sh tests/triggers_test.sh
 }
 
 case ${1:-fw} in
@@ -303,5 +309,5 @@ case ${1:-fw} in
     tools)   tools ;;
     all)     host_test; tools_test; strict; all_boards; stim; stimboot; armtest ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,22p' "$0"; exit 1 ;;
+    *)       sed -n '2,26p' "$0"; exit 1 ;;
 esac

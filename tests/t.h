@@ -20,6 +20,7 @@ void t_mix_u32(p_u32 v);
 
 void test_math(void);
 void test_fmath(void);
+void test_tws(void);
 void test_cfg(void);
 void test_fuel(void);
 void test_trig(void);
