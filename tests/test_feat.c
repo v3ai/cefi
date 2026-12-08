@@ -303,6 +303,27 @@ static void test_ac_fan(void)
     CHECK(!r->e.ac);
 }
 
+/* The O2 heater output: off while cranking, on once running, as rusEFI
+   (engine.cpp: o2heater = rpmCalculator.isRunning()). */
+static void test_o2_heater(void)
+{
+    rig *r = &R;
+
+    rig_init(r);
+    r->c.out_vvt = CE_FN_O2H;
+    rig_start(r);
+    rig_run(r, 0u, 300u);
+    EQ(r->e.aux_duty[CE_AUX_VVT], 0);              /* key on, stopped */
+    rig_run(r, 200u, 300u);
+    EQ(r->e.run_ms, 0);
+    EQ(r->e.aux_duty[CE_AUX_VVT], 0);              /* cranking */
+    rig_run(r, 1000u, 500u);
+    CHECK(r->e.run_ms != 0u);
+    EQ(r->e.aux_duty[CE_AUX_VVT], 1000);           /* running */
+    rig_run(r, 0u, 2000u);
+    EQ(r->e.aux_duty[CE_AUX_VVT], 0);              /* stopped again */
+}
+
 static void test_bench(void)
 {
     rig *r = &R;
@@ -410,6 +431,18 @@ static void test_can(void)
     EQ(ce_can_tx(&s, &r->e, 1100u, out, 16), 13);
     for (i = 0; i < 13; i++)
         t_mix(out[i].d, 8);
+
+    /* heater allowed only once past cranking, as rusEFI (rpmCalculator.isRunning()) */
+    CHECK(r->e.run_ms != 0u);
+    r->e.run_ms = 0u;                               /* cranking: turning, not yet running */
+    CHECK(ce_can_tx(&s, &r->e, 1200u, out, 16) > 0);
+    EQ(out[0].id, 0x0EF50000UL);
+    EQ(out[0].d[1], 0);
+    r->e.run_ms = 900u;
+    r->e.rpm = 0u;                                  /* stopped */
+    CHECK(ce_can_tx(&s, &r->e, 1300u, out, 16) > 0);
+    EQ(out[0].id, 0x0EF50000UL);
+    EQ(out[0].d[1], 0);
 }
 
 void test_feat(void)
@@ -423,6 +456,7 @@ void test_feat(void)
     test_stft();
     test_knock();
     test_ac_fan();
+    test_o2_heater();
     test_bench();
     test_och();
     test_can();

@@ -63,7 +63,7 @@ P_BEGIN_DECLS
 #define CE_FN_VVT      2     /* NB2 oil control valve, PWM */
 #define CE_FN_BOOST    3     /* boost solenoid, PWM */
 #define CE_FN_ALT      4     /* NB alternator regulator input, PWM */
-#define CE_FN_O2H      5     /* front O2 sensor heater: on while the engine turns */
+#define CE_FN_O2H      5     /* front O2 sensor heater: on once past cranking */
 #define CE_FN_PUMP     6     /* fuel pump relay */
 #define CE_FN_MAIN     7     /* main relay held by the ECU (2003-05) */
 #define CE_FN_AC       8     /* A/C compressor relay */

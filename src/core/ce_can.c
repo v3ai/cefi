@@ -212,11 +212,14 @@ int ce_can_tx(ce_can *s, ce_engine *e, p_u32 ms, ce_can_frame *out, int max)
         s->next_bcast = ms;
     }
     e->ext_status |= CE_ST_CAN;      /* survives the slow loop rebuilding status */
-    /* the wideband controller heats only when told to, and needs the battery voltage */
+    /* the wideband controller heats only when told to, and needs the battery voltage.
+       Heating allowed once the engine has left cranking, as rusEFI (engine.cpp,
+       heaterControlEnabled = rpmCalculator.isRunning()): water condensed in the exhaust
+       while cranking can crack a hot sensor element. */
     if (c->lambda_src == CE_LAM_CAN && !ce_time_before(ms, s->next_status) && n < max) {
         clear(&out[n], CE_CAN_WBO_ECU, 1, 2);
         out[n].d[0] = u8c(ce_muldiv(e->vbat, 1L, 100L));
-        out[n].d[1] = e->rpm > 0u ? 1u : 0u;
+        out[n].d[1] = (e->run_ms != 0u && e->rpm > 0u) ? 1u : 0u;
         n++;
         s->next_status = ms + 100u;
     }

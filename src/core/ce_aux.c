@@ -271,7 +271,8 @@ void ce_aux_slow(ce_engine *e, p_u32 dt)
     duty[CE_FN_VVT] = e->vvt_duty10;    hz[CE_FN_VVT] = c->vvt_hz;
     duty[CE_FN_BOOST] = e->boost_duty10; hz[CE_FN_BOOST] = c->boost_hz;
     duty[CE_FN_ALT] = e->alt_duty10;    hz[CE_FN_ALT] = c->alt_hz;
-    duty[CE_FN_O2H] = running ? 1000 : 0;
+    /* past cranking only, as the wideband's heater bit (ce_can.c) */
+    duty[CE_FN_O2H] = (running && e->run_ms != 0u) ? 1000 : 0;
     duty[CE_FN_PUMP] = e->pump ? 1000 : 0;
     duty[CE_FN_MAIN] = e->main_on ? 1000 : 0;
     duty[CE_FN_AC] = e->ac ? 1000 : 0;
