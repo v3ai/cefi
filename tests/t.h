@@ -35,5 +35,10 @@ void test_wbf(void);
 void test_stim(void);
 void test_board_miata(void);
 void test_board_proteus(void);
+void test_gpio(void);
+void test_spichips(void);
+void test_i2c(void);
+void test_stepper(void);
+void test_drvmisc(void);
 
 #endif
