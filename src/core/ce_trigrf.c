@@ -82,6 +82,8 @@ int ce_trig_rusefi(ce_trig *t, int type, int on_cam, int total, int skipped)
     p_s32 cd, gap;
 
     r->ok = 0;
+    /* rusEFI: InstantRpmCalculator, its times in cefi's microsecond ticks */
+    ce_irpm_init(&r->irpm, 1);
     if (build(&r->s, &r->d, type, on_cam, total, skipped) != RF_OK)
         return -1;
     r->size = ce_tw_size(&r->s);
@@ -176,6 +178,7 @@ void ce_trigrf_reset(ce_trig *t)
     ce_tdec_reset(&r->d);
     ce_tcam_reset_phase(&r->cam);
     r->expect = 0;
+    ce_irpm_reset(&r->irpm);              /* rusEFI: resetInstantRpm */
 }
 
 /* Channel 1 when the crank shape does not use it: rusEFI's cam input 1
@@ -240,6 +243,8 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
         if (r->expect)
             t->errors++;
         r->expect = 0;
+        /* rusEFI: setLastEventTimeForInstantRpm, a tooth before synchronization */
+        ce_irpm_spin_event(&r->irpm, now, r->s.only_rising);
         t->sync = CE_SYNC_NONE;
         t->mt_nr = 0;
         return CE_TRIG_NOTHING;
@@ -247,6 +252,19 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
     k = (int)idx;
     if (k < 0 || k >= r->len)
         return CE_TRIG_NOTHING;           /* not reached: ce_tcam keeps idx < length */
+    /* rusEFI: instantRpm. The cam moved the engine phase (syncEnginePhaseAndReport):
+       offsetIndices. The first event of a synchronized run is index 0: the teeth seen
+       before it are placed (movePreSynchTimestamps), as rpmShaftPositionCallback does
+       when the engine was not yet spinning. Then the speed at this tooth. */
+    if (r->cam.index_offset != 0) {
+        ce_irpm_offset_indices(&r->irpm, r->len, r->cam.index_offset);
+        r->cam.index_offset = 0;
+    }
+    if (!r->expect && k == 0) {
+        ce_irpm_move_presync(&r->irpm, r->len);
+        r->irpm.spin_index = 0;
+    }
+    (void)ce_irpm_update(&r->irpm, &r->s, &r->fa, CE_TW_CYCLE, (p_u32)k, now);
     /* cefi: speed from the decoded events (see ce_trigrf.h) */
     ce_trig_ring(t, now, r->expect ? r->last_nx : 0);
     r->last_nx = r->nx[k];
