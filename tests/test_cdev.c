@@ -1,0 +1,322 @@
+/* test_cdev.c - CAN devices (ce_cdev): AEM X-series lambda and EGT receivers, CAN IMUs and
+ * the MS I/O box. The AEM cases are rusEFI's own CanWideband tests
+ * (unit_tests/tests/controllers/can/test_can_wideband.cpp), which also pass when run
+ * in rusEFI's rusefi_test at 4185dc5; the IMU and I/O box cases are derived from
+ * can_rx.cpp and can_gpio_msiobox.cpp. */
+#include <string.h>
+#include "t.h"
+#include "ce_cdev.h"
+
+static void frame(ce_can_frame *f, p_u32 id, int ext, int len, const unsigned char *d)
+{
+    int i;
+
+    f->id = id;
+    f->ext = ext;
+    f->len = len;
+    for (i = 0; i < 8; i++)
+        f->d[i] = d ? d[i] : 0;
+}
+
+static void test_aem(void)
+{
+    ce_aem_cfg c;
+    ce_aem a;
+    ce_can_frame f;
+    /* AcceptFrameId0 / AcceptFrameId1 */
+    c.type = CE_WBO_AEM; c.re_id = 0; c.aem_id = 0; c.alpha = 1.0f;
+    frame(&f, 0x180, 1, 8, 0);
+    CHECK(ce_aem_accept(&c, &f));                    /* AEM: extended 0x180 */
+    f.ext = 0;
+    CHECK(!ce_aem_accept(&c, &f));                   /* with a standard id: no */
+    c.type = CE_WBO_RUSEFI;
+    f.id = 0x190;
+    CHECK(ce_aem_accept(&c, &f));                    /* rusEFI standard data */
+    f.id = 0x191;
+    CHECK(ce_aem_accept(&c, &f));                    /* and diag */
+    f.ext = 1; f.id = 0x190;
+    CHECK(!ce_aem_accept(&c, &f));                   /* extended rusEFI id: no */
+    f.id = 0x191;
+    CHECK(!ce_aem_accept(&c, &f));
+    c.type = CE_WBO_AEM; c.aem_id = 1;
+    f.id = 0x181;
+    CHECK(ce_aem_accept(&c, &f));
+    f.id = 0x180;
+    CHECK(!ce_aem_accept(&c, &f));
+    c.type = CE_WBO_RUSEFI; c.re_id = 1;
+    f.ext = 0; f.id = 0x192;
+    CHECK(ce_aem_accept(&c, &f));
+    f.id = 0x193;
+    CHECK(ce_aem_accept(&c, &f));
+    f.id = 0x190;
+    CHECK(!ce_aem_accept(&c, &f));
+    c.type = CE_WBO_DISABLED;
+    f.id = 0x192;
+    CHECK(!ce_aem_accept(&c, &f));
+    c.type = CE_WBO_AEM; c.aem_id = 0;
+    frame(&f, 0x180, 1, 7, 0);                       /* DLC must be 8 */
+    CHECK(!ce_aem_accept(&c, &f));
+
+    {   /* DecodeAemXSeriesInvalidLambda: byte 6 = 0b01000000 (valid bit clear) */
+        static const unsigned char d[8] = { 0x1F, 0x40, 0, 0, 0x79, 0x6E, 0x40, 0 };
+
+        ce_aem_init(&a);
+        frame(&f, 0x180, 1, 8, d);
+        CHECK(!ce_aem_rx(&a, &c, &f, 100));
+        CHECK(!a.is_valid);
+    }
+    {   /* DecodeAemXSeriesSensorFault: byte 7 = 0b10 */
+        static const unsigned char d[8] = { 0x1F, 0x40, 0, 0, 0x79, 0x6E, 0, 0x02 };
+
+        ce_aem_init(&a);
+        frame(&f, 0x180, 1, 8, d);
+        CHECK(!ce_aem_rx(&a, &c, &f, 100));
+    }
+    {   /* DecodeAemXSeriesValidLambda: 0x2F00 = 12032 -> 1.2032 */
+        static const unsigned char d[8] = { 0x2F, 0x00, 0, 0, 0, 0, 0x82, 0 };
+
+        ce_aem_init(&a);
+        frame(&f, 0x180, 1, 8, d);
+        CHECK(ce_aem_rx(&a, &c, &f, 100));
+        NEAR((long)(a.lambda * 10000.0f + 0.5f), 12032, 1);
+        NEAR((long)(a.smoothed * 10000.0f + 0.5f), 12032, 1);
+        CHECK(a.fae);                                /* bit 1: LSU 4.9 detected */
+        EQ(a.state, CE_AEM_STATE_RUNNING);
+        EQ(a.can_silent, 0);
+    }
+    {   /* DecodeValidAemFormat: 0x1F40 = 8000 -> 0.8, then invalid data, then a fault */
+        static const unsigned char ok[8] = { 0x1F, 0x40, 0, 0, 0, 0, 0x82, 0 };
+        static const unsigned char inv[8] = { 0x1F, 0x40, 0, 0, 0, 0, 0x02, 0 };
+        static const unsigned char flt[8] = { 0x1F, 0x40, 0, 0, 0, 0, 0x82, 0x40 };
+
+        ce_aem_init(&a);
+        CHECK(!a.is_valid);
+        frame(&f, 0x180, 1, 8, ok);
+        CHECK(ce_aem_rx(&a, &c, &f, 100));
+        CHECK(a.is_valid);
+        NEAR((long)(a.lambda * 10000.0f + 0.5f), 8000, 1);
+        frame(&f, 0x180, 1, 8, inv);
+        CHECK(!ce_aem_rx(&a, &c, &f, 110));
+        CHECK(!a.is_valid);
+        EQ(a.state, CE_AEM_STATE_WARMUP);
+        frame(&f, 0x180, 1, 8, ok);
+        CHECK(ce_aem_rx(&a, &c, &f, 120));
+        frame(&f, 0x180, 1, 8, flt);
+        CHECK(!ce_aem_rx(&a, &c, &f, 130));
+        CHECK(!a.is_valid);
+        EQ(a.state, CE_AEM_STATE_INVALID);
+        /* the sensor falls silent: three missed frames */
+        frame(&f, 0x180, 1, 8, ok);
+        CHECK(ce_aem_rx(&a, &c, &f, 200));
+        ce_aem_refresh(&a, 220);
+        CHECK(a.is_valid);
+        ce_aem_refresh(&a, 231);
+        CHECK(!a.is_valid);
+        EQ(a.can_silent, 1);
+        EQ(a.state, CE_AEM_STATE_CANSILENT);
+    }
+    {   /* smoothing: ExpAverage, alpha 0.5 */
+        static const unsigned char l1[8] = { 0x1F, 0x40, 0, 0, 0, 0, 0x82, 0 };
+        static const unsigned char l2[8] = { 0x2F, 0x00, 0, 0, 0, 0, 0x82, 0 };
+
+        c.alpha = 0.5f;
+        ce_aem_init(&a);
+        frame(&f, 0x180, 1, 8, l1);
+        (void)ce_aem_rx(&a, &c, &f, 10);
+        frame(&f, 0x180, 1, 8, l2);
+        (void)ce_aem_rx(&a, &c, &f, 20);
+        NEAR((long)(a.smoothed * 10000.0f + 0.5f), 10016, 1);   /* (0.8 + 1.2032) / 2 */
+        t_mix_u32((p_u32)(a.smoothed * 10000.0f));
+    }
+}
+
+static void test_egt(void)
+{
+    ce_aem_egt e;
+    ce_can_frame f;
+    static const unsigned char d[8] = { 0x03, 0x20, 0, 0, 0, 0, 0, 0 };   /* 800 C */
+    float v = 0.0f;
+
+    ce_aem_egt_init(&e);
+    CHECK(!ce_aem_egt_get(&e, 0, 0, &v));
+    frame(&f, 0x000A0305UL + 2, 1, 8, d);
+    CHECK(ce_aem_egt_rx(&e, &f, 1000));
+    CHECK(ce_aem_egt_get(&e, 2, 1100, &v));
+    EQ((long)v, 800);
+    CHECK(!ce_aem_egt_get(&e, 1, 1100, &v));
+    CHECK(!ce_aem_egt_get(&e, 2, 1301, &v));         /* 300 ms timeout */
+    f.id = 0x000A0305UL + 6;
+    CHECK(!ce_aem_egt_rx(&e, &f, 1000));             /* only 6 channels */
+    f.id = 0x000A0304UL;
+    CHECK(!ce_aem_egt_rx(&e, &f, 1000));
+}
+
+static void test_imu(void)
+{
+    ce_imu m;
+    ce_can_frame f;
+    /* yaw raw 0x8000 + 1000 = 0x83E8, lateral raw 0x8000 - 500 = 0x7E0C */
+    static const unsigned char y[8] = { 0xE8, 0x83, 0, 0, 0x0C, 0x7E, 0, 0 };
+    static const unsigned char r[8] = { 0, 0, 0, 0, 0x64, 0x80, 0, 0 };   /* +100 */
+    static const unsigned char z[8] = { 0, 0, 0, 0, 0x00, 0x80, 0, 0 };   /* 0 */
+
+    ce_imu_init(&m);
+    frame(&f, 0x174, 0, 8, y);
+    CHECK(!ce_imu_rx(&m, CE_IMU_NONE, &f));
+    CHECK(!ce_imu_rx(&m, CE_IMU_VAG, &f));           /* rusEFI decodes nothing for VAG */
+    CHECK(ce_imu_rx(&m, CE_IMU_MM5_10, &f));
+    NEAR((long)(m.yaw_rate * 1000.0f), 5000, 1);     /* 1000 * 0.005 deg/s */
+    NEAR((long)(m.lat * 1000000.0f), -63700, 5);     /* -500 * 0.0001274 g */
+    frame(&f, 0x178, 0, 8, r);
+    CHECK(ce_imu_rx(&m, CE_IMU_MM5_10, &f));
+    NEAR((long)(m.lon * 1000000.0f), 12740, 5);
+    frame(&f, 0x17C, 0, 8, z);
+    CHECK(ce_imu_rx(&m, CE_IMU_MM5_10, &f));
+    EQ((long)(m.vert * 1000.0f), 0);
+    f.id = 0x175;
+    CHECK(!ce_imu_rx(&m, CE_IMU_MM5_10, &f));
+    f.id = 0x174; f.ext = 1;
+    CHECK(!ce_imu_rx(&m, CE_IMU_MM5_10, &f));        /* standard ids only */
+
+    ce_imu_init(&m);                                 /* Mercedes A 006 542 26 18 */
+    frame(&f, 0x150, 0, 8, y);
+    CHECK(ce_imu_rx(&m, CE_IMU_TYPE_MB_A0065422618, &f));
+    NEAR((long)(m.yaw_rate * 1000.0f), 5000, 1);
+    frame(&f, 0x151, 0, 8, r);
+    CHECK(ce_imu_rx(&m, CE_IMU_TYPE_MB_A0065422618, &f));
+    NEAR((long)(m.lon * 1000000.0f), 12740, 5);
+    frame(&f, 0x17C, 0, 8, z);
+    CHECK(!ce_imu_rx(&m, CE_IMU_TYPE_MB_A0065422618, &f));   /* no Z axis on this one */
+}
+
+static void test_iobox(void)
+{
+    ce_iobox b;
+    ce_iobox_cfg c;
+    ce_can_frame out[CE_IOBOX_MAXOUT], f;
+    int n;
+    static const unsigned char who[8] = { 3, 0, 0, 0, 0x13, 0x88, 0x00, 0x42 };
+    static const unsigned char adc14[8] = { 0x01, 0x23, 0x04, 0x56, 0x07, 0x89, 0x0A, 0xBC };
+    static const unsigned char adc57[8] = { 0x05, 0, 0x00, 0x11, 0x00, 0x22, 0x00, 0x33 };
+    static const unsigned char tach[8] = { 0x00, 0x01, 0x23, 0x45, 0x00, 0x10, 0x02, 0x00 };
+
+    ce_iobox_cfg_defaults(&c);
+    EQ(c.period_ms, 20);
+    ce_iobox_init(&b);
+    EQ(ce_iobox_config(&b, &c, 0), -1);              /* off in the tune */
+    c.id = 2;                                        /* ID220 */
+    EQ(ce_iobox_config(&b, &c, 0), 0);
+    EQ(b.base, 0x220u);
+    EQ(b.state, CE_IOBOX_WAIT_INIT);
+
+    n = ce_iobox_tick(&b, 0, out, CE_IOBOX_MAXOUT);  /* ping */
+    EQ(n, 1);
+    EQ(out[0].id, 0x220u);
+    EQ(out[0].len, 0);
+    EQ(b.state, CE_IOBOX_WAIT_WHOAMI);
+
+    frame(&f, 0x228, 0, 8, who);
+    CHECK(ce_iobox_accept(&b, &f));
+    f.id = 0x227;
+    CHECK(!ce_iobox_accept(&b, &f));
+    f.id = 0x22E;
+    CHECK(ce_iobox_accept(&b, &f));
+    f.id = 0x22F;
+    CHECK(!ce_iobox_accept(&b, &f));
+    f.id = 0x228; f.ext = 1;
+    CHECK(!ce_iobox_accept(&b, &f));
+
+    /* outputs set before the box is up: sent with the answer to the whoami */
+    EQ(ce_iobox_write(&b, 1, 1), 0);
+    EQ(ce_iobox_write(&b, 8, 1), -1);
+    EQ(ce_iobox_set_pwm(&b, 4, 100.0f, 0.25f), 0);
+    EQ(ce_iobox_set_pwm(&b, 7, 100.0f, 0.25f), -1);
+    EQ(ce_iobox_diag(&b, 0, 10), CE_PIN_DRIVER_OFF);
+    EQ(ce_iobox_diag(&b, 16, 10), CE_PIN_UNKNOWN);
+
+    frame(&f, 0x228, 0, 8, who);
+    n = ce_iobox_rx(&b, &f, 10, out, CE_IOBOX_MAXOUT);
+    EQ(n, 3);
+    EQ(b.state, CE_IOBOX_READY);
+    EQ(b.version, 3);
+    EQ(b.pwm_hz, 20000UL);                           /* 0x1388 = 5000 -> 0.01 us units */
+    EQ(out[0].id, 0x221u);                           /* config */
+    EQ(out[0].d[0], 0x10);                           /* PWM mode on output 4 */
+    EQ(out[0].d[4], 20);
+    EQ(out[0].d[5], 20);
+    EQ(out[1].id, 0x224u);                           /* PWM5 / PWM6 */
+    EQ(out[1].len, 8);
+    EQ(out[1].d[0], 0x00); EQ(out[1].d[1], 0x32);    /* 20000 Hz / 100 Hz = 200 ticks: 50 on */
+    EQ(out[1].d[2], 0x00); EQ(out[1].d[3], 0x96);    /* 150 off */
+    EQ(out[1].d[4], 0); EQ(out[1].d[7], 0);
+    EQ(out[2].id, 0x225u);                           /* PWM7 and the output bits */
+    EQ(out[2].len, 5);
+    EQ(out[2].d[4], 0x02);
+
+    EQ(ce_iobox_diag(&b, 0, 20), CE_PIN_OK);
+    frame(&f, 0x229, 0, 8, adc14);
+    EQ(ce_iobox_rx(&b, &f, 20, out, CE_IOBOX_MAXOUT), 0);
+    EQ(b.adc[0], 0x0123); EQ(b.adc[3], 0x0ABC);
+    frame(&f, 0x22A, 0, 8, adc57);
+    EQ(ce_iobox_rx(&b, &f, 30, out, CE_IOBOX_MAXOUT), 0);
+    EQ(b.adc[4], 0x11); EQ(b.adc[6], 0x33);
+    EQ(ce_iobox_read(&b, 8), 1);                     /* inputs 0 and 2 high */
+    EQ(ce_iobox_read(&b, 9), 0);
+    EQ(ce_iobox_read(&b, 10), 1);
+    EQ(ce_iobox_read(&b, 3), -1);                    /* an output */
+    frame(&f, 0x22C, 0, 8, tach);                    /* TACH2 */
+    EQ(ce_iobox_rx(&b, &f, 40, out, CE_IOBOX_MAXOUT), 0);
+    EQ(b.tach[1].period, 0x00012345UL);
+    EQ(b.tach[1].teeth, 0x10);
+    EQ(b.tach[1].total_tooth, 0x200);
+
+    /* a changed output goes out on the next tick */
+    EQ(ce_iobox_write(&b, 0, 1), 0);
+    n = ce_iobox_tick(&b, 50, out, CE_IOBOX_MAXOUT);
+    EQ(n, 3);                  /* config (rusEFI does not clear it after whoami), PWM5/6, PWM7 + bits */
+    EQ(out[n - 1].d[4], 0x03);
+    n = ce_iobox_tick(&b, 51, out, CE_IOBOX_MAXOUT);
+    EQ(n, 2);                                        /* rusEFI resends on every poll */
+    /* going back to an on/off output reconfigures */
+    EQ(ce_iobox_write(&b, 4, 0), 0);
+    n = ce_iobox_tick(&b, 52, out, CE_IOBOX_MAXOUT);
+    EQ(n, 2);
+    EQ(out[0].id, 0x221u);
+    EQ(out[0].d[0], 0x00);
+
+    /* no packet for 3 periods: failed; a second later it pings again */
+    (void)ce_iobox_tick(&b, 40 + 59, out, CE_IOBOX_MAXOUT);
+    EQ(b.state, CE_IOBOX_READY);
+    (void)ce_iobox_tick(&b, 40 + 60, out, CE_IOBOX_MAXOUT);
+    EQ(b.state, CE_IOBOX_FAILED);
+    EQ(ce_iobox_diag(&b, 0, 200), CE_PIN_DRIVER_OFF);
+    EQ(ce_iobox_tick(&b, 100 + 999, out, CE_IOBOX_MAXOUT), 0);
+    EQ(b.state, CE_IOBOX_FAILED);
+    EQ(ce_iobox_tick(&b, 100 + 1000, out, CE_IOBOX_MAXOUT), 0);
+    EQ(b.state, CE_IOBOX_WAIT_INIT);
+    EQ(ce_iobox_tick(&b, 1101, out, CE_IOBOX_MAXOUT), 1);          /* ping */
+    EQ(b.state, CE_IOBOX_WAIT_WHOAMI);
+    (void)ce_iobox_tick(&b, 1101 + 100, out, CE_IOBOX_MAXOUT);     /* no whoami in 100 ms */
+    EQ(b.state, CE_IOBOX_FAILED);
+
+    /* a whoami with zero periods must not divide by zero: defaults stay */
+    ce_iobox_init(&b);
+    c.id = 3;
+    (void)ce_iobox_config(&b, &c, 0);
+    EQ(b.base, 0x240u);
+    (void)ce_iobox_tick(&b, 0, out, CE_IOBOX_MAXOUT);
+    memset(f.d, 0, 8);
+    f.id = 0x248; f.ext = 0; f.len = 8;
+    (void)ce_iobox_rx(&b, &f, 5, out, CE_IOBOX_MAXOUT);
+    EQ(b.state, CE_IOBOX_READY);
+    EQ(b.pwm_hz, 20000UL);
+    t_mix_u32(b.pwm_hz);
+}
+
+void test_cdev(void)
+{
+    test_aem();
+    test_egt();
+    test_imu();
+    test_iobox();
+}
