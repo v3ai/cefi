@@ -64,6 +64,7 @@ int main(void)
     test_engine();
     test_trigrf();
     test_irpm();
+    test_dtc();
     test_ts();
     test_feat();
     test_rfuel();
