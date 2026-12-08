@@ -2,7 +2,11 @@
  * rusEFI has no unit test for its dashes, so the reference is rusEFI's own
  * can_dash*.cpp (4185dc5) built unchanged on the host (CanTxMessage, Sensor and the engine
  * replaced by recorders): cdash_golden.h holds a hash of every frame group it sent for the
- * value sets of cdash_scen.h. Frames spelled out below are from the same run. */
+ * value sets of cdash_scen.h. Frames spelled out below are from the same run, except the E90
+ * 0x39E clock frame (RTC 2026-12-08 13:45:07), which is derived by hand from the rusEFI code:
+ * the harness ran with EFI_RTC 0. In-range values are identical on every host; the AiM boost
+ * of a vacuum (MAP below baro) goes through an undefined float to uint16 conversion in rusEFI,
+ * see test_cdash_aim_vacuum(). */
 #include <string.h>
 #include "t.h"
 #include "ce_cdash.h"
@@ -311,6 +315,31 @@ void test_cdash(void)
         t_mix(o[i].f.d, 8);
 }
 
+/* AiM 0x5F4 Boost with MAP below baro. rusEFI converts the negative float to uint16: that is
+ * undefined; the Cortex-M4 build (vcvt.u32.f32) saturates to 0, which is what cefi sends. The
+ * rusEFI host build (x86) gives a wrapped value instead, so the cross-check sets avoid it. */
+static void test_cdash_aim_vacuum(void)
+{
+    ce_cdash_in in;
+    ce_cdash_cfg c;
+    ce_cdash s;
+    ce_cdash_out o[CE_CDASH_MAXOUT];
+    int n;
+
+    memset(&in, 0, sizeof(in));
+    in.map = 40.0f;
+    in.baro = 101.3f;
+    in.baro_valid = 1;
+    ce_cdash_cfg_defaults(&c);
+    c.nbc_type = CE_NBC_AIM;
+    ce_cdash_init(&s);
+    n = ce_cdash_update(&s, &c, &in, 0, o, CE_CDASH_MAXOUT);
+    CHECK(n > 0);
+    EQ(find(o, n, 0x5F4u) != 0, 1);
+    EQ(find(o, n, 0x5F4u)->f.d[0], 0);
+    EQ(find(o, n, 0x5F4u)->f.d[1], 0);
+}
+
 /* the inputs from a cefi engine */
 void test_cdash_engine(void)
 {
@@ -345,4 +374,21 @@ void test_cdash_engine(void)
     ce_cdash_init(&s);
     n = upd(&s, CE_NBC_BMW_E46, &in, 0, o);
     CHECK(n == 2 && is(o, n, 0x316, 8, e46_a));
+    test_cdash_aim_vacuum();
+
+    /* injector duty: ms * rpm / 1200 once per cycle (sequential), / 600 every revolution */
+    e.squirt_us = 4000;
+    e.squirt_cycle = 1;
+    ce_cdash_load(&in, &e);
+    NEAR((long)(in.inj_duty * 100.0f + 0.5f), 1000, 1);      /* 4 ms * 3000 / 1200 = 10 % */
+    e.squirt_cycle = 0;                                      /* batch, simultaneous, cranking */
+    ce_cdash_load(&in, &e);
+    NEAR((long)(in.inj_duty * 100.0f + 0.5f), 2000, 1);      /* 20 % */
+
+    /* a failed CLT reads 0, as Sensor::getOrZero() */
+    e.status |= CE_ST_CLT_FAIL;
+    ce_cdash_load(&in, &e);
+    EQ((long)in.clt, 0);
+    EQ(in.clt_valid, 0);
 }
+

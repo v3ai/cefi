@@ -286,6 +286,7 @@ typedef struct ce_engine {
     p_u32 knock_last[CE_NCYL_MAX];
     p_u32 knock_seen;
     p_u32 squirt_us;     /* last scheduled pulse incl. dead time (for display) */
+    int squirt_cycle;    /* 1: that pulse is once per 720 deg (sequential), 0: once per revolution */
 } ce_engine;
 
 void  ce_engine_init(ce_engine *e, const ce_cfg *cfg);

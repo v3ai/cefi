@@ -4,6 +4,7 @@
  * hw_layer/drivers/gpio/can_gpio_msiobox.cpp at 4185dc5, (C) rusEFI contributors, GPL v3.
  *
  * Deviations from rusEFI:
+ *  - timeouts use Timer::hasElapsedMs() semantics (strictly greater than the period);
  *  - no CanListener list, Sensor registry or StoredValueSensor: each device keeps its own
  *    state and the caller passes the time in milliseconds (rusEFI: efitick_t);
  *  - the rusEFI wideband (type RUSEFI) is decoded by ce_can_rx(); here only the AEM path of
@@ -19,12 +20,13 @@
 
 /* ---------------------------------------------------------- AEM X-series lambda */
 
-void ce_aem_cfg_defaults(ce_aem_cfg *c)
+void ce_aem_cfg_defaults(ce_aem_cfg *c, int idx)
 {
     c->type = CE_WBO_RUSEFI;
-    c->re_id = 0;
-    c->aem_id = 0;
-    c->alpha = 0.0f;
+    c->re_id = (unsigned char)idx;          /* default_fuel.cpp:331-333: reId = aemId = i */
+    c->aem_id = (unsigned char)idx;
+    /* default_base_engine.cpp:240 forces afrExpAverageAlpha to 1 when it is <= 0 or > 1 */
+    c->alpha = 1.0f;
 }
 
 void ce_aem_init(ce_aem *s)
@@ -358,7 +360,8 @@ int ce_iobox_rx(ce_iobox *s, const ce_can_frame *f, p_u32 now_ms, ce_can_frame *
     p_u32 offset = f->id - s->base;
     int handled = 1, n = 0, i;
 
-    (void)max;                                       /* at most 5 frames: see CE_IOBOX_MAXOUT */
+    if (max < CE_IOBOX_MAXOUT)                       /* up to 5 frames: refuse before any state change */
+        return -1;
     if (s->state == CE_IOBOX_READY) {
         if (offset == CE_IOBOX_ADC14) {
             for (i = 0; i < 4; i++)
@@ -405,7 +408,8 @@ int ce_iobox_tick(ce_iobox *s, p_u32 now_ms, ce_can_frame *out, int max)
 {
     int n = 0;
 
-    (void)max;
+    if (max < CE_IOBOX_MAXOUT)                       /* up to 5 frames: refuse before any state change */
+        return -1;
     switch (s->state) {
     case CE_IOBOX_DISABLED:
         break;
@@ -415,13 +419,13 @@ int ce_iobox_tick(ce_iobox *s, p_u32 now_ms, ce_can_frame *out, int max)
         s->state_ms = now_ms;
         break;
     case CE_IOBOX_WAIT_WHOAMI:
-        if (now_ms - s->state_ms >= CE_IOBOX_PING_TIMEOUT) {
+        if (now_ms - s->state_ms > CE_IOBOX_PING_TIMEOUT) {
             s->state = CE_IOBOX_FAILED;
             s->state_ms = now_ms;
         }
         break;
     case CE_IOBOX_READY:
-        if (now_ms - s->state_ms >= (p_u32)s->period_ms * 3u) {
+        if (now_ms - s->state_ms > (p_u32)s->period_ms * 3u) {
             s->state = CE_IOBOX_FAILED;
             s->state_ms = now_ms;
         } else {
@@ -435,7 +439,7 @@ int ce_iobox_tick(ce_iobox *s, p_u32 now_ms, ce_can_frame *out, int max)
         }
         break;
     case CE_IOBOX_FAILED:
-        if (now_ms - s->state_ms >= CE_IOBOX_RESTART_TIMEOUT) {
+        if (now_ms - s->state_ms > CE_IOBOX_RESTART_TIMEOUT) {
             s->state = CE_IOBOX_WAIT_INIT;
             s->state_ms = now_ms;
         }
@@ -498,7 +502,7 @@ int ce_iobox_diag(const ce_iobox *s, int pin, p_u32 now_ms)
 {
     if (pin < 0 || pin >= CE_IOBOX_SIGNALS)
         return CE_PIN_UNKNOWN;
-    if (s->state == CE_IOBOX_READY && !(now_ms - s->state_ms >= (p_u32)s->period_ms * 3u))
+    if (s->state == CE_IOBOX_READY && now_ms - s->state_ms <= (p_u32)s->period_ms * 3u)
         return CE_PIN_OK;
     return CE_PIN_DRIVER_OFF;
 }

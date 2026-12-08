@@ -820,6 +820,7 @@ static void schedule(ce_engine *e)
     if (base == 0u)
         return;
     e->squirt_us = base + g->dead_us;
+    e->squirt_cycle = evp == CE_CYCLE;
     a = ce_wrap(t->angle, evp);
     for (c = 0; c < n; c++) {
         p_s32 tdc = g->inj_mode == CE_INJ_SIMUL && evp == CE_REV ? 0 : g->tdc[c];

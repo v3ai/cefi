@@ -49,7 +49,7 @@ typedef struct ce_aem {
     unsigned char state;              /* stateCode */
 } ce_aem;
 
-void ce_aem_cfg_defaults(ce_aem_cfg *c);   /* rusEFI: RUSEFI (0), id 0, alpha 0 */
+void ce_aem_cfg_defaults(ce_aem_cfg *c, int idx);   /* rusEFI: RUSEFI (0), ids = sensor index, alpha 1 */
 void ce_aem_init(ce_aem *s);
 /* acceptFrame(): the frame belongs to this sensor (bus check is the caller's). */
 int  ce_aem_accept(const ce_aem_cfg *c, const ce_can_frame *f);
@@ -161,9 +161,10 @@ void ce_iobox_init(ce_iobox *s);
 int  ce_iobox_config(ce_iobox *s, const ce_iobox_cfg *c, p_u32 now_ms);
 int  ce_iobox_accept(const ce_iobox *s, const ce_can_frame *f);
 /* decodeFrame() for an accepted frame; returns the frames to send (whoami answers with
- * the config and PWM packets) */
+ * the config and PWM packets); -1 when max < CE_IOBOX_MAXOUT (nothing is done) */
 int  ce_iobox_rx(ce_iobox *s, const ce_can_frame *f, p_u32 now_ms, ce_can_frame *out, int max);
-/* checkState(): the periodic step (rusEFI: from the CAN worker's request() poll) */
+/* checkState(): the periodic step (rusEFI: from the CAN worker's request() poll); -1 when
+ * max < CE_IOBOX_MAXOUT */
 int  ce_iobox_tick(ce_iobox *s, p_u32 now_ms, ce_can_frame *out, int max);
 /* GpioChip: pin numbers 0..7 outputs, 8..15 inputs. 0, or -1 on a bad pin / mode. */
 int  ce_iobox_write(ce_iobox *s, int pin, int value);

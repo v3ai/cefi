@@ -128,6 +128,24 @@ static void test_aem(void)
         NEAR((long)(a.smoothed * 10000.0f + 0.5f), 10016, 1);   /* (0.8 + 1.2032) / 2 */
         t_mix_u32((p_u32)(a.smoothed * 10000.0f));
     }
+    {   /* defaults: alpha 1 (default_base_engine.cpp:240), ids = sensor index; the smoothed
+           value follows a second sample */
+        static const unsigned char l1[8] = { 0x1F, 0x40, 0, 0, 0, 0, 0x82, 0 };
+        static const unsigned char l2[8] = { 0x2F, 0x00, 0, 0, 0, 0, 0x82, 0 };
+
+        ce_aem_cfg_defaults(&c, 1);
+        EQ(c.re_id, 1);
+        EQ(c.aem_id, 1);
+        CHECK(c.alpha > 0.99f && c.alpha < 1.01f);
+        c.type = CE_WBO_AEM;
+        ce_aem_init(&a);
+        frame(&f, 0x181, 1, 8, l1);
+        CHECK(ce_aem_rx(&a, &c, &f, 10));
+        frame(&f, 0x181, 1, 8, l2);
+        CHECK(ce_aem_rx(&a, &c, &f, 20));
+        NEAR((long)(a.smoothed * 10000.0f + 0.5f), 12032, 1);
+        NEAR((long)(a.lambda * 10000.0f + 0.5f), 12032, 1);
+    }
 }
 
 static void test_egt(void)
@@ -284,19 +302,24 @@ static void test_iobox(void)
     EQ(out[0].id, 0x221u);
     EQ(out[0].d[0], 0x00);
 
-    /* no packet for 3 periods: failed; a second later it pings again */
-    (void)ce_iobox_tick(&b, 40 + 59, out, CE_IOBOX_MAXOUT);
-    EQ(b.state, CE_IOBOX_READY);
+    /* no packet for 3 periods: failed (strictly more than 60 ms, Timer::hasElapsedMs); a
+       second later it pings again */
     (void)ce_iobox_tick(&b, 40 + 60, out, CE_IOBOX_MAXOUT);
+    EQ(b.state, CE_IOBOX_READY);
+    EQ(ce_iobox_diag(&b, 0, 40 + 60), CE_PIN_OK);
+    (void)ce_iobox_tick(&b, 40 + 61, out, CE_IOBOX_MAXOUT);
     EQ(b.state, CE_IOBOX_FAILED);
     EQ(ce_iobox_diag(&b, 0, 200), CE_PIN_DRIVER_OFF);
-    EQ(ce_iobox_tick(&b, 100 + 999, out, CE_IOBOX_MAXOUT), 0);
+    EQ(ce_iobox_tick(&b, 101 + 1000, out, CE_IOBOX_MAXOUT), 0);
     EQ(b.state, CE_IOBOX_FAILED);
-    EQ(ce_iobox_tick(&b, 100 + 1000, out, CE_IOBOX_MAXOUT), 0);
+    EQ(ce_iobox_tick(&b, 101 + 1001, out, CE_IOBOX_MAXOUT), 0);
     EQ(b.state, CE_IOBOX_WAIT_INIT);
-    EQ(ce_iobox_tick(&b, 1101, out, CE_IOBOX_MAXOUT), 1);          /* ping */
+    EQ(ce_iobox_tick(&b, 1102, out, CE_IOBOX_MAXOUT), 1);          /* ping */
     EQ(b.state, CE_IOBOX_WAIT_WHOAMI);
-    (void)ce_iobox_tick(&b, 1101 + 100, out, CE_IOBOX_MAXOUT);     /* no whoami in 100 ms */
+    EQ(ce_iobox_tick(&b, 1102 + 3, out, 4), -1);                   /* buffer too small: refused */
+    (void)ce_iobox_tick(&b, 1102 + 100, out, CE_IOBOX_MAXOUT);
+    EQ(b.state, CE_IOBOX_WAIT_WHOAMI);
+    (void)ce_iobox_tick(&b, 1102 + 101, out, CE_IOBOX_MAXOUT);     /* no whoami in 100 ms */
     EQ(b.state, CE_IOBOX_FAILED);
 
     /* a whoami with zero periods must not divide by zero: defaults stay */

@@ -405,9 +405,9 @@ static int bmw_e90(ce_cdash *s, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *o
         f->d[1] = cd_wrap8(in->rtc_min);
         f->d[2] = cd_wrap8(in->rtc_sec);
         f->d[3] = cd_wrap8(in->rtc_day);
-        f->d[4] = cd_wrap8((p_s32)(((p_u32)in->rtc_month << 4) | 0x0Fu));
+        f->d[4] = (unsigned char)((((p_u32)in->rtc_month << 4) | 0x0Fu) & 0xFFu)   /* unsigned: no signed overflow */;
         f->d[5] = cd_wrap8(in->rtc_year & 0xFF);
-        f->d[6] = cd_wrap8((in->rtc_year >> 8) | 0xF0);      /* collides CAN dash at 4096! */
+        f->d[6] = (unsigned char)((((p_u32)in->rtc_year >> 8) | 0xF0u) & 0xFFu);      /* collides CAN dash at 4096! */
         f->d[7] = 0xF2;
         s->cluster_time_set = 1;
     }
@@ -534,12 +534,11 @@ static int honda_k(ce_cdash *s, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *o
 
 /* ---------------------------------------------------------------- selector */
 
-int ce_cdash_update(ce_cdash *s, const ce_cdash_cfg *c, const ce_cdash_in *in, p_u32 counter,
-                    ce_cdash_out *out, int max)
+static int dispatch(ce_cdash *s, const ce_cdash_cfg *c, const ce_cdash_in *in, p_u32 counter,
+                    ce_cdash_out *tmp)
 {
-    ce_cdash_out tmp[CE_CDASH_MAXOUT];
     p_u32 fl = ce_cdash_flags(counter);
-    int n = 0, i;
+    int n = 0;
 
     switch (c->nbc_type) {
     case CE_NBC_NONE:
@@ -564,9 +563,28 @@ int ce_cdash_update(ce_cdash *s, const ce_cdash_cfg *c, const ce_cdash_in *in, p
     default:
         return -1;                               /* criticalError("Unsupported CAN dash type") */
     }
+    return n;
+}
+
+/* A buffer of CE_CDASH_MAXOUT frames is written directly; only a smaller `max` (rare) goes
+ * through a local copy, so the usual 5 ms call does not put about a kilobyte on the stack. */
+static int update_small(ce_cdash *s, const ce_cdash_cfg *c, const ce_cdash_in *in, p_u32 counter,
+                        ce_cdash_out *out, int max)
+{
+    ce_cdash_out tmp[CE_CDASH_MAXOUT];
+    int n = dispatch(s, c, in, counter, tmp), i;
+
     if (n > max)
         n = max;
     for (i = 0; i < n; i++)
         out[i] = tmp[i];
     return n;
+}
+
+int ce_cdash_update(ce_cdash *s, const ce_cdash_cfg *c, const ce_cdash_in *in, p_u32 counter,
+                    ce_cdash_out *out, int max)
+{
+    if (max < CE_CDASH_MAXOUT)
+        return update_small(s, c, in, counter, out, max);
+    return dispatch(s, c, in, counter, out);
 }
