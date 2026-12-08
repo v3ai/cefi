@@ -26,7 +26,7 @@ static float initial_advance(float rpm, float map, float advance_max)
     else if (rpm < 600.0f)
         adv = 10.0f;
     else
-        adv = 10.0f + (rpm - 600.0f) * (advance_max - 10.0f) / (3000.0f - 600.0f);
+        adv = ce_fx_interp_line(600.0f, 10.0f, 3000.0f, advance_max, rpm);   /* rusEFI interpolateMsg: a*x+b form */
     if (rpm >= 3000.0f)
         adv = adv + 0.1f * (100.0f - map);
     else
@@ -39,7 +39,9 @@ void ce_igx_defaults(ce_igx_cfg *c)
 {
     int i, j, k;
     c->fixed_timing_mode = 0;
-    c->fixed_timing = 50.0f;                      /* fixedModeTiming = 50 */
+    /* rusEFI never sets fixedTiming (cleared config = 0); setDefaultIgnition's fixedModeTiming = 50
+       is a dead field that nothing reads, so it is not the default here */
+    c->fixed_timing = 0.0f;
     /* setDefaultIgnition: load axis 20..120 (precision 3), rpm axis setTimingRpmBin(800, 7000),
        main table buildTimingMap(35) (rusEFI's default algorithm is speed density) */
     ce_set_linear(c->load_bins, CE_IGX_N, 20.0f, 120.0f, 3.0f);
@@ -114,15 +116,18 @@ void ce_igx_defaults(ce_igx_cfg *c)
             c->trail_table[i * CE_IGX_TRAIL_N + j] = trail_row[j];
     }
     c->hw_latency_us = 0.0f;
+    /* default_base_engine.cpp: setLinearCurve(tractionControlSlipBins, 0.9, 1.2, 0.05) and
+       (tractionControlSpeedBins, 10, 120, 5); alsIgnRetardLoadBins setLinearCurve(2, 10, 1),
+       alsIgnRetardrpmBins setRpmTableBin */
+    ce_set_linear(c->tc_slip_bins, CE_IGX_TC_N, 0.9f, 1.2f, 0.05f);
+    ce_set_linear(c->tc_speed_bins, CE_IGX_TC_N, 10.0f, 120.0f, 5.0f);
+    ce_set_linear(c->als_load_bins, CE_IGX_ALS_N, 2.0f, 10.0f, 1.0f);
+    ce_set_rpm_table_bin(c->als_rpm_bins, CE_IGX_ALS_N);
     for (i = 0; i < CE_IGX_TC_N; i++) {
-        c->tc_slip_bins[i] = (float)i * 0.2f;
-        c->tc_speed_bins[i] = (float)i * 25.0f;
         for (j = 0; j < CE_IGX_TC_N; j++)
             c->tc_timing[i * CE_IGX_TC_N + j] = c->tc_skip[i * CE_IGX_TC_N + j] = 0.0f;
     }
     for (i = 0; i < CE_IGX_ALS_N; i++) {
-        c->als_load_bins[i] = (float)i * 30.0f;
-        c->als_rpm_bins[i] = (float)i * 2000.0f;
         for (j = 0; j < CE_IGX_ALS_N; j++)
             c->als_table[i * CE_IGX_ALS_N + j] = 0.0f;
     }

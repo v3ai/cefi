@@ -623,8 +623,55 @@ static void extras(void)
     FLT_EQ(ce_igx_trailing_angle(&G, 3000.0f, 50.0f, 0), 10.0f);
 }
 
+/* test_ignition_scheduling.cpp ignition.negativeAdvance (4185dc5): fixed mode, fixedTiming -13,
+   rpm 0, load 50: cranking advance DEFAULT_CRANKING_ANGLE 6, corrections 0, wrapped 707 */
+static void negative_advance(void)
+{
+    ce_igx_in in;
+    float v;
+
+    ce_igx_defaults(&C);
+    FLT_EQ(C.fixed_timing, 0.0f);                 /* rusEFI never sets fixedTiming: TDC */
+    C.fixed_timing_mode = 1;
+    C.fixed_timing = -13.0f;
+    ce_igx_init(&G, &C);
+    in_clear(&in);
+    in.rpm = 0.0f;
+    in.load = 50.0f;
+    in.min_cranking_rpm = 0.0f;
+    in.cranking = 1;
+    CHECK(ce_igx_cranking_advance(&G, &in, &v));
+    FLT_NEAR(v, 6.0f, 0.0001f);
+    in.cranking = 0;
+    FLT_EQ(ce_igx_advance_corrections(&G, &in), 0.0f);
+    FLT_NEAR(ce_igx_get_advance(&G, &in), -13.0f, 0.0001f);
+    FLT_NEAR(ce_igx_wrapped_advance(&G, &in), 707.0f, 0.0001f);
+}
+
+/* defaults review fixes: axes as rusEFI's setLinearCurve / setRpmTableBin, and the default
+   timing table in rusEFI's interpolateMsg a*x+b form (cells printed from the same
+   arithmetic as buildTimingMap(35); the first row's rpm 2000 cell is 29.9, not 29.8) */
+static void defaults_check(void)
+{
+    static const float slip[CE_IGX_TC_N] = { 0.9f, 0.95f, 1.0f, 1.1f, 1.15f, 1.2f };
+    static const float speed[CE_IGX_TC_N] = { 10.0f, 30.0f, 55.0f, 75.0f, 100.0f, 120.0f };
+    int i;
+    ce_igx_defaults(&C);
+    for (i = 0; i < CE_IGX_TC_N; i++) {
+        FLT_NEAR(C.tc_slip_bins[i], slip[i], 0.0001f);
+        FLT_EQ(C.tc_speed_bins[i], speed[i]);
+    }
+    FLT_EQ(C.als_load_bins[0], 2.0f);
+    FLT_EQ(C.als_load_bins[3], 10.0f);
+    FLT_EQ(C.als_rpm_bins[3], 7000.0f);
+    FLT_EQ(C.rpm_bins[5], 2000.0f);
+    FLT_EQ(C.table[0 * CE_IGX_N + 5], 29.9f);
+}
+
 void test_igx(void)
 {
+    negative_advance();
+    defaults_check();
     running_advance();
     second_table();
     cranking();

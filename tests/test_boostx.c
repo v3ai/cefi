@@ -270,8 +270,206 @@ static void fast_tests(void)
     FLT_EQ(ce_bx_fast(&B, &in), 0.0f);                /* 20 + (45 - 112) = -47 -> 0 */
 }
 
+/* unit_tests/tests/actuators/boost/test_open_loop_multipliers.cpp (8 TEST_F) and
+   test_closed_loop_adders.cpp (8 TEST_F) at 4185dc5, with rusEFI's constants. rusEFI's
+   BoostTestBase leaves all sensors missing unless a test sets them; "missed sensor" cases
+   here are the *_ok flags at 0. initTestBoostCurve copies the bins and the values. */
+static const float OL_DUTY = 17.0f;
+static const float OL_CLT_BINS[CE_BX_CURVE] = { 5.9f, 10.8f, 20.7f, 40.6f, 80.5f };
+static const float OL_CLT[CE_BX_CURVE] = { 1.9f, 1.4f, 1.0f, 0.7f, 0.5f };
+static const float OL_IAT_BINS[CE_BX_CURVE] = { 0.1f, 5.2f, 15.3f, 35.4f, 75.5f };
+static const float OL_IAT[CE_BX_CURVE] = { 0.4f, 0.5f, 0.7f, 1.0f, 1.4f };
+
+static const float CL_TARGET = 14.0f;
+static const float CL_CLT_BINS[CE_BX_CURVE] = { 4.8f, 9.7f, 19.6f, 39.5f, 79.4f };
+static const float CL_CLT[CE_BX_CURVE] = { 1.8f, 1.3f, 0.9f, 0.6f, 0.4f };
+static const float CL_IAT_BINS[CE_BX_CURVE] = { 2.7f, 7.5f, 17.4f, 37.3f, 77.2f };
+static const float CL_IAT[CE_BX_CURVE] = { 0.5f, 0.4f, 0.6f, 0.9f, 1.3f };
+
+static void copy_curve(float *bins, float *vals, const float *b, const float *v)
+{
+    int i;
+    for (i = 0; i < CE_BX_CURVE; i++) {
+        bins[i] = b[i];
+        vals[i] = v[i];
+    }
+}
+
+static void ol_setup(void)
+{
+    int i, j;
+    ce_bx_defaults(&C);                               /* BoostTestBase: rusEFI's defaults */
+    for (i = 0; i < CE_BX_N; i++)
+        for (j = 0; j < CE_BX_N; j++)
+            C.open_tbl[i * CE_BX_N + j] = OL_DUTY;    /* setTable(boostTableOpenLoop, 17) */
+    ce_bx_init(&B, &C);
+}
+
+/* checkOpenLoop at one bin: EXPECT_EQ on the value */
+static void ol_check(int clt_ok, float clt, int iat_ok, float iat, float want)
+{
+    ce_bx_in in;
+    float v;
+    in_clear(&in);
+    in.ol_ok = 1;                                     /* TPS 42.1 mocked: the axis is valid */
+    in.ol_axis = 42.1f;
+    in.clt_ok = clt_ok; in.clt = clt;
+    in.iat_ok = iat_ok; in.iat = iat;
+    CHECK(ce_bx_open_loop(&B, &in, &v));
+    FLT_EQ(v, want);
+}
+
+static void ol_each(int clt_on, int iat_on, int use_clt, int use_iat, int lua)
+{
+    int i;
+    for (i = 0; i < CE_BX_CURVE; i++) {
+        float want = OL_DUTY;
+        if (use_clt)
+            want = want * OL_CLT[i];
+        if (use_iat)
+            want = want * OL_IAT[i];
+        if (lua)
+            want = 239.17f + want;
+        ol_check(clt_on, OL_CLT_BINS[i], iat_on, OL_IAT_BINS[i], want);
+    }
+}
+
+static void boost_open_loop_multipliers(void)
+{
+    int i;
+    /* openLoopWithDefaultCurves */
+    ol_setup();
+    for (i = 0; i < CE_BX_CURVE; i++) {
+        FLT_EQ(C.clt_corr[i], 1.0f);
+        FLT_EQ(C.iat_corr[i], 1.0f);
+    }
+    ol_check(0, 0.0f, 0, 0.0f, OL_DUTY);
+    /* openLoopWithUninitializedCurves */
+    ol_setup();
+    for (i = 0; i < CE_BX_CURVE; i++)
+        C.clt_corr[i] = C.clt_corr_bins[i] = C.iat_corr[i] = C.iat_corr_bins[i] = 0.0f;
+    ol_check(0, 0.0f, 0, 0.0f, OL_DUTY);
+    /* openLoopWithCltCorrection */
+    ol_setup();
+    copy_curve(C.clt_corr_bins, C.clt_corr, OL_CLT_BINS, OL_CLT);
+    ol_each(1, 1, 1, 0, 0);
+    /* openLoopWithIatCorrection */
+    ol_setup();
+    copy_curve(C.iat_corr_bins, C.iat_corr, OL_IAT_BINS, OL_IAT);
+    ol_each(1, 1, 0, 1, 0);
+    /* openLoopWithBothCltAndIatCorrection */
+    ol_setup();
+    copy_curve(C.clt_corr_bins, C.clt_corr, OL_CLT_BINS, OL_CLT);
+    copy_curve(C.iat_corr_bins, C.iat_corr, OL_IAT_BINS, OL_IAT);
+    ol_each(1, 1, 1, 1, 0);
+    /* ...WithMissedIatSensor */
+    ol_each(1, 0, 1, 0, 0);
+    /* ...WithMissedCltSensor */
+    ol_each(0, 1, 0, 1, 0);
+    /* ...AndLuaOpenLoopAdd */
+    B.lua_open_add = 239.17f;
+    ol_each(1, 1, 1, 1, 1);
+}
+
+static void cl_setup(void)
+{
+    int i, j;
+    ce_bx_defaults(&C);
+    C.closed_loop = 1;                                /* boostType = CLOSED_LOOP */
+    for (i = 0; i < CE_BX_N; i++)
+        for (j = 0; j < CE_BX_N; j++)
+            C.closed_tbl[i * CE_BX_N + j] = CL_TARGET;
+    ce_bx_init(&B, &C);
+}
+
+static void cl_check(int clt_ok, float clt, int iat_ok, float iat, float want)
+{
+    ce_bx_in in;
+    float v;
+    in_clear(&in);
+    in.intent_ok = 1;                                 /* DriverThrottleIntent 11.2 */
+    in.intent = 11.2f;
+    in.clt_ok = clt_ok; in.clt = clt;
+    in.iat_ok = iat_ok; in.iat = iat;
+    CHECK(ce_bx_setpoint(&B, &in, &v));
+    FLT_NEAR(v, want, 0.00001f);                      /* EPS5D */
+}
+
+static void cl_each(int clt_on, int iat_on, int use_clt, int use_iat, int lua)
+{
+    int i;
+    for (i = 0; i < CE_BX_CURVE; i++) {
+        float want;
+        if (lua)
+            want = CL_TARGET * 1.2f + 3.0f;
+        else
+            want = CL_TARGET;
+        if (use_clt)
+            want = want + CL_CLT[i];
+        if (use_iat)
+            want = want + CL_IAT[i];
+        cl_check(clt_on, CL_CLT_BINS[i], iat_on, CL_IAT_BINS[i], want);
+    }
+}
+
+static void boost_closed_loop_adders(void)
+{
+    int i;
+    /* closedLoopWithDefaultCurves */
+    cl_setup();
+    for (i = 0; i < CE_BX_CURVE; i++) {
+        FLT_EQ(C.clt_add[i], 0.0f);
+        FLT_EQ(C.iat_add[i], 0.0f);
+    }
+    cl_check(0, 0.0f, 0, 0.0f, CL_TARGET);
+    /* closedLoopWithUninitializedCurves */
+    cl_setup();
+    for (i = 0; i < CE_BX_CURVE; i++)
+        C.clt_add[i] = C.clt_add_bins[i] = C.iat_add[i] = C.iat_add_bins[i] = 0.0f;
+    cl_check(0, 0.0f, 0, 0.0f, CL_TARGET);
+    /* closedLoopWithCltAdder */
+    cl_setup();
+    copy_curve(C.clt_add_bins, C.clt_add, CL_CLT_BINS, CL_CLT);
+    cl_each(1, 1, 1, 0, 0);
+    /* closedLoopWithIatAdder */
+    cl_setup();
+    copy_curve(C.iat_add_bins, C.iat_add, CL_IAT_BINS, CL_IAT);
+    cl_each(1, 1, 0, 1, 0);
+    /* closedLoopWithBothCltAndIatAdders */
+    cl_setup();
+    copy_curve(C.clt_add_bins, C.clt_add, CL_CLT_BINS, CL_CLT);
+    copy_curve(C.iat_add_bins, C.iat_add, CL_IAT_BINS, CL_IAT);
+    cl_each(1, 1, 1, 1, 0);
+    /* ...WithMissedIatSensor */
+    cl_each(1, 0, 1, 0, 0);
+    /* ...WithMissedCltSensor */
+    cl_each(0, 1, 0, 1, 0);
+    /* closeLoopWithBothCltAndIatCorrectionAndLuaCorrections: mult 1.2, add 3 */
+    B.lua_target_mult = 1.2f;
+    B.lua_target_add = 3.0f;
+    cl_each(1, 1, 1, 1, 1);
+}
+
+/* review fixes: temperature curve axes 20..100 (initBoostTemperatureCurve), closed-loop
+   table as read back from a uint8 with scale 2 */
+static void boost_defaults(void)
+{
+    static const float want_tbl[CE_BX_N] = { 0.0f, 14.0f, 30.0f, 44.0f, 58.0f, 72.0f, 86.0f, 100.0f };
+    int i;
+    ce_bx_defaults(&C);
+    for (i = 0; i < CE_BX_CURVE; i++) {
+        FLT_EQ(C.clt_corr_bins[i], 20.0f + 20.0f * (float)i);
+        FLT_EQ(C.iat_add_bins[i], 20.0f + 20.0f * (float)i);
+    }
+    for (i = 0; i < CE_BX_N; i++)
+        FLT_EQ(C.closed_tbl[i * CE_BX_N + 3], want_tbl[i]);
+}
+
 void test_boostx(void)
 {
+    boost_open_loop_multipliers();
+    boost_closed_loop_adders();
+    boost_defaults();
     rusefi_tests();
     closed_loop_tests();
     output_tests();

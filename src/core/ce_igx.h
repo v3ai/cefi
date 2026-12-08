@@ -1,8 +1,8 @@
 /* ce_igx.h - rusEFI's ignition advance and dwell logic as a library (universal C).
- * Translated from rusEFI at 4185dc5 (files named below), (C) rusEFI contributors, GPL v3.
  * Translated from rusEFI firmware/controllers/algo/ignition/ignition_state.cpp (and
  * ignition_state.txt), controllers/engine_cycle/rotational_idle.cpp, and the dwell and
- * multispark parts of controllers/engine_cycle/spark_logic.cpp's inputs at 4185dc5:
+ * multispark parts of controllers/engine_cycle/spark_logic.cpp's inputs, at 4185dc5,
+ * (C) rusEFI contributors, GPL v3:
  *   - the running advance: main table, second ignition table (pin or blend), 4 ignition
  *     blends, traction-control timing drop and spark skip, antilag timing, the separate
  *     idle table with its TPS blend, launch / flat-shift / nitrous retard, VVL modifier;

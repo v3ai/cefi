@@ -1,6 +1,6 @@
 /* ce_boostx.h - rusEFI's boost controller as a library (universal C).
- * Translated from rusEFI at 4185dc5 (files named below), (C) rusEFI contributors, GPL v3.
- * Translated from rusEFI firmware/controllers/actuators/boost_control.cpp at 4185dc5.
+ * Translated from rusEFI firmware/controllers/actuators/boost_control.cpp at 4185dc5,
+ * (C) rusEFI contributors, GPL v3.
  * Open loop table (rpm x load axis) with CLT/IAT multipliers, two open-loop blends and
  * a gear adder; closed loop target table with two blends and CLT/IAT adders; PID on MAP
  * with the minimum rpm/TPS/MAP gates, the safe duty and Lua hooks. Nothing here touches

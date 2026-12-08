@@ -56,13 +56,15 @@ void ce_bx_defaults(ce_bx_cfg *c)
         c->closed_load_bins[i] = load_bins[i];
         for (j = 0; j < CE_BX_N; j++) {
             c->open_tbl[i * CE_BX_N + j] = 0.0f;
-            /* closed loop table: every column of a row = that row's load bin */
-            c->closed_tbl[i * CE_BX_N + j] = load_bins[i];
+            /* closed loop table: every column of a row = that row's load bin. The tune stores
+               boostTableClosedLoop as uint8 with scale 2, so it reads back rounded to a
+               multiple of 2 (0, 14, 30, 44, 58, 72, 86, 100) */
+            c->closed_tbl[i * CE_BX_N + j] = (float)(ce_f2i_round(load_bins[i] * 0.5f) * 2);
         }
     }
     for (i = 0; i < CE_BX_CURVE; i++) {
         c->clt_corr_bins[i] = c->iat_corr_bins[i] = c->clt_add_bins[i] = c->iat_add_bins[i] =
-            (float)i * 25.0f - 25.0f;
+            20.0f + (float)i * 20.0f;             /* initBoostTemperatureCurve: 20, 40 .. 100 */
         c->clt_corr[i] = c->iat_corr[i] = 1.0f;   /* neutral: multiplier 1, adder 0 */
         c->clt_add[i] = c->iat_add[i] = 0.0f;
     }

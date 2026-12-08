@@ -19,6 +19,17 @@ static float clamp_percent(float v)
     return ce_fclamp(v, 0.0f, 100.0f);
 }
 
+/* rusEFI interpolateClamped. Deviation: a NaN x (rpm, tps or a time from the caller) would
+   reach (y1-y2)/(x1-x2), which is 0/0 when x1 == x2 (rusEFI always passes x1 == x2 for
+   airByRpmTaper, and tps_threshold 0 does it for the TPS tapers): a float division by
+   zero. cefi returns y1 for a NaN x (rusEFI: NaN), i.e. "no taper". */
+static float iclamp(float x1, float y1, float x2, float y2, float x)
+{
+    if (ce_fisnan(x))
+        return y1;
+    return ce_fx_interp_clamped(x1, y1, x2, y2, x);
+}
+
 /* x == 0 for a float, without -Wfloat-equal */
 static int is_zero(float x)
 {
@@ -30,7 +41,7 @@ void ce_ix_defaults(ce_ix_cfg *c)
     int i, j;
     c->idle_mode = CE_IX_MODE_AUTO;               /* deviation: rusEFI's default is IM_MANUAL; the library is
                                                      only used when wired, and closed loop is its point */
-    c->ac_idle_rpm_target = 0.0f;
+    c->ac_idle_rpm_target = 900.0f;               /* engine_configuration.cpp setDefaultEngineConfiguration: acIdleRpmTarget = 900 */
     c->rpm_upper_limit = 300.0f;                  /* setDefaultIdleParameters */
     c->return_target_ramp = 0;
     c->return_target_ramp_duration = 3.0f;
@@ -60,10 +71,11 @@ void ce_ix_defaults(ce_ix_cfg *c)
     ce_set_linear(c->corr_clt_bins, CE_IX_CORR_CLT, -40.0f, 140.0f, 10.0f);
     for (i = 0; i < CE_IX_CORR_RPM; i++)
         ce_set_linear(&c->corr_table[i * CE_IX_CORR_CLT], CE_IX_CORR_CLT, 75.0f, 50.0f, 5.0f);
-    c->ac_extra_offset = c->fan1_extra = c->fan2_extra = 0.0f;
+    c->ac_extra_offset = 15.0f;                   /* acIdleExtraOffset = 15 (setDefaultEngineConfiguration) */
+    c->fan1_extra = c->fan2_extra = 2.0f;         /* fan1ExtraIdle = fan2ExtraIdle = 2 (default_base_engine.cpp setDefaultBaseEngine) */
     c->park_neutral_offset = 0.0f;
     c->als_idle_add = 0.0f;
-    c->iac_by_tps_taper = 0.0f;
+    c->iac_by_tps_taper = 2.0f;                   /* iacByTpsTaper = 2 (default_base_engine.cpp) */
     c->tps_threshold = 5.0f;                      /* idlePidDeactivationTpsThreshold = 5 */
     c->hold_time = c->decay_time = 0.0f;
     c->air_by_rpm_taper = 0.0f;
@@ -174,7 +186,7 @@ ce_ix_target ce_ix_get_target(ce_ix *x, float clt)
         /* a Timer that was never reset is "far in the past" */
         float since = x->time_in_idle_set ? (float)(x->env.now_us - x->time_in_idle_us) / US_F : 1e9f;
         target += x->return_ramp_start_fraction *
-                  ce_fx_interp_clamped(0.0f, upper, c->return_target_ramp_duration, 0.0f, since);
+                  iclamp(0.0f, upper, c->return_target_ramp_duration, 0.0f, since);
     }
     x->idle_target = ce_f2i(target);               /* uint16_t casts */
     x->idle_entry = ce_f2i(entry);
@@ -222,8 +234,8 @@ float ce_ix_taper_fraction(const ce_ix *x, float clt)
 {
     float d = ce_fx_interp(x->cfg->taper_bins, x->cfg->taper_duration, CE_IX_TAPER, clt);
     /* cefi: d == 0 would be a division by zero (infinity in rusEFI, NaN for 0/0: both
-       end as "tapered" in interpolateClamped's x >= x2; NaN compares false and gives
-       y1, so a zero duration is mapped to "complete") */
+       come out as NaN (0/0) or an infinite fraction (the latter is "complete");
+       cefi picks "complete" for both) */
     if (!(d < 0.0f || d > 0.0f))
         return 1000000.0f;
     return x->env.revs_since_start / d;
@@ -260,11 +272,11 @@ float ce_ix_running_open_loop(ce_ix *x, int phase, float rpm, float clt, int tps
         /* imitate a slow pedal release (time + 1 us: never zero) */
         since = (float)(now - x->last_time_running_us + 1u) / US_F;
         after_hold = since - c->hold_time;
-        tps_taper = ce_fx_interp_clamped(0.0f, c->tps_threshold, c->decay_time, tps_taper, after_hold);
+        tps_taper = iclamp(0.0f, c->tps_threshold, c->decay_time, tps_taper, after_hold);
     }
-    x->iac_by_tps_taper = ce_fx_interp_clamped(0.0f, 0.0f, c->tps_threshold, c->iac_by_tps_taper, tps_taper);
+    x->iac_by_tps_taper = iclamp(0.0f, 0.0f, c->tps_threshold, c->iac_by_tps_taper, tps_taper);
     running += x->iac_by_tps_taper;
-    x->iac_by_rpm_taper = ce_fx_interp_clamped(c->rpm_upper_limit, 0.0f, c->rpm_upper_limit,
+    x->iac_by_rpm_taper = iclamp(c->rpm_upper_limit, 0.0f, c->rpm_upper_limit,
                                                c->air_by_rpm_taper, rpm);
     running += x->iac_by_rpm_taper;
     return clamp_percent(running);
@@ -288,7 +300,7 @@ float ce_ix_open_loop(ce_ix *x, int phase, float rpm, float clt, int tps_ok, flo
         return clamp_percent(pos);
     }
     running = ce_ix_running_open_loop(x, phase, rpm, clt, tps_ok, tps);
-    return ce_fx_interp_clamped(0.0f, cranking, 1.0f, running, taper);
+    return iclamp(0.0f, cranking, 1.0f, running, taper);
 }
 
 float ce_ix_timing_adjust(ce_ix *x, float rpm, float target_rpm, int phase)
@@ -303,7 +315,7 @@ float ce_ix_timing_adjust(ce_ix *x, float rpm, float target_rpm, int phase)
     }
     if (c->timing_soft_entry > 0.0f)
         ce_fpid_set_err_amp(&x->timing_pid,
-            ce_fx_interp_clamped(x->crank_taper_end_time, 0.0f, x->timing_soft_entry_end_time, 1.0f,
+            iclamp(x->crank_taper_end_time, 0.0f, x->timing_soft_entry_end_time, 1.0f,
                                  x->env.secs_since_cranking));
     return ce_fpid_out(&x->timing_pid, target_rpm, rpm, c->fast_dt);
 }
@@ -364,7 +376,7 @@ float ce_ix_closed_loop(ce_ix *x, int phase, float tps, float rpm, float target,
         x->was_reset_pid = 0;
     }
     since = (float)(now - x->restore_after_reset_us);
-    err_amp = ce_fx_interp_clamped(0.0f, 0.0f, 1000000.0f, err_amp, since);   /* MS2US(1000) */
+    err_amp = iclamp(0.0f, 0.0f, 1000000.0f, err_amp, since);   /* MS2US(1000) */
     ce_fpid_set_err_amp(&x->pid, err_amp);
     v = ce_fpid_out(&x->pid, target, rpm, c->fast_dt);
     x->idle_state = CE_IX_ST_PID_VALUE;
@@ -372,10 +384,10 @@ float ce_ix_closed_loop(ce_ix *x, int phase, float tps, float rpm, float target,
     if (c->use_mult_table) {
         float mult = ce_f3d(c->mult_table, c->mult_load_bins, CE_IX_MULT, load, c->mult_rpm_bins,
                             CE_IX_MULT, rpm);
-        v = ce_fx_interp_clamped(0.0f, 0.0f, 1.0f, v, mult);
+        v = iclamp(0.0f, 0.0f, 1.0f, v, mult);
     }
     /* PID deactivation threshold as a smooth taper for TPS transients */
-    v = ce_fx_interp_clamped(0.0f, v, c->tps_threshold, 0.0f, tps);
+    v = iclamp(0.0f, v, c->tps_threshold, 0.0f, tps);
     x->last_auto_position = v;
     return v;
 }

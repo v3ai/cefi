@@ -412,6 +412,8 @@ static void pipeline(void)
     set_all(C.crank_corr, CE_IX_CRANK, 75.0f);
     set_all(C.corr_table, CE_IX_CORR_RPM * CE_IX_CORR_CLT, 75.0f);
     set_all(C.taper_duration, CE_IX_TAPER, 2.0f);
+    C.iac_by_tps_taper = 0.0f;                       /* rusEFI's test mocks the open loop part, so the
+                                                        default dashpot (2 %) is not in its numbers */
     X.env.revs_since_start = 1.0f;                   /* taper 0.5: still the taper phase... */
     pid_set(&C.rpm_pid, 1.0f, 0.0f, 0.0f, 0.0f, -100.0f, 100.0f);
     pos = ce_ix_position(&X, 950.0f, 37.0f, 1, 1.0f, 15.0f, 0.0f);
@@ -481,8 +483,21 @@ static void pipeline(void)
     }
 }
 
+/* review fix: the unconditional rusEFI defaults (engine_configuration.cpp
+   setDefaultEngineConfiguration, default_base_engine.cpp setDefaultBaseEngine) */
+static void defaults_check(void)
+{
+    ce_ix_defaults(&C);
+    FLT_EQ(C.ac_idle_rpm_target, 900.0f);
+    FLT_EQ(C.ac_extra_offset, 15.0f);
+    FLT_EQ(C.fan1_extra, 2.0f);
+    FLT_EQ(C.fan2_extra, 2.0f);
+    FLT_EQ(C.iac_by_tps_taper, 2.0f);
+}
+
 void test_idlex(void)
 {
+    defaults_check();
     timing_pid();
     target_rpm();
     determine_phase();

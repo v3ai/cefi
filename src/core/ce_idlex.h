@@ -1,7 +1,6 @@
 /* ce_idlex.h - rusEFI's idle controller as a library (universal C).
- * Translated from rusEFI at 4185dc5 (files named below), (C) rusEFI contributors, GPL v3.
  * Translated from rusEFI firmware/controllers/actuators/idle_thread.cpp, idle_thread.h and
- * idle_state.txt at 4185dc5: target rpm vs CLT with A/C bump and the return ramp, the
+ * idle_state.txt at 4185dc5, (C) rusEFI contributors, GPL v3: target rpm vs CLT with A/C bump and the return ramp, the
  * phases (cranking, crank-to-idle taper, idling, coasting, running) with entry/exit
  * hysteresis and the clutch-down rule, open loop (cranking position, CLT x rpm table,
  * A/C, fans, Lua, park/neutral, iacByTpsTaper hold+decay dashpot, airByRpmTaper, coasting
