@@ -7,7 +7,9 @@
 
 # cefi
 
-Engine-control firmware written as a small replacement for rusEFI. Boards so far: the
+Engine-control firmware written as a small replacement for rusEFI, and being extended into a
+full one by translating rusEFI's code into Universal C ([docs/PORTING.md](docs/PORTING.md),
+[docs/PARITY.md](docs/PARITY.md)). Boards so far: the
 [miata-ecus](https://github.com/v3ai/miata-ecus) boards (STM32F405VG; STM32F407VG up to
 rev 0.11) and rusEFI's Proteus (F4). Adding an STM32F4 board means writing one header;
 see [docs/BOARDS.md](docs/BOARDS.md). Engines with 1–12 cylinders, any firing order, on
@@ -139,7 +141,7 @@ list, with what is missing and why, is in [docs/FEATURES.md](docs/FEATURES.md).
 ## Layout
 
 ```
-src/core/          the engine, in Universal C (C89, no UB, integers only, no hardware)
+src/core/          the engine, in Universal C (C89, no UB, no hardware)
   ce_math          fixed-point helpers, interpolation, CRC32
   ce_cfg           the tune page: one X-macro list -> struct, LE codec, field table
   ce_presets       starting tunes for each NA / NB
@@ -170,7 +172,8 @@ tools/msq2cefi.c   host tool: rusEFI .msq -> cefi .msq (see Tuning)
 ```
 
 All times are 32-bit microseconds and all angles are centidegrees from cylinder 1
-compression TDC; there is no floating point anywhere. The trigger and output-timer
+compression TDC. Floating point is allowed only under the rules in docs/PORTING.md, which
+keep the host and Cortex-M4 builds bit-identical. The trigger and output-timer
 interrupts share one priority, so the event queue needs no locks. The 1 kHz loop
 computes the next targets and swaps them in with interrupts masked.
 
@@ -276,8 +279,13 @@ checked against the rusEFI, ChibiOS and universal-c repositories:
 
 ## Licence
 
-MIT; see [LICENSE](LICENSE). No rusEFI (GPL) code or tables were copied. Pin
-assignments and board facts come from miata-ecus (MIT).
-`docs/UNIVERSAL_C.md`, `src/core/port.h` and `src/core/p_util.*` come from
-v3ai/universal-c, **which has no licence file**. Add one there, or confirm those files
-may be distributed under MIT.
+GPL v3 or later, with rusEFI's three additional terms (off-road use, not emissions
+compliant, not for manned aircraft); see [LICENSE](LICENSE). cefi is being extended
+into a full rusEFI replacement by translating rusEFI's code into Universal C, so it
+carries rusEFI's licence. Each translated file names its rusEFI source file and commit
+([docs/PORTING.md](docs/PORTING.md)). Up to version 0.3 cefi was MIT and contained no
+rusEFI code; that history stays available under MIT.
+
+Pin assignments and board facts come from miata-ecus (MIT). `docs/UNIVERSAL_C.md`,
+`src/core/port.h` and `src/core/p_util.*` come from v3ai/universal-c, **which has no
+licence file**. Add one there, or confirm those files may be distributed under the GPL.

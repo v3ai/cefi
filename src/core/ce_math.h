@@ -1,7 +1,7 @@
 /* ce_math.h - integer helpers shared by the engine core (universal C).
  *
- * Units used across the core (all integers, no floating point, so a host build and
- * the Cortex-M4 build give bit-identical results):
+ * Units used across the core (integers, so a host build and the Cortex-M4 build give
+ * bit-identical results; floating point elsewhere only under docs/PORTING.md's rules):
  *   time      p_u32 microseconds, wrapping every 71.6 minutes; compare with ce_time_*
  *   angle     p_s32 centidegrees (1/100 degree) of the 720-degree engine cycle,
  *             0 = top dead centre of cylinder 1 on its compression stroke
