@@ -1711,6 +1711,147 @@ static void map_limits_idle(void)
     }
 }
 
+/* ================================================================ fuel models */
+
+/* a number carried as it is (same units in both) */
+static int copy_num(const char *from, const char *to, const char *note)
+{
+    double v;
+    if (!get_num(from, &v))
+        return 0;
+    store(to, 0, v);
+    mapped(from, to, note);
+    return 1;
+}
+
+/* a bit or list option: 1 if its text contains `word` */
+static int opt_is(const char *name, const char *word)
+{
+    char s[64];
+    return get_str(name, s, sizeof(s)) && strstr(s, word) != NULL;
+}
+
+/* 1 if any value of the array differs from `v` (a curve that does something) */
+static int vec_not_all(const char *name, double v)
+{
+    double *x = NULL;
+    int n, r, c, i, any = 0;
+    if (!get_vec(name, &x, &n, &r, &c, NULL))
+        return 0;
+    for (i = 0; i < n; i++)
+        if (fabs(x[i] - v) > 1e-6)
+            any = 1;
+    free(x);
+    return any;
+}
+
+static void map_fuel_models(void)
+{
+    char s[64];
+    double v, *p = NULL;
+    int n, r, c, i;
+
+    /* charge temperature: rusEFI always uses one; cefi's off (0) is not a rusEFI mode */
+    if (get_str("tChargeMode", s, sizeof(s))) {
+        int m = strstr(s, "table") ? 3 : (strstr(s, "air") ? 2 : 1);
+        store("tchg_mode", 0, (double)m);
+        mapped("tChargeMode", "tchg_mode", s);
+        copy_num("tChargeMinRpmMinTps", "tchg_k_500_0", "ratio at 500 rpm, closed");
+        copy_num("tChargeMinRpmMaxTps", "tchg_k_500_100", "ratio at 500 rpm, open");
+        copy_num("tChargeMaxRpmMinTps", "tchg_k_8000_0", "ratio at 8000 rpm, closed");
+        copy_num("tChargeMaxRpmMaxTps", "tchg_k_8000_100", "ratio at 8000 rpm, open");
+        copy_num("tChargeAirCoefMin", "tchg_coef_min", "ratio");
+        copy_num("tChargeAirCoefMax", "tchg_coef_max", "ratio");
+        copy_num("tChargeAirFlowMax", "tchg_flow_max", "kg/h");
+        copy_num("tChargeAirIncrLimit", "tchg_incr", "deg C/s");
+        copy_num("tChargeAirDecrLimit", "tchg_decr", "deg C/s");
+        if (has("tchargeBins"))
+            map_curve("tchargeBins", "tchargeValues", "tchg_bins", "tchg_vals", AX_NONE, 1, 1.0, 0.0, "ratio");
+        if (m == 3 && !has("tchargeValues")) {
+            store("tchg_mode", 0, 2.0);
+            rpt(&r_notes, "tChargeMode is Table but tchargeValues is absent; cefi uses the air-flow interpolation (tchg_mode 2)");
+        }
+        rpt(&r_notes, "charge temperature (tCharge*): carried over and on (rusEFI's VE assumes it); tchg_mode off makes cefi use the intake air temperature");
+    }
+
+    /* intake-air fuel correction: on only when the curve is not flat 1.0 */
+    if (has("iatFuelCorr") && map_curve("iatFuelCorrBins", "iatFuelCorr", "iat_fuel_bins", "iat_fuel", AX_TEMP, 1,
+                                        100.0, 0.0, "ratio -> %")) {
+        store("iat_fuel_on", 0, vec_not_all("iatFuelCorr", 1.0) ? 1.0 : 0.0);
+        mapped("iatFuelCorr (not all 1)", "iat_fuel_on", "");
+    }
+
+    /* wall wetting */
+    if (copy_num("wwaeTau", "ww_tau", "s") | copy_num("wwaeBeta", "ww_beta", "fraction")) {
+        if (cur("ww_tau", 0) < 0.01 || cur("ww_beta", 0) < 0.01)
+            rpt(&r_notes, "wall-wetting: tau or beta below 0.01, so the model stays off (as in rusEFI)");
+        else
+            rpt(&r_notes, "wall-wetting fuel model (wwae*): carried over and on");
+    }
+    if (get_str("complexWallModel", s, sizeof(s))) {
+        store("ww_complex", 0, strstr(s, "advanced") ? 1.0 : 0.0);
+        mapped("complexWallModel", "ww_complex", s);
+    }
+    if (has("wwTauCltValues") && map_curve("wwCltBins", "wwTauCltValues", "ww_clt_bins", "ww_tau_clt", AX_TEMP, 1, 1.0, 0.0, ""))
+        (void)map_curve("wwCltBins", "wwBetaCltValues", "ww_clt_bins", "ww_beta_clt", AX_TEMP, 0, 1.0, 0.0, "");
+    if (has("wwTauMapValues") && map_curve("wwMapBins", "wwTauMapValues", "ww_map_bins", "ww_tau_map", AX_PRESS, 1, 1.0, 0.0, ""))
+        (void)map_curve("wwMapBins", "wwBetaMapValues", "ww_map_bins", "ww_beta_map", AX_PRESS, 0, 1.0, 0.0, "");
+
+    /* injector small-pulse correction */
+    if (get_str("injectorNonlinearMode", s, sizeof(s))) {
+        store("inj_nl_mode", 0, strstr(s, "ford") ? 2.0 : (strstr(s, "poly") ? 1.0 : 0.0));
+        mapped("injectorNonlinearMode", "inj_nl_mode", s);
+    }
+    copy_num("applyNonlinearBelowPulse", "inj_nl_below", "ms");
+    copy_num("fordInjectorSmallPulseSlope", "inj_ford_slope", "g/s");
+    copy_num("fordInjectorSmallPulseBreakPoint", "inj_ford_bp", "mg");
+    if (get_vec("injectorCorrectionPolynomial", &p, &n, &r, &c, NULL)) {
+        static const char *const pn[8] = { "inj_poly0", "inj_poly1", "inj_poly2", "inj_poly3",
+                                           "inj_poly4", "inj_poly5", "inj_poly6", "inj_poly7" };
+        for (i = 0; i < 8; i++)
+            store(pn[i], 0, i < n ? p[i] : 0.0);
+        mapped("injectorCorrectionPolynomial[8]", "inj_poly0..7", "ms per ms^i");
+        free(p);
+        p = NULL;
+    }
+
+    /* WOT enrichment: rusEFI applies it only with the engine state machine on */
+    if (get_num("smWotTpsThreshold", &v)) {
+        store("wot_tps", 0, v);
+        mapped("smWotTpsThreshold", "wot_tps", "%");
+    }
+    if (opt_is("wotEnrichmentEnabled", "enabled")) {
+        if (opt_is("useEngineStateMachine", "enabled")) {
+            store("wot_on", 0, 1.0);
+            mapped("wotEnrichmentEnabled", "wot_on", "");
+        } else {
+            rpt(&r_notes, "wotEnrichmentEnabled is on but useEngineStateMachine is off, so rusEFI does not apply it; wot_on left off");
+        }
+    }
+    if (has("wotEnrichmentAfrAdder"))
+        map_curve("wotEnrichmentTimeBins", "wotEnrichmentAfrAdder", "wot_time", "wot_afr", AX_NONE, 1, 1.0, 0.0, "AFR");
+
+    /* separate idle VE table */
+    if (has("idleVeTable") &&
+        map_table("idleVeTable", "idleVeRpmBins", "idleVeLoadBins", "ve_idle", "ve_idle_rpm", "ve_idle_load", AX_NONE, 1.0,
+                  "%")) {
+        if (opt_is("useSeparateVeForIdle", "enabled")) {
+            store("ve_idle_on", 0, 1.0);
+            mapped("useSeparateVeForIdle", "ve_idle_on", "");
+        }
+        if (get_str("idleVeOverrideMode", s, sizeof(s)) && strcmp(s, "none") != 0)
+            rpt(&r_notes, "idleVeOverrideMode (%s): cefi's idle VE table uses the main load (MAP); check ve_idle_load", s);
+    }
+
+    /* cranking fuel multiplier vs TPS: on only when not flat 1.0 */
+    if (has("crankingTpsCoef") &&
+        map_curve("crankingTpsBins", "crankingTpsCoef", "crank_tps_bins", "crank_tps", AX_NONE, 1, 1.0, 0.0, "ratio") &&
+        vec_not_all("crankingTpsCoef", 1.0)) {
+        store("crank_tps_on", 0, 1.0);
+        mapped("crankingTpsCoef (not all 1)", "crank_tps_on", "");
+    }
+}
+
 /* settings present in the file that cefi has no (or a different) counterpart for */
 typedef struct unmapped {
     const char *key;             /* a constant whose presence means the feature is in the file */
@@ -1719,8 +1860,6 @@ typedef struct unmapped {
 
 static const unmapped not_carried[] = {
     { "tpsAccelEnrichmentThreshold", "acceleration enrichment (tpsAccel*): cefi's is a TPS-rate curve, ae_rate/ae_bins/ae_amt; set it by hand" },
-    { "wwaeTau", "wall-wetting fuel model (wwae*): not in cefi" },
-    { "iatFuelCorrBins", "intake-air fuel correction curve (iatFuelCorr): cefi corrects for air density from the IAT instead" },
     { "ignitionIatCorrTable", "2-D intake-air timing correction: cefi has a 1-D curve (iat_adv); set it by hand" },
     { "ignitionCltCorrTable", "2-D coolant timing correction: cefi has a 1-D curve (clt_adv); set it by hand" },
     { "injectionPhase", "injection timing table (injectionPhase): angle convention differs from cefi's inj_phase; kept cefi's" },
@@ -1736,7 +1875,6 @@ static const unmapped not_carried[] = {
     { "knockBandCustom", "knock detection (knock*): set cefi's knock_* by hand" },
     { "canNbcType", "CAN settings (can*, canTx*): set cefi's can_* by hand" },
     { "gppwm1_pin", "general-purpose PWM channels (gppwm*): set cefi's gp1/gp2 by hand" },
-    { "tChargeMode", "charge-temperature model (tCharge*): not in cefi" },
     { "luaScript", "Lua script: cefi has no Lua" },
     { NULL, NULL }
 };
@@ -1923,6 +2061,7 @@ int main(int argc, char **argv)
     map_ignition_misc();
     map_sensors(pullup);
     map_limits_idle();
+    map_fuel_models();
     report_unmapped();
 
     ce_cfg_decode(&cfg, page);
