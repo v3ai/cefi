@@ -8,35 +8,66 @@
  * portable NaN; wrapAngle() is bounded (a huge angle becomes 0 where rusEFI raises a
  * firmware error); multispark delay/dwell stay in microseconds (rusEFI converts them to
  * timer ticks); a multispark cycle time of zero or less gives the maximum count (rusEFI
- * divides by zero); the Map3D providers are the config arrays; the board override hook
+ * divides by zero); the Map3D providers are the config arrays; a one degree time of zero or less gives a zero latency angle (rusEFI: only NaN is
+ * filtered, so +inf for a non-zero latency); the board override hook
  * custom_board_getCylinderIgnitionTrim is not translated; warnings/asserts are dropped. */
 #include "ce_igx.h"
 #include "ce_fmath.h"
 #include "ce_fuel.h"
 
+/* default_ignition.cpp getAdvanceForRpm / getInitialAdvance (round to 0.1) */
+static float initial_advance(float rpm, float map, float advance_max)
+{
+    float adv, r;
+    if (map > 100.0f)
+        map = 100.0f;
+    if (rpm >= 3000.0f)
+        adv = advance_max;
+    else if (rpm < 600.0f)
+        adv = 10.0f;
+    else
+        adv = 10.0f + (rpm - 600.0f) * (advance_max - 10.0f) / (3000.0f - 600.0f);
+    if (rpm >= 3000.0f)
+        adv = adv + 0.1f * (100.0f - map);
+    else
+        adv = adv + 0.1f * (100.0f - map) * rpm / 3000.0f;
+    r = (float)ce_f2i_round(adv / 0.1f) * 0.1f;
+    return r + 0.0f;
+}
+
 void ce_igx_defaults(ce_igx_cfg *c)
 {
     int i, j, k;
     c->fixed_timing_mode = 0;
-    c->fixed_timing = 0.0f;
+    c->fixed_timing = 50.0f;                      /* fixedModeTiming = 50 */
+    /* setDefaultIgnition: load axis 20..120 (precision 3), rpm axis setTimingRpmBin(800, 7000),
+       main table buildTimingMap(35) (rusEFI's default algorithm is speed density) */
+    ce_set_linear(c->load_bins, CE_IGX_N, 20.0f, 120.0f, 3.0f);
+    ce_set_rpm_bin(c->rpm_bins, CE_IGX_N, 800.0f, 7000.0f);
     for (i = 0; i < CE_IGX_N; i++) {
-        c->load_bins[i] = (float)i * 10.0f;
-        c->rpm_bins[i] = (float)i * 500.0f;
-        c->t2_load_bins[i] = (float)i * 10.0f;
+        c->t2_load_bins[i] = (float)i * 10.0f;    /* second table: not set by rusEFI's defaults */
         c->t2_rpm_bins[i] = (float)i * 500.0f;
-        for (j = 0; j < CE_IGX_N; j++)
-            c->table[i * CE_IGX_N + j] = c->t2_table[i * CE_IGX_N + j] = 0.0f;
+        for (j = 0; j < CE_IGX_N; j++) {
+            c->table[i * CE_IGX_N + j] = initial_advance(c->rpm_bins[j], c->load_bins[i], 35.0f);
+            c->t2_table[i * CE_IGX_N + j] = 0.0f;
+        }
     }
     c->t2_blend_on = 0;
     for (i = 0; i < CE_BLEND_FACTOR; i++) {
         c->t2_blend_bins[i] = (float)i * 10.0f;
         c->t2_blend_values[i] = 0.0f;
     }
-    for (i = 0; i < CE_IGX_BLENDS; i++)
-        ce_blend_zero(&c->blends[i]);
+    for (i = 0; i < CE_IGX_BLENDS; i++) {
+        ce_blend_zero(&c->blends[i]);             /* tables 0, blend off; axes as setDefaultIgnition */
+        ce_set_linear(c->blends[i].load_bins, CE_BLEND_N, 0.0f, 100.0f, 10.0f);
+        ce_set_linear(c->blends[i].rpm_bins, CE_BLEND_N, 0.0f, 7000.0f, 0.01f);
+        ce_set_linear(c->blends[i].blend_bins, CE_BLEND_FACTOR, 0.0f, 100.0f, 0.01f);
+        ce_set_linear(c->blends[i].blend_values, CE_BLEND_FACTOR, 0.0f, 100.0f, 0.01f);
+    }
     c->use_separate_cranking = 0;
     for (i = 0; i < CE_IGX_CRANK_N; i++) {
-        c->crank_bins[i] = (float)i * 200.0f;
+        static const float crank_bins[CE_IGX_CRANK_N] = { 0.0f, 200.0f, 400.0f, 1000.0f };
+        c->crank_bins[i] = crank_bins[i];         /* setDefaultCranking advanceBins */
         c->crank_adv[i] = 0.0f;
     }
     c->cranking_rpm = 550.0f;
@@ -47,33 +78,40 @@ void ce_igx_defaults(ce_igx_cfg *c)
         c->idle_bins[i] = (float)i * 200.0f;
         c->idle_adv[i] = 0.0f;
     }
-    c->idle_tps_threshold = 2.0f;
-    for (i = 0; i < CE_IGX_IAT_L; i++) {
-        c->iat_load_bins[i] = (float)i * 10.0f;
-        for (j = 0; j < CE_IGX_IAT_T; j++)
-            c->iat_table[i * CE_IGX_IAT_T + j] = 0.0f;
+    c->idle_tps_threshold = 5.0f;                  /* idlePidDeactivationTpsThreshold = 5 */
+    /* setDefaultIatTimingCorrection: load 0..140, temp -40,0,10..60; the IAT table is always on
+       in rusEFI (no enable bit): -1, -2, -3 degrees at 40, 50, 60 C (last load row tapers
+       out: 0, -1, -2). Nothing changes until the library is wired to the engine. */
+    ce_set_linear(c->iat_load_bins, CE_IGX_IAT_L, 0.0f, 140.0f, 1.0f);
+    for (j = 0; j < CE_IGX_IAT_T; j++) {
+        static const float iat_t[CE_IGX_IAT_T] = { -40.0f, 0.0f, 10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f };
+        static const float iat_row[CE_IGX_IAT_T] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, -2.0f, -3.0f };
+        static const float iat_last[CE_IGX_IAT_T] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f, -2.0f };
+        c->iat_temp_bins[j] = iat_t[j];
+        for (i = 0; i < CE_IGX_IAT_L; i++)
+            c->iat_table[i * CE_IGX_IAT_T + j] = i < CE_IGX_IAT_L - 1 ? iat_row[j] : iat_last[j];
     }
-    for (j = 0; j < CE_IGX_IAT_T; j++)
-        c->iat_temp_bins[j] = (float)j * 15.0f - 40.0f;
-    for (i = 0; i < CE_IGX_CLT_L; i++) {
-        c->clt_load_bins[i] = (float)i * 20.0f;
-        for (j = 0; j < CE_IGX_CLT_T; j++)
-            c->clt_table[i * CE_IGX_CLT_T + j] = 0.0f;
-    }
-    for (j = 0; j < CE_IGX_CLT_T; j++)
-        c->clt_temp_bins[j] = (float)j * 30.0f - 30.0f;
+    /* setDefaultCltTimingCorrection: load 0..140, temp -20..60, all zero */
+    ce_set_linear(c->clt_load_bins, CE_IGX_CLT_L, 0.0f, 140.0f, 1.0f);
+    ce_set_linear(c->clt_temp_bins, CE_IGX_CLT_T, -20.0f, 60.0f, 1.0f);
+    for (i = 0; i < CE_IGX_CLT_L * CE_IGX_CLT_T; i++)
+        c->clt_table[i] = 0.0f;
     for (k = 0; k < CE_IGX_CYL; k++)
         for (i = 0; i < CE_IGX_TRIM_N * CE_IGX_TRIM_N; i++)
             c->trim[k][i] = 0.0f;
-    for (i = 0; i < CE_IGX_TRIM_N; i++) {
-        c->trim_load_bins[i] = (float)i * 30.0f;
-        c->trim_rpm_bins[i] = (float)i * 2000.0f;
+    for (i = 0; i < CE_IGX_TRIM_N; i++) {       /* IGN_TRIM_SIZE == 4 axes */
+        static const float trim_rpm[CE_IGX_TRIM_N] = { 1000.0f, 3000.0f, 5000.0f, 7000.0f };
+        static const float trim_load[CE_IGX_TRIM_N] = { 20.0f, 50.0f, 80.0f, 100.0f };
+        c->trim_load_bins[i] = trim_load[i];
+        c->trim_rpm_bins[i] = trim_rpm[i];
     }
+    /* setDefaultTrailingSparkTable: load 20..100, setRpmTableBin, rows {7, 9, 10, 12} */
+    ce_set_linear(c->trail_load_bins, CE_IGX_TRAIL_N, 20.0f, 100.0f, 1.0f);
+    ce_set_rpm_table_bin(c->trail_rpm_bins, CE_IGX_TRAIL_N);
     for (i = 0; i < CE_IGX_TRAIL_N; i++) {
-        c->trail_load_bins[i] = (float)i * 30.0f;
-        c->trail_rpm_bins[i] = (float)i * 2000.0f;
+        static const float trail_row[CE_IGX_TRAIL_N] = { 7.0f, 9.0f, 10.0f, 12.0f };
         for (j = 0; j < CE_IGX_TRAIL_N; j++)
-            c->trail_table[i * CE_IGX_TRAIL_N + j] = 0.0f;
+            c->trail_table[i * CE_IGX_TRAIL_N + j] = trail_row[j];
     }
     c->hw_latency_us = 0.0f;
     for (i = 0; i < CE_IGX_TC_N; i++) {
@@ -98,20 +136,20 @@ void ce_igx_defaults(ce_igx_cfg *c)
     for (i = 0; i < CE_IGX_DWELL_N; i++) {
         c->dwell_rpm_bins[i] = (float)i * 1000.0f;
         c->dwell_values[i] = 4.0f;
-        c->dwell_volt_bins[i] = 6.0f + (float)i * 2.0f;
-        c->dwell_volt_values[i] = 0.0f;           /* all zero = no correction (rusEFI's compat) */
     }
+    ce_set_linear(c->dwell_volt_bins, CE_IGX_DWELL_N, 8.0f, 15.0f, 0.1f);   /* setDefaultIgnition */
+    ce_set_linear(c->dwell_volt_values, CE_IGX_DWELL_N, 1.0f, 1.0f, 1.0f);
     c->dwell_cranking_ms = 6.0f;
     c->dwell_duty_mode = 0;
     c->dwell_duty_percent = 50.0f;
     c->sparks_per_cycle = 1.0f;
     c->two_stroke = 0;
-    c->multispark_enable = 0;                     /* defaults: off */
-    c->multispark_max_rpm = 0.0f;
-    c->multispark_max_angle = 0.0f;
-    c->multispark_max_extra = 0.0f;
-    c->multispark_duration_ms = 0.0f;
-    c->multispark_dwell_ms = 0.0f;
+    c->multispark_enable = 0;                     /* off, as rusEFI (enableMultispark false) */
+    c->multispark_max_rpm = 1500.0f;              /* setDefaultMultisparkParameters */
+    c->multispark_max_angle = 30.0f;
+    c->multispark_max_extra = 2.0f;
+    c->multispark_duration_ms = 1.0f;
+    c->multispark_dwell_ms = 2.0f;
     c->rot_idle.enabled = 0;
     c->rot_idle.cut_mode = CE_RI_SPARK;
     c->rot_idle.auto_engage = 0;
@@ -353,7 +391,7 @@ float ce_igx_hw_latency_angle(const ce_igx *g, float one_degree_us)
 {
     float corr;
     if (!(one_degree_us > 0.0f))
-        return 0.0f;                                /* rusEFI: NaN/inf -> 0 */
+        return 0.0f;                                /* rusEFI only filters NaN (0 us per degree with a latency gives +inf there); here <= 0 gives 0 */
     corr = g->cfg->hw_latency_us / one_degree_us;
     if (ce_fisnan(corr) || !ce_fisfinite(corr))
         return 0.0f;

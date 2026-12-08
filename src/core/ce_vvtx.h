@@ -1,10 +1,12 @@
 /* ce_vvtx.h - rusEFI's closed-loop VVT controller, up to 4 cams, as a library (universal C).
+ * Translated from rusEFI at 4185dc5 (files named below), (C) rusEFI contributors, GPL v3.
  * Translated from rusEFI firmware/controllers/actuators/vvt.cpp / vvt.h and
  * vvt_advanced_*.txt at 4185dc5. One ce_vx per cam (index 0..3 = bank 1 intake, bank 1
  * exhaust, bank 2 intake, bank 2 exhaust); the intake cams share target table 1 and the
  * PID/limits of "cam 0", the exhaust cams table 2 and "cam 1". Advanced mode: base duty
  * from oil pressure and P factor from the distance to target. Settings come from a
- * ce_vx_cfg (ce_vx_defaults()), the measurements from a ce_vx_in; the duty comes back
+ * ce_vx_cfg (ce_vx_defaults() = rusEFI's auxPid[0..1], vvtControlMinRpm,
+ * vvtActivationDelayMs and the table axes; the tables are zero), the measurements from a ce_vx_in; the duty comes back
  * in percent. cefi's own single-cam VVT (ce_aux.c, vvt_on) is unchanged. */
 #ifndef CE_VVTX_H
 #define CE_VVTX_H

@@ -10,26 +10,31 @@
 #include "ce_vvtx.h"
 #include "ce_fmath.h"
 #include "ce_fuel.h"
+#include "ce_ctlf.h"
 
 void ce_vx_defaults(ce_vx_cfg *c)
 {
     int i, k, j;
-    c->min_rpm = 0.0f;
+    c->min_rpm = 600.0f;                          /* vvtControlMinRpm = 600 */
     c->min_clt = 0.0f;
-    c->activation_delay_ms = 0.0f;
+    c->activation_delay_ms = 6000.0f;             /* vvtActivationDelayMs = 6000 */
     c->invert_intake = c->invert_exhaust = 0;
     c->advanced = 0;
     /* applyDefaultsOrFixAfterBurn: both limits zero restore -1000 / 1000 */
     c->itermin_intake = c->itermin_exhaust = -1000.0f;
     c->itermax_intake = c->itermax_exhaust = 1000.0f;
     for (k = 0; k < 2; k++) {
-        c->pid[k].p = c->pid[k].i = c->pid[k].d = c->pid[k].offset = 0.0f;
-        c->pid[k].period_ms = 10.0f;
-        c->pid[k].min_v = 0.0f;
-        c->pid[k].max_v = 100.0f;
+        /* auxPid[0]: "totally random values" in rusEFI; auxPid[1]: only the limits */
+        c->pid[k].p = k == 0 ? 2.0f : 0.0f;
+        c->pid[k].i = k == 0 ? 0.005f : 0.0f;
+        c->pid[k].d = 0.0f;
+        c->pid[k].offset = k == 0 ? 33.0f : 0.0f;
+        c->pid[k].period_ms = 0.0f;
+        c->pid[k].min_v = 10.0f;
+        c->pid[k].max_v = 90.0f;
+        ce_set_linear(c->tbl_load[k], CE_VX_TBL, 20.0f, 120.0f, 10.0f);   /* vvtTableNLoadBins */
+        ce_set_rpm_table_bin(c->tbl_rpm[k], CE_VX_TBL);                   /* vvtTableNRpmBins */
         for (i = 0; i < CE_VX_TBL; i++) {
-            c->tbl_load[k][i] = (float)i * 10.0f;
-            c->tbl_rpm[k][i] = (float)i * 1000.0f;
             for (j = 0; j < CE_VX_TBL; j++)
                 c->tbl[k][i * CE_VX_TBL + j] = 0.0f;
         }

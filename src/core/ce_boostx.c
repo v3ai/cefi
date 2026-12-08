@@ -22,11 +22,19 @@ static float clamp_percent(float v)
    targets it wraps (two's complement), which is what wrap = 1 does. */
 static float int8_half(float v, int wrap)
 {
-    p_s32 r = ce_f2i_round(v * 2.0f);
-    if (wrap)
-        r = ce_wrap(r + 128L, 256L) - 128L;
-    else
-        r = ce_clamp(r, -128L, 127L);
+    p_s32 r;
+    p_u32 u;
+    if (wrap) {
+        /* cefi: the float is bounded first (a huge PID max would overflow the int), then
+           the wrap is done in unsigned arithmetic (defined) */
+        v = ce_fclamp(v, -1000000.0f, 1000000.0f);
+        r = ce_f2i_round(v * 2.0f);
+        u = (p_u32)r & 0xFFu;
+        r = u > 127u ? (p_s32)u - 256 : (p_s32)u;
+    } else {
+        v = ce_fclamp(v, -64.0f, 63.5f);          /* the int8 range, in 0.5 steps */
+        r = ce_f2i_round(v * 2.0f);
+    }
     return (float)r * 0.5f;
 }
 
@@ -75,7 +83,8 @@ void ce_bx_defaults(ce_bx_cfg *c)
     c->min_tps = 30.0f;
     c->min_map = 110.0f;
     c->fast_dt = 0.005f;
-    c->cl_wrap = 1;                               /* rusEFI's int8 channel quirk, see closed_loop */
+    c->cl_wrap = 0;                               /* cefi: saturate; rusEFI's int8 wrap (+75 % reads -53 %)
+                                                   is cl_wrap = 1, used by the equivalence test */
 }
 
 void ce_bx_reset_lua(ce_bx *b)
@@ -228,7 +237,7 @@ int ce_bx_closed_loop(ce_bx *b, const ce_bx_in *in, float target, float map, flo
             ce_fpid_reset(&b->pid);
             b->should_reset_pid = 0;
         }
-        b->is_zero_rpm = in->rpm < 0.5f && in->rpm > -0.5f;    /* getOrZero(Rpm) == 0 */
+        b->is_zero_rpm = !(in->rpm < 0.0f || in->rpm > 0.0f);  /* getOrZero(Rpm) == 0 */
         if (b->is_zero_rpm) {
             ce_fpid_reset(&b->pid);
             v = 0.0f;

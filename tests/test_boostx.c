@@ -108,10 +108,13 @@ static void closed_loop_tests(void)
     FLT_EQ(v, 0.0f);
 
     /* TestClosedLoopUint8Overflow */
+    C.cl_wrap = 1;                                    /* rusEFI's int8 channel behaviour */
     C.closed_loop = 1;
     C.min_cl_map = 260.0f;
     in.rpm = 0.0f;
     CHECK(ce_bx_closed_loop(&B, &in, 350.0f, 100.0f, &v));
+    FLT_EQ(v, 0.0f);
+    CHECK(ce_bx_closed_loop(&B, &in, 350.0f, 50.0f, &v));   /* rusEFI's second rpm 0 check */
     FLT_EQ(v, 0.0f);
     in.rpm = 1000.0f;
     CHECK(ce_bx_closed_loop(&B, &in, 650.0f, 575.0f, &v));

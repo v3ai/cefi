@@ -1,4 +1,5 @@
 /* ce_igx.h - rusEFI's ignition advance and dwell logic as a library (universal C).
+ * Translated from rusEFI at 4185dc5 (files named below), (C) rusEFI contributors, GPL v3.
  * Translated from rusEFI firmware/controllers/algo/ignition/ignition_state.cpp (and
  * ignition_state.txt), controllers/engine_cycle/rotational_idle.cpp, and the dwell and
  * multispark parts of controllers/engine_cycle/spark_logic.cpp's inputs at 4185dc5:
@@ -11,8 +12,10 @@
  *   - per-cylinder trim tables, trailing spark table, spark hardware latency;
  *   - dwell: rpm table x battery-voltage multiplier curve, cranking dwell, duty mode;
  *   - multispark count; rotational idle (skip-fire) patterns.
- * Settings come from a ce_igx_cfg (ce_igx_defaults() = rusEFI's defaults, everything
- * optional OFF), the measurements from a ce_igx_in. cefi's own ignition (ce_engine.c)
+ * Settings come from a ce_igx_cfg (ce_igx_defaults() = the values of rusEFI's setDefaultIgnition,
+ * setDefaultCranking and the idle TPS threshold: tables and axes, dwell curve, multispark
+ * numbers, trims, blends; every enable bit OFF. The IAT timing table is non-zero as in
+ * rusEFI, where it has no enable bit), the measurements from a ce_igx_in. cefi's own ignition (ce_engine.c)
  * is unchanged: this library has no tune page fields yet. */
 #ifndef CE_IGX_H
 #define CE_IGX_H

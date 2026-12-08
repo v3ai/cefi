@@ -1,7 +1,7 @@
 /* ce_ctlf.h - rusEFI's float controller helpers (universal C): the Pid class and the
  * 2-D table lookup. Translated from rusEFI firmware/util/math/efi_pid.{h,cpp} and
- * firmware/libfirmware/util/include/rusefi/interpolation.h at 4185dc5. The libraries
- * ce_idlex / ce_boostx / ce_vvtx / ce_ignx are built on these. */
+ * firmware/libfirmware/util/include/rusefi/interpolation.h at 4185dc5, (C) rusEFI contributors, GPL v3. The libraries
+ * ce_idlex / ce_boostx / ce_vvtx / ce_igx are built on these. */
 #ifndef CE_CTLF_H
 #define CE_CTLF_H
 
@@ -31,7 +31,7 @@ typedef struct ce_fpid {
     int kind;                         /* CE_FPID_* */
     float target, input, output;      /* pid_state_s */
     float i_term, d_term, prev_err;
-    long reset_counter;
+    p_u32 reset_counter;               /* unsigned: wraps without UB (rusEFI: int) */
     float err_amp;                    /* errorAmplificationCoef */
     float i_term_min, i_term_max;
     int cond_integration;             /* conditionalIntegration */
@@ -39,7 +39,7 @@ typedef struct ce_fpid {
     float deriv_filter_loss;
     float cic_buf[CE_FPID_CIC_SIZE];  /* PidCic */
     float cic_inv;
-    long cic_count;
+    p_u32 cic_count;                  /* unsigned; 2^32 is a multiple of 32*32 so the bucket position is continuous across the wrap */
 } ce_fpid;
 
 /* initPidClass(): kind = CE_FPID_*; the cfg must outlive the pid (it is read live,
@@ -56,6 +56,13 @@ void  ce_fpid_set_err_amp(ce_fpid *p, float coef);
 int   ce_fpid_same(const ce_fpid *p, const ce_fpid_cfg *other);
 /* GET_PERIOD_LIMITED * 0.001 */
 float ce_fpid_period_s(const ce_fpid_cfg *c);
+
+/* rusEFI's table_helper.h setLinearCurve(array, from, to, precision) and setRpmBin /
+   setRpmTableBin (800 .. 7000): the default-axis builders the rusEFI defaults use. A
+   2-entry rpm axis is {idle - 150, top} (rusEFI divides by zero there). */
+void  ce_set_linear(float *a, int n, float from, float to, float precision);
+void  ce_set_rpm_bin(float *a, int n, float idle_rpm, float top_rpm);
+void  ce_set_rpm_table_bin(float *a, int n);
 
 /* interpolate3d(table[rows][cols], rowBins, y, colBins, x): rusEFI's argument order
    (the table is table[row * cols + col]; rows follow y) */

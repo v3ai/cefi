@@ -479,18 +479,26 @@ static void extras(void)
     float v;
     int i, j;
 
-    /* CylinderTimingTrim: the trim tables of cylinders 0..3 give -4, -2, 2, 4 */
+    /* CylinderTimingTrim (rusEFI: base timing 15, trims -4, -2, 2, 4 -> 11, 13, 17, 19) */
     fresh();
+    whole_table(15.0f);
+    in_clear(&in);
+    in.rpm = 3000.0f;
+    in.load = 60.0f;
     for (i = 0; i < CE_IGX_TRIM_N * CE_IGX_TRIM_N; i++) {
         C.trim[0][i] = -4.0f;
         C.trim[1][i] = -2.0f;
         C.trim[2][i] = 2.0f;
         C.trim[3][i] = 4.0f;
     }
-    FLT_NEAR(10.0f + ce_igx_cyl_trim(&G, 0, 3000.0f, 60.0f), 6.0f, 0.0001f);
-    FLT_NEAR(10.0f + ce_igx_cyl_trim(&G, 1, 3000.0f, 60.0f), 8.0f, 0.0001f);
-    FLT_NEAR(10.0f + ce_igx_cyl_trim(&G, 2, 3000.0f, 60.0f), 12.0f, 0.0001f);
-    FLT_NEAR(10.0f + ce_igx_cyl_trim(&G, 3, 3000.0f, 60.0f), 14.0f, 0.0001f);
+    {
+        float base = ce_igx_get_advance(&G, &in);   /* the engine's advance before the per-cylinder trim */
+        FLT_NEAR(base, 15.0f, 0.0001f);
+        FLT_NEAR(base + ce_igx_cyl_trim(&G, 0, in.rpm, in.load), 11.0f, 0.0001f);
+        FLT_NEAR(base + ce_igx_cyl_trim(&G, 1, in.rpm, in.load), 13.0f, 0.0001f);
+        FLT_NEAR(base + ce_igx_cyl_trim(&G, 2, in.rpm, in.load), 17.0f, 0.0001f);
+        FLT_NEAR(base + ce_igx_cyl_trim(&G, 3, in.rpm, in.load), 19.0f, 0.0001f);
+    }
     FLT_EQ(ce_igx_cyl_trim(&G, 12, 3000.0f, 60.0f), 0.0f);      /* out of range: no trim */
 
     /* corrections: IAT (load x IAT), CLT (load x CLT), idle timing PID, retards */

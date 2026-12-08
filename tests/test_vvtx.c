@@ -47,6 +47,11 @@ static void setpoint_tests(void)
     ce_vx_fast_gates(&V, &in);
     CHECK(ce_vx_setpoint(&V, &in, &v));
     FLT_EQ(v, 20.0f);
+    /* EXPECT_CALL(pwm, setSimplePwmDutyCycle(0.730005f)): rusEFI's default auxPid[0]
+       (P 2, I 0.005, offset 33) with the plant at 0 and the 5 ms minimal period gives
+       2 * 20 + 0.005 * 0.005 * 20 + 33 = 73.0005 % */
+    ce_vx_init(&V, &C, 0);
+    FLT_EQ(ce_vx_fast(&V, &in), 73.0005f);
 
     /* ActivationDelayRetainsFractionalSeconds */
     ce_vx_defaults(&C);
@@ -141,6 +146,7 @@ static void setpoint_tests(void)
     /* the cam type picks the table: intake cams table 1, exhaust cams table 2 */
     ce_vx_defaults(&C);
     C.min_rpm = 0.0f;
+    C.activation_delay_ms = 0.0f;                     /* rusEFI's default is 6000 */
     C.advanced = 1;
     {
         int i;
@@ -380,6 +386,7 @@ static void output_tests(void)
     ce_vx_defaults(&C);
     pid_cfg(&C.pid[0], 1.0f, 0.0f, 0.0f, 0.0f, 10.0f, 0.0f, 100.0f);
     C.min_rpm = 500.0f;
+    C.activation_delay_ms = 0.0f;                     /* rusEFI's default is 6000 */
     set_table(&C, 20.0f);
     ce_vx_init(&V, &C, 0);
     in.plant_ok = 0;

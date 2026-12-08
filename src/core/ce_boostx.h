@@ -1,4 +1,5 @@
 /* ce_boostx.h - rusEFI's boost controller as a library (universal C).
+ * Translated from rusEFI at 4185dc5 (files named below), (C) rusEFI contributors, GPL v3.
  * Translated from rusEFI firmware/controllers/actuators/boost_control.cpp at 4185dc5.
  * Open loop table (rpm x load axis) with CLT/IAT multipliers, two open-loop blends and
  * a gear adder; closed loop target table with two blends and CLT/IAT adders; PID on MAP
@@ -73,7 +74,8 @@ typedef struct ce_bx {
     float blend_cl_out[CE_BX_BLENDS], blend_ol_out[CE_BX_BLENDS];
 } ce_bx;
 
-/* rusEFI's defaults (setDefaultBoostParameters, BoostController::setDefaultConfiguration);
+/* rusEFI's defaults (setDefaultBoostParameters, BoostController::setDefaultConfiguration), except
+   cl_wrap = 0 (saturate; rusEFI's int8 wrap is cl_wrap = 1);
    the tables get setRpmTableBin / setLinearCurve and the closed loop table = load bin */
 void ce_bx_defaults(ce_bx_cfg *c);
 /* init(): cfg must outlive the controller */

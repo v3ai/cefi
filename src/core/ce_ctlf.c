@@ -5,7 +5,9 @@
  * Pid / PidCic / PidIndustrial are one struct with a kind field (the virtual calls become
  * a switch); warnings are dropped; std::min is ce_fmin; DBL_EPSILON is written as a
  * float literal (the comparison is the same for any float that matters); a dTime <= 0
- * skips the D quotient (rusEFI computes it first and then ignores it). */
+ * skips the D quotient (rusEFI computes it first and then ignores it); cic_count and
+ * reset_counter are unsigned (rusEFI: int, overflow is UB); PidIndustrial's division by
+ * p == 0 or by td + dTime/loss == 0 falls back to the loss -> 0 limit. */
 #include "ce_ctlf.h"
 #include "ce_fmath.h"
 #include "ce_fuel.h"      /* ce_fx_interp (interpolate2d), ce_fx_interp_clamped */
@@ -71,12 +73,12 @@ static void update_i_term(ce_fpid *p, float value)
     const ce_fpid_cfg *c = p->cfg;
     if (p->kind == CE_FPID_CIC) {
         /* PidCic::updateITerm: cascaded integrator-comb */
-        long pos, prev;
+        p_u32 pos, prev;
         float sum = 0.0f;
         int i;
         p->cic_count++;
-        pos = (p->cic_count >> CE_FPID_CIC_SHIFT) % CE_FPID_CIC_SIZE;
-        prev = ((p->cic_count - 1) >> CE_FPID_CIC_SHIFT) % CE_FPID_CIC_SIZE;
+        pos = (p->cic_count >> CE_FPID_CIC_SHIFT) % (p_u32)CE_FPID_CIC_SIZE;
+        prev = ((p->cic_count - 1u) >> CE_FPID_CIC_SHIFT) % (p_u32)CE_FPID_CIC_SIZE;
         if (prev != pos)
             p->cic_buf[pos] = 0.0f;
         p->cic_buf[pos] += value;
@@ -128,9 +130,20 @@ static float industrial_out(ce_fpid *p, float target, float input, float dtime)
     error = (target - input) * p->err_amp;
     p_term = c->p * error;
     if (ce_fabs(p->deriv_filter_loss) > 2.220446e-16f) {
-        float td = c->d / c->p;
-        ad = td / (td + dtime / p->deriv_filter_loss);
-        bd = c->p * ad / p->deriv_filter_loss;
+        float td = 0.0f, den = 0.0f;
+        int ok = c->p < 0.0f || c->p > 0.0f;
+        if (ok) {
+            td = c->d / c->p;
+            den = td + dtime / p->deriv_filter_loss;
+            ok = den < 0.0f || den > 0.0f;
+        }
+        if (ok) {
+            ad = td / den;
+            bd = c->p * ad / p->deriv_filter_loss;
+        } else {                                  /* cefi: p == 0 or den == 0: the loss -> 0 limit, no division by zero */
+            ad = 0.0f;
+            bd = dtime > 0.0f ? c->d / dtime : 0.0f;
+        }
     } else {
         ad = 0.0f;
         bd = dtime > 0.0f ? c->d / dtime : 0.0f;   /* cefi: no division by zero */
@@ -258,4 +271,38 @@ void ce_blend_calc(const ce_blend_cfg *cfg, float rpm, float load, int param_ok,
     out->bias = factor;
     out->value = (1.0f / 100.0f) * factor * table_value;   /* BLEND_PERCENT_TO_RATIO */
     out->y_axis = load;
+}
+
+/* efiRound(value, precision) without a negative zero (fixNegativeZero) */
+static float efi_round(float value, float precision)
+{
+    float r = (float)ce_f2i_round(value / precision) * precision;
+    return r + 0.0f;                              /* -0.0f + 0.0f is +0.0f */
+}
+
+void ce_set_linear(float *a, int n, float from, float to, float precision)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        /* interpolateMsg("setLinearCurve", 0, from, n - 1, to, i); a single entry is `from` */
+        float v = n > 1 ? from + (to - from) * (float)i / (float)(n - 1) : from;
+        a[i] = efi_round(v, precision);
+    }
+}
+
+void ce_set_rpm_bin(float *a, int n, float idle_rpm, float top_rpm)
+{
+    int i, step;
+    a[0] = idle_rpm - 150.0f;                     /* special handling of the first two cells */
+    if (n > 2) {
+        step = (int)(efi_round((top_rpm - idle_rpm) / (float)(n - 2), 50.0f) - 150.0f);
+        for (i = 1; i < n - 1; i++)
+            a[i] = idle_rpm + (float)(step * (i - 1));
+    }
+    a[n - 1] = top_rpm;
+}
+
+void ce_set_rpm_table_bin(float *a, int n)
+{
+    ce_set_rpm_bin(a, n, 800.0f, 7000.0f);        /* DEFAULT_RPM_AXIS_HIGH_VALUE */
 }

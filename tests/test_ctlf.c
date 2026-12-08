@@ -273,6 +273,30 @@ static void cic(void)
     CHECK(ce_fpid_same(&pid, &c));                   /* same cfg object: always the same */
 }
 
+/* the CIC counter is unsigned: it wraps without undefined behaviour and the bucket position
+   (count >> 5) % 32 continues across the wrap; a PidIndustrial with p == 0 does not divide by 0 */
+static void wrap_and_zero_p(void)
+{
+    ce_fpid_cfg c;
+    ce_fpid pid;
+    int i;
+    cfg_set(&c, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, -100.0f, 100.0f);
+    ce_fpid_init(&pid, &c, CE_FPID_CIC);
+    pid.cic_count = 0xFFFFFFF0u;
+    pid.reset_counter = 0xFFFFFFFFu;
+    for (i = 0; i < 70; i++)
+        tf_mix(ce_fpid_out(&pid, 10.0f, 0.0f, 1.0f));
+    CHECK(pid.cic_count == 70u - 16u);
+    CHECK(pid.i_term > 0.0f && pid.i_term <= 320.0f);
+    ce_fpid_reset(&pid);
+    CHECK(pid.reset_counter == 0u);
+
+    cfg_set(&c, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, -1000.0f, 1000.0f);
+    ce_fpid_init(&pid, &c, CE_FPID_INDUSTRIAL);
+    pid.deriv_filter_loss = 2.0f;
+    FLT_NEAR(ce_fpid_out(&pid, 10.0f, 0.0f, 0.1f), 100.0f, 0.001f);
+}
+
 void test_ctlf(void)
 {
     scheduled_p();
@@ -283,4 +307,5 @@ void test_ctlf(void)
     interp3d();
     blend();
     cic();
+    wrap_and_zero_p();
 }

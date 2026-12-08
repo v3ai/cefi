@@ -28,36 +28,43 @@ static int is_zero(float x)
 void ce_ix_defaults(ce_ix_cfg *c)
 {
     int i, j;
-    c->idle_mode = CE_IX_MODE_AUTO;
+    c->idle_mode = CE_IX_MODE_AUTO;               /* deviation: rusEFI's default is IM_MANUAL; the library is
+                                                     only used when wired, and closed loop is its point */
     c->ac_idle_rpm_target = 0.0f;
     c->rpm_upper_limit = 300.0f;                  /* setDefaultIdleParameters */
     c->return_target_ramp = 0;
     c->return_target_ramp_duration = 3.0f;
-    for (i = 0; i < CE_IX_CLT; i++) {
-        c->clt_idle_rpm_bins[i] = (float)(i * 10 - 30);
-        c->clt_idle_rpm[i] = 1000.0f;
-        c->coast_bins[i] = (float)(i * 100);
-        c->coast_vals[i] = 0.0f;
+    {   /* setDefaultIdleSpeedTarget (CLT_CURVE_SIZE == 16) */
+        static const float clt_bins[CE_IX_CLT] = { -30.0f, -20.0f, -10.0f, 0.0f, 10.0f, 20.0f, 30.0f,
+            40.0f, 50.0f, 60.0f, 70.0f, 80.0f, 90.0f, 100.0f, 110.0f, 120.0f };
+        static const float clt_rpm[CE_IX_CLT] = { 1350.0f, 1350.0f, 1300.0f, 1200.0f, 1150.0f, 1100.0f,
+            1050.0f, 1000.0f, 1000.0f, 950.0f, 950.0f, 930.0f, 900.0f, 900.0f, 1000.0f, 1100.0f };
+        for (i = 0; i < CE_IX_CLT; i++) {
+            c->clt_idle_rpm_bins[i] = clt_bins[i];
+            c->clt_idle_rpm[i] = clt_rpm[i];
+            c->coast_vals[i] = 0.0f;
+        }
     }
-    for (i = 0; i < CE_IX_CRANK; i++) {
-        c->crank_bins[i] = (float)(i * 20 - 40);
+    ce_set_linear(c->coast_bins, CE_IX_CLT, 0.0f, 8000.0f, 1.0f);   /* iacCoastingRpmBins */
+    /* setDefaultCranking: cltCrankingCorr 50 % over CLT_CURVE_RANGE_FROM (-40) .. 100;
+       afterCrankingIACtaperDuration 200 over the same range ("should be 100 once tune is better") */
+    ce_set_linear(c->crank_bins, CE_IX_CRANK, -40.0f, 100.0f, 1.0f);
+    ce_set_linear(c->taper_bins, CE_IX_TAPER, -40.0f, 100.0f, 1.0f);
+    for (i = 0; i < CE_IX_CRANK; i++)
         c->crank_corr[i] = 50.0f;
-    }
-    for (i = 0; i < CE_IX_TAPER; i++) {
-        c->taper_bins[i] = (float)(i * 30 - 30);
-        c->taper_duration[i] = 50.0f;
-    }
-    c->corr_rpm_bins[0] = 0.0f;
-    c->corr_rpm_bins[1] = 1000.0f;
-    for (j = 0; j < CE_IX_CORR_CLT; j++)
-        c->corr_clt_bins[j] = (float)(j * 20 - 30);
-    for (i = 0; i < CE_IX_CORR_RPM * CE_IX_CORR_CLT; i++)
-        c->corr_table[i] = 30.0f;
+    for (i = 0; i < CE_IX_TAPER; i++)
+        c->taper_duration[i] = 200.0f;
+    /* setDefaultIdleOpenLoopParameters: rpmIdleCorrBins = setRpmTableBin (a 2-entry axis is
+       {650, 7000}), cltIdleCorrBins -40 .. 140 (precision 10), every row 75 -> 50 (precision 5) */
+    ce_set_rpm_table_bin(c->corr_rpm_bins, CE_IX_CORR_RPM);
+    ce_set_linear(c->corr_clt_bins, CE_IX_CORR_CLT, -40.0f, 140.0f, 10.0f);
+    for (i = 0; i < CE_IX_CORR_RPM; i++)
+        ce_set_linear(&c->corr_table[i * CE_IX_CORR_CLT], CE_IX_CORR_CLT, 75.0f, 50.0f, 5.0f);
     c->ac_extra_offset = c->fan1_extra = c->fan2_extra = 0.0f;
     c->park_neutral_offset = 0.0f;
     c->als_idle_add = 0.0f;
     c->iac_by_tps_taper = 0.0f;
-    c->tps_threshold = 2.0f;
+    c->tps_threshold = 5.0f;                      /* idlePidDeactivationTpsThreshold = 5 */
     c->hold_time = c->decay_time = 0.0f;
     c->air_by_rpm_taper = 0.0f;
     c->use_table_for_coasting = 0;
@@ -69,13 +76,13 @@ void ce_ix_defaults(ce_ix_cfg *c)
     c->use_cic = 0;
     c->antiwindup_freq = 0.0f;
     c->deriv_filter_loss = 0.0f;
-    c->rpm_pid.p = 0.01f;                         /* setDefaultIdleParameters */
-    c->rpm_pid.i = 0.05f;
+    c->rpm_pid.p = 0.05f;                         /* setDefaultEngineConfiguration (it overrides */
+    c->rpm_pid.i = 0.002f;                        /* setDefaultIdleParameters' 0.01 / 0.05) */
     c->rpm_pid.d = 0.0f;
     c->rpm_pid.offset = 0.0f;
     c->rpm_pid.period_ms = 0.0f;
-    c->rpm_pid.min_v = -50.0f;                    /* not set by rusEFI's defaults; the tune's */
-    c->rpm_pid.max_v = 50.0f;
+    c->rpm_pid.min_v = -20.0f;
+    c->rpm_pid.max_v = 20.0f;
     c->iterm_min = -20.0f;
     c->iterm_max = 20.0f;
     c->use_mult_table = 0;

@@ -1,4 +1,5 @@
 /* ce_idlex.h - rusEFI's idle controller as a library (universal C).
+ * Translated from rusEFI at 4185dc5 (files named below), (C) rusEFI contributors, GPL v3.
  * Translated from rusEFI firmware/controllers/actuators/idle_thread.cpp, idle_thread.h and
  * idle_state.txt at 4185dc5: target rpm vs CLT with A/C bump and the return ramp, the
  * phases (cranking, crank-to-idle taper, idling, coasting, running) with entry/exit
@@ -7,7 +8,9 @@
  * table), the closed-loop rpm PID (industrial or CIC) with dead zone, low-rpm boost,
  * damped restart, PID multiplier table and TPS taper, and the idle timing PID with soft
  * entry. Not translated: modeled-flow idle, LTIT, and the stepper/DC hardware drivers.
- * Settings come from a ce_ix_cfg (ce_ix_defaults()), the engine's state from ce_ix_env,
+ * Settings come from a ce_ix_cfg (ce_ix_defaults() = rusEFI's setDefaultEngineConfiguration idle
+ * values, setDefaultIdleParameters, setDefaultIdleSpeedTarget, setDefaultCranking's IAC curves and
+ * setDefaultIdleOpenLoopParameters; idle_mode stays AUTO, see the .c), the engine's state from ce_ix_env,
  * the measurements as arguments; cefi's own idle (ce_aux.c) is unchanged. */
 #ifndef CE_IDLEX_H
 #define CE_IDLEX_H

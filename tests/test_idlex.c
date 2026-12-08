@@ -421,6 +421,7 @@ static void pipeline(void)
     X.env.now_us = 10000000u;
     C.max_vss = 0.0f;
     C.dead_zone = 0.0f;
+    C.tps_threshold = 2.0f;                          /* the 37.5 below is 1 - 0.5 / 2; rusEFI's default is 5 */
     pos = ce_ix_position(&X, 950.0f, 37.0f, 1, 0.5f, 15.0f, 0.0f);
     EQ(X.last_phase, CE_IX_IDLING);
     FLT_EQ(pos, 75.0f);                              /* the PID restarts damped */
