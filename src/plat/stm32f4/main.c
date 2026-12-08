@@ -6,6 +6,7 @@
 #include "hw.h"
 #include "usb.h"
 #include "ce_engine.h"
+#include "ce_etype.h"
 #include "ce_can.h"
 #include "ce_mlg.h"
 #include "ce_ts.h"
@@ -226,6 +227,15 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
         if (!engine_stopped())
             return CE_TS_BUSY;
         if (!ce_cfg_preset(&cand, (int)idx))
+            return CE_TS_RANGE;
+        ce_cfg_encode(&cand, page);       /* in RAM; "burn" keeps it */
+        page_dirty = 1;
+        return CE_TS_OK;
+    }
+    if (sub == CE_CMD_ETYPE) {            /* idx: a rusEFI engine_type (ce_etype.h) */
+        if (!engine_stopped())
+            return CE_TS_BUSY;
+        if (!ce_etype_apply(&cand, (int)idx))
             return CE_TS_RANGE;
         ce_cfg_encode(&cand, page);       /* in RAM; "burn" keeps it */
         page_dirty = 1;

@@ -71,6 +71,7 @@ int main(void)
     test_stim();
     test_board_miata();
     test_board_proteus();
+    test_etype();
     test_board_frankenso_na6();
     test_board_hellen_small_can_board();
     test_board_hellen_miata_nb2();
