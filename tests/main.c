@@ -67,6 +67,7 @@ int main(void)
     test_dtc();
     test_misfire();
     test_dspk();
+    test_knockc();
     test_ts();
     test_feat();
     test_rfuel();
