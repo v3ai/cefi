@@ -59,7 +59,7 @@ typedef struct ce_isotp {
     int bus;
     p_u32 rx_id, tx_id;
     int tx_ext;                    /* IS_EXT_RANGE_ID(txFrameId) */
-    int hdr;                       /* isoHeaderByteIndex: vendor bytes before the ISO-TP bytes */
+    int hdr;                       /* isoHeaderByteIndex: vendor bytes before the ISO-TP bytes; 0..5, clamped on use */
     unsigned char pad;             /* paddingByte, 0x0A */
     p_u32 fc_ms;                   /* wait for a flow control frame; rusEFI passes a timeout */
     p_u32 cr_ms;                   /* wait for the next consecutive frame; ISO 15765-2 N_Cr 1000 */
@@ -67,7 +67,7 @@ typedef struct ce_isotp {
     unsigned char *rxbuf; size_t rxcap;
 
     /* sender */
-    int tx_state;                  /* 0 idle, 1 sending consecutive frames, 2 waiting for flow control */
+    int tx_state;                  /* 0 idle, 1 first/single frame due, 2 consecutive frames, 3 waiting for flow control */
     size_t tx_len, tx_off;
     int tx_idx, tx_block, tx_in_block;
     p_u32 tx_sep_ms, tx_next_ms, tx_t0;
@@ -125,6 +125,9 @@ void ce_isotp_rx_poll(ce_isotp *it, p_u32 now_ms);
 /* 1 when a whole message is in rxbuf, length in *len; not cleared until ce_isotp_rx_done */
 int ce_isotp_rx_ready(const ce_isotp *it, size_t *len);
 void ce_isotp_rx_done(ce_isotp *it);
+/* 1 if the ready message was longer than rxcap and was truncated (rusEFI's readTimeout
+   returns 1 for it) */
+int ce_isotp_rx_overflow(const ce_isotp *it);
 /* read up to n bytes of the ready message (the stream view, streamReceiveTimeout); the
    message is released once all of it was read. Returns the bytes copied. */
 size_t ce_isotp_read(ce_isotp *it, unsigned char *buf, size_t n);
@@ -133,7 +136,10 @@ void ce_isotp_reset(ce_isotp *it);          /* CanStreamerState::reset: both dir
 /* ---- stream (TunerStudio over CAN) ---- */
 /* Add bytes to the TX FIFO; whenever it would fill it is sent as one message
    (streamAddToTxTimeout). Returns the bytes taken: less than n only if a full FIFO could
-   not go out because the last message is still being sent (call again with the rest). */
+   not go out because the last message is still being sent (call again with the rest).
+   Needs txcap >= CE_ISOTP_FIFO, else it always returns a short count. A message dropped
+   by a flow control timeout is reported by ce_isotp_tx_error only (rusEFI returns
+   CAN_MSG_TIMEOUT to the caller). */
 size_t ce_isotp_stream_add(ce_isotp *it, const unsigned char *data, size_t n, p_u32 now_ms);
 /* send what is in the FIFO (streamFlushTx); 1 when done or empty, 0 if the sender is busy */
 int ce_isotp_stream_flush(ce_isotp *it, p_u32 now_ms);

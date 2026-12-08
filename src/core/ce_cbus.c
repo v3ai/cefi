@@ -14,6 +14,7 @@ void ce_cb_defaults(ce_cb_cfg *c)
         c->listen[i] = 0;
     }
     c->write_on = 1;
+    c->read_on = 1;                        /* canReadEnabled */
     c->nbuses = 2;                    /* EFI_CAN_BUS_COUNT 2 */
 }
 
@@ -106,6 +107,8 @@ int ce_cb_set_baud(ce_cb *s, int bus, int baud)
 {
     if (bus < 0 || bus >= (int)s->cfg.nbuses || baud < 0 || baud >= CE_CB_NBAUD)
         return 0;
+    if (s->cfg.baud[bus] == (unsigned char)baud)
+        return 0;                          /* unchanged: nothing to restart */
     s->cfg.baud[bus] = (unsigned char)baud;
     return 1;
 }
@@ -189,6 +192,8 @@ unsigned ce_cb_round_interval(unsigned period_ms)
 unsigned ce_cb_cycle(ce_cb *s, p_u32 now_ms)
 {
     unsigned fl;
+    if (!s->cfg.write_on)
+        return 0;                          /* canWriteEnabled off: no periodic traffic */
     if (!s->cycle_started) {
         s->cycle_started = 1;
         s->next_cycle_ms = now_ms;                 /* `previous`: the cycle that last ran */
@@ -245,6 +250,8 @@ void ce_cb_rx(ce_cb *s, int bus, const ce_can_frame *f, p_u32 now_ms)
 {
     int i;
     if (bus < 0 || bus >= CE_CB_BUSES)
+        return;
+    if (!s->cfg.read_on)
         return;
     s->rx[bus]++;
     for (i = 0; i < CE_CB_LISTENERS; i++) {

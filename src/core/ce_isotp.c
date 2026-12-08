@@ -7,12 +7,20 @@
  * units are rounded up to 1 ms (the loop's resolution); a consecutive frame out of
  * sequence drops the message (as CanStreamerState::receiveFrame, not the early return of
  * IsoTpRx::readTimeout); a message that is ready and unread is not overwritten by a new
- * one. */
+ * one; WAIT follows sendDataTimeout's count (three WAITs allowed), not writeTimeout's (two);
+ * hdr is clamped to 0..5. */
 #include "ce_isotp.h"
 
 static int imin(int a, int b)
 {
     return a < b ? a : b;
+}
+
+/* the vendor header is at most 5 bytes (a frame has 8; the ISO-TP header needs up to 3):
+   a larger or negative value is clamped, so no frame access can run out of bounds */
+static int hdr_of(const ce_isotp *it)
+{
+    return it->hdr < 0 ? 0 : (it->hdr > 5 ? 5 : it->hdr);
 }
 
 void ce_isotp_init(ce_isotp *it, int bus, p_u32 rx_id, p_u32 tx_id,
@@ -58,7 +66,7 @@ void ce_isotp_reset(ce_isotp *it)
 int ce_isotp_frame(const ce_isotp *it, const ce_isotp_hdr *h, const unsigned char *data, int num,
                    ce_can_frame *out)
 {
-    int off, nb, i, hd = it->hdr;
+    int off, nb, i, hd = hdr_of(it);
 
     switch (h->type) {
     case CE_ISOTP_SINGLE:
@@ -166,7 +174,7 @@ int ce_isotp_tx_error(const ce_isotp *it)
 
 int ce_isotp_poll(ce_isotp *it, p_u32 now_ms, ce_can_frame *out, int max)
 {
-    int n = 0, hd = it->hdr;
+    int n = 0, hd = hdr_of(it);
     ce_isotp_hdr h;
 
     if (max < 1 || it->tx_state == 0)
@@ -230,7 +238,7 @@ int ce_isotp_poll(ce_isotp *it, p_u32 now_ms, ce_can_frame *out, int max)
 
 static void got_flow(ce_isotp *it, const ce_can_frame *f, p_u32 now_ms)
 {
-    int hd = it->hdr, status;
+    int hd = hdr_of(it), status;
     unsigned st;
 
     if (it->tx_state != 3)                 /* a stale acknowledgement authorises nothing */
@@ -300,7 +308,7 @@ static void rx_abort(ce_isotp *it, int err)
 
 int ce_isotp_rx(ce_isotp *it, const ce_can_frame *f, p_u32 now_ms, ce_can_frame *fc)
 {
-    int hd = it->hdr, type, avail, nb, total;
+    int hd = hdr_of(it), type, avail, nb, total;
 
     if (f->len < 1 + hd)
         return 0;
@@ -382,6 +390,11 @@ int ce_isotp_rx_ready(const ce_isotp *it, size_t *len)
     if (it->rx_ready && len != NULL)
         *len = it->rx_len;
     return it->rx_ready;
+}
+
+int ce_isotp_rx_overflow(const ce_isotp *it)
+{
+    return it->rx_overflow;
 }
 
 void ce_isotp_rx_done(ce_isotp *it)

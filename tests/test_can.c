@@ -642,6 +642,164 @@ static void test_isotp(void)
     EQ(ce_isotp_tx_busy(&a), 0);
 }
 
+/* TestCanStreamerState::test: parts added, nexp frames out (padding 0), the frames fed
+   back, and read in the given chunks */
+static void stream_case(const char **parts, int np, const unsigned char (*exp)[8], int nexp,
+                        int fifo_left, const int *chunks, int nch)
+{
+    static unsigned char txb[256], rxb[256], txb2[256], rxb2[256];
+    ce_isotp a, b;
+    ce_can_frame fr[8], fc;
+    unsigned char got[64], want[64];
+    p_u32 t = 100;
+    size_t len;
+    int i, k, n, total = 0, rd = 0;
+
+    ce_isotp_init(&a, 0, 10, 10, txb, sizeof(txb), rxb, sizeof(rxb));
+    a.pad = 0;
+    for (i = 0; i < np; i++) {
+        size_t l = strlen(parts[i]);
+        memcpy(want + total, parts[i], l);
+        total += (int)l;
+        ce_isotp_stream_add(&a, (const unsigned char *)parts[i], l, t);
+    }
+    EQ(a.fifo_n, fifo_left);
+    ce_isotp_stream_flush(&a, t);
+    n = drive(&a, fr, 8, 0, 0, &t);
+    EQ(n, nexp);
+    for (i = 0; i < n && i < nexp; i++)
+        CHECK(frame_is(&fr[i], 10, 0, exp[i][0], exp[i][1], exp[i][2], exp[i][3], exp[i][4],
+                       exp[i][5], exp[i][6], exp[i][7]));
+    ce_isotp_init(&b, 0, 10, 10, txb2, sizeof(txb2), rxb2, sizeof(rxb2));
+    for (i = 0; i < n; i++)
+        ce_isotp_rx(&b, &fr[i], t, &fc);
+    EQ(ce_isotp_rx_ready(&b, &len), 1);
+    EQ(len, total);
+    for (k = 0; k < nch; k++) {
+        EQ(ce_isotp_read(&b, got + rd, (size_t)chunks[k]), chunks[k]);
+        rd += chunks[k];
+    }
+    EQ(rd, total);
+    CHECK(memcmp(got, want, (size_t)total) == 0);
+    EQ(ce_isotp_rx_ready(&b, &len), 0);
+}
+
+static void test_isotp2(void)
+{
+    static const unsigned char f7[1][8] = {{7, '0', '1', '2', '3', '4', '5', '6'}};
+    static const unsigned char f11[2][8] = {{0x10, 0x0B, '0', '1', '2', '3', '4', '5'},
+                                            {0x21, '6', '7', '8', '9', 'A', 0, 0}};
+    static const unsigned char f14[3][8] = {{0x10, 0x0E, '0', '1', '2', '3', '4', '5'},
+                                            {0x21, '6', 'A', 'B', 'C', 'D', 'E', 'F'},
+                                            {0x22, 'G', 0, 0, 0, 0, 0, 0}};
+    static const char *p7[1] = {"0123456"};
+    static const char *p11[1] = {"0123456789A"};
+    static const char *p14s[2] = {"0123456ABC", "DEFG"};
+    static const char *p14i[2] = {"012", "3456ABCDEFG"};
+    static const int c1[7] = {1, 1, 1, 1, 1, 1, 1};
+    static const int c254[3] = {2, 5, 4};
+    static const int c77[2] = {7, 7};
+    static const int c14[1] = {14};
+    static unsigned char txb[256], rxb[256];
+    ce_isotp a;
+    ce_can_frame fr[4], fc, x;
+    static const unsigned char req[10] = {0x23, 0x44, 0xFF, 0xF8, 0x9B, 0xCD, 0, 0, 0, 2};
+    unsigned char got[16];
+    p_u32 t = 100;
+    size_t len;
+    int i, n, bs;
+
+    stream_case(p7, 1, f7, 1, 7, c1, 7);         /* test1Frame: seven 1-byte reads */
+    stream_case(p11, 1, f11, 2, 11, c254, 3);    /* test2Frames: 11 bytes read as 2, 5, 4 */
+    stream_case(p14s, 2, f14, 3, 14, c14, 1);    /* testIrregularSplits: "0123456ABC" + "DEFG" */
+    stream_case(p14i, 2, f14, 3, 14, c77, 2);    /* testIrregularSplits: 3 + 11, read as 7 + 7 */
+
+    /* --- IsoTpWrite.DodgeReadAcceptsBlockSizeEight / UnlimitedBlockSize: ids 0x7E9 / 0x7E1,
+       the flow control with BS 8 (or 0) lets the 10 byte request out in two frames. In cefi
+       the flow control must arrive while the sender waits (a stale one authorises nothing,
+       as in IsoTpFlowControl.StaleAcknowledgement...), so it is fed after the first frame. */
+    for (bs = 8; bs >= 0; bs -= 8) {
+        ce_isotp_init(&a, 0, 0x7E9, 0x7E1, txb, sizeof(txb), rxb, sizeof(rxb));
+        a.pad = 0;
+        EQ(ce_isotp_send(&a, req, 10, t), 10);
+        n = ce_isotp_poll(&a, t, fr, 4);
+        EQ(n, 1);
+        CHECK(frame_is(&fr[0], 0x7E1, 0, 0x10, 0x0A, 0x23, 0x44, 0xFF, 0xF8, 0x9B, 0xCD));
+        mk(&x, 0x7E9, 0, 8, 0x30, bs, 0, 0, 0, 0, 0, 0);
+        ce_isotp_rx(&a, &x, t, &fc);
+        n = ce_isotp_poll(&a, t + 1, fr, 4);
+        EQ(n, 1);
+        CHECK(frame_is(&fr[0], 0x7E1, 0, 0x21, 0, 0, 0, 2, 0, 0, 0));
+        EQ(ce_isotp_tx_busy(&a), 0);
+        EQ(ce_isotp_tx_error(&a), CE_ISOTP_E_NONE);
+        EQ(ce_isotp_rx_ready(&a, &len), 0);      /* the flow control was consumed */
+    }
+
+    /* --- IsoTpFlowControl.WaitPreservesPartiallyReceivedCommandAndCompletesResponse:
+       a command arrives in pieces while we send a 10 byte response */
+    ce_isotp_init(&a, 0, 0x7E9, 0x7E1, txb, sizeof(txb), rxb, sizeof(rxb));
+    a.pad = 0;
+    mk(&x, 0x7E9, 0, 8, 0x10, 10, 1, 2, 3, 4, 5, 6);
+    EQ(ce_isotp_rx(&a, &x, t, &fc), 1);          /* answered with a flow control */
+    EQ(a.rx_waiting, 4);
+    EQ(a.rx_idx, 1);
+    EQ(ce_isotp_send(&a, req, 10, t), 10);
+    n = ce_isotp_poll(&a, t, fr, 4);
+    EQ(n, 1);
+    mk(&x, 0x7E9, 0, 8, 0x30, 0, 0, 0, 0, 0, 0, 0);
+    ce_isotp_rx(&a, &x, t, &fc);
+    n = ce_isotp_poll(&a, t + 1, fr, 4);
+    EQ(n, 1);
+    EQ(ce_isotp_tx_busy(&a), 0);
+    EQ(a.rx_waiting, 4);                         /* the partial command is untouched */
+    EQ(a.rx_idx, 1);
+    EQ(ce_isotp_rx_ready(&a, &len), 0);
+    EQ(a.rx_len, 6);
+    mk(&x, 0x7E9, 0, 5, 0x21, 7, 8, 9, 10, 0, 0, 0);
+    EQ(ce_isotp_rx(&a, &x, t + 2, &fc), 0);
+    EQ(ce_isotp_rx_ready(&a, &len), 1);
+    EQ(len, 10);
+    EQ(ce_isotp_read(&a, got, 10), 10);
+    for (i = 0; i < 10; i++)
+        EQ(got[i], i + 1);
+
+    /* --- SingleFrameResponseDoesNotReadCommandQueue: a 3 byte response is one frame and
+       leaves the received command alone */
+    ce_isotp_init(&a, 0, 0x7E9, 0x7E1, txb, sizeof(txb), rxb, sizeof(rxb));
+    mk(&x, 0x7E9, 0, 8, 0x02, 0x55, 0x66, 0, 0, 0, 0, 0);
+    ce_isotp_rx(&a, &x, t, &fc);
+    EQ(ce_isotp_send(&a, req, 3, t), 3);
+    n = ce_isotp_poll(&a, t, fr, 4);
+    EQ(n, 1);
+    EQ(ce_isotp_tx_busy(&a), 0);
+    EQ(ce_isotp_rx_ready(&a, &len), 1);
+    EQ(len, 2);
+
+    /* a message longer than rxcap is flagged */
+    ce_isotp_init(&a, 0, 10, 10, txb, sizeof(txb), rxb, 4);
+    mk(&x, 10, 0, 8, 0x07, 1, 2, 3, 4, 5, 6, 7);
+    ce_isotp_rx(&a, &x, t, &fc);
+    EQ(ce_isotp_rx_ready(&a, &len), 1);
+    EQ(len, 4);
+    EQ(ce_isotp_rx_overflow(&a), 1);
+
+    /* hdr beyond the frame is clamped: no out of bounds read, no endless empty frames */
+    ce_isotp_init(&a, 0, 10, 10, txb, sizeof(txb), rxb, sizeof(rxb));
+    a.hdr = 9;
+    mk(&x, 10, 0, 8, 10, 0x1F, 1, 2, 3, 4, 5, 6);
+    ce_isotp_rx(&a, &x, t, &fc);
+    a.hdr = 7;
+    EQ(ce_isotp_send(&a, req, 10, t), 10);
+    for (i = 0; i < 40 && ce_isotp_tx_busy(&a); i++) {
+        n = ce_isotp_poll(&a, t + (p_u32)i, fr, 4);
+        if (n && a.tx_state == 3) {
+            mk(&x, 10, 0, 8, 10, 0, 0, 0, 0, 0x30, 0, 0);
+            ce_isotp_rx(&a, &x, t, &fc);
+        }
+    }
+    CHECK(i < 40);
+}
+
 /* ================================================================ OBD-II */
 
 static void obd_vals(ce_obd_in *in)
@@ -854,7 +1012,33 @@ static void test_obd2(void)
     ce_cb_rx(&cb, 0, &f, 200);
     EQ(ce_cb_pop(&cb, 0, &r), 1);
     CHECK(frame_is(&r.f, 0x7E8, 0, 0x10, 0x13, 0x49, 0x04, 0x01, 'C', 'E', 'F'));
-    ce_obd2_service(&o, 200);
+    ce_cb_rx(&cb, 0, &x, 201);
+    EQ(ce_cb_pop(&cb, 0, &r), 1);
+    CHECK(frame_is(&r.f, 0x7E8, 0, 0x21, 'I', '-', '1', 0, 0, 0, 0));
+    EQ(ce_cb_pop(&cb, 0, &r), 1);
+    CHECK(frame_is(&r.f, 0x7E8, 0, 0x22, 0, 0, 0, 0, 0, 0, 0));
+    EQ(ce_cb_pop(&cb, 0, &r), 0);
+
+    /* a config filled with junk, then defaults: the strings are empty all the way */
+    memset(&oc, 0x5A, sizeof(oc));
+    ce_obd2_defaults(&oc);
+    EQ(oc.vin[CE_OBD_VINLEN - 1], 0);
+    EQ(oc.cal_id[15], 0);
+    /* a short VIN and calibration id: bytes after the NUL are not sent */
+    strcpy(oc.vin, "ABC");
+    strcpy(oc.cal_id, "CEFI-1");
+    ce_obd2_init(&o, &oc);
+    ce_obd2_attach(&o, &cb, &in);
+    f.d[2] = 2;
+    ce_cb_rx(&cb, 0, &f, 300);
+    EQ(ce_cb_pop(&cb, 0, &r), 1);
+    CHECK(frame_is(&r.f, 0x7E8, 0, 0x10, 0x14, 0x49, 0x02, 0x01, 'A', 'B', 'C'));
+    ce_cb_rx(&cb, 0, &x, 301);
+    EQ(ce_cb_pop(&cb, 0, &r), 1);
+    CHECK(frame_is(&r.f, 0x7E8, 0, 0x21, '0', '0', '0', '0', '0', '0', '0'));
+    EQ(ce_cb_pop(&cb, 0, &r), 1);
+    CHECK(frame_is(&r.f, 0x7E8, 0, 0x22, '0', '0', '0', '0', '0', '0', '0'));
+    ce_obd2_service(&o, 302);
 }
 
 /* ================================================================ CAN sensors and VSS */
@@ -1210,6 +1394,7 @@ void test_cancore(void)
 {
     test_cbus();
     test_isotp();
+    test_isotp2();
     test_obd2();
     test_cansens_vss();
     test_uds_bench();

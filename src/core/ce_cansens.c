@@ -6,7 +6,9 @@
  * ce_cansens_get); the throttle sensor of initCanSensors asks for PID_INTAKE_TEMP (a typo
  * in rusEFI: the same PID as the intake air sensor, decoded with the throttle scale), here
  * it asks for PID_THROTTLE and decodes with the same 2.55 scale, offset 0; the request's
- * DLC is 8 with the unused bytes zero (CanTxMessage). */
+ * DLC is 8 with the unused bytes zero (CanTxMessage); the ObdCanSensor decode
+ * 1.0 * iValue / Scale - Offset is computed in double in rusEFI, here in single precision
+ * float (project rule). */
 #include "ce_cansens.h"
 #include "ce_obd2.h"
 

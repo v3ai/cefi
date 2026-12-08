@@ -181,8 +181,11 @@ void ce_obd2_packet(int mode, int pid, int nbytes, p_u32 v, ce_can_frame *out)
 
 void ce_obd2_defaults(ce_obd_cfg *c)
 {
-    c->vin[0] = '\0';
-    c->cal_id[0] = '\0';
+    int i;
+    for (i = 0; i <= CE_OBD_VINLEN; i++)
+        c->vin[i] = '\0';
+    for (i = 0; i <= 16; i++)
+        c->cal_id[i] = '\0';
 }
 
 void ce_obd2_init(ce_obd2 *o, const ce_obd_cfg *c)
@@ -235,7 +238,7 @@ static void mode_dtc(ce_obd2 *o, int mode, p_u32 now_ms, int bus)
 static void mode_info(ce_obd2 *o, int pid, p_u32 now_ms, int bus)
 {
     unsigned char b[3 + CE_OBD_VINLEN];
-    int i, have_vin = o->cfg.vin[0] != '\0', have_cal = o->cfg.cal_id[0] != '\0';
+    int i, end, have_vin = o->cfg.vin[0] != '\0', have_cal = o->cfg.cal_id[0] != '\0';
 
     b[0] = 0x49;
     b[1] = (unsigned char)pid;
@@ -245,16 +248,24 @@ static void mode_info(ce_obd2 *o, int pid, p_u32 now_ms, int bus)
         answer(o, bus, b, 6u, now_ms);
     } else if (pid == 0x02 && have_vin) {
         b[2] = 1;                                 /* one message count */
-        for (i = 0; i < CE_OBD_VINLEN; i++)
-            b[3 + i] = (unsigned char)(o->cfg.vin[i] ? o->cfg.vin[i] : '0');
+        end = 0;                                  /* stop at the first NUL, pad with '0' */
+        for (i = 0; i < CE_OBD_VINLEN; i++) {
+            if (o->cfg.vin[i] == '\0')
+                end = 1;
+            b[3 + i] = (unsigned char)(end ? '0' : o->cfg.vin[i]);
+        }
         answer(o, bus, b, (size_t)(3 + CE_OBD_VINLEN), now_ms);
     } else if (pid == 0x04 && have_cal) {
         unsigned char c[3 + 16];
         c[0] = 0x49;
         c[1] = 0x04;
         c[2] = 1;
-        for (i = 0; i < 16; i++)
-            c[3 + i] = (unsigned char)(o->cfg.cal_id[i] ? o->cfg.cal_id[i] : 0);
+        end = 0;                                  /* stop at the first NUL, pad with 0 */
+        for (i = 0; i < 16; i++) {
+            if (o->cfg.cal_id[i] == '\0')
+                end = 1;
+            c[3 + i] = (unsigned char)(end ? 0 : o->cfg.cal_id[i]);
+        }
         answer(o, bus, c, sizeof(c), now_ms);
     }
 }

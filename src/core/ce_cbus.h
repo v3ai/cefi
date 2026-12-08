@@ -22,6 +22,10 @@
 
 P_BEGIN_DECLS
 
+/* Threading: ce_cb_tx, ce_cb_pop, ce_cb_rx and the rest are loop-only; they must not be
+   called from an interrupt. An ISR hands frames over through its own queue. cfg.write_on
+   gates ce_cb_cycle and cfg.read_on gates ce_cb_rx. */
+
 #define CE_CB_BUSES      3          /* rusEFI EFI_CAN_BUS_COUNT is 2 (3 on boards that have CAN3) */
 #define CE_CB_TXQ        32         /* CAN_TX_QUEUE_CAPACITY */
 #define CE_CB_LISTENERS  24         /* rusEFI stops walking its list after 240; a table needs fewer */
@@ -70,7 +74,8 @@ P_BEGIN_DECLS
 typedef struct ce_cb_cfg {
     unsigned char baud[CE_CB_BUSES];     /* canBaudRate, can2BaudRate, can3BaudRate (can_baudrate_e) */
     unsigned char listen[CE_CB_BUSES];   /* can1ListenMode, can2ListenMode, can3ListenMode */
-    unsigned char write_on;              /* canWriteEnabled */
+    unsigned char write_on;              /* canWriteEnabled: 0 stops ce_cb_cycle (no periodic traffic) */
+    unsigned char read_on;               /* canReadEnabled: 0 makes ce_cb_rx drop frames */
     unsigned char nbuses;                /* buses in use, 1 .. CE_CB_BUSES (rusEFI: EFI_CAN_BUS_COUNT) */
 } ce_cb_cfg;
 
@@ -127,7 +132,8 @@ p_u32 ce_cb_btr_f4(int baud);
    50000, 83000/83333, 100000, 125000, 250000, 500000, 666000/666666, 1000000); -1 if none */
 int ce_cb_baud_from_bps(p_u32 bps);
 /* Runtime baud change (rusEFI Lua/console setCanBaud): remembers the rate, returns 1 when
-   the platform must restart that bus (the rate changed and the bus index is valid). */
+   the platform must restart that bus (the rate changed and the bus index is valid), 0 if
+   the rate is unchanged or the arguments are invalid. */
 int ce_cb_set_baud(ce_cb *s, int bus, int baud);
 
 /* ---- TX queue ---- */
