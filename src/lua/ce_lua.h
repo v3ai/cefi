@@ -85,6 +85,13 @@ typedef struct ce_lua_cfg {
        callbacks, interactive command, onTick) and one start (compile and run the chunk)
        may take by the host clock, microseconds; 0 = no limit. Not tune fields. */
     p_u32 poll_limit_us, start_limit_us;
+    /* not in rusEFI either: the time one onTick (or one CAN callback) may take in all its
+       slices together, microseconds, 0 = no limit. A longer one is a runaway and ends with
+       an error. */
+    p_u32 job_limit_us;
+    /* rusEFI engineShutDownPeriod (tune field, float, s, 0..10, default 3): how long
+       stopEngine() holds the fuel cut and isEngineStopRequested() stays true */
+    float engine_shutdown_s;
 } ce_lua_cfg;
 
 /* rusEFI's defaults (setDefaultScriptParameters and the curve bins and values of
@@ -111,6 +118,7 @@ typedef struct ce_lua_env {
     int   launch_trigger, rolling_launch, rolling_idle;
     int   torque_reduction, park_neutral;
     int   stop_requested, start_cranking, etb_restart;
+    p_u32 stop_t_us;                   /* when stopEngine() was last called (valid if stop_requested) */
     int   dash[5];                     /* setDashLight 0..4 */
     float gauge[CE_LUA_NGAUGE];        /* setLuaGauge */
     unsigned char gauge_valid[CE_LUA_NGAUGE];
@@ -235,9 +243,18 @@ typedef struct ce_lua {
     char last_error[96];
     jmp_buf panic;                          /* where a Lua panic (outside any protected call) lands */
     int in_panic_scope;
-    long budget;                            /* VM instructions a script may use per poll (0: no limit) */
+    long budget;                            /* VM instructions one job (onTick, CAN callback) may use (0: no limit) */
     long steps;
-    p_u32 t_start, limit_us;                /* the clock limit running now (see budget_hook) */
+    p_u32 t_start, limit_us;                /* the slice limit running now (see budget_hook) */
+    /* resumable jobs: onTick and the CAN callbacks run on a coroutine (co, kept in the
+       registry as co_ref) and yield from the count hook when the slice is over */
+    struct lua_State *co;
+    int co_ref;
+    int job;                                /* 0 none, else a job is suspended (JOB_* in ce_lua.c) */
+    p_u32 job_us;                           /* run time of the suspended job so far */
+    int job_args;                           /* arguments the next resume starts with */
+    int async;                              /* count hook only armed by ce_lua_timer_isr */
+    struct lua_State *volatile running;     /* the thread Lua is executing now (for the timer ISR) */
 } ce_lua;
 
 /* heap: memory the runtime owns for the interpreter, aligned for double */
@@ -248,8 +265,25 @@ void  ce_lua_init(ce_lua *rt, void *heap, size_t heap_bytes, const ce_lua_host *
 int   ce_lua_start(ce_lua *rt, const char *script);
 void  ce_lua_stop(ce_lua *rt);                       /* close the VM, free everything */
 void  ce_lua_reset(ce_lua *rt);                      /* reload at the next poll */
-/* one pass of what rusEFI's Lua thread does between sleeps */
+/* one pass of what rusEFI's Lua thread does between sleeps. Runs for poll_limit_us at most;
+   an onTick (or CAN callback) that needs more is suspended (a coroutine yield from the
+   count hook) and continues at the next poll; the tick counts as one invocation when it
+   ends. Only a job over job_limit_us (or the instruction budget) in all is stopped with an
+   error. Received CAN frames wait in the ring while a job is suspended. */
 void  ce_lua_poll(ce_lua *rt, p_u32 now_us);
+/* Cost: Lua calls its count hook for every VM instruction as soon as one is installed
+   (about +66% run time on the Cortex-M4). With ce_lua_use_timer(rt, 1) the hook is only
+   installed when the time is up: call ce_lua_timer_isr() from a periodic interrupt (1 ms)
+   and scripts run at full speed. Without it (the default; the host tests) the hook is
+   always there and checks the clock every 100 instructions. Call before the first poll. */
+/* rusEFI ShutdownController::isEngineStop(): 1 while stopEngine() was called less than
+   cfg->engine_shutdown_s ago (by the host clock; the window ends, and stays ended, once
+   over). The engine side cuts the fuel in that time. */
+int   ce_lua_stop_window(ce_lua *rt);
+/* a new starter engagement ends the window early (rusEFI cancelStop()) */
+void  ce_lua_stop_cancel(ce_lua *rt);
+void  ce_lua_use_timer(ce_lua *rt, int on);
+void  ce_lua_timer_isr(ce_lua *rt);       /* interrupt-safe: lua_sethook only */
 /* queues a CAN frame if a filter wants it; call from the receive path */
 void  ce_lua_can_rx(ce_lua *rt, int bus, const ce_lua_frame *f);
 /* the "lua" console command: run one line next poll (100 characters at most) */

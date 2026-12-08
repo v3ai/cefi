@@ -26,6 +26,7 @@ void     hw_timer_arm(void);          /* re-arm the output timer for the queue h
 void     hw_drivers(int on);           /* the low-side drivers' shared enable */
 void     hw_leds(int run, int comm, int warn, int err);
 void     hw_wdg_start(void);
+void     hw_systick_start(void (*cb)(void));   /* cb every ms (nominal, 168 MHz), lowest priority, from the interrupt */
 void     hw_wdg_feed(void);
 /* periph.c */
 #include "ce_can.h"

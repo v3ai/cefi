@@ -38,6 +38,7 @@ typedef struct mk {
     char last_print[200];
     char last_warn[200];
     int nprint;
+    void (*isr)(void);          /* called after each clock advance of getSensor() */
     p_u32 cost;                 /* what a getSensor() call takes on the clock, us */
 } mk;
 
@@ -61,6 +62,8 @@ static int k_sensor(void *c, int idx, float *v)
     mk *m = (mk *)c;
 
     m->now += m->cost;          /* a C call that takes time: no VM instruction to count */
+    if (m->isr != NULL)
+        m->isr();
     if (idx < 0 || idx >= CE_LUA_NSENSOR || !m->sok[idx])
         return 0;
     *v = m->sv[idx];
@@ -1156,11 +1159,19 @@ static void test_time_limit(void)
     CFG.script = "function onTick() while true do getSensor('Rpm') end end";
     M.now = 1000;
     t0 = M.now;
+    CFG.job_limit_us = 100000;
     ce_lua_poll(&RT, M.now);                        /* starts, onTick is due at once */
-    CHECK(strstr(M.last_warn, "time limit exceeded") != NULL);
-    CHECK(M.now - t0 >= 2000u);                     /* it ran up to the limit ... */
+    /* the slice is over: onTick is suspended (it is a job, not an error) ... */
+    EQ(M.nwarn, 0);
+    EQ(RT.job, 2);
+    EQ(RT.env.invocations, 0);
+    CHECK(M.now - t0 >= 2000u);                     /* ... it ran up to the limit ... */
     CHECK(M.now - t0 <= 2000u + 40u * 500u);        /* ... and not far past it */
-    CHECK(RT.env.last_cycle_us >= 2000u && RT.env.last_cycle_us <= 2000u + 40u * 500u);
+    /* ... and it goes on at each poll, until the limit of the whole job: that is the error */
+    while (M.nwarn == 0 && M.now - t0 < 2000000u)
+        ce_lua_poll(&RT, M.now);
+    CHECK(strstr(M.last_warn, "time limit exceeded") != NULL);
+    CHECK(RT.env.last_cycle_us >= 100000u && RT.env.last_cycle_us <= 100000u + 40u * 500u);
     EQ(RT.env.max_cycle_us, RT.env.last_cycle_us);
     EQ(RT.env.invocations, 1);
     t_mix_u32(RT.env.last_cycle_us);
@@ -1490,22 +1501,70 @@ static void test_engine_safety(void)
     GL.scratch = &SCR;
     GL.cfg_applied = live_cb;
     EENG.rpm = 0;
-    /* stopEngine(): cuts fuel and spark while the engine turns, nothing at rpm 0 */
-    egl_tick("function onTick() stopEngine() end", 1000);
+    /* stopEngine(): rusEFI's ShutdownController: the fuel is cut (the spark is not, as in
+       rusEFI) while the engine turns, for engineShutDownPeriod = 3 s, not for good */
+    EQ(milli(GL.lcfg.engine_shutdown_s), 3000L);
+    egl_tick("function onTick() if not done then stopEngine() done = true end "
+             "setLuaGauge(1, isEngineStopRequested() and 1 or 0) end", 1000000UL);
     EQ(GL.rt.env.stop_requested, 1);
+    EQ(milli(GL.rt.env.gauge[0]), 1000L);
     EENG.rpm = 3000;
     next_set(4000UL, 2000L);
     ce_lua_eng_apply(&GL);
     EQ(EENG.next.fuel_cut, 1);
-    EQ(EENG.next.spark_cut, 1);
+    EQ(EENG.next.spark_cut, 0);
     EQ(EENG.next.fuel_us, 4000UL);          /* the pulse itself is untouched */
+    /* 2.9 s on: still inside the window, for the script too */
+    ce_lua_eng_poll(&GL, 3900000UL, 3900);
+    EQ(milli(GL.rt.env.gauge[0]), 1000L);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_cut, 1);
+    /* 3.1 s on: over; the engine fires again and the script sees it */
+    ce_lua_eng_poll(&GL, 4100000UL, 4100);
+    EQ(milli(GL.rt.env.gauge[0]), 0L);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_cut, 0);
+    EQ(GL.rt.env.stop_requested, 0);
+    /* nothing to cut at rpm 0 */
+    egl_tick("function onTick() stopEngine() end", 5000000UL);
     EENG.rpm = 0;
     next_set(4000UL, 2000L);
     ce_lua_eng_apply(&GL);
     EQ(EENG.next.fuel_cut, 0);
-    /* the request goes with the VM: a reset clears it */
+    /* a script that calls it on every tick holds the cut for as long as it likes */
     EENG.rpm = 3000;
-    egl_tick("function onTick() end", 2000);
+    {
+        p_u32 t;
+        int held = 1;
+
+        for (t = 5000000UL; t < 20000000UL; t += 500000UL) {
+            ce_lua_eng_poll(&GL, t, t / 1000u);
+            next_set(4000UL, 2000L);
+            ce_lua_eng_apply(&GL);
+            if (!EENG.next.fuel_cut)
+                held = 0;
+        }
+        EQ(held, 1);
+    }
+    /* the starter engaging cancels the request (rusEFI cancelStop()), once */
+    egl_tick("function onTick() if not done then stopEngine() done = true end end", 30000000UL);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_cut, 1);
+    next_set(4000UL, 2000L);
+    EENG.next.cranking = 1;
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_cut, 0);
+    EQ(GL.rt.env.stop_requested, 0);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);                  /* cranking over: the engine runs */
+    EQ(EENG.next.fuel_cut, 0);
+    /* the request goes with the VM: a reset clears it */
+    egl_tick("function onTick() stopEngine() end", 40000000UL);
+    EQ(GL.rt.env.stop_requested, 1);
+    egl_tick("function onTick() end", 41000000UL);
     EQ(GL.rt.env.stop_requested, 0);
     next_set(4000UL, 2000L);
     ce_lua_eng_apply(&GL);
@@ -1577,9 +1636,177 @@ static void test_engine_safety(void)
     }
     CHECK(worst >= 400u);                   /* it did run to the limit ... */
     CHECK(worst <= 400u + 50u * 8u);        /* ... and no further than the clock steps allow */
-    CHECK(GL.rt.env.invocations >= 10);     /* every poll ran onTick */
+    /* every poll went on with onTick for its limit; it never ends (the error comes at
+       job_limit_us of run time, 1 s) so the tick is still the same one */
+    EQ(GL.rt.job, 2);
+    EQ(GL.rt.env.invocations, 0);
+    EQ(GL.rt.failed, 0);
     t_mix_u32(worst);
     ce_lua_stop(&GL.rt);
+}
+
+/* ---- resumable jobs: a long onTick goes on at the next poll, CAN frames wait ---- */
+static void isr_hook(void)
+{
+    ce_lua_timer_isr(&RT);                 /* as the 1 ms interrupt would, here at each slow call */
+}
+
+static void test_resumable(void)
+{
+    ce_lua_frame f;
+    int i, polls;
+    p_u32 now;
+
+    /* an onTick of about 3 slices: three frames, each after 30 slow calls (30 x 20 us =
+       600 us); the poll limit is 400 us. Every frame is sent, once, and the tick counts
+       once, with its whole run time */
+    setup();
+    M.cost = 20;
+    CFG.script = "function onTick() for i = 1, 3 do for j = 1, 30 do getSensor('Rpm') end "
+                 "txCan(1, 0x100 + i, 0, {i}) end end";
+    now = 1000000UL;
+    M.now = now;
+    for (polls = 1; polls < 30; polls++) {
+        ce_lua_poll(&RT, now);
+        if (RT.env.invocations != 0)
+            break;
+        EQ(RT.job, 2);                              /* suspended, not failed */
+        now += 1000;
+        M.now = now;
+    }
+    CHECK(polls >= 3);
+    CHECK(polls <= 8);
+    EQ(RT.env.invocations, 1);
+    EQ(M.nwarn, 0);
+    EQ(M.ntx, 3);
+    EQ(M.tx[0].id, 0x101);
+    EQ(M.tx[1].id, 0x102);
+    EQ(M.tx[2].id, 0x103);
+    CHECK(RT.env.last_cycle_us >= 1800u);           /* the run time of all the slices */
+    CHECK(RT.env.last_cycle_us < 2600u);
+    EQ(RT.job, 0);
+    t_mix_u32((p_u32)polls);
+    t_mix_u32(RT.env.last_cycle_us);
+    /* the next tick is scheduled from the end of this one, and runs the same way */
+    M.ntx = 0;
+    now += 10000;
+    M.now = now;
+    for (polls = 0; polls < 30 && RT.env.invocations < 2; polls++) {
+        ce_lua_poll(&RT, now);
+        now += 1000;
+        M.now = now;
+    }
+    EQ(RT.env.invocations, 2);
+    EQ(M.ntx, 3);
+    ce_lua_stop(&RT);
+
+    /* a loop that never ends is still an error, after job_limit_us of run time in all */
+    setup();
+    M.cost = 50;
+    CFG.job_limit_us = 5000;
+    CFG.script = "function onTick() while true do getSensor('Rpm') end end";
+    now = 1000000UL;
+    M.now = now;
+    for (polls = 1; polls < 40; polls++) {
+        ce_lua_poll(&RT, now);
+        if (M.nwarn != 0)
+            break;
+        now += 1000;
+        M.now = now;
+    }
+    CHECK(polls >= 3);                              /* it was given several slices ... */
+    CHECK(polls < 40);                              /* ... and then stopped */
+    CHECK(strstr(M.last_warn, "time limit exceeded") != NULL);
+    EQ(RT.env.invocations, 1);
+    CHECK(RT.env.last_cycle_us >= 5000u);
+    EQ(RT.job, 0);
+    CHECK(RT.started);
+    ce_lua_stop(&RT);
+
+    /* a CAN burst: the callbacks run as many as the slice allows per poll, the rest wait in
+       the ring (none dropped), in order; a callback longer than a slice is suspended too */
+    setup();
+    M.cost = 100;
+    CFG.script = "n = 0 ids = {} canRxAdd(0x100, function(bus, id, dlc, data) "
+                 "getSensor('Rpm') getSensor('Rpm') getSensor('Rpm') n = n + 1 ids[n] = data[1] end) "
+                 "canRxAdd(0x200, function(bus, id, dlc, data) "
+                 "for j = 1, 12 do getSensor('Rpm') end n = n + 1 ids[n] = data[1] end) "
+                 "setTickRate(1000000) function onTick() end";
+    now = 1000000UL;
+    M.now = now;
+    ce_lua_poll(&RT, now);                          /* the start; the first tick runs */
+    EQ(RT.env.invocations, 1);
+    for (i = 0; i < 6; i++) {
+        memset(&f, 0, sizeof f);
+        f.id = i < 4 ? 0x100u : 0x200u;
+        f.len = 1;
+        f.d[0] = (unsigned char)(10 + i);
+        ce_lua_can_rx(&RT, 0, &f);
+    }
+    EQ(RT.rx_count, 6);
+    now += 1000;
+    M.now = now;
+    ce_lua_poll(&RT, now);
+    CHECK(RT.rx_count > 0);                         /* the slice ended before the ring did */
+    EQ(RT.rx_dropped, 0);
+    for (polls = 0; polls < 40 && (RT.rx_count > 0 || RT.job != 0); polls++) {
+        now += 1000;
+        M.now = now;
+        ce_lua_poll(&RT, now);
+    }
+    EQ(RT.rx_count, 0);
+    EQ(RT.job, 0);
+    EQ(RT.rx_dropped, 0);
+    EQ(RT.rx_total, 6);
+    EQ(M.nwarn, 0);
+    /* every callback ran to its end, in the order the frames came */
+    lua_getglobal(RT.L, "n");
+    EQ(lua_tointeger(RT.L, -1), 6);
+    lua_pop(RT.L, 1);
+    for (i = 0; i < 6; i++) {
+        lua_getglobal(RT.L, "ids");
+        lua_rawgeti(RT.L, -1, i + 1);
+        EQ(lua_tointeger(RT.L, -1), 10 + i);
+        lua_pop(RT.L, 2);
+    }
+    ce_lua_stop(&RT);
+
+    /* the timer mode: no count hook at all until the interrupt arms it; the same long tick
+       finishes, and a runaway still stops */
+    setup();
+    ce_lua_use_timer(&RT, 1);
+    M.isr = isr_hook;
+    M.cost = 20;
+    CFG.job_limit_us = 5000;
+    CFG.script = "function onTick() for i = 1, 3 do for j = 1, 30 do getSensor('Rpm') end "
+                 "txCan(1, 0x100 + i, 0, {i}) end end";
+    now = 1000000UL;
+    M.now = now;
+    ce_lua_poll(&RT, now);
+    EQ(lua_gethookmask(RT.L), 0);
+    for (polls = 1; polls < 30 && RT.env.invocations == 0; polls++) {
+        now += 1000;
+        M.now = now;
+        ce_lua_poll(&RT, now);
+        EQ(lua_gethookmask(RT.co), 0);              /* disarmed after each slice */
+    }
+    CHECK(polls >= 3);
+    EQ(RT.env.invocations, 1);
+    EQ(M.ntx, 3);
+    EQ(M.nwarn, 0);
+    CFG.script = "function onTick() while true do getSensor('Rpm') end end";
+    ce_lua_reset(&RT);
+    M.nwarn = 0;
+    for (polls = 0; polls < 40 && M.nwarn == 0; polls++) {
+        now += 10000;
+        M.now = now;
+        ce_lua_poll(&RT, now);
+    }
+    CHECK(polls < 40);
+    CHECK(strstr(M.last_warn, "time limit exceeded") != NULL);
+    EQ(lua_gethookmask(RT.co), 0);
+    M.isr = NULL;
+    ce_lua_stop(&RT);
 }
 
 void test_lua(void)
@@ -1600,6 +1827,7 @@ void test_lua(void)
     test_fmt();
     test_time_limit();
     test_defaults();
+    test_resumable();
     test_reseed_and_misc();
     test_table3d();
     test_rf_classes();

@@ -479,3 +479,29 @@ int hw_tune_save(const uint8_t *page, size_t n)
     }
     return ok;
 }
+
+/* A 1 ms interrupt for the Lua time slice (ce_lua_timer_isr): SysTick at the lowest
+   priority, so it never delays the trigger or the output timers. Without the crystal the
+   core runs on the 16 MHz HSI and the tick is 10 times slower, which only makes the
+   slice check coarser. */
+#define SYST_CSR  REG(0xE000E010u)
+#define SYST_RVR  REG(0xE000E014u)
+#define SYST_CVR  REG(0xE000E018u)
+#define SCB_SHPR3 REG(0xE000ED20u)
+static void (*systick_cb)(void);
+
+void SysTick_Handler(void);
+void SysTick_Handler(void)
+{
+    if (systick_cb != NULL)
+        systick_cb();
+}
+
+void hw_systick_start(void (*cb)(void))
+{
+    systick_cb = cb;
+    SCB_SHPR3 |= 0xF0000000u;                      /* SysTick: priority 15 */
+    SYST_RVR = 168000u - 1u;
+    SYST_CVR = 0u;
+    SYST_CSR = 7u;                                 /* core clock, interrupt, enable */
+}

@@ -130,6 +130,11 @@ static p_u32 lua_clock(void)
 {
     return (p_u32)hw_us();                /* the script's time limits and cycle times */
 }
+
+static void lua_tick_isr(void)
+{
+    ce_lua_timer_isr(&lua.rt);            /* arms the count hook once a poll's slice is over */
+}
 #endif
 
 static int layout_changed(const ce_cfg *a, const ce_cfg *b)
@@ -415,8 +420,8 @@ static void tick_1ms(void)
     hw_timer_arm();
     irq_enable();
 #ifdef CE_LUA_FW
-    /* last, after the targets are out: the script can delay nothing (its poll is limited
-       to poll_limit_us, ce_lua_cfg.c), and its results join the next pass */
+    /* last, after the targets are out: the script can delay nothing (its poll is a
+       slice of poll_limit_us, a longer onTick goes on next time, ce_lua_cfg.c), and its results join the next pass */
     ce_lua_eng_poll(&lua, hw_us(), ms_now);
 #endif
     hw_aux(eng.aux_duty, eng.aux_hz);
@@ -480,6 +485,8 @@ int main(void)
     lua.scratch = &cand;
     lua.cfg_applied = apply_live;
     lua.lcfg.script = ce_lua_script;
+    ce_lua_use_timer(&lua.rt, 1);          /* the count hook costs +66% run time: arm it only when due */
+    hw_systick_start(lua_tick_isr);
 #endif
     ce_wbf_init(&wbf);
     if (cfg.can_on)

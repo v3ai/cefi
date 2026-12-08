@@ -30,7 +30,7 @@ void ce_lua_register_classes(lua_State *L);
 /* ce_lua_can.c: filters and the frame queue (can_filter.cpp, lua_can_rx.cpp) */
 void ce_lua_can_reset(ce_lua *rt);
 int  ce_lua_can_add_filter(ce_lua *rt, p_u32 id, p_u32 mask, int bus, int callback);
-int  ce_lua_can_process(ce_lua *rt);             /* returns the number of frames handled */
+int  ce_lua_can_begin(ce_lua *rt);               /* oldest frame: prepare its callback on the job thread */
 
 /* tune objects by name / index (script_impl.cpp); -1 = not found; names ignore case */
 int   ce_lua_find_curve(const ce_lua_cfg *c, const char *name);

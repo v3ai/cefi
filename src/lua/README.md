@@ -33,9 +33,36 @@ estimated on the M4). `./build.sh` links the Lua firmware with `ce_stack_min = 4
 the linker script asserts (the plain firmware keeps 4 KB). Main RAM is about 53.4 KB of .bss
 plus the stack; the 48 KB Lua heap is in CCM.
 
-Time: the poll runs last in the 1 ms tick, limited to `poll_limit_us` (400 us default), so a
-runaway script leaves 60% of the CPU to the engine loop and cannot delay the targets or make
-ms time run slow. A script (re)start waits until the engine is stopped (rpm 0).
+Time: the poll runs last in the 1 ms tick, for `poll_limit_us` (400 us default) at most, so
+a script leaves 60% of the CPU to the engine loop and cannot delay the targets or make ms
+time run slow. `onTick` and the CAN callbacks are resumable: they run on a coroutine and the
+count hook yields it when the slice is over, the next poll goes on where it stopped (rusEFI's
+RTOS preempts its Lua thread the same way). A tick counts as one invocation when it ends,
+`last_cycle_us` is its whole run time, and CAN frames not yet handled stay in the ring (`rx`,
+`CE_LUA_NFRAME` deep) meanwhile. Only a job that needs `job_limit_us` (1 s) of run time in all
+its slices, or `budget` (200000) VM instructions, is a runaway and ends with an error
+(`time limit exceeded`). Where Lua cannot yield (a C boundary) the check repeats at the next
+count. A script (re)start waits until the engine is stopped (rpm 0) and has its own limit
+(`start_limit_us`, 50 ms), as has the console command: they are not resumable.
+
+Cost of the hook: with a count hook installed Lua 5.4 traces every VM instruction (+66% run
+time on the Cortex-M4, measured with QEMU icount). The firmware therefore runs with
+`ce_lua_use_timer`: no hook at all until a SysTick interrupt (1 ms, lowest priority,
+`hw_systick_start`) calls `ce_lua_timer_isr`, which arms the hook (`lua_sethook`) of the
+running thread once its slice is over; the poll disarms it again. The host tests use the
+always-on hook (checks the clock every 100 instructions) and the timer mode in
+`test_resumable`. No VM instruction counting happens in the timer mode (the time limit
+does the job).
+
+Messages (`print()`, script errors, tick-rate and filter messages, burnconfig not supported)
+go to `ce_lua_eng.log` if set and always into `log_ring` (the last four lines, `log_n`
+counts them); the firmware has no console, so a debugger or a channel reads that. On the
+firmware the burnconfig message therefore only lands in `log_ring`.
+
+stopEngine(): as rusEFI's ShutdownController, a window of `engine_shutdown_s` (3 s default,
+rusEFI `engineShutDownPeriod`) in which the fuel is cut while the engine turns; spark is not
+cut (rusEFI's todo). `isEngineStopRequested()` is true inside the window. A new starter
+engagement (cranking edge) ends it; a script that calls stopEngine() on every tick holds it.
 
 Not supported on the firmware (stored in `rt.env` or the engine struct, nothing consumes
 them): setDfcoDisabled, burnconfig (prints a message), startPwm/setPwmDuty/setPwmFreq,

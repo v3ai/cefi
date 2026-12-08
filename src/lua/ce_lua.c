@@ -8,9 +8,11 @@
  * University and The University of Tokyo, 3-clause BSD.
  *
  * Deviations from rusEFI:
- *  - a wall-clock limit per poll and per start (ce_lua_cfg poll_limit_us / start_limit_us,
- *    checked every BUDGET_STEP instructions) and an instruction budget: rusEFI's thread
- *    cannot stop the engine, this loop can (see budget_hook)
+ *  - a wall-clock slice per poll and a limit per start (ce_lua_cfg poll_limit_us /
+ *    start_limit_us), and resumable jobs: onTick and the CAN callbacks run on a coroutine
+ *    that yields from the count hook when the slice is over and continues at the next poll
+ *    (rusEFI's thread is preempted by the RTOS instead); only a job over job_limit_us or
+ *    the instruction budget is a runaway and stopped with an error (see budget_hook)
  *  - CAN frames are given to the script every poll (1 kHz loop), not once per tick as in
  *    rusEFI's runOneLua; interactive output prints a number with the same "%f" rounding
  *    (6 decimals); the RNG is re-seeded at each VM start as rusEFI does
@@ -301,30 +303,84 @@ int ce_lua_pcall(ce_lua *rt, lua_CFunction cb, void *context, const char *what)
     return 1;
 }
 
-/* Instruction budget (not in rusEFI, which runs the script in its own lowest-priority
-   thread, thread_priority.h: "the user's code may get stuck in an infinite loop"). cefi
-   runs the script in the main loop, so a loop that never ends would stop the engine
-   control: every BUDGET_STEP VM instructions the count hook adds them up and raises a
-   Lua error once ce_lua.budget is used within one poll (or one start). The error ends
-   the callback like any other; a C function that does not return is not covered. */
+/* Time and instruction limits (not in rusEFI, which runs the script in its own
+   lowest-priority thread, thread_priority.h: "the user's code may get stuck in an infinite
+   loop", and lets the RTOS preempt it). cefi runs the script in the main loop, so a loop
+   that never ends would stop the engine control.
+   - A job (onTick, a CAN callback) runs on the coroutine rt->co. When the slice of the poll
+     (rt->limit_us from rt->t_start, by the host clock host.now_us, 0 = no limit) is over,
+     the count hook yields (allowed from a count hook in Lua 5.4) and the next poll resumes
+     it at the instruction it stopped at. At a C boundary that cannot yield (Lua called from
+     a C function through lua_call, e.g. a sort comparator; none of the opened libraries
+     does it) the hook goes on and yields at the next check.
+   - A job that needs more than job_limit_us in all its slices, or more than rt->budget VM
+     instructions (counted when the hook runs all the time: not with the timer), is a
+     runaway and ends with a Lua error. The start and the console command run on the main
+     thread and cannot be suspended: they end with an error at the start / slice limit.
+   The hook is installed for good (every BUDGET_STEP instructions) or, with the timer
+   (ce_lua_use_timer), only armed by ce_lua_timer_isr once the slice is over: a count hook
+   makes Lua 5.4 trace every instruction, +66% run time on the Cortex-M4. */
 #define BUDGET_STEP 100
 
-/* Wall-clock limit (the instruction count alone is not a time: a loop of C calls such as
-   getOutput(), or one that allocates, takes far longer per instruction, and the watchdog
-   counts time). rt->limit_us is the time the current poll or start may take from
-   rt->t_start on, by the host clock (host.now_us), 0 = no limit. The same hook checks it
-   every BUDGET_STEP instructions, so the overshoot is that many instructions plus the
-   C function running at the time. */
 static void budget_hook(lua_State *L, lua_Debug *ar)
 {
     ce_lua *rt = ce_lua_of(L);
+    p_u32 now, used;
 
     (void)ar;
-    rt->steps += BUDGET_STEP;
+    if (!rt->async)
+        rt->steps += BUDGET_STEP;
     if (rt->budget > 0 && rt->steps > rt->budget)
         luaL_error(L, "instruction budget exceeded");
-    if (rt->limit_us != 0u && (p_u32)(ce_lua_now(rt) - rt->t_start) >= rt->limit_us)
+    if (rt->limit_us == 0u)
+        return;
+    now = ce_lua_now(rt);
+    used = (p_u32)(now - rt->t_start);
+    if (L == rt->co) {
+        if (rt->cfg->job_limit_us != 0u && (p_u32)(rt->job_us + used) >= rt->cfg->job_limit_us)
+            luaL_error(L, "time limit exceeded (script runs too long)");
+        if (used >= rt->limit_us && lua_isyieldable(L))
+            (void)lua_yield(L, 0);       /* slice over: continue at the next poll */
+    } else if (used >= rt->limit_us) {
         luaL_error(L, "time limit exceeded");
+    }
+}
+
+/* the 1 ms interrupt: with the timer mode, arm the count hook of the running thread once
+   its slice is over (lua_sethook may be called from an interrupt); budget_hook then yields
+   or stops it. No effect without the mode. */
+void ce_lua_timer_isr(ce_lua *rt)
+{
+    lua_State *r = rt->running;
+
+    if (rt->async && r != NULL && rt->limit_us != 0u &&
+        (p_u32)(ce_lua_now(rt) - rt->t_start) >= rt->limit_us)
+        lua_sethook(r, budget_hook, LUA_MASKCOUNT, 1);
+}
+
+int ce_lua_stop_window(ce_lua *rt)
+{
+    ce_lua_env *v = &rt->env;
+    p_u32 elapsed;
+
+    if (!v->stop_requested)
+        return 0;
+    elapsed = (p_u32)(ce_lua_now(rt) - v->stop_t_us);
+    /* a NaN or negative period gives an empty window */
+    if ((float)elapsed < rt->cfg->engine_shutdown_s * 1000000.0f)
+        return 1;
+    v->stop_requested = 0;               /* over: also keeps the 2^32 us clock wrap from reopening it */
+    return 0;
+}
+
+void ce_lua_stop_cancel(ce_lua *rt)
+{
+    rt->env.stop_requested = 0;
+}
+
+void ce_lua_use_timer(ce_lua *rt, int on)
+{
+    rt->async = on != 0;
 }
 
 static int on_panic(lua_State *L)
@@ -427,6 +483,9 @@ static void ce_lua_forget_sensors(ce_lua *rt)
 
 void ce_lua_stop(ce_lua *rt)
 {
+    rt->running = NULL;
+    rt->co = NULL;
+    rt->job = 0;
     if (rt->L != NULL) {
         if (setjmp(rt->panic) == 0) {
             rt->in_panic_scope = 1;
@@ -457,6 +516,16 @@ static int do_string(lua_State *L, const char *script, const char *name)
     return status == LUA_OK ? lua_pcall(L, 0, LUA_MULTRET, 0) : status;
 }
 
+/* the coroutine onTick and the CAN callbacks run on */
+static int make_thread(lua_State *L)
+{
+    ce_lua *rt = ce_lua_of(L);
+
+    rt->co = lua_newthread(L);
+    rt->co_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    return 0;
+}
+
 static int start_inner(ce_lua *rt, const char *script)
 {
     lua_State *L;
@@ -474,9 +543,12 @@ static int start_inner(ce_lua *rt, const char *script)
     rt->t_start = ce_lua_now(rt);
     rt->limit_us = rt->host.now_us != NULL ? rt->cfg->start_limit_us : 0u;
     lua_atpanic(L, on_panic);
-    lua_sethook(L, budget_hook, LUA_MASKCOUNT, BUDGET_STEP);
+    if (!rt->async)
+        lua_sethook(L, budget_hook, LUA_MASKCOUNT, BUDGET_STEP);
+    rt->running = L;
     if (!ce_lua_pcall(rt, init_state, NULL, "initialization failed")) {
         /* a half-registered VM is not usable: close it, wait for a reset */
+        rt->running = NULL;
         lua_close(L);
         rt->L = NULL;
         return 0;
@@ -485,6 +557,9 @@ static int start_inner(ce_lua *rt, const char *script)
     rt->steps = 0;
     rt->t_start = ce_lua_now(rt);
     status = do_string(L, script, "@script.lua");
+    rt->running = NULL;
+    if (rt->async)
+        lua_sethook(L, NULL, 0, 0);
     if (status != LUA_OK) {
         const char *m = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "non-string error";
 
@@ -496,6 +571,10 @@ static int start_inner(ce_lua *rt, const char *script)
         return 0;
     }
     lua_settop(L, 0);
+    /* the job thread (created after the hook is set: a new thread inherits it); kept in
+       the registry */
+    if (!ce_lua_pcall(rt, make_thread, NULL, "initialization failed"))
+        return 0;
     return 1;
 }
 
@@ -516,6 +595,8 @@ int ce_lua_start(ce_lua *rt, const char *script)
     rt->in_panic_scope = 0;
     if (!ok) {
         /* the VM, if there is one, is dropped; the heap may hold its pieces */
+        rt->running = NULL;
+        rt->co = NULL;
         if (rt->L != NULL) {
             lua_close(rt->L);
             rt->L = NULL;
@@ -554,7 +635,11 @@ static void do_interactive(ce_lua *rt)
 
     if (!rt->interactive_pending)
         return;
+    rt->running = L;
     status = do_string(L, rt->interactive, "@interactive.lua");
+    rt->running = NULL;
+    if (rt->async)
+        lua_sethook(L, NULL, 0, 0);
     if (status == LUA_OK) {
         if (lua_isinteger(L, -1))
             ce_lua_snprintf(b, sizeof b, "LUA interactive returned integer: %ld", (long)lua_tointeger(L, -1));
@@ -585,40 +670,104 @@ static void do_interactive(ce_lua *rt)
     lua_settop(L, 0);
 }
 
-/* rusEFI invokeTickCallback(): the global lookup can allocate, so it is inside the same
-   protected call as onTick */
-static int tick_cb(lua_State *L)
+/* rusEFI invokeTickCallback(): the global lookup can allocate, so it is inside a protected
+   call; it leaves onTick on the job thread (job_args stays -1 if there is none) */
+static int tick_prep(lua_State *L)
 {
+    ce_lua *rt = ce_lua_of(L);
+
     lua_getglobal(L, "onTick");
     if (lua_isnil(L, -1))
         return 0;
-    lua_call(L, 0, 0);
+    lua_xmove(L, rt->co, 1);
+    rt->job_args = 0;
     return 0;
 }
 
-static void poll_inner(ce_lua *rt, p_u32 now_us)
+/* run (or go on with) the job on the thread until it ends or yields; 1 = suspended */
+static int job_run(ce_lua *rt)
 {
-    p_u32 end, t0;
+    lua_State *L = rt->L, *co = rt->co;
+    int nres, status;
+    p_u32 t0 = ce_lua_now(rt);
 
-    rt->steps = 0;                      /* the budget is per poll */
-    t0 = ce_lua_now(rt);
-    rt->t_start = t0;
-    rt->limit_us = rt->host.now_us != NULL ? rt->cfg->poll_limit_us : 0u;
+    rt->running = co;
+    status = lua_resume(co, L, rt->job_args, &nres);
+    rt->running = NULL;
+    if (rt->async)
+        lua_sethook(co, NULL, 0, 0);     /* disarmed until the next slice is over */
+    rt->job_args = 0;
+    rt->job_us += (p_u32)(ce_lua_now(rt) - t0);
+    if (status == LUA_YIELD)
+        return 1;
+    if (status != LUA_OK) {
+        const char *m = lua_type(co, -1) == LUA_TSTRING ? lua_tostring(co, -1)
+                                                        : "non-string error";
 
-    /* "First, process any pending can RX messages" */
-    rt->rx_total += (unsigned long)ce_lua_can_process(rt);
-    do_interactive(rt);
-    /* not yet due: now before next_tick_us, compared modulo 2^32 without a signed cast */
-    if ((p_u32)(now_us - rt->next_tick_us) > 0x7FFFFFFFUL)
-        return;
-    ce_lua_pcall(rt, tick_cb, NULL, "onTick failed");
-    lua_settop(rt->L, 0);
-    end = ce_lua_now(rt);
-    rt->env.last_cycle_us = (p_u32)(end - t0);   /* by the host clock; the host passes a real one */
+        warn(rt, rt->job == 2 ? "onTick failed" : "CAN RX failed", m);
+        (void)lua_closethread(co, L);    /* the thread is reusable again */
+    }
+    lua_settop(co, 0);
+    return 0;
+}
+
+static int slice_left(ce_lua *rt)
+{
+    return rt->limit_us == 0u || (p_u32)(ce_lua_now(rt) - rt->t_start) < rt->limit_us;
+}
+
+/* the tick ended (or failed): rusEFI's cycle bookkeeping; the time is the job's run time
+   in all its slices */
+static void tick_done(ce_lua *rt, p_u32 now_us)
+{
+    rt->env.last_cycle_us = rt->job_us;
     if (rt->env.last_cycle_us > rt->env.max_cycle_us)
         rt->env.max_cycle_us = rt->env.last_cycle_us;
     rt->env.invocations++;
     rt->next_tick_us = now_us + (p_u32)rt->env.tick_period_us;
+}
+
+static void job_new(ce_lua *rt, int kind)
+{
+    rt->steps = 0;                      /* the budget is per job */
+    rt->job_us = 0;
+    rt->job = kind;
+    rt->job_args = -1;                  /* the prepare function sets the argument count */
+}
+
+static void poll_inner(ce_lua *rt, p_u32 now_us)
+{
+    rt->t_start = ce_lua_now(rt);       /* the slice of this poll */
+    rt->limit_us = rt->host.now_us != NULL ? rt->cfg->poll_limit_us : 0u;
+
+    /* a job (tick or CAN callback) the last slice left suspended goes on first */
+    if (rt->job != 0) {
+        if (job_run(rt))
+            return;
+        if (rt->job == 2)
+            tick_done(rt, now_us);
+        rt->job = 0;
+    }
+    /* "First, process any pending can RX messages": frames wait in the ring while the slice
+       is used up */
+    while (rt->rx_count > 0 && slice_left(rt)) {
+        job_new(rt, 1);
+        if (ce_lua_can_begin(rt) && job_run(rt))
+            return;
+        rt->job = 0;
+    }
+    if (rt->rx_count > 0 || !slice_left(rt))
+        return;
+    do_interactive(rt);
+    /* not yet due: now before next_tick_us, compared modulo 2^32 without a signed cast */
+    if ((p_u32)(now_us - rt->next_tick_us) > 0x7FFFFFFFUL)
+        return;
+    job_new(rt, 2);
+    if (ce_lua_pcall(rt, tick_prep, NULL, "onTick failed") && rt->job_args >= 0 && job_run(rt))
+        return;
+    tick_done(rt, now_us);              /* ended, failed or no onTick: as rusEFI counts it */
+    rt->job = 0;
+    lua_settop(rt->L, 0);
 }
 
 void ce_lua_poll(ce_lua *rt, p_u32 now_us)

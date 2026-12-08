@@ -535,7 +535,15 @@ static void h_dac(void *c, int ch, float volts)
 static void h_log(void *c, const char *m)
 {
     ce_lua_eng *g = (ce_lua_eng *)c;
+    int i;
 
+    /* the platform has no console: keep the last four lines (log_ring) for a debugger or
+       a channel, and pass them on when the platform wants them as they come */
+    for (i = 0; i < 3; i++)
+        memcpy(g->log_ring[i], g->log_ring[i + 1], sizeof g->log_ring[i]);
+    strncpy(g->log_ring[3], m, sizeof g->log_ring[3] - 1u);
+    g->log_ring[3][sizeof g->log_ring[3] - 1u] = '\0';
+    g->log_n++;
     if (g->log != NULL)
         g->log(g->log_ctx, m);
 }
@@ -544,10 +552,7 @@ static void h_burn(void *c)
 {
     /* CEFI: the platform burns the tune page the tuner holds, not the live tune a script
        changes with setCalibration, so burnconfig is not supported: say so */
-    ce_lua_eng *g = (ce_lua_eng *)c;
-
-    if (g->log != NULL)
-        g->log(g->log_ctx, "LUA: burnconfig is not supported");
+    h_log(c, "LUA: burnconfig is not supported");
 }
 
 void ce_lua_eng_init(ce_lua_eng *g, ce_engine *e, ce_cfg *cfg, void *heap, size_t heap_bytes,
@@ -684,12 +689,17 @@ void ce_lua_eng_apply(ce_lua_eng *g)
         e->next.fuel_cut = 1;
     if (v->ign_cut)
         e->next.spark_cut = 1;
-    /* stopEngine(): rusEFI doScheduleStopEngine (StopRequestedReason::Lua) cuts fuel and
-       spark while the engine turns. Cleared with the VM (a reset). */
-    if (v->stop_requested && e->rpm > 0u) {
+    /* stopEngine(): rusEFI ShutdownController (doScheduleStopEngine, StopRequestedReason::Lua)
+       holds a time window of engineShutDownPeriod (default 3 s) in which limp_manager.cpp
+       cuts the fuel (allowFuel.clear(StopRequested)); a new starter engagement cancels it.
+       Fuel only, as rusEFI (its todo notes the spark is not cut). Deviation: only while the
+       engine turns (rpm > 0), as before: cefi's cut applies to injections, and nothing is
+       to cut at rpm 0. */
+    if (e->next.cranking && !g->was_cranking)       /* the starter engages: an edge, as rusEFI */
+        ce_lua_stop_cancel(&g->rt);
+    g->was_cranking = e->next.cranking;
+    if (ce_lua_stop_window(&g->rt) && e->rpm > 0u)
         e->next.fuel_cut = 1;
-        e->next.spark_cut = 1;
-    }
 }
 
 void ce_lua_eng_can_rx(ce_lua_eng *g, int bus, const ce_can_frame *f)

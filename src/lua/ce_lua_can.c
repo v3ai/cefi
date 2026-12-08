@@ -71,8 +71,9 @@ void ce_lua_can_rx(ce_lua *rt, int bus, const ce_lua_frame *fr)
     rt->rx_count++;
 }
 
-/* handleCanFrameCallback(): the function, bus (1 based), id, dlc and the data table */
-static int frame_cb(lua_State *L)
+/* handleCanFrameCallback(): puts the function, bus (1 based), id, dlc and the data table
+   on the job thread (job_args = 4); no function: job_args stays -1 */
+static int frame_prep(lua_State *L)
 {
     ce_lua *rt = ce_lua_of(L);
     ce_lua_frame_rx *d = (ce_lua_frame_rx *)lua_touserdata(L, 1);
@@ -105,24 +106,23 @@ static int frame_cb(lua_State *L)
         lua_pushinteger(L, d->f.d[i]);
         lua_rawseti(L, -2, i + 1);       /* Lua arrays start at 1 */
     }
-    lua_call(L, 4, 0);
+    lua_xmove(L, rt->co, 5);
+    rt->job_args = 4;
     return 0;
 }
 
-int ce_lua_can_process(ce_lua *rt)
+/* takes the oldest frame out of the ring and prepares its callback on the job thread
+   (the frame is copied into Lua, so its slot is free at once); 1 = ready to run. A failure
+   to prepare abandons this frame; the callback itself is not replayed when it fails (the
+   script may have done side effects already). */
+int ce_lua_can_begin(ce_lua *rt)
 {
-    int n = 0;
+    ce_lua_frame_rx *d = &rt->rx[rt->rx_head];
+    int ok = ce_lua_pcall(rt, frame_prep, d, "CAN RX failed") && rt->job_args >= 0;
 
-    while (rt->rx_count > 0) {
-        ce_lua_frame_rx *d = &rt->rx[rt->rx_head];
-
-        /* failure abandons this callback; the frame is not replayed (the script may have
-           done side effects already) */
-        ce_lua_pcall(rt, frame_cb, d, "CAN RX failed");
-        lua_settop(rt->L, 0);
-        rt->rx_head = (rt->rx_head + 1) % CE_LUA_NFRAME;
-        rt->rx_count--;
-        n++;
-    }
-    return n;
+    lua_settop(rt->L, 0);
+    rt->rx_head = (rt->rx_head + 1) % CE_LUA_NFRAME;
+    rt->rx_count--;
+    rt->rx_total++;
+    return ok;
 }

@@ -8,8 +8,10 @@
  *   ce_lua_eng_apply(g)                               adders, cuts onto e->next, with the
  *                                                     values of the previous poll
  *   ce_engine_publish(...)                            the targets go out on time
- *   ce_lua_eng_poll(g, now_us, ms)                    scripts run in here, last, within
- *                                                     poll_limit_us (default 400 us)
+ *   ce_lua_eng_poll(g, now_us, ms)                    scripts run in here, last, for
+ *                                                     poll_limit_us (default 400 us); a longer
+ *                                                     onTick goes on at the next poll
+ * A 1 ms interrupt may call ce_lua_timer_isr(&g->rt) (see ce_lua_use_timer in ce_lua.h).
  * A script therefore never delays the targets; its output is one pass old, as rusEFI's
  * Lua thread is asynchronous too.
  *   ce_lua_eng_can_rx(g, bus, f)                      each CAN frame received
@@ -31,6 +33,9 @@ typedef struct ce_lua_eng {
     ce_engine *e;
     ce_cfg *cfg;                     /* the running tune: getCalibration / setCalibration */
     p_u32 now_us, ms;
+    int was_cranking;                /* ce_lua_eng_apply: starter engagement edge (cancels stopEngine) */
+    char log_ring[4][100];           /* the last script messages (print(), errors), newest last */
+    unsigned long log_n;             /* messages in all */
     p_u32 (*clock_us)(void);         /* real clock, see ce_lua_eng_init */
     /* sensors made by scripts (Sensor.new) */
     float s_val[CE_LUA_NSENSOR];

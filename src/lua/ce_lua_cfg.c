@@ -70,11 +70,13 @@ void ce_lua_cfg_defaults(ce_lua_cfg *c)
     c->can_baud[0] = 6;                   /* B500KBPS */
     c->can_baud[1] = 6;
     /* not rusEFI (see ce_lua.h): the poll runs inside the 1 ms engine tick, so its limit
-       is well below it: a runaway script then takes at most 400 us of each tick (40% of
-       the CPU, 60% left for the engine loop) and ms time stays real time. A script
-       needing more must do its work over several ticks. */
+       is well below it: a script then takes at most 400 us of each tick (40% of the CPU, 60%
+       left for the engine loop) and ms time stays real time. A script needing more is
+       suspended at the limit and goes on at the next tick (ce_lua_poll). */
     c->poll_limit_us = 400u;
     c->start_limit_us = 50000u;
+    c->job_limit_us = 1000000u;          /* one onTick, in all its slices */
+    c->engine_shutdown_s = 3.0f;         /* rusEFI default_base_engine.cpp: engineShutDownPeriod = 3 */
 }
 
 static int ieq(const char *a, const char *b)

@@ -554,13 +554,16 @@ static int h_start_cranking(lua_State *L)
 
 static int h_stop_engine(lua_State *L)
 {
+    /* rusEFI ShutdownController::stopEngine(): (re)starts the window */
     ENV(L)->stop_requested = 1;
+    ENV(L)->stop_t_us = ce_lua_now(ce_lua_of(L));
     return 0;
 }
 
 static int h_is_stop_requested(lua_State *L)
 {
-    lua_pushboolean(L, ENV(L)->stop_requested);
+    /* rusEFI isEngineStop(now): inside the window, not a latch */
+    lua_pushboolean(L, ce_lua_stop_window(ce_lua_of(L)));
     return 1;
 }
 
