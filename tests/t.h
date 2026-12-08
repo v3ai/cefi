@@ -26,6 +26,7 @@ void test_trigrf(void);
 void test_irpm(void);
 void test_dtc(void);
 void test_misfire(void);
+void test_dspk(void);
 void test_cfg(void);
 void test_fuel(void);
 void test_trig(void);
