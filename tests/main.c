@@ -69,6 +69,9 @@ int main(void)
     test_log();
     test_wbf();
     test_stim();
+    test_tle6240();
+    test_mc33810();
+    test_l9779();
     test_board_miata();
     test_board_proteus();
     printf("digest %08lx\n", (unsigned long)t_digest);
