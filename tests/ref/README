@@ -13,6 +13,18 @@ pt2001_harness.cpp   rusEFI's Pt2001Base (firmware/libfirmware/pt2001/src/pt2001
       -I$L/util/include $L/pt2001/src/pt2001.cpp pt2001_harness.cpp ld.o -o harness
   ./harness          (add any argument to print the transcripts)
 
+lua_driver.c         runs rusEFI's gdi4-communication.lua under rusEFI's own Lua (32-bit
+                     integers and floats) and prints each CAN frame it transmits for given
+                     calibrations; tests/test_gdi.c holds those frames.
+
+  R=<rusefi checkout>/firmware
+  gcc -w -DEFI_UNIT_TEST=1 -I$R/controllers/lua -I$R/ext/lua \
+      $(ls $R/ext/lua/*.c | grep -v -E '/(lua|luac|onelua|ltests)\.c$') lua_driver.c -lm -o lua_driver
+  ./lua_driver $R/controllers/lua/examples/gdi4-communication.lua \
+      65 13000 9400 3700 100 400 10 700 10 60 10000 5 3 12
+  (the 13 numbers: mc33_hvolt i_boost i_peak i_hold t_min_boost t_max_boost t_peak_off
+   t_peak_tot t_bypass t_hold_off t_hold_tot hpfp_i_peak hpfp_i_hold; then the tick count)
+
 The unit test cases HPFP.* of rusEFI (unit_tests/tests/test_hpfp.cpp) are translated
 into tests/test_hpfp.c with the same expected values and were run in rusEFI's own
 unit test binary (rusefi_test --gtest_filter='HPFP.*:*gdi*').

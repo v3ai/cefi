@@ -43,7 +43,7 @@ static float clampf(float lo, float x, float hi)
 }
 
 /* interpolate3d: table[row (y)][col (x)], as ce_fuel.c's (kept private there) */
-static float interp3(const float *table, const float *ybins, int ny, float y, const float *xbins,
+float ce_hpfp_interp3(const float *table, const float *ybins, int ny, float y, const float *xbins,
                      int nx, float x)
 {
     int ri, ci;
@@ -239,7 +239,7 @@ float ce_hpfp_fuel_percent(const ce_hpfp_cfg *c, const ce_hpfp_in *in, float rpm
     per_cycle = in->injection_mass_g * (1.0f / CE_HPFP_FUEL_DENSITY) * (float)c->cylinders;
     per_lobe = per_cycle / (float)c->cam_lobes;
     return 100.0f * per_lobe / c->pump_volume +
-           interp3(&c->comp[0][0], c->comp_load, CE_HPFP_COMP_SIZE, per_lobe, c->comp_rpm,
+           ce_hpfp_interp3(&c->comp[0][0], c->comp_load, CE_HPFP_COMP_SIZE, per_lobe, c->comp_rpm,
                    CE_HPFP_COMP_RPM_SIZE, rpm);
 }
 
@@ -251,7 +251,7 @@ float ce_hpfp_pi(ce_hpfp *h, const ce_hpfp_cfg *c, const ce_hpfp_in *in, float r
 
     possible = h->pressure_target_kpa - (c->target_decay * (CE_HPFP_PERIOD_MS / 1000.0f));
     h->pressure_target_kpa = std_max(possible,
-        interp3(&c->target[0][0], c->target_load, CE_HPFP_TARGET_SIZE, load, c->target_rpm,
+        ce_hpfp_interp3(&c->target[0][0], c->target_load, CE_HPFP_TARGET_SIZE, load, c->target_rpm,
                 CE_HPFP_TARGET_SIZE, rpm));
 
     if (!in->fp_ok)

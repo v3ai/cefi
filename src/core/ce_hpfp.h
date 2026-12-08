@@ -109,9 +109,15 @@ typedef struct ce_hpfp {
     int   running;                     /* m_running: events are being scheduled */
 } ce_hpfp;
 
-/* rusEFI's defaults: no pump (cam_lobes 0), zero targets and compensation, a linear
-   lobe profile (0..100 % to 0..150 deg is what rusEFI's tests use; rusEFI itself
-   ships zeros, so a tune must set it) */
+/* rusEFI's interpolate3d (clamped, NaN gives the first bin): table[row (y bin)][col (x bin)],
+   as the flat array table[row * nx + col]. Also used by ce_gdi.c. */
+float ce_hpfp_interp3(const float *table, const float *ybins, int ny, float y, const float *xbins,
+                      int nx, float x);
+
+/* rusEFI's firmware defaults (setDefaultHPFP, setGdiDefaults, and the Bosch HDEV 5 lobe
+   profile of setBoschHDEV_5_injectors): 3 lobes, 0.29 cc, P 0.01, I 0.0003, target 5000 kPa
+   everywhere, zero compensation and deadtime. rusEFI's unit tests start from no pump
+   (cam_lobes 0) instead; tests/test_hpfp.c does the same. */
 void ce_hpfp_defaults(ce_hpfp_cfg *c);
 void ce_hpfp_init(ce_hpfp *h);
 
