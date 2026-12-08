@@ -19,7 +19,15 @@ a gap someone could fill.
 | Warm-up, after-start, cranking fuel | Done | ASE fades out over `ase_time` |
 | Flood clear | Done | No cranking fuel above `flood_tps` |
 | Priming pulse at key-on | Done | Pulse length vs. coolant |
-| Acceleration enrichment | Done (TPS) | TPS-rate curve, decaying over `ae_time`. rusEFI's MAP-based AE and its wall-wetting (tau/beta) model are **not done** |
+| Acceleration enrichment | Done (TPS) | TPS-rate curve, decaying over `ae_time`; rusEFI's wall-wetting (tau/beta) model too (below). rusEFI's MAP-based AE is **not done** |
+| Wall wetting (tau/beta) | Done | rusEFI's model, simple or CLT/MAP tables (`ww_*`); off by default; the film is updated once per engine cycle |
+| Charge temperature model | Done | rusEFI's RPM+TPS, air-flow interpolation or table modes (`tchg_*`); off by default (charge temperature = IAT); msq2cefi turns it on for rusEFI tunes |
+| IAT fuel correction curve | Done | 8 points (`iat_fuel_*`); off by default |
+| Injector small-pulse correction | Done | rusEFI's polynomial or Ford dual-slope model (`inj_nl_*`) |
+| WOT enrichment | Done | AFR adder over time at wide-open throttle (`wot_*`) |
+| Separate idle VE table | Done | 4×4, blended in by TPS as rusEFI (`ve_idle_*`) |
+| Cranking fuel vs. TPS | Done | Multiplier curve (`crank_tps_*`) |
+| Fuel consumption / trip computer | Done | Output channels: fuel rate and used, distance, run and ignition-on time (rusEFI trip_odometer); not kept across power cycles |
 | Injector dead time vs. battery | Done | |
 | Injector phase (end angle) table | Done | 8×8 |
 | Per-cylinder fuel trim | Done | |
@@ -30,7 +38,7 @@ a gap someone could fill.
 | Returnless-rail compensation | Done | Assumes a fixed regulator pressure, since there is no fuel-pressure sensor input |
 | Fuel pressure sensor | Not done | An AUX input can read one, but no logic uses it |
 | MAP sensor failure fallback | Done | MAP estimated from TPS and rpm (8×8 table) |
-| Barometric correction | Done | Barometer from the MAP sensor with the engine stopped |
+| Barometric correction | Done | Barometer from the MAP sensor with the engine stopped; rusEFI's baro × rpm correction table too (`baro_corr_*`, off by default) |
 | Staged / secondary injectors | Not applicable | Four injector drivers only |
 
 ## Ignition
@@ -80,7 +88,7 @@ any function, as rusEFI's pin assignments do.
 
 | rusEFI | cefi | Notes |
 |---|---|---|
-| VVT closed loop | Done | NB2 OCV: PID on the measured cam phase (from the NB cam pattern) |
+| VVT closed loop | Done | NB2 OCV: PID on the measured cam phase (from the NB cam pattern, or from the rusEFI cam decoder with a rusEFI trigger) |
 | Boost control | Done | Open loop (duty table) or closed loop (target table + PID) |
 | Alternator control | Done | PID on battery voltage (NB) |
 | Fans 1 and 2 | Done | With hysteresis; both on with the A/C; fan 1 on if the coolant sensor fails |
@@ -108,7 +116,7 @@ any function, as rusEFI's pin assignments do.
 | Narrowband O2 for closed loop | Not done | rusEFI has none either: its closed loop needs a wideband (`ego.cpp` builds linear curves only) |
 | Knock sensor | Done | ADC3 window per cylinder, Goertzel at the knock frequency, per-rpm threshold |
 | A/C switch, clutch switch, nitrous arming | Done | Configurable polarity |
-| NB cam phase | Done | Measured for VVT |
+| NB cam phase | Done | Measured for VVT. With a rusEFI trigger, every rusEFI cam type (`vvt_cam_*`, ce_tcam.c) on the one cam input: engine phase and VVT position |
 | Three AUX linear inputs | Done | Logged and shown; no logic uses them |
 
 ## Communication and tools
@@ -130,5 +138,5 @@ any function, as rusEFI's pin assignments do.
 | Multiple tunes / table switching / blending | Not done | |
 | Real-time clock | Not applicable | Log files carry a fixed date |
 | Missing-tooth trigger wheels | Done | N-M on crank or cam, optional one-tooth cam; three table shapes too (Toyota 36-2, Subaru 36-2-2-2, Subaru 6/7; `ce_trigtab.c`, not yet mapped by msq2cefi); the rest of rusEFI's per docs/PARITY.md |
-| All of rusEFI's trigger shapes (104 types) | Library only | Translated from rusEFI (`ce_tw.c`, `ce_tws_*.c`, decoder `ce_tdec.c`); types 1-103 checked byte for byte against rusEFI's own trigger export by `./build.sh test` (type 0, the custom N-M wheel, is not in that export); not selectable in the tune yet |
+| All of rusEFI's trigger shapes (104 types) | Done (100 of 104) | `trigger_type` = rusEFI, `trig_rusefi` = rusEFI's type number: rusEFI's shape and decoder (`ce_tw.c`, `ce_tws_*.c`, `ce_tdec.c`, on the engine through `ce_trigrf.c`), with rusEFI's cam side for engine phase (`ce_tcam.c`). Types 1-103 checked byte for byte against rusEFI's own trigger export, and 53 real-engine captures replayed against rusEFI's results (`./build.sh test`). Crank-only shapes run wasted spark until the cam gives the phase; symmetrical ones (NB2 crank, Nissan VQ, 4G63 crank, ...) need a cam input. Not run: two-stroke (Arctic Cat) and three shapes with no single sync tooth. The Miata NA and NB default to cefi's own decoders |
 | Other boards | Started | miata-ecus and Proteus F4; outputs assigned in the tune; docs/BOARDS.md |
