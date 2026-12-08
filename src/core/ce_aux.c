@@ -4,6 +4,7 @@
  * e->aux_duty / e->aux_hz per output pin, through the pin's configured function. */
 #include "ce_engine.h"
 #include "ce_trigtab.h"
+#include "ce_fmath.h"
 
 static int din(const ce_engine *e, p_u32 bit, int active_low)
 {
@@ -66,12 +67,22 @@ static void vvt(ce_engine *e, p_u32 dt)
     p_s32 err;
 
     e->vvt_tgt10 = ce_interp2(c->vvt_rpm, 8, c->vvt_map, 8, c->vvt_target, (p_s32)e->rpm, e->map10);
-    /* advance = offset - how late the cam edge came */
-    e->vvt_pos10 = t->cam_n ? (p_s32)c->vvt_offset - ce_muldiv(t->cam_dev, 1L, 10L) : 0;
-    e->vvt_cl = c->vvt_on && (t->type == CE_TRIG_NB || (t->type == CE_TRIG_WHEEL && t->mt_use_cam) ||
-                (t->type == CE_TRIG_SHAPE && t->tt_shape != 0 && t->tt_shape->ncam > 0)) &&
-                t->sync == CE_SYNC_FULL && t->cam_n > 0u &&
-                e->rpm >= (p_u32)c->vvt_min_rpm && e->clt10 >= (p_s32)c->vvt_min_clt;
+    if (t->type == CE_TRIG_RUSEFI) {
+        /* rusEFI's getVVTPosition(bank 1, cam 1) (ce_tcam): vvt_cam_off1 minus where the
+           cam's sync tooth came, in the engine cycle; only once the engine phase is known.
+           One float, written by the edge interrupt: a 32-bit read is whole. */
+        int have = t->rf.cam.vvt_pos_set[0][0] != P_FALSE;
+        e->vvt_pos10 = have ? ce_f2i_round(ce_tcam_vvt(&t->rf.cam, 0, 0) * 10.0f) : 0;
+        e->vvt_cl = c->vvt_on && have && t->sync == CE_SYNC_FULL &&
+                    e->rpm >= (p_u32)c->vvt_min_rpm && e->clt10 >= (p_s32)c->vvt_min_clt;
+    } else {
+        /* advance = offset - how late the cam edge came */
+        e->vvt_pos10 = t->cam_n ? (p_s32)c->vvt_offset - ce_muldiv(t->cam_dev, 1L, 10L) : 0;
+        e->vvt_cl = c->vvt_on && (t->type == CE_TRIG_NB || (t->type == CE_TRIG_WHEEL && t->mt_use_cam) ||
+                    (t->type == CE_TRIG_SHAPE && t->tt_shape != 0 && t->tt_shape->ncam > 0)) &&
+                    t->sync == CE_SYNC_FULL && t->cam_n > 0u &&
+                    e->rpm >= (p_u32)c->vvt_min_rpm && e->clt10 >= (p_s32)c->vvt_min_clt;
+    }
     if (!e->vvt_cl) {
         e->vvt_duty10 = 0;                /* valve off: the cam parks fully retarded */
         ce_pid_reset(&e->vvt_pid);

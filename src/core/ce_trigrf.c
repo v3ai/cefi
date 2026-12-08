@@ -114,60 +114,85 @@ int ce_trig_rusefi(ce_trig *t, int type, int on_cam, int total, int skipped)
         gap = ce_wrap(r->ph[(i + j) % r->len] - r->ph[i], CE_CYCLE);
         r->nx[i] = gap != 0 ? gap : CE_CYCLE;
     }
-    /* live decoding: cefi's time is in microseconds */
-    r->d.ticks_per_s = 1000000UL;
-    ce_tdec_reset(&r->d);
-    r->phase = 0;
     r->expect = 0;
     r->last_nx = 0;
     r->ok = 1;
+    /* no cam inputs until ce_trigrf_cams says otherwise (and the live ticks) */
+    ce_trigrf_cams(t, 0, 0);
     return 0;
+}
+
+/* rusEFI: tdcPosition() = the shape's tdcPosition + globalTriggerAngleOffset, degrees;
+   cefi's trigger_offset is that offset with the sign reversed, in cdeg */
+static float tdc_position(const ce_trig *t)
+{
+    return t->rf.s.tdc_position - (float)t->offset / 100.0f;
+}
+
+void ce_trigrf_cams(ce_trig *t, const ce_tcam_cfg *k, int cylinders)
+{
+    static const ce_tcam_cfg none;        /* all zero: no mode, no input */
+    ce_trigrf *r = &t->rf;
+    int b, c;
+
+    if (!r->ok)
+        return;
+    /* the cam shapes' sync points are found at the ticks the primary one was (rusEFI's
+       unit tests' 100 per us, build()), then everything runs at cefi's microseconds */
+    r->d.ticks_per_s = 100000000UL;
+    ce_tcam_init(&r->cam, k ? k : &none, &r->s, &r->d, &r->fa, tdc_position(t));
+    r->d.ticks_per_s = 1000000UL;
+    r->cam.ticks_per_us = 1.0f;
+    for (b = 0; b < CE_TCAM_BANKS; b++)
+        for (c = 0; c < CE_TCAM_CAMS; c++) {
+            r->cam.vvt[b][c].ticks_per_s = 1000000UL;
+            ce_tdec_reset(&r->cam.vvt[b][c]);
+        }
+    ce_tdec_reset(&r->d);
+    r->cam_off = t->offset;
+    r->expect = 0;
+    /* rusEFI: noFiringUntilVvtSync: a shape that repeats within a crank turn
+       (symmetrical crank modes) does not fire before the cam gives the engine phase.
+       cefi: nor does a crank-speed shape on an odd cylinder count, which cefi cannot
+       run on 360 degree sync (rusEFI fires wasted spark on the guessed turn). */
+    r->wait_phase = r->div > 2 || (r->div == 2 && cylinders > 0 && (cylinders & 1));
+}
+
+int ce_trigrf_has_cam(const ce_tcam_cfg *k)
+{
+    /* the board has one cam channel, which is cam input 1 (bank 1, first cam): it must
+       be connected, be the one that syncs the engine, and have a cam shape */
+    return k != 0 && k->present[0] && k->sync_cam == 0 && k->mode[0] != CE_VVT_INACTIVE;
 }
 
 void ce_trigrf_reset(ce_trig *t)
 {
     ce_trigrf *r = &t->rf;
 
-    /* rusEFI: PrimaryTriggerDecoder::resetState() when the engine stops */
+    /* cefi: the engine stopped (0.5 s) or sync was lost. rusEFI:
+       PrimaryTriggerDecoder::resetState() and resetHasFullSync(). The next crank edge
+       finds the decoder not started, which is ce_tcam's OnTriggerSynchronizationLost:
+       the cam decoders start over too. */
     ce_tdec_reset(&r->d);
-    r->phase = 0;                         /* rusEFI: resetHasFullSync() */
+    ce_tcam_reset_phase(&r->cam);
     r->expect = 0;
 }
 
-/* ---- HOOK: the cam phase decoder.
-   rusEFI decodes the cam (VVT) inputs in trigger_central.cpp: handleVvtCamSignal feeds a
-   VvtTriggerDecoder with the cam shape, and adjustCrankPhase / syncEnginePhaseAndReport
-   then pick the crank turn. That logic is translated as a module of its own; it plugs
-   in here. It gets every edge of channel 1 that the crank shape does not use (lv: the
-   level after the edge, after trigger_invert; now: us; the crank position is in t and
-   t->rf) and, once the cam says which turn of the cycle the crank is in, calls
-   ce_trigrf_sync_phase(t, t->rf.div, remainder). That upgrades half sync to full at the
-   next crank event; until then crank-speed shapes run on half sync (wasted spark,
-   batch fuel) and the symmetrical ones not at all. */
+/* Channel 1 when the crank shape does not use it: rusEFI's cam input 1
+   (hwHandleVvtCamSignal), decoded by ce_tcam. When the cam names the crank turn
+   (adjustCrankPhase / syncEnginePhase) the decoder's sync counter moves, and the next
+   crank event comes out on the right turn at full sync. */
 static void cam_edge(ce_trig *t, int lv, p_u32 now)
 {
-    (void)lv;
-    (void)now;
-    t->rf.cam_edges++;
-}
-
-p_s32 ce_trigrf_sync_phase(ce_trig *t, int divider, int remainder)
-{
     ce_trigrf *r = &t->rf;
-    p_s32 shift = 0;
 
-    /* rusEFI: efiAssert(divider > 1), efiAssert(remainder < divider) */
-    if (!r->ok || divider <= 1 || remainder < 0 || remainder >= divider)
-        return 0;
-    while (r->d.sync_counter % divider != remainder) {
-        ce_tdec_inc_sync(&r->d);
-        shift += CE_CYCLE / (p_s32)divider;
-    }
-    /* rusEFI also moves m_lastToothPhaseFromSyncPoint and expectedNextPhase by the
-       shift; here the next event's angle comes from its index, which already counts
-       the new turn */
-    r->phase = 1;
-    return shift;
+    r->cam_edges++;
+    if (!r->cam.cfg.present[0])
+        return;                           /* no cam input in the tune */
+    /* rusEFI: the cam side reads Sensor Rpm and oneDegreeUs; cefi's speed is rev_us
+       (one float division per cam edge) */
+    ce_tcam_set_rpm(&r->cam, t->rev_us != 0u ? 60000000.0f / (float)t->rev_us : 0.0f);
+    ce_tcam_cam_edge(&r->cam, 0, lv ? P_TRUE : P_FALSE, now);
 }
 
 /* rusEFI: TriggerCentral::handleShaftSignal (from the board's edge callback,
@@ -201,38 +226,43 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
     t->teeth++;
     /* the decoder only asks whether the engine turns (rusEFI: Rpm != 0) */
     r->d.rpm = t->rev_us != 0u ? 1.0f : 0.0f;
-    if (!ce_tdec_event(&r->d, &r->s, (ch ? CE_EV_SECONDARY_FALL : CE_EV_PRIMARY_FALL) + (lv ? 1 : 0),
+    /* trigger_offset is live (timing light): ce_tcam's tdcPosition follows it */
+    if (t->offset != r->cam_off) {
+        r->cam.tdc = tdc_position(t);
+        r->cam_off = t->offset;
+    }
+    /* rusEFI: decodeTriggerEvent and the phase part of handleShaftSignal (ce_tcam):
+       the event's index in the 720 degree cycle, triggerIndexForListeners */
+    if (!ce_tcam_crank(&r->cam, (ch ? CE_EV_SECONDARY_FALL : CE_EV_PRIMARY_FALL) + (lv ? 1 : 0),
                        now, &idx)) {
         /* rusEFI: no position: expectedNextPhase = unexpected; a decoding error
-           (onTriggerError) forgets the engine phase. cefi: so does any loss of sync. */
+           (onTriggerError) forgets the engine phase, in ce_tcam_crank */
         if (r->expect)
             t->errors++;
         r->expect = 0;
-        r->phase = 0;
         t->sync = CE_SYNC_NONE;
         t->mt_nr = 0;
         return CE_TRIG_NOTHING;
     }
-    /* rusEFI: crankInternalIndex = getSynchronizationCounter() % crankDivider;
-       triggerIndexForListeners = CurrentIndex + crankInternalIndex * getSize() */
-    k = (int)idx + (r->d.sync_counter % r->div) * r->size;
+    k = (int)idx;
     if (k < 0 || k >= r->len)
-        return CE_TRIG_NOTHING;           /* not reached: the decoder keeps idx < size */
+        return CE_TRIG_NOTHING;           /* not reached: ce_tcam keeps idx < length */
     /* cefi: speed from the decoded events (see ce_trigrf.h) */
     ce_trig_ring(t, now, r->expect ? r->last_nx : 0);
     r->last_nx = r->nx[k];
     r->expect = 1;
     t->t_tooth = now;
     t->idx = k;
-    /* rusEFI: a cam-speed shape needs no disambiguation; a crank-speed one runs on its
-       guessed turn (here: half sync) until syncEnginePhase; a symmetrical one does not
-       fire before it (noFiringUntilVvtSync) */
-    if (r->div == 1 || r->phase)
+    /* rusEFI: hasSynchronizedPhase: always for a cam-speed shape, after the cam's
+       syncEnginePhase for the others. Before that a crank-speed shape runs on its
+       guessed turn (here: half sync: wasted spark, batch fuel) and a symmetrical one
+       does not fire (noFiringUntilVvtSync) */
+    if (ce_tcam_phase_synced(&r->cam))
         sync = CE_SYNC_FULL;
-    else if (r->div == 2)
-        sync = CE_SYNC_HALF;
-    else
+    else if (r->wait_phase)
         sync = CE_SYNC_NONE;
+    else
+        sync = CE_SYNC_HALF;
     if (sync > t->sync)
         t->syncs++;
     t->sync = sync;
@@ -251,14 +281,18 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
    every piece is checked, so the shape is built only when its arguments change */
 static ce_tw chk_s;
 static ce_tdec chk_d;
-static int chk_have, chk_type, chk_cam, chk_total, chk_skip, chk_st, chk_div;
+static int chk_have, chk_type, chk_cam, chk_total, chk_skip, chk_st, chk_div, chk_need2;
 
-const char *ce_trigrf_check(int type, int on_cam, int total, int skipped, int cylinders)
+const char *ce_trigrf_check(int type, int on_cam, int total, int skipped, int cylinders,
+                            const ce_tcam_cfg *cams)
 {
+    int cam = ce_trigrf_has_cam(cams);
+
     if (!chk_have || type != chk_type || on_cam != chk_cam || total != chk_total ||
         skipped != chk_skip) {
         chk_st = build(&chk_s, &chk_d, type, on_cam, total, skipped);
         chk_div = chk_st == RF_OK ? ce_tw_length(&chk_s) / ce_tw_size(&chk_s) : 0;
+        chk_need2 = chk_st == RF_OK && chk_s.need_second;
         chk_type = type;
         chk_cam = on_cam;
         chk_total = total;
@@ -273,11 +307,20 @@ const char *ce_trigrf_check(int type, int on_cam, int total, int skipped, int cy
         return "two-stroke trigger shapes are not supported";
     if (chk_st == RF_NOREF)
         return "this trigger has no single sync tooth (rusEFI: shapeWithoutTdc or simulation only)";
-    /* HOOK (cam phase decoder): lift this once channel 1 can give the engine phase */
-    if (chk_div > 2)
-        return "this trigger repeats within a crank turn: it needs the cam phase, not decoded yet";
-    if (chk_div == 2 && cylinders > 0 && (cylinders & 1))
-        return "an odd cylinder count needs 720-degree sync: a trigger with a cam signal or a cam wheel";
+    /* cefi has one cam channel: the shape's second wheel, or cam input 1 */
+    if (chk_need2 && cams != 0 && (cams->present[0] || cams->present[1] ||
+                                   cams->present[2] || cams->present[3]))
+        return "this trigger uses the cam channel itself: no cam input can be connected";
+    if (cams != 0 && (cams->present[1] || cams->present[2] || cams->present[3]))
+        return "only cam input 1 has a pin (the cam channel)";
+    if (cams != 0 && cams->present[0] && !cam)
+        return "cam input 1 needs a VVT cam mode and must be the engine sync cam";
+    /* rusEFI: noFiringUntilVvtSync: a shape that repeats within a crank turn runs only
+       on the cam's engine phase */
+    if (chk_div > 2 && !cam)
+        return "this trigger repeats within a crank turn: it needs a cam input (vvt_cam_in1, vvt_cam_mode1)";
+    if (chk_div == 2 && cylinders > 0 && (cylinders & 1) && !cam)
+        return "an odd cylinder count needs 720-degree sync: a trigger with a cam signal, a cam wheel or a cam input";
     return 0;
 }
 

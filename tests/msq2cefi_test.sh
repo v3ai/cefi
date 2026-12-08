@@ -229,11 +229,60 @@ trig "36_2_2_2" '<constant name="vvtMode1">"Single Tooth"</constant>'
 eq "36-2-2-2 status" "$rc" 0
 eq "36-2-2-2 number" "$(val $T/trig.out trig_rusefi)" TT_36_2_2_2
 eq "36-2-2-2 no cam" "$(val $T/trig.out trig_cam)" "none (wasted spark, batch fuel)"
-report_has "36-2-2-2" $T/trig.rep "does not decode the cam phase"
+report_has "36-2-2-2" $T/trig.rep "no cam input was carried over"
 trig "Mitsu 4G63 Crank" ''
 eq "4G63 crank status" "$rc" 0
 eq "4G63 crank kept" "$(val $T/trig.out trigger_type)" "Miata NA CAS (1990-97)"
-report_has "4G63 crank" $T/trig.rep "needs the cam phase"
+report_has "4G63 crank" $T/trig.rep "needs a cam input"
+# cam inputs (rusEFI vvtMode, camInputs, vvtOffsets, ...): carried over to vvt_cam_* for
+# a trigger on rusEFI's decoder
+CAM1='<constant name="camInputs1">"C7 - CAM Hall/Digital"</constant>'
+trig "Mitsu 4G63 Crank" "$CAM1"'<constant name="vvtMode1">"Mitsubishi 4G63"</constant><constant name="vvtOffsets1">-12.5</constant><constant name="camInputs2">"NONE"</constant><constant name="engineSyncCam">"Intake First Bank"</constant><constant name="invertCamVVTSignal">"Falling"</constant><constant name="maxCamPhaseResolveRpm">2000.0</constant>'
+eq "4G63 crank + cam status" "$rc" 0
+eq "4G63 crank + cam type" "$(val $T/trig.out trigger_type)" "rusEFI trigger (see trig_rusefi)"
+eq "4G63 crank + cam number" "$(val $T/trig.out trig_rusefi)" TT_MITSU_4G63_CRANK
+eq "4G63 crank + cam mode" "$(val $T/trig.out vvt_cam_mode1)" "4G63"
+eq "4G63 crank + cam in1" "$(val $T/trig.out vvt_cam_in1)" "on"
+eq "4G63 crank + cam in2" "$(val $T/trig.out vvt_cam_in2)" "off"
+eq "4G63 crank + cam offset" "$(val $T/trig.out vvt_cam_off1)" "-12.5"
+eq "4G63 crank + cam sync" "$(val $T/trig.out vvt_cam_sync)" "bank 1 intake"
+eq "4G63 crank + cam invert" "$(val $T/trig.out vvt_cam_inv)" "invert intake cams"
+eq "4G63 crank + cam max rpm" "$(val $T/trig.out vvt_cam_maxrpm)" "2000"
+report_has "4G63 crank + cam" $T/trig.rep "vvt_cam_mode1"
+trig "36_2_2_2" "$CAM1"'<constant name="vvtMode1">"Single Tooth"</constant><constant name="vvtOffsets1">40.0</constant><constant name="overrideVvtTriggerGaps">"yes"</constant><constant name="gapVvtTrackingLengthOverride">1</constant><constant name="triggerVVTGapOverrideFrom1">0.5</constant><constant name="triggerVVTGapOverrideTo1">1.5</constant>'
+eq "36-2-2-2 + cam status" "$rc" 0
+eq "36-2-2-2 + cam number" "$(val $T/trig.out trig_rusefi)" TT_36_2_2_2
+eq "36-2-2-2 + cam mode" "$(val $T/trig.out vvt_cam_mode1)" "single tooth"
+eq "36-2-2-2 + cam in1" "$(val $T/trig.out vvt_cam_in1)" "on"
+eq "36-2-2-2 + cam offset" "$(val $T/trig.out vvt_cam_off1)" "40.0"
+eq "36-2-2-2 + cam gap on" "$(val $T/trig.out vvt_cam_gap_on)" "on"
+eq "36-2-2-2 + cam gap n" "$(val $T/trig.out vvt_cam_gap_n)" "1"
+eq "36-2-2-2 + cam gap from" "$(val $T/trig.out vvt_cam_gfrom1)" "0.500"
+eq "36-2-2-2 + cam gap to" "$(val $T/trig.out vvt_cam_gto1)" "1.500"
+# a 60-2 with a one-tooth cam stays on cefi's wheel decoder; with another cam shape it
+# goes to rusEFI's, cam and all
+trig "60-2" "$CAM1"'<constant name="vvtMode1">"Single Tooth"</constant>'
+eq "60-2 + tooth native" "$(val $T/trig.out trigger_type)" "missing-tooth wheel (N-M)"
+eq "60-2 + tooth trig_cam" "$(val $T/trig.out trig_cam)" "one tooth per cycle"
+trig "60-2" "$CAM1"'<constant name="vvtMode1">"Nissan VQ"</constant>'
+eq "60-2 + VQ status" "$rc" 0
+eq "60-2 + VQ type" "$(val $T/trig.out trigger_type)" "rusEFI trigger (see trig_rusefi)"
+eq "60-2 + VQ number" "$(val $T/trig.out trig_rusefi)" TT_TOOTHED_WHEEL_60_2
+eq "60-2 + VQ mode" "$(val $T/trig.out vvt_cam_mode1)" "Nissan VQ"
+# cefi has one cam pin: a second cam input is not carried over, the trigger is
+trig "36_2_2_2" "$CAM1"'<constant name="camInputs2">"C7 - CAM Hall/Digital"</constant><constant name="vvtMode1">"Single Tooth"</constant>'
+eq "36-2-2-2 two cams status" "$rc" 0
+eq "36-2-2-2 two cams number" "$(val $T/trig.out trig_rusefi)" TT_36_2_2_2
+eq "36-2-2-2 two cams in1" "$(val $T/trig.out vvt_cam_in1)" "off"
+report_has "36-2-2-2 two cams" $T/trig.rep "only cam input 1 has a pin"
+# a symmetrical crank whose only cam input cannot be taken: trigger refused too
+trig "Mitsu 4G63 Crank" "$CAM1"'<constant name="camInputs3">"C7 - CAM Hall/Digital"</constant><constant name="vvtMode1">"Mitsubishi 4G63"</constant>'
+eq "4G63 two cams kept" "$(val $T/trig.out trigger_type)" "Miata NA CAS (1990-97)"
+report_has "4G63 two cams" $T/trig.rep "only cam input 1 has a pin"
+# the Miata NB keeps cefi's own decoder and cam phase
+trig "Miata NB" "$CAM1"'<constant name="vvtMode1">"Miata NB2"</constant>'
+eq "NB2 native" "$(val $T/trig.out trigger_type)" "Miata NB crank+cam (1999-2005)"
+eq "NB2 no library cam" "$(val $T/trig.out vvt_cam_in1)" "off"
 trig "Mazda SOHC 4" ''
 eq "SOHC 4 kept" "$(val $T/trig.out trigger_type)" "Miata NA CAS (1990-97)"
 report_has "SOHC 4" $T/trig.rep "no single sync tooth"
