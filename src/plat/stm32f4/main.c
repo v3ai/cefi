@@ -19,7 +19,8 @@ extern const unsigned long wbo_image_len;
 ce_engine eng;                      /* shared with the interrupt handlers in hw.c */
 static ce_cfg cfg;                  /* the tune the engine runs on */
 static ce_cfg cand;                 /* an edited tune being checked */
-static unsigned char page[CE_PAGE_SIZE];
+static unsigned char page[CE_PAGE_SIZE];     /* tune page 1 */
+static unsigned char page2[CE_PAGE2_SIZE];   /* tune page 2 */
 static ce_ts ts;
 static ce_can can;
 static ce_log logger;
@@ -44,9 +45,10 @@ static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
         buf[i] = off + i < CE_OCH_SIZE ? all[off + i] : 0;
 }
 
-static void ts_changed(void *ctx, size_t off, size_t n)
+static void ts_changed(void *ctx, int pg, size_t off, size_t n)
 {
     (void)ctx;
+    (void)pg;
     (void)off;
     (void)n;
     page_dirty = 1;
@@ -60,12 +62,15 @@ static int engine_stopped(void)
 
 /* Writing flash stalls the CPU (an erase for a second or two), so only with the
    engine stopped. */
-static int ts_burn(void *ctx)
+static int ts_burn(void *ctx, int pg)
 {
+    const unsigned char *const pages[2] = { page, page2 };
+    const size_t sizes[2] = { sizeof(page), sizeof(page2) };
+
     (void)ctx;
     if (!engine_stopped())
         return CE_TS_BUSY;
-    return hw_tune_save(page, sizeof(page)) ? CE_TS_BURN_OK : CE_TS_BUSY;
+    return hw_tune_save(pg, pages, sizes) ? CE_TS_BURN_OK : CE_TS_BUSY;
 }
 
 /* Re-initialise the engine core with every engine output off first. */
@@ -188,6 +193,7 @@ static void apply_page(void)
 {
     page_dirty = 0;
     ce_cfg_decode(&cand, page);
+    ce_cfg2_decode(&cand, page2);
     if (ce_cfg_check(&cand) != 0) {
         eng.ext_status |= CE_ST_TUNE_BAD;
         return;
@@ -409,16 +415,20 @@ int main(void)
 {
     ce_ts_hooks h;
     uint32_t ext = 0;
-    int hse, load;
+    int hse, load, have = 0;
 
     hse = hw_clock_init();
     hw_init();
     hw_periph_init();
     /* the stored tune, or the factory tune for this board (and the refused tune's car) */
-    load = ce_cfg_load(&cfg, page, hw_tune_load(page, sizeof(page)), board_defaults);
+    if (hw_tune_load(0, page, sizeof(page)))
+        have |= CE_HAVE_P1;
+    if (hw_tune_load(1, page2, sizeof(page2)))
+        have |= CE_HAVE_P2;
+    load = ce_cfg_load(&cfg, page, page2, have, board_defaults);
     if (load & CE_LOAD_DEFAULTS)
         ext |= CE_ST_DEFAULTS;
-    if (load & CE_LOAD_BAD)
+    if (load & (CE_LOAD_BAD | CE_LOAD_P2_BAD))
         ext |= CE_ST_TUNE_BAD;
     if (!hse)
         ext |= CE_ST_HSE_FAIL;
@@ -430,8 +440,10 @@ int main(void)
         can_up = hw_can_init();       /* no transceiver or bus: CAN stays off */
 
     memset(&h, 0, sizeof(h));
-    h.page = page;
-    h.page_size = sizeof(page);
+    h.page[0] = page;
+    h.page_size[0] = sizeof(page);
+    h.page[1] = page2;
+    h.page_size[1] = sizeof(page2);
     h.signature = CE_SIGNATURE;
     h.och = ts_och;
     h.changed = ts_changed;

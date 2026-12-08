@@ -518,4 +518,5 @@ void ce_cfg_defaults(ce_cfg *c)
         }
     }
     fuel_models(c);
+    ce_cfg2_defaults(c);                  /* page 2 */
 }

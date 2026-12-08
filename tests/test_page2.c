@@ -1,0 +1,636 @@
+/* test_page2.c - the second tune page: layout and areas, defaults and checks, loading both
+ * pages (old single-page tunes, a corrupt page 2), the flash record log (ce_store.c) on a
+ * simulated sector, and the TunerStudio protocol by page. */
+#include <string.h>
+#include "t.h"
+#include "ce_cfg.h"
+#include "ce_engine.h"
+#include "ce_store.h"
+#include "ce_ts.h"
+#include "p_util.h"
+
+/* ---------------------------------------------------------------- layout */
+
+/* every page-2 field lies in one area's byte range; with the area table in page order,
+   contiguous and covering the whole page */
+static void test_layout(void)
+{
+    int a, i, end, base_end = 0, sz, found;
+    int expect = 0, och_end = 128;
+
+    for (a = 0; a < CE_P2_NAREAS; a++) {
+        const ce_p2_area *p = &ce_p2_areas[a];
+        CHECK(p->size > 0);
+        EQ(p->off, expect);                         /* contiguous, in page order */
+        expect = p->off + p->size;
+        if (p->och_size > 0) {                      /* output channels: 128 up, in order */
+            CHECK(p->och_off >= och_end);
+            och_end = p->och_off + p->och_size;
+        }
+    }
+    EQ(expect, CE_PAGE2_SIZE);                      /* the areas are all of page 2 */
+    CHECK(och_end <= CE_OCH_SIZE);
+
+    for (i = ce_cfg_nfields1; i < ce_cfg_nfields; i++) {
+        const ce_field *f = &ce_cfg_fields[i];
+        EQ(f->page, 1);
+        sz = ce_type_size(f->type) * (f->rows ? f->rows * f->cols : 1);
+        end = f->offset + sz;
+        found = 0;
+        for (a = 0; a < CE_P2_NAREAS; a++)
+            if (f->offset >= ce_p2_areas[a].off && end <= ce_p2_areas[a].off + ce_p2_areas[a].size)
+                found++;
+        if (found != 1)
+            printf("page-2 field %s is not inside one area\n", f->name);
+        EQ(found, 1);
+    }
+
+    /* output channels: the base list below 128, the rest inside an area's range */
+    for (i = 0; i < ce_och_nfields; i++) {
+        const ce_och_field *f = &ce_och_fields[i];
+        sz = f->type[1] == '0' ? 1 : (f->type[1] == '1' ? 2 : 4);
+        if (f->offset < 128) {
+            base_end = f->offset + sz;
+            CHECK(base_end <= 128);
+        } else {
+            found = 0;
+            for (a = 0; a < CE_P2_NAREAS; a++)
+                if (f->offset >= ce_p2_areas[a].och_off &&
+                    f->offset + sz <= ce_p2_areas[a].och_off + ce_p2_areas[a].och_size)
+                    found++;
+            EQ(found, 1);
+        }
+    }
+    EQ(CE_OCH_SIZE, 512);
+    EQ(ce_cfg_page_size(0), CE_PAGE_SIZE);
+    EQ(ce_cfg_page_size(1), CE_PAGE2_SIZE);
+    EQ(ce_cfg_page_size(2), 0);
+}
+
+/* ---------------------------------------------------------------- defaults, check, codec */
+
+static unsigned char pg1[CE_PAGE_SIZE], pg2[CE_PAGE2_SIZE];
+
+static void test_defaults(void)
+{
+    static ce_cfg c, d;
+    static unsigned char b[CE_PAGE2_SIZE];
+
+    ce_cfg_defaults(&c);
+    CHECK(ce_cfg_check(&c) == 0);
+    EQ(c.tune2_layout, CE_CFG2_LAYOUT);
+    EQ(c.demo_gain, 1000);
+    EQ(c.demo_bins[3], 800);
+    EQ(c.demo_tab[15], 75);
+
+    /* the codec: little-endian at the declared offsets, every byte of a field written */
+    memset(b, 0xA5, sizeof(b));
+    ce_cfg2_encode(&c, b);
+    EQ(b[8064], 1000 & 0xFF);
+    EQ(b[8065], 1000 >> 8);
+    EQ(b[8190], CE_CFG2_LAYOUT);
+    EQ(b[8191], 0);
+    EQ(b[8076 + 15], 75);
+    EQ(b[8100], 0xA5);                              /* outside any field: left alone */
+    ce_cfg2_decode(&d, b);
+    EQ(d.demo_gain, 1000);
+    CHECK(memcmp(d.demo_tab, c.demo_tab, sizeof(c.demo_tab)) == 0);
+    CHECK(memcmp(d.demo_bins, c.demo_bins, sizeof(c.demo_bins)) == 0);
+    t_mix(b + 8064, 128);
+
+    /* page 1 and page 2 do not disturb each other */
+    memset(pg1, 0, sizeof(pg1));
+    ce_cfg_encode(&c, pg1);
+    EQ(pg1[0], 1597 & 0xFF);
+    memset(b, 0, sizeof(b));
+    ce_cfg2_encode(&c, b);
+    EQ(b[8190], CE_CFG2_LAYOUT);
+
+    /* the check: a field's limits (lo 0, hi 200 %), a list, ascending bins */
+    d = c;
+    d.demo_gain = 2001;
+    CHECK(ce_cfg_check(&d) != 0);
+    d.demo_gain = -1;
+    CHECK(ce_cfg_check(&d) != 0);
+    d.demo_gain = 2000;
+    CHECK(ce_cfg_check(&d) == 0);
+    d.demo_mode = 2;
+    CHECK(ce_cfg_check(&d) != 0);
+    d.demo_mode = 1;
+    CHECK(ce_cfg_check(&d) == 0);
+    d.demo_bins[2] = d.demo_bins[1];
+    CHECK(ce_cfg_check(&d) != 0);
+    d = c;
+    d.demo_tab[3] = 101;
+    CHECK(ce_cfg_check(&d) != 0);
+}
+
+/* ---------------------------------------------------------------- loading both pages */
+
+static void board_adj(ce_cfg *c)
+{
+    c->vref = 3310;
+}
+
+static void test_load(void)
+{
+    static ce_cfg c, r;
+    int fl;
+
+    /* both pages stored and good: both used as they are */
+    ce_cfg_defaults(&r);
+    r.rev_limit = 6900;
+    r.demo_gain = 1234;
+    r.demo_mode = 1;
+    memset(pg1, 0, sizeof(pg1));
+    memset(pg2, 0, sizeof(pg2));
+    ce_cfg_encode(&r, pg1);
+    ce_cfg2_encode(&r, pg2);
+    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
+    EQ(fl, 0);
+    EQ(c.rev_limit, 6900);
+    EQ(c.demo_gain, 1234);
+    EQ(c.demo_mode, 1);
+    EQ(c.tune2_layout, CE_CFG2_LAYOUT);
+
+    /* an old tune, page 1 alone: it loads; page 2 is the factory page 2, reported */
+    memset(pg2, 0xA5, sizeof(pg2));
+    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1, board_adj);
+    EQ(fl, CE_LOAD_P2_DEFAULTS);
+    EQ(c.rev_limit, 6900);
+    EQ(c.demo_gain, 1000);
+    EQ(pg2[8064], 1000 & 0xFF);                     /* the buffer holds what runs */
+    EQ(pg2[8100], 0);
+
+    /* a corrupt page 2 (its layout number, then a value out of range) must not lose page 1 */
+    ce_cfg_defaults(&r);
+    r.rev_limit = 6900;
+    r.demo_gain = 1234;
+    memset(pg1, 0, sizeof(pg1));
+    ce_cfg_encode(&r, pg1);
+    memset(pg2, 0, sizeof(pg2));
+    ce_cfg2_encode(&r, pg2);
+    pg2[8190] = 9;
+    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
+    EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
+    EQ(c.rev_limit, 6900);
+    EQ(c.demo_gain, 1000);
+    memset(pg2, 0, sizeof(pg2));
+    ce_cfg2_encode(&r, pg2);
+    pg2[8064] = 0xFF;                               /* demo_gain 0x04FF = 1279: fine... */
+    pg2[8065] = 0x7F;                               /* ... 0x7FFF = 32767: out of range */
+    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
+    EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
+    EQ(c.rev_limit, 6900);
+    EQ(c.demo_gain, 1000);
+    memset(pg2, 0, sizeof(pg2));                    /* an all-zero page: layout 0 */
+    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
+    EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
+    EQ(c.rev_limit, 6900);
+
+    /* a refused page 1 (a newer layout) keeps a good page 2 */
+    r.tune_layout = CE_CFG_LAYOUT + 1;
+    r.year_preset = CE_PRESET_NB1;
+    memset(pg1, 0, sizeof(pg1));
+    ce_cfg_encode(&r, pg1);
+    memset(pg2, 0, sizeof(pg2));
+    ce_cfg2_encode(&r, pg2);
+    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
+    EQ(fl, CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_PRESET);
+    EQ(c.trigger_type, CE_TRIG_NB);
+    EQ(c.demo_gain, 1234);
+    EQ(c.vref, 3310);
+
+    /* nothing stored */
+    fl = ce_cfg_load(&c, pg1, pg2, 0, board_adj);
+    EQ(fl, CE_LOAD_DEFAULTS | CE_LOAD_P2_DEFAULTS);
+    EQ(c.demo_gain, 1000);
+    EQ(c.vref, 3310);
+    t_mix(pg2 + 8064, 128);
+}
+
+/* ---------------------------------------------------------------- the flash record log */
+
+#define SIM_SIZE 40960UL
+
+static unsigned char sim[SIM_SIZE];
+static int sim_erases, sim_words, sim_fail_at, sim_bad;
+
+static void sim_begin(void *ctx)
+{
+    P_UNUSED(ctx);
+}
+
+static int sim_erase(void *ctx)
+{
+    P_UNUSED(ctx);
+    memset(sim, 0xFF, sizeof(sim));
+    sim_erases++;
+    return 1;
+}
+
+/* a flash word can only have bits cleared: programming a used word is a bug */
+static int sim_word(void *ctx, size_t off, p_u32 v)
+{
+    p_u32 old;
+    P_UNUSED(ctx);
+    if (off + 4u > sizeof(sim) || (off & 3u) != 0u) {
+        sim_bad++;
+        return 0;
+    }
+    if (sim_fail_at > 0 && ++sim_words >= sim_fail_at)
+        return 0;                                   /* power cut */
+    old = p_load_u32le(sim + off);
+    if ((old & v) != v) {
+        sim_bad++;
+        return 0;
+    }
+    p_store_u32le(sim + off, v & old);
+    return 1;
+}
+
+static ce_store_io sim_io = { 0, sim_begin, 0, sim_erase, sim_word };
+
+static unsigned char sa[CE_PAGE_SIZE], sb[CE_PAGE2_SIZE], la[CE_PAGE_SIZE], lb[CE_PAGE2_SIZE];
+
+static int save(int id)
+{
+    const unsigned char *const pages[2] = { sa, sb };
+    size_t sizes[2];
+    sizes[0] = sizeof(sa);
+    sizes[1] = sizeof(sb);
+    return ce_store_save(sim, sizeof(sim), &sim_io, id, pages, sizes);
+}
+
+static void fill(unsigned char *p, size_t n, unsigned seed)
+{
+    size_t i;
+    for (i = 0; i < n; i++)
+        p[i] = (unsigned char)((i * 7u + seed * 31u + (i >> 8)) & 0xFFu);
+}
+
+static int same(const unsigned char *a, const unsigned char *b, size_t n)
+{
+    return memcmp(a, b, n) == 0;
+}
+
+/* put a record in the old format (before page 2): magic, length, page, CRC */
+static void old_record(size_t off, const unsigned char *p, size_t n)
+{
+    p_store_u32le(sim + off, CE_STORE_MAGIC1);
+    p_store_u32le(sim + off + 4, (p_u32)n);
+    memcpy(sim + off + 8, p, n);
+    p_store_u32le(sim + off + 8 + n, ce_crc32(0, p, n));
+}
+
+static void test_store(void)
+{
+    int i, erases;
+    size_t at;
+
+    /* an erased sector holds nothing */
+    sim_erase(0);
+    sim_erases = 0;
+    sim_fail_at = 0;
+    EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 0);
+    EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 0);
+    EQ(ce_store_free(sim, sizeof(sim)), 0);
+
+    /* a stored tune from before page 2 (what the old firmware wrote, several burns) */
+    fill(sa, sizeof(sa), 1);
+    old_record(0, sa, sizeof(sa));
+    fill(sa, sizeof(sa), 2);
+    old_record(4108, sa, sizeof(sa));
+    EQ(ce_store_free(sim, sizeof(sim)), 8216);
+    memset(la, 0, sizeof(la));
+    EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 1);
+    CHECK(same(la, sa, sizeof(sa)));                /* the newest */
+    EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 0);   /* no page 2 yet */
+
+    /* burn page 2, then page 1 again: each page's newest record */
+    fill(sb, sizeof(sb), 3);
+    EQ(save(1), 1);
+    fill(sa, sizeof(sa), 4);
+    EQ(save(0), 1);
+    EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 1);
+    EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 1);
+    CHECK(same(la, sa, sizeof(sa)));
+    CHECK(same(lb, sb, sizeof(sb)));
+    EQ(ce_store_free(sim, sizeof(sim)), 8216 + 8204 + 4108);
+    EQ(sim_bad, 0);
+
+    /* a corrupt page-2 record: page 1 is untouched and page 2 falls back to the one
+       before it (here none: the load reports nothing) */
+    at = 8216;                                      /* the page-2 record */
+    sim[at + 8 + 100] ^= 0x10;
+    EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 0);
+    EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 1);
+    CHECK(same(la, sa, sizeof(sa)));
+    sim[at + 8 + 100] ^= 0x10;                      /* repaired */
+    EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 1);
+
+    /* a second page-2 burn, then that one damaged: the older page 2 comes back */
+    memcpy(la, sb, 16);
+    fill(sb, sizeof(sb), 5);
+    EQ(save(1), 1);
+    at = 8216 + 8204 + 4108;
+    sim[at + 8 + 5000] ^= 0x01;
+    EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 1);
+    CHECK(memcmp(lb, la, 16) == 0);                 /* the first burn's bytes */
+    EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 1);
+    CHECK(same(la, sa, sizeof(sa)));                /* page 1 still the newest of its own */
+    sim[at + 8 + 5000] ^= 0x01;
+    fill(sb, sizeof(sb), 5);
+    EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 1);
+    CHECK(same(lb, sb, sizeof(sb)));
+
+    /* a torn write (power cut before the magic): never valid, stepped over, the next burn
+       lands after it and wins */
+    sim_words = 0;
+    sim_fail_at = 600;
+    fill(sb, sizeof(sb), 6);
+    EQ(save(1), 0);
+    sim_fail_at = 0;
+    CHECK(ce_store_free(sim, sizeof(sim)) > 8216 + 8204 + 4108 + 8204);
+    EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 1);
+    CHECK(!same(lb, sb, sizeof(sb)));               /* still the previous burn */
+    EQ(save(1), 1);
+    EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 1);
+    CHECK(same(lb, sb, sizeof(sb)));
+
+    /* a power cut in the middle of the length word (garbage there, the magic blank) is
+       walked past word by word */
+    at = ce_store_free(sim, sizeof(sim));
+    p_store_u32le(sim + at + 4, 0xFFFFFFF0UL);
+    EQ(ce_store_free(sim, sizeof(sim)), at + 8);
+    sim_words = 0;
+    sim_fail_at = 1;                                /* the very first word fails */
+    EQ(save(0), 0);
+    sim_fail_at = 0;
+    sim_words = 0;
+    fill(sa, sizeof(sa), 7);
+    EQ(save(0), 1);
+    EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 1);
+    CHECK(same(la, sa, sizeof(sa)));
+
+    /* a shorter page-2 record (an older, smaller page 2) reads with the rest zero; one
+       longer than the buffer is not valid */
+    sim_erase(0);
+    fill(sb, sizeof(sb), 8);
+    memset(sim, 0xFF, sizeof(sim));
+    p_store_u32le(sim, CE_STORE_MAGIC2);
+    p_store_u32le(sim + 4, 4096u);
+    memcpy(sim + 8, sb, 4096);
+    p_store_u32le(sim + 8 + 4096, ce_crc32(0, sb, 4096));
+    memset(lb, 0x55, sizeof(lb));
+    EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 1);
+    CHECK(same(lb, sb, 4096));
+    EQ(lb[4096], 0);
+    EQ(lb[8191], 0);
+    EQ(ce_store_load(sim, sizeof(sim), 1, lb, 2048), 0);
+
+    /* fill the sector: the erase keeps both pages, whichever was burnt last */
+    sim_erase(0);
+    sim_erases = 0;
+    fill(sa, sizeof(sa), 10);
+    fill(sb, sizeof(sb), 11);
+    EQ(save(0), 1);
+    EQ(save(1), 1);
+    erases = 0;
+    for (i = 0; i < 12; i++) {
+        int before = sim_erases;
+        if (i & 1)
+            fill(sb, sizeof(sb), 20u + (unsigned)i);
+        else
+            fill(sa, sizeof(sa), 20u + (unsigned)i);
+        EQ(save(i & 1), 1);
+        erases += sim_erases - before;
+        EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 1);
+        EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 1);
+        CHECK(same(la, sa, sizeof(sa)));
+        CHECK(same(lb, sb, sizeof(sb)));
+    }
+    CHECK(erases >= 1);
+    EQ(sim_bad, 0);
+    t_mix(sim, 64);
+    t_mix_u32(ce_crc32(0, sim, sizeof(sim)));
+
+    /* bad arguments */
+    {
+        const unsigned char *const pages[2] = { sa, 0 };
+        size_t sizes[2];
+        sizes[0] = sizeof(sa);
+        sizes[1] = 0;
+        EQ(ce_store_save(sim, sizeof(sim), &sim_io, 1, pages, sizes), 0);
+        EQ(ce_store_save(sim, sizeof(sim), &sim_io, 2, pages, sizes), 0);
+        EQ(ce_store_load(sim, sizeof(sim), 2, la, sizeof(la)), 0);
+    }
+}
+
+/* ---------------------------------------------------------------- TunerStudio, by page */
+
+static unsigned char tsp[2][CE_PAGE2_SIZE];
+static int ts_chg_page, ts_chg_n, ts_burn_page, ts_burn_n;
+
+static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
+{
+    size_t i;
+    P_UNUSED(ctx);
+    for (i = 0; i < n; i++)
+        buf[i] = (unsigned char)((off + i) & 0xFFu);
+}
+
+static void ts_chg(void *ctx, int pg, size_t off, size_t n)
+{
+    P_UNUSED(ctx);
+    P_UNUSED(off);
+    P_UNUSED(n);
+    ts_chg_page = pg;
+    ts_chg_n++;
+}
+
+static int ts_burn(void *ctx, int pg)
+{
+    P_UNUSED(ctx);
+    ts_burn_page = pg;
+    ts_burn_n++;
+    return CE_TS_BURN_OK;
+}
+
+static size_t frame(unsigned char *buf, const unsigned char *cmd, size_t n)
+{
+    ce_wr16be(buf, (p_u32)n);
+    memcpy(buf + 2, cmd, n);
+    p_store_u32be(buf + 2 + n, ce_crc32(0, cmd, n));
+    return n + 6;
+}
+
+static int reply(ce_ts *s, unsigned char *out, size_t *outn)
+{
+    size_t len;
+    if (s->txn < 7)
+        return -1;
+    len = (size_t)ce_rd16be(s->tx);
+    if (len + 6 != s->txn)
+        return -2;
+    if (p_load_u32be(s->tx + 2 + len) != ce_crc32(0, s->tx + 2, len))
+        return -3;
+    if (out) {
+        memcpy(out, s->tx + 3, len - 1);
+        *outn = len - 1;
+    }
+    s->txn = 0;
+    return s->tx[2];
+}
+
+/* send one command, return its status */
+static int ask(ce_ts *s, const unsigned char *cmd, size_t n, unsigned char *out, size_t *outn)
+{
+    unsigned char buf[400];
+    size_t k = frame(buf, cmd, n);
+    ce_ts_rx(s, buf, k, 1000u);
+    return reply(s, out, outn);
+}
+
+static size_t rw(unsigned char *cmd, int op, unsigned pg, unsigned off, unsigned cnt)
+{
+    cmd[0] = (unsigned char)op;
+    ce_wr16le(cmd + 1, pg);
+    ce_wr16le(cmd + 3, off);
+    ce_wr16le(cmd + 5, cnt);
+    return 7;
+}
+
+static void test_ts_pages(void)
+{
+    static ce_ts s;
+    ce_ts_hooks h;
+    unsigned char cmd[300], out[600];
+    size_t n, outn = 0;
+    int i;
+
+    memset(&h, 0, sizeof(h));
+    h.page[0] = tsp[0];
+    h.page_size[0] = CE_PAGE_SIZE;
+    h.page[1] = tsp[1];
+    h.page_size[1] = CE_PAGE2_SIZE;
+    h.signature = "cefi test";
+    h.och = ts_och;
+    h.changed = ts_chg;
+    h.burn = ts_burn;
+    ce_ts_init(&s, &h);
+    memset(tsp, 0, sizeof(tsp));
+
+    /* write 4 bytes at 8000 of page 2 (beyond page 1's end), then at 100 of page 1 */
+    n = rw(cmd, 'C', 1, 8000, 4);
+    cmd[n] = 9; cmd[n + 1] = 8; cmd[n + 2] = 7; cmd[n + 3] = 6;
+    EQ(ask(&s, cmd, n + 4, out, &outn), CE_TS_OK);
+    EQ(ts_chg_page, 1);
+    EQ(tsp[1][8000], 9);
+    EQ(tsp[1][8003], 6);
+    EQ(tsp[0][100], 0);
+    n = rw(cmd, 'C', 0, 100, 2);
+    cmd[n] = 1; cmd[n + 1] = 2;
+    EQ(ask(&s, cmd, n + 2, out, &outn), CE_TS_OK);
+    EQ(ts_chg_page, 0);
+    EQ(ts_chg_n, 2);
+    EQ(tsp[0][101], 2);
+    EQ(tsp[1][100], 0);                             /* the pages are separate */
+
+    /* read both back */
+    n = rw(cmd, 'R', 1, 8000, 4);
+    EQ(ask(&s, cmd, n, out, &outn), CE_TS_OK);
+    CHECK(outn == 4 && out[0] == 9 && out[3] == 6);
+    n = rw(cmd, 'R', 0, 100, 2);
+    EQ(ask(&s, cmd, n, out, &outn), CE_TS_OK);
+    CHECK(outn == 2 && out[0] == 1 && out[1] == 2);
+
+    /* the CRC of each whole page (CRC of a range of page 2 past page 1's size works) */
+    for (i = 0; i < 2; i++) {
+        size_t sz = i == 0 ? CE_PAGE_SIZE : CE_PAGE2_SIZE;
+        n = rw(cmd, 'k', (unsigned)i, 0, (unsigned)sz);
+        EQ(ask(&s, cmd, n, out, &outn), CE_TS_OK);
+        CHECK(outn == 4 && p_load_u32be(out) == ce_crc32(0, tsp[i], sz));
+    }
+    n = rw(cmd, 'k', 1, 8000, 192);
+    EQ(ask(&s, cmd, n, out, &outn), CE_TS_OK);
+    CHECK(p_load_u32be(out) == ce_crc32(0, tsp[1] + 8000, 192));
+    CHECK(ce_crc32(0, tsp[0], CE_PAGE_SIZE) != ce_crc32(0, tsp[1], CE_PAGE_SIZE));
+
+    /* ranges are per page */
+    n = rw(cmd, 'R', 0, 4000, 200);                 /* past the end of page 1 ... */
+    EQ(ask(&s, cmd, n, out, &outn), CE_TS_RANGE);
+    n = rw(cmd, 'R', 1, 4000, 200);                 /* ... but inside page 2 */
+    EQ(ask(&s, cmd, n, out, &outn), CE_TS_OK);
+    n = rw(cmd, 'R', 1, 8100, 200);
+    EQ(ask(&s, cmd, n, out, &outn), CE_TS_RANGE);
+    n = rw(cmd, 'R', 2, 0, 4);                      /* no page 3 */
+    EQ(ask(&s, cmd, n, out, &outn), CE_TS_RANGE);
+    n = rw(cmd, 'k', 2, 0, 4);
+    EQ(ask(&s, cmd, n, out, &outn), CE_TS_RANGE);
+    n = rw(cmd, 'C', 7, 0, 1);
+    cmd[n] = 1;
+    EQ(ask(&s, cmd, n + 1, out, &outn), CE_TS_RANGE);
+    EQ(ts_chg_n, 2);
+
+    /* burn by page */
+    cmd[0] = 'B';
+    ce_wr16le(cmd + 1, 1);
+    EQ(ask(&s, cmd, 3, out, &outn), CE_TS_BURN_OK);
+    EQ(ts_burn_page, 1);
+    ce_wr16le(cmd + 1, 0);
+    EQ(ask(&s, cmd, 3, out, &outn), CE_TS_BURN_OK);
+    EQ(ts_burn_page, 0);
+    EQ(ts_burn_n, 2);
+    ce_wr16le(cmd + 1, 2);
+    EQ(ask(&s, cmd, 3, out, &outn), CE_TS_RANGE);
+    EQ(ts_burn_n, 2);
+
+    /* a page that is not there (page_size 0, no buffer) answers out of range */
+    h.page[1] = 0;
+    h.page_size[1] = 0;
+    ce_ts_init(&s, &h);
+    n = rw(cmd, 'R', 1, 0, 4);
+    EQ(ask(&s, cmd, n, out, &outn), CE_TS_RANGE);
+
+    /* the whole output channel block in one read (ochBlockSize = CE_OCH_SIZE) */
+    ce_ts_init(&s, &h);
+    cmd[0] = 'O';
+    ce_wr16le(cmd + 1, 0);
+    ce_wr16le(cmd + 3, CE_OCH_SIZE);
+    EQ(ask(&s, cmd, 5, out, &outn), CE_TS_OK);
+    EQ(outn, CE_OCH_SIZE);
+    EQ(out[CE_OCH_SIZE - 1], (CE_OCH_SIZE - 1) & 0xFF);
+    ce_wr16le(cmd + 3, CE_OCH_SIZE + 1);
+    EQ(ask(&s, cmd, 5, out, &outn), CE_TS_RANGE);
+    t_mix(tsp[1] + 8000, 4);
+}
+
+/* the engine's channel block: bytes past the list are zero, the page-2 areas' channels
+   have somewhere to go */
+static void test_och_block(void)
+{
+    static ce_engine e;
+    static ce_cfg c;
+    unsigned char b[CE_OCH_SIZE];
+    int i;
+
+    ce_cfg_defaults(&c);
+    ce_engine_init(&e, &c);
+    memset(b, 0xA5, sizeof(b));
+    ce_engine_och(&e, b);
+    for (i = 128; i < CE_OCH_SIZE; i++)
+        if (b[i] != 0)
+            break;
+    EQ(i, CE_OCH_SIZE);
+}
+
+void test_page2(void)
+{
+    test_layout();
+    test_defaults();
+    test_load();
+    test_store();
+    test_ts_pages();
+    test_och_block();
+}

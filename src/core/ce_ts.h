@@ -8,6 +8,8 @@
  *   O off cnt     output channels          R page off cnt       read tune
  *   C page off cnt data   write tune       B page               burn to flash
  *   k page off cnt        CRC-32 of a range of the tune (big-endian)
+ * page is the u16 page identifier (the .ini's pageIdentifier): 0 is page 1 and 1 is page 2
+ * (CE_TS_NPAGES pages; any other number answers CE_TS_RANGE). Offsets restart in each page.
  *   Z sub idx     controller command (sub, idx: u16 big-endian, as rusEFI)
  * Unframed single-byte 'Q', 'S' and 'F' are answered unframed, for probes.
  */
@@ -19,8 +21,10 @@
 P_BEGIN_DECLS
 
 #define CE_TS_RXMAX 300
-#define CE_TS_TXMAX 300
+#define CE_TS_TXMAX 600       /* a whole output channel block (CE_OCH_SIZE) fits in a reply */
 #define CE_TS_BLOCK 256       /* largest read/write chunk (the .ini's blockingFactor) */
+#define CE_TS_OCHMAX 512      /* largest output channel read: CE_OCH_SIZE (ochBlockSize) */
+#define CE_TS_NPAGES 2        /* tune pages (CE_NPAGES in ce_cfg.h) */
 
 #define CE_TS_OK        0x00
 #define CE_TS_BURN_OK   0x04
@@ -31,15 +35,15 @@ P_BEGIN_DECLS
 
 typedef struct ce_ts_hooks {
     void *ctx;
-    unsigned char *page;            /* the tune page in RAM */
-    size_t page_size;
+    unsigned char *page[CE_TS_NPAGES];   /* the tune pages in RAM */
+    size_t page_size[CE_TS_NPAGES];
     const char *signature;
-    /* fill `n` bytes of output channels starting at `off` (n <= CE_TS_BLOCK) */
+    /* fill `n` bytes of output channels starting at `off` (n <= CE_TS_OCHMAX) */
     void (*och)(void *ctx, unsigned char *buf, size_t off, size_t n);
-    /* the page changed at [off, off+n) */
-    void (*changed)(void *ctx, size_t off, size_t n);
-    /* write the page to flash: returns CE_TS_BURN_OK or CE_TS_BUSY */
-    int (*burn)(void *ctx);
+    /* page `pg` changed at [off, off+n) */
+    void (*changed)(void *ctx, int pg, size_t off, size_t n);
+    /* write page `pg` to flash: returns CE_TS_BURN_OK or CE_TS_BUSY */
+    int (*burn)(void *ctx, int pg);
     /* a controller command: returns CE_TS_OK, CE_TS_RANGE or CE_TS_BUSY */
     int (*command)(void *ctx, unsigned sub, unsigned idx);
 } ce_ts_hooks;

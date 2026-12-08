@@ -47,20 +47,35 @@ static void tx_raw(ce_ts *s, const char *str)
     s->txn = n;
 }
 
-/* page, offset, count from p[1..6]; P_FALSE if the range is outside the page */
-static p_bool get_range(ce_ts *s, const unsigned char *p, size_t n, size_t *off, size_t *cnt)
+/* the page number in p[1..2]; -1 if there is no such page */
+static int get_page(const ce_ts *s, const unsigned char *p)
 {
-    if (n < 7 || ce_rd16le(p + 1) != 0u)
+    p_u32 pg = ce_rd16le(p + 1);
+
+    if (pg >= (p_u32)CE_TS_NPAGES || s->h.page[pg] == 0)
+        return -1;
+    return (int)pg;
+}
+
+/* page, offset, count from p[1..6]; P_FALSE if the range is outside the page */
+static p_bool get_range(ce_ts *s, const unsigned char *p, size_t n, int *pg, size_t *off,
+                        size_t *cnt)
+{
+    if (n < 7)
+        return P_FALSE;
+    *pg = get_page(s, p);
+    if (*pg < 0)
         return P_FALSE;
     *off = (size_t)ce_rd16le(p + 3);
     *cnt = (size_t)ce_rd16le(p + 5);
-    return (p_bool)(*off <= s->h.page_size && *cnt <= s->h.page_size - *off);
+    return (p_bool)(*off <= s->h.page_size[*pg] && *cnt <= s->h.page_size[*pg] - *off);
 }
 
 static void command(ce_ts *s, const unsigned char *p, size_t n)
 {
     size_t off, cnt;
-    unsigned char buf[CE_TS_BLOCK];
+    int pg;
+    unsigned char buf[CE_TS_OCHMAX];
 
     switch (p[0]) {
     case 'Q':
@@ -81,7 +96,7 @@ static void command(ce_ts *s, const unsigned char *p, size_t n)
         }
         off = (size_t)ce_rd16le(p + 1);
         cnt = (size_t)ce_rd16le(p + 3);
-        if (cnt > CE_TS_BLOCK) {
+        if (cnt > CE_TS_OCHMAX) {
             tx_status(s, CE_TS_RANGE);
             return;
         }
@@ -91,38 +106,38 @@ static void command(ce_ts *s, const unsigned char *p, size_t n)
         tx_end(s);
         return;
     case 'R':
-        if (!get_range(s, p, n, &off, &cnt) || cnt > CE_TS_BLOCK) {
+        if (!get_range(s, p, n, &pg, &off, &cnt) || cnt > CE_TS_BLOCK) {
             tx_status(s, CE_TS_RANGE);
             return;
         }
         tx_begin(s, CE_TS_OK);
-        tx_bytes(s, s->h.page + off, cnt);
+        tx_bytes(s, s->h.page[pg] + off, cnt);
         tx_end(s);
         return;
     case 'C':
-        if (!get_range(s, p, n, &off, &cnt) || n != 7 + cnt) {
+        if (!get_range(s, p, n, &pg, &off, &cnt) || n != 7 + cnt) {
             tx_status(s, CE_TS_RANGE);
             return;
         }
-        memcpy(s->h.page + off, p + 7, cnt);
+        memcpy(s->h.page[pg] + off, p + 7, cnt);
         if (s->h.changed)
-            s->h.changed(s->h.ctx, off, cnt);
+            s->h.changed(s->h.ctx, pg, off, cnt);
         tx_status(s, CE_TS_OK);
         return;
     case 'B':
-        if (n < 3 || ce_rd16le(p + 1) != 0u) {
+        if (n < 3 || (pg = get_page(s, p)) < 0) {
             tx_status(s, CE_TS_RANGE);
             return;
         }
-        tx_status(s, s->h.burn ? s->h.burn(s->h.ctx) : CE_TS_BUSY);
+        tx_status(s, s->h.burn ? s->h.burn(s->h.ctx, pg) : CE_TS_BUSY);
         return;
     case 'k':
-        if (!get_range(s, p, n, &off, &cnt)) {
+        if (!get_range(s, p, n, &pg, &off, &cnt)) {
             tx_status(s, CE_TS_RANGE);
             return;
         }
         tx_begin(s, CE_TS_OK);
-        p_store_u32be(buf, ce_crc32(0, s->h.page + off, cnt));
+        p_store_u32be(buf, ce_crc32(0, s->h.page[pg] + off, cnt));
         tx_bytes(s, buf, 4);
         tx_end(s);
         return;

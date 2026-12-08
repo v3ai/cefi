@@ -52,7 +52,7 @@ static uint8_t rxbuf[512];
 static size_t rx_n;
 static int rx_armed;
 
-static uint8_t txbuf[320];
+static uint8_t txbuf[640];
 static size_t tx_len, tx_off;
 static int tx_busy, tx_zlp;
 

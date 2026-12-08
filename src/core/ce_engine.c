@@ -934,4 +934,5 @@ void ce_engine_och(const ce_engine *e, unsigned char *b)
     p_store_u32le(b + 116, e->fx.trip.meters);
     p_store_u32le(b + 120, e->fx.trip.run_s);
     p_store_u32le(b + 124, e->fx.trip.ign_s);
+    ce_cfg2_och(e, b);                    /* the page-2 areas' channels, bytes 128 up */
 }

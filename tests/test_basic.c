@@ -79,12 +79,12 @@ static void board_adj(ce_cfg *c)
 /* the tune to run at power-up: stored, or factory + board (+ the refused tune's year) */
 static void test_cfg_load(void)
 {
-    static unsigned char page[CE_PAGE_SIZE], ref[CE_PAGE_SIZE];
+    static unsigned char page[CE_PAGE_SIZE], ref[CE_PAGE_SIZE], pg2[CE_PAGE2_SIZE];
     static ce_cfg c, r;
 
     /* nothing stored: factory tune with the board's adjustment, current layout */
     memset(page, 0xA5, sizeof(page));
-    EQ(ce_cfg_load(&c, page, 0, board_adj), CE_LOAD_DEFAULTS);
+    EQ(ce_cfg_load(&c, page, pg2, 0, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_P2_DEFAULTS);
     EQ(c.tune_layout, CE_CFG_LAYOUT);
     EQ(c.year_preset, 0);
     EQ(c.vref, 3310);
@@ -102,7 +102,7 @@ static void test_cfg_load(void)
     r.rev_limit = 6900;
     memset(page, 0, sizeof(page));
     ce_cfg_encode(&r, page);
-    EQ(ce_cfg_load(&c, page, 1, board_adj), 0);
+    EQ(ce_cfg_load(&c, page, pg2, CE_HAVE_P1, board_adj), CE_LOAD_P2_DEFAULTS);
     EQ(c.rev_limit, 6900);
     EQ(c.year_preset, CE_PRESET_NB1);
 
@@ -110,7 +110,7 @@ static void test_cfg_load(void)
     r.tune_layout = 0;
     memset(page, 0, sizeof(page));
     ce_cfg_encode(&r, page);
-    EQ(ce_cfg_load(&c, page, 1, board_adj), 0);
+    EQ(ce_cfg_load(&c, page, pg2, CE_HAVE_P1, board_adj), CE_LOAD_P2_DEFAULTS);
     EQ(c.tune_layout, 1);
     EQ(c.rev_limit, 6900);
 
@@ -119,7 +119,7 @@ static void test_cfg_load(void)
     r.year_preset = CE_PRESET_NA8_96;
     memset(page, 0, sizeof(page));
     ce_cfg_encode(&r, page);
-    EQ(ce_cfg_load(&c, page, 1, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_PRESET);
+    EQ(ce_cfg_load(&c, page, pg2, CE_HAVE_P1, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_PRESET | CE_LOAD_P2_DEFAULTS);
     ce_cfg_defaults(&r);
     board_adj(&r);
     CHECK(ce_cfg_preset(&r, CE_PRESET_NA8_96));
@@ -136,7 +136,7 @@ static void test_cfg_load(void)
     r.trigger_type = 9;
     memset(page, 0, sizeof(page));
     ce_cfg_encode(&r, page);
-    EQ(ce_cfg_load(&c, page, 1, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_PRESET);
+    EQ(ce_cfg_load(&c, page, pg2, CE_HAVE_P1, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_PRESET | CE_LOAD_P2_DEFAULTS);
     EQ(c.year_preset, CE_PRESET_NB2);
     EQ(c.vvt_on, 1);
     EQ(c.trigger_type, CE_TRIG_NB);                /* the NB preset's, not the bad 9 */
@@ -145,13 +145,13 @@ static void test_cfg_load(void)
     r.year_preset = 0;
     memset(page, 0, sizeof(page));
     ce_cfg_encode(&r, page);
-    EQ(ce_cfg_load(&c, page, 1, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_BAD);
+    EQ(ce_cfg_load(&c, page, pg2, CE_HAVE_P1, board_adj), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_P2_DEFAULTS);
     EQ(c.year_preset, 0);
     EQ(c.vref, 3310);
     r.year_preset = 99;
     memset(page, 0, sizeof(page));
     ce_cfg_encode(&r, page);
-    EQ(ce_cfg_load(&c, page, 1, 0), CE_LOAD_DEFAULTS | CE_LOAD_BAD);
+    EQ(ce_cfg_load(&c, page, pg2, CE_HAVE_P1, 0), CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_P2_DEFAULTS);
     t_mix(page, sizeof(page));
 }
 
@@ -159,8 +159,8 @@ void test_cfg(void)
 {
     static unsigned char page[CE_PAGE_SIZE], page2[CE_PAGE_SIZE];
     static ce_cfg c, d;
-    static unsigned char used[CE_PAGE_SIZE];
-    int i, k, size, end, ok = 1;
+    static unsigned char used[2][CE_PAGE2_SIZE];
+    int i, k, size, end, ok = 1, psize;
 
     test_cfg_load();
 
@@ -170,7 +170,8 @@ void test_cfg(void)
         const ce_field *f = &ce_cfg_fields[i];
         size = ce_type_size(f->type) * (f->rows ? f->rows * f->cols : 1);
         end = f->offset + size;
-        if (size <= 0 || end > CE_PAGE_SIZE) {
+        psize = ce_cfg_page_size(f->page);
+        if (size <= 0 || end > psize || (f->page == 0) != (i < ce_cfg_nfields1)) {
             printf("field %s out of the page\n", f->name);
             ok = 0;
             continue;
@@ -180,16 +181,18 @@ void test_cfg(void)
             ok = 0;
         }
         for (k = f->offset; k < end; k++) {
-            if (used[k]) {
+            if (used[f->page][k]) {
                 printf("field %s overlaps\n", f->name);
                 ok = 0;
                 break;
             }
-            used[k] = 1;
+            used[f->page][k] = 1;
         }
     }
     CHECK(ok);
-    EQ(ce_cfg_nfields, 356);                       /* 274 + tune_layout, year_preset + 25 cam inputs (ce_tcam) + 51 fuel-model fields + 4 rusEFI trigger (ce_trigrf) */
+    EQ(ce_cfg_nfields1, 356);
+    EQ(ce_cfg_nfields, 356 + 5);                   /* + the page-2 demonstration fields (ce_p2_sys.h) */
+    /* 274 + tune_layout, year_preset + 25 cam inputs (ce_tcam) + 51 fuel-model fields + 4 rusEFI trigger (ce_trigrf) */
 
     ce_cfg_defaults(&c);
     CHECK(ce_cfg_check(&c) == 0);
@@ -244,17 +247,19 @@ static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
         buf[i] = (unsigned char)((off + i) & 0xFFu);
 }
 
-static void ts_chg(void *ctx, size_t off, size_t n)
+static void ts_chg(void *ctx, int pg, size_t off, size_t n)
 {
     P_UNUSED(ctx);
+    P_UNUSED(pg);
     P_UNUSED(off);
     P_UNUSED(n);
     ts_changed++;
 }
 
-static int ts_burn(void *ctx)
+static int ts_burn(void *ctx, int pg)
 {
     P_UNUSED(ctx);
+    P_UNUSED(pg);
     ts_burns++;
     return CE_TS_BURN_OK;
 }
@@ -305,8 +310,8 @@ void test_ts(void)
     p_u32 crc;
 
     memset(&h, 0, sizeof(h));
-    h.page = ts_page;
-    h.page_size = CE_PAGE_SIZE;
+    h.page[0] = ts_page;
+    h.page_size[0] = CE_PAGE_SIZE;
     h.signature = "cefi test";
     h.och = ts_och;
     h.changed = ts_chg;

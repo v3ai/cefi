@@ -14,13 +14,15 @@
 
 [Constants]
    endianness            = little
-   nPages                = 1
-   pageSize              = @PAGESIZE@
-   pageIdentifier        = "\x00\x00"
-   pageReadCommand       = "R%2i%2o%2c"
-   pageChunkWrite        = "C%2i%2o%2c%v"
-   burnCommand           = "B%2i"
-   crc32CheckCommand     = "k%2i%2o%2c"
+   ; two pages: page 1 (the original tune) and page 2 (src/core/ce_cfg2.h); the page
+   ; identifier is what %2i sends: 0 and 1, little-endian, as ce_ts.c expects
+   nPages                = 2
+   pageSize              = @PAGESIZE@, @PAGESIZE2@
+   pageIdentifier        = "\x00\x00", "\x00\x01"
+   pageReadCommand       = "R%2i%2o%2c", "R%2i%2o%2c"
+   pageChunkWrite        = "C%2i%2o%2c%v", "C%2i%2o%2c%v"
+   burnCommand           = "B%2i", "B%2i"
+   crc32CheckCommand     = "k%2i%2o%2c", "k%2i%2o%2c"
    messageEnvelopeFormat = msEnvelope_1.0
    blockingFactor        = 256
    tableBlockingFactor   = 256
@@ -32,6 +34,9 @@
 
 page = 1
 @CONSTANTS@
+
+page = 2
+@CONSTANTS2@
 
 [OutputChannels]
    ochGetCommand = "O%2o%2c"

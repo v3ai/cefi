@@ -24,6 +24,7 @@ void test_tws(void);
 void test_tcam(void);
 void test_trigrf(void);
 void test_cfg(void);
+void test_page2(void);
 void test_fuel(void);
 void test_trig(void);
 void test_engine(void);

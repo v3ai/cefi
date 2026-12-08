@@ -153,9 +153,12 @@ P_BEGIN_DECLS
  X(fuelUsed,    U32, 112, "g",   "1",     0) \
  X(tripDist,    U32, 116, "m",   "1",     0) \
  X(engineRunTime, U32, 120, "s", "1",     0) \
- X(ignOnTime,   U32, 124, "s",   "1",     0)
+ X(ignOnTime,   U32, 124, "s",   "1",     0) \
+ CE_P2_OCH(X)
 
-#define CE_OCH_SIZE 128
+/* Output channel block: bytes 0-127 are the list above; 128-511 are reserved for the
+   page-2 areas (ce_cfg2.h: each ce_p2_<area>.h owns a range, docs/TUNE_LAYOUT.md). */
+#define CE_OCH_SIZE 512
 
 typedef struct ce_och_field {
     const char *name, *type;
@@ -165,6 +168,9 @@ typedef struct ce_och_field {
 } ce_och_field;
 
 extern const ce_och_field ce_och_fields[];
+/* every page-2 area's output channels into b (ce_engine_och calls it) */
+struct ce_engine;
+void ce_cfg2_och(const struct ce_engine *e, unsigned char *b);
 extern const int ce_och_nfields;
 
 /* what the interrupt code needs; computed in the main loop */
