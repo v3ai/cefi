@@ -8,7 +8,7 @@ The tune is two byte pages, both in the one `ce_cfg` struct the engine code read
 | Declared in | `src/core/ce_cfg.h` (`CE_CFG_SCALARS`, `CE_CFG_ARRAYS`) | `src/core/ce_p2_<area>.h`, joined by `src/core/ce_cfg2.h` |
 | Size | 4096 bytes (`CE_PAGE_SIZE`), **full** | 8192 bytes (`CE_PAGE2_SIZE`) |
 | Layout number | `CE_CFG_LAYOUT`, field `tune_layout` at 4092 | `CE_CFG2_LAYOUT`, field `tune2_layout` at 8190 |
-| TunerStudio | `page = 1` (protocol page id 0) | `page = 2` (protocol page id 1) |
+| TunerStudio | `page = 1` (wire id bytes `00 00` = 0x0000) | `page = 2` (wire id bytes `00 01` = 0x0100) |
 | Flash record | magic `CEFI`, 4096 bytes | magic `CEF2`, 8192 bytes |
 
 Page 1's offsets never change (stored tunes and `msq2cefi` depend on them). **New fields go on
@@ -20,8 +20,13 @@ page 2.**
   8204 bytes, a page 1 record 4108: roughly ten burns of both pages (up to 15 of page 2 alone) per erase, and a full-sector
   erase rewrites both pages. Erase wear is no concern (10,000 cycles guaranteed).
 - RAM (STM32F405: 128 KB SRAM + 64 KB CCM, firmware bss was ~46 KB): page 2 costs the 8192-byte
-  page buffer plus about 8 KB in each of the two decoded `ce_cfg` copies (`cfg`, `cand`),
-  about 24 KB in all, so about 70 KB of 128 KB, with the linker's 4 KB stack check intact.
+  TunerStudio page buffer and the extra members in the two decoded `ce_cfg` copies (`cfg`, `cand`).
+  Loading uses no buffer of its own: `ce_cfg_load` decodes the stored page 2 straight into the
+  tune and `ce_cfg2_zero` / `ce_cfg2_defaults` restore it, so nothing is held after boot. When
+  page 2 is full `ce_cfg` is about 12 KB, so `cfg` + `cand` + both page buffers are about
+  36 KB, and bss stays near 75 KB of the 128 KB SRAM with the linker's 4 KB stack check intact
+  (the engine struct, 21 KB, grows with the ports). The 64 KB CCM is free if `cand` or the page
+  buffers need to move (the DMA/interrupt code does not touch them).
 - A bigger page 2 is a one-number change (`CE_PAGE2_SIZE`) and needs no layout bump: a stored page
   2 that is shorter reads with the rest zero. 16384 would cost another ~24 KB of RAM.
 
@@ -94,8 +99,11 @@ test fails otherwise); ask before borrowing from a neighbour.
 | Instant rpm / misc | `ce_p2_misc` | 7808 - 8063 | 256 | 496 - 511 | 16 |
 | System and demonstration | `ce_p2_sys` | 8064 - 8191 | 128 | none | 0 |
 
-`ce_p2_sys` holds `tune2_layout` (8190, never moves) and the `demo_*` fields that exercise every
-kind of page-2 field for the tests; delete the demos once real fields cover the same cases. The
+`ce_p2_sys` holds `tune2_layout` (8190, never moves) and the `demo_*` fields (bytes 8064 - 8091)
+that exercise every kind of page-2 field for the tests; delete the demos once real fields cover
+the same cases. Stored tunes keep the demo values in those bytes, so **8064 - 8091 stay reserved
+after the demos are deleted**: reuse them for a real field only together with a bump of
+`CE_CFG2_LAYOUT` (an older page 2 is then refused and replaced by the factory page 2). The
 area table lives in `ce_cfg2.c` (`ce_p2_areas`) and is what the `.ini` generator and the tests
 use. If an area runs out, grow `CE_PAGE2_SIZE` and give it the new bytes at the end of the page
 (do not move another area's range).
@@ -107,7 +115,20 @@ use. If an area runs out, grow `CE_PAGE2_SIZE` and give it the new bytes at the 
   record falls back to the older one of the same page. A tune stored before page 2 existed is a
   page 1 record: it loads, and page 2 starts from the factory values. A damaged or other-layout
   page 2 is replaced by the factory page 2 and never costs page 1 (`ce_cfg_load`).
-- TunerStudio (`ce_ts.c`): `R`, `C`, `B`, `k` take the page id (0 or 1) in their first argument;
-  offsets restart in each page; any other id answers "out of range". The `.ini` declares
-  `nPages = 2`, per-page sizes, `pageIdentifier = "\x00\x00", "\x00\x01"` and the per-page
-  commands. TunerStudio burns each page it changed with its own `B`.
+- Storing: a burn appends one record. When the sector is full it is erased and the *other* page
+  is written again from the RAM page buffer, not from flash, so edits in that buffer that were
+  not burned yet (and edits `apply_page` refused) are burned with it. If the other page cannot
+  fit beside the one being burned, the save is refused before anything is erased. The walk of the
+  log steps over every record with a valid magic by its length, so a damaged older record cannot
+  hide the newer ones.
+- Year presets: the TunerStudio year button (`ce_cfg_preset_pages`) encodes both pages. When
+  page 1 is refused at boot, page 2 starts from the factory page 2 with the board's and the year
+  preset's changes, also if the stored page 2 is refused. A port may therefore set year-specific
+  page-2 values in `ce_cfg_preset`.
+- TunerStudio (`ce_ts.c`): `R`, `C`, `B`, `k` take the page identifier in their first argument:
+  the two bytes of the `.ini`'s `pageIdentifier` as sent, read little-endian as rusEFI does.
+  `"\x00\x00"` is 0x0000 (page 1) and `"\x00\x01"` is 0x0100 (page 2, `CE_TS_PAGE_ID(1)`).
+  Offsets restart in each page; any other id answers "out of range". The `.ini` declares
+  `nPages = 2`, per-page sizes, the identifiers and the per-page commands. TunerStudio burns each
+  page it changed with its own `B`. `tests/tools/tsid_check.c` (run by `msq2cefi_test.sh`) reads
+  the identifiers from `ini/cefi.ini` and drives R, C, k and B with them.

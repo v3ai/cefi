@@ -231,9 +231,8 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
     if (sub == CE_CMD_PRESET) {
         if (!engine_stopped())
             return CE_TS_BUSY;
-        if (!ce_cfg_preset(&cand, (int)idx))
-            return CE_TS_RANGE;
-        ce_cfg_encode(&cand, page);       /* in RAM; "burn" keeps it */
+        if (!ce_cfg_preset_pages(&cand, (int)idx, page, page2))
+            return CE_TS_RANGE;           /* both pages, in RAM; "burn" keeps them */
         page_dirty = 1;
         return CE_TS_OK;
     }

@@ -49,7 +49,13 @@ size_t ce_store_free(const unsigned char *img, size_t size);
 /* Append page `id` (pages[id], sizes[id] bytes) and read it back; with no room, erase and
    write the other page first, then this one. Returns 1 if the record is stored and
    valid. A failed erase or program returns 0 (the older records may be gone after an
-   erase). */
+   erase).
+   Note for the caller: the other page is rewritten from pages[1 - id], the caller's RAM
+   copy, not from flash (flash is gone after the erase). Edits in that buffer that were
+   never burned are therefore burned along with it, so pass a copy that holds what you
+   want kept. A null pages[1 - id] drops the other page (its next load gives the
+   defaults). If pages[1 - id] cannot fit beside this page, nothing is erased and 0 is
+   returned. */
 int ce_store_save(const unsigned char *img, size_t size, const ce_store_io *io, int id,
                   const unsigned char *const *pages, const size_t *sizes);
 

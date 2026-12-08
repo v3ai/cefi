@@ -47,11 +47,15 @@ static void tx_raw(ce_ts *s, const char *str)
     s->txn = n;
 }
 
-/* the page number in p[1..2]; -1 if there is no such page */
+/* the page index for the page identifier in p[1..2] (the wire bytes 00 00 are page 1,
+   00 01 are page 2); -1 if there is no such page */
 static int get_page(const ce_ts *s, const unsigned char *p)
 {
-    p_u32 pg = ce_rd16le(p + 1);
+    p_u32 id = ce_rd16le(p + 1), pg;
 
+    if ((id & 0xFFu) != 0u)                  /* ids are 0x0000, 0x0100, ... (as rusEFI) */
+        return -1;
+    pg = id >> 8;
     if (pg >= (p_u32)CE_TS_NPAGES || s->h.page[pg] == 0)
         return -1;
     return (int)pg;

@@ -24,7 +24,9 @@ P_BEGIN_DECLS
 /* tune2_layout (offset 8190) never moves; bump CE_CFG2_LAYOUT (ce_cfg2.h) when a page-2
    field moves or changes meaning. The demo_* fields exercise every kind of page-2 field
    (scalar, list, 1-D and 2-D table) for the tests and the .ini; they have no effect on
-   the engine and may be deleted once real page-2 fields cover the same cases. */
+   the engine and may be deleted once real page-2 fields cover the same cases. Stored
+   tunes hold the demo values in bytes 8064-8091, so those bytes stay reserved after the
+   demos are deleted: reusing them for a real field needs a CE_CFG2_LAYOUT bump. */
 #define CE_P2_SYS_SCALARS(X) \
  X(demo_gain,       S16, 8064, "%",     "0.1",   "0",    "200",   1, "") \
  X(demo_mode,       U08, 8066, "",      "",      "",     "",      0, "\"off\", \"on\"") \

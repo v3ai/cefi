@@ -8,8 +8,10 @@
  *   O off cnt     output channels          R page off cnt       read tune
  *   C page off cnt data   write tune       B page               burn to flash
  *   k page off cnt        CRC-32 of a range of the tune (big-endian)
- * page is the u16 page identifier (the .ini's pageIdentifier): 0 is page 1 and 1 is page 2
- * (CE_TS_NPAGES pages; any other number answers CE_TS_RANGE). Offsets restart in each page.
+ * page is the u16 page identifier, the bytes of the .ini's pageIdentifier as sent, read
+ * little-endian, as rusEFI does: "\x00\x00" is 0x0000 (page 1), "\x00\x01" is 0x0100
+ * (page 2); CE_TS_PAGE_ID(i) gives the value for page index i. Any other value answers
+ * CE_TS_RANGE. Offsets restart in each page.
  *   Z sub idx     controller command (sub, idx: u16 big-endian, as rusEFI)
  * Unframed single-byte 'Q', 'S' and 'F' are answered unframed, for probes.
  */
@@ -24,6 +26,7 @@ P_BEGIN_DECLS
 #define CE_TS_TXMAX 600       /* a whole output channel block (CE_OCH_SIZE) fits in a reply */
 #define CE_TS_BLOCK 256       /* largest read/write chunk (the .ini's blockingFactor) */
 #define CE_TS_OCHMAX 512      /* largest output channel read: CE_OCH_SIZE (ochBlockSize) */
+#define CE_TS_PAGE_ID(i) ((p_u32)(i) << 8)   /* wire page identifier of page index i */
 #define CE_TS_NPAGES 2        /* tune pages (CE_NPAGES in ce_cfg.h) */
 
 #define CE_TS_OK        0x00

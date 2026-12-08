@@ -132,6 +132,14 @@ static void board_adj(ce_cfg *c)
     c->vref = 3310;
 }
 
+static void board_adj2(ce_cfg *c)
+{
+    c->vref = 3310;
+    c->demo_gain = 777;               /* a board's page-2 default */
+}
+
+static unsigned char ref2[CE_PAGE2_SIZE];
+
 static void test_load(void)
 {
     static ce_cfg c, r;
@@ -200,6 +208,40 @@ static void test_load(void)
     EQ(c.trigger_type, CE_TRIG_NB);
     EQ(c.demo_gain, 1234);
     EQ(c.vref, 3310);
+
+    /* a refused page 1 and a corrupt page 2: page 2 is the factory page 2 as the board
+       (and the year preset) left it, not reset past them */
+    r.year_preset = 0;
+    memset(pg1, 0, sizeof(pg1));
+    ce_cfg_encode(&r, pg1);
+    pg2[8190] = 9;
+    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj2);
+    EQ(fl, CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
+    EQ(c.demo_gain, 777);
+    EQ(pg2[8064], 777 & 0xFF);
+    fl = ce_cfg_load(&c, pg1, pg2, 0, board_adj2);
+    EQ(c.demo_gain, 777);
+    /* a good page 1 and a corrupt page 2: the factory page 2 (the board is not applied) */
+    ce_cfg_defaults(&r);
+    memset(pg1, 0, sizeof(pg1));
+    ce_cfg_encode(&r, pg1);
+    pg2[8190] = 9;
+    fl = ce_cfg_load(&c, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj2);
+    EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
+    EQ(c.demo_gain, 1000);
+
+    /* the year button: both pages are encoded from the preset */
+    memset(pg1, 0xA5, sizeof(pg1));
+    memset(pg2, 0xA5, sizeof(pg2));
+    c.demo_gain = 55;
+    CHECK(ce_cfg_preset_pages(&c, CE_PRESET_NB1, pg1, pg2));
+    EQ(c.trigger_type, CE_TRIG_NB);
+    memset(ref2, 0, sizeof(ref2));
+    ce_cfg2_encode(&c, ref2);
+    CHECK(memcmp(pg2, ref2, sizeof(ref2)) == 0);
+    EQ(pg2[8064], 1000 & 0xFF);                     /* the preset's page 2, not the stale buffer */
+    EQ(pg2[CE_PAGE2_SIZE - 3], 0);
+    CHECK(!ce_cfg_preset_pages(&c, 99, pg1, pg2));
 
     /* nothing stored */
     fl = ce_cfg_load(&c, pg1, pg2, 0, board_adj);
@@ -389,6 +431,63 @@ static void test_store(void)
     EQ(lb[8191], 0);
     EQ(ce_store_load(sim, sizeof(sim), 1, lb, 2048), 0);
 
+    /* bit rot in an older page-2 record whose data looks like the end of the log (eight
+       blank bytes on a word boundary) or like a torn record (a blank word, then a small
+       length): the walk still steps over it by its length and sees the newer page 1 */
+    for (i = 0; i < 2; i++) {
+        sim_erase(0);
+        fill(sa, sizeof(sa), 40);
+        EQ(save(0), 1);
+        fill(sb, sizeof(sb), 41);
+        if (i == 0) {
+            memset(sb + 100, 0xFF, 8);
+        } else {
+            memset(sb + 100, 0xFF, 4);
+            p_store_u32le(sb + 104, 8u);
+        }
+        EQ(save(1), 1);
+        at = 4108;                                  /* the page-2 record */
+        sim[at + 8 + 1000] ^= 0x04;                 /* one bit flips */
+        fill(sa, sizeof(sa), 42);
+        EQ(save(0), 1);                             /* a newer page 1 follows it */
+        EQ(ce_store_free(sim, sizeof(sim)), 4108 + 8204 + 4108);
+        memset(la, 0, sizeof(la));
+        EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 1);
+        CHECK(same(la, sa, sizeof(sa)));            /* the newest page 1, not the first */
+        EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 0);   /* page 2 is lost */
+        fill(sa, sizeof(sa), 43);
+        EQ(save(0), 1);                             /* and the next burn works */
+        EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 1);
+        CHECK(same(la, sa, sizeof(sa)));
+        fill(sb, sizeof(sb), 44);
+        EQ(save(1), 1);
+        EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 1);
+        CHECK(same(lb, sb, sizeof(sb)));
+        EQ(sim_bad, 0);
+    }
+
+    /* a blank pair with something programmed after it is not the end of the log */
+    sim_erase(0);
+    fill(sa, sizeof(sa), 45);
+    EQ(save(0), 1);
+    p_store_u32le(sim + 5000, 0x12345678UL);
+    EQ(ce_store_free(sim, sizeof(sim)), 5004);
+    sim_erase(0);
+
+    /* a page that cannot be kept beside this one refuses the save; nothing is erased */
+    {
+        const unsigned char *const pages[2] = { sa, sb };
+        size_t sizes[2];
+        sizes[0] = sizeof(sa);
+        sizes[1] = sizeof(sb);
+        sim_erases = 0;
+        EQ(ce_store_save(sim, 8300, &sim_io, 0, pages, sizes), 1);
+        EQ(ce_store_save(sim, 8300, &sim_io, 0, pages, sizes), 1);
+        EQ(ce_store_save(sim, 8300, &sim_io, 0, pages, sizes), 0);   /* full, page 2 too big */
+        EQ(sim_erases, 0);
+    }
+    sim_erase(0);
+
     /* fill the sector: the erase keeps both pages, whichever was burnt last */
     sim_erase(0);
     sim_erases = 0;
@@ -495,7 +594,7 @@ static int ask(ce_ts *s, const unsigned char *cmd, size_t n, unsigned char *out,
 static size_t rw(unsigned char *cmd, int op, unsigned pg, unsigned off, unsigned cnt)
 {
     cmd[0] = (unsigned char)op;
-    ce_wr16le(cmd + 1, pg);
+    ce_wr16le(cmd + 1, pg < 2 ? CE_TS_PAGE_ID(pg) : pg);   /* page 3 and up: as given */
     ce_wr16le(cmd + 3, off);
     ce_wr16le(cmd + 5, cnt);
     return 7;
@@ -575,16 +674,24 @@ static void test_ts_pages(void)
 
     /* burn by page */
     cmd[0] = 'B';
-    ce_wr16le(cmd + 1, 1);
+    ce_wr16le(cmd + 1, CE_TS_PAGE_ID(1));
     EQ(ask(&s, cmd, 3, out, &outn), CE_TS_BURN_OK);
     EQ(ts_burn_page, 1);
-    ce_wr16le(cmd + 1, 0);
+    ce_wr16le(cmd + 1, CE_TS_PAGE_ID(0));
     EQ(ask(&s, cmd, 3, out, &outn), CE_TS_BURN_OK);
     EQ(ts_burn_page, 0);
     EQ(ts_burn_n, 2);
     ce_wr16le(cmd + 1, 2);
     EQ(ask(&s, cmd, 3, out, &outn), CE_TS_RANGE);
+    ce_wr16le(cmd + 1, 1);                          /* the bytes 01 00 are not page 2 */
+    EQ(ask(&s, cmd, 3, out, &outn), CE_TS_RANGE);
+    ce_wr16le(cmd + 1, 0x0101);
+    EQ(ask(&s, cmd, 3, out, &outn), CE_TS_RANGE);
     EQ(ts_burn_n, 2);
+    cmd[1] = 0;                                     /* the bytes 00 01, ini "\x00\x01" */
+    cmd[2] = 1;
+    EQ(ask(&s, cmd, 3, out, &outn), CE_TS_BURN_OK);
+    EQ(ts_burn_page, 1);
 
     /* a page that is not there (page_size 0, no buffer) answers out of range */
     h.page[1] = 0;

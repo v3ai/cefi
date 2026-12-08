@@ -354,6 +354,14 @@ eq "default demo_mode" "$(val $M demo_mode)" off
 # the .ini's multi-page declarations, as TunerStudio reads them: an identifier, a read, write,
 # burn and CRC command per page, the page sizes, and the output channel block size
 eq "ini pageIdentifier" "$(sed -n 's/^   pageIdentifier *= *//p' ini/cefi.ini)" '"\x00\x00", "\x00\x01"'
+# the identifier bytes as the .ini writes them are what TunerStudio sends: drive the protocol
+# with them (R, C, k, B on both pages)
+ids=$(sed -n 's/^   pageIdentifier *= *//p' ini/cefi.ini | sed 's/"//g; s/, */ /g; s/\\x//g')
+if ${CC:-cc} -std=c89 -Isrc/core tests/tools/tsid_check.c $CORE -o $T/tsid_check 2>$T/tsid.log; then
+    eq "ts with the ini's page identifiers ($ids)" "$($T/tsid_check $ids)" ok
+else
+    bad "tsid_check did not build: $(head -3 $T/tsid.log)"
+fi
 eq "ini pageReadCommand" "$(sed -n 's/^   pageReadCommand *= *//p' ini/cefi.ini)" '"R%2i%2o%2c", "R%2i%2o%2c"'
 eq "ini pageChunkWrite" "$(sed -n 's/^   pageChunkWrite *= *//p' ini/cefi.ini)" '"C%2i%2o%2c%v", "C%2i%2o%2c%v"'
 eq "ini burnCommand" "$(sed -n 's/^   burnCommand *= *//p' ini/cefi.ini)" '"B%2i", "B%2i"'

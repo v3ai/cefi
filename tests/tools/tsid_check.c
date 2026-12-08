@@ -1,0 +1,118 @@
+/* tsid_check.c - drives ce_ts with the page identifier bytes of ini/cefi.ini, as sent on
+ * the wire (run by tests/msq2cefi_test.sh). Usage: tsid_check HEX1 HEX2 (e.g. 0000 0001:
+ * the bytes of pageIdentifier for page 1 and page 2, in file order). Prints "ok", or the
+ * failures, and exits 1 on one. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "ce_ts.h"
+#include "p_util.h"
+
+static unsigned char pg[2][64];
+static int burned = -1;
+static int fails;
+
+static void och(void *c, unsigned char *b, size_t o, size_t n)
+{
+    (void)c;
+    (void)o;
+    memset(b, 0, n);
+}
+
+static int burn(void *c, int p)
+{
+    (void)c;
+    burned = p;
+    return CE_TS_BURN_OK;
+}
+
+static int ask(ce_ts *s, const unsigned char *cmd, size_t n, unsigned char *out, size_t *on)
+{
+    unsigned char buf[100];
+    size_t len;
+
+    ce_wr16be(buf, (p_u32)n);
+    memcpy(buf + 2, cmd, n);
+    p_store_u32be(buf + 2 + n, ce_crc32(0, cmd, n));
+    ce_ts_rx(s, buf, n + 6, 1000u);
+    if (s->txn < 7)
+        return -1;
+    len = (size_t)ce_rd16be(s->tx);
+    memcpy(out, s->tx + 3, len - 1);
+    *on = len - 1;
+    s->txn = 0;
+    return s->tx[2];
+}
+
+static void want(const char *what, int got, int exp)
+{
+    if (got != exp) {
+        printf("%s: got %02x want %02x\n", what, got & 0xFF, exp & 0xFF);
+        fails++;
+    }
+}
+
+static int hex(const char *s, unsigned char *id)
+{
+    int i;
+    char t[3];
+
+    if (strlen(s) != 4)
+        return 0;
+    for (i = 0; i < 2; i++) {
+        t[0] = s[2 * i];
+        t[1] = s[2 * i + 1];
+        t[2] = 0;
+        id[i] = (unsigned char)strtoul(t, 0, 16);
+    }
+    return 1;
+}
+
+int main(int argc, char **argv)
+{
+    static ce_ts s;
+    ce_ts_hooks h;
+    unsigned char id[2][2], cmd[32], out[32];
+    size_t on = 0;
+    int p;
+
+    if (argc != 3 || !hex(argv[1], id[0]) || !hex(argv[2], id[1])) {
+        printf("usage: tsid_check HEX4 HEX4\n");
+        return 2;
+    }
+    memset(&h, 0, sizeof h);
+    h.page[0] = pg[0];
+    h.page_size[0] = sizeof pg[0];
+    h.page[1] = pg[1];
+    h.page_size[1] = sizeof pg[1];
+    h.signature = "x";
+    h.och = och;
+    h.burn = burn;
+    ce_ts_init(&s, &h);
+    for (p = 0; p < 2; p++) {
+        cmd[0] = 'C';                       /* write 2 bytes at 4 */
+        memcpy(cmd + 1, id[p], 2);
+        ce_wr16le(cmd + 3, 4);
+        ce_wr16le(cmd + 5, 2);
+        cmd[7] = (unsigned char)(0x10 + p);
+        cmd[8] = 0x77;
+        want("C", ask(&s, cmd, 9, out, &on), CE_TS_OK);
+        want("C landed in its page", pg[p][4], 0x10 + p);
+        want("C left the other page", pg[1 - p][4], p == 0 ? 0 : 0x10);
+        cmd[0] = 'R';
+        want("R", ask(&s, cmd, 7, out, &on), CE_TS_OK);
+        want("R data", on == 2 ? out[0] : -1, 0x10 + p);
+        cmd[0] = 'k';
+        ce_wr16le(cmd + 3, 0);
+        ce_wr16le(cmd + 5, 16);
+        want("k", ask(&s, cmd, 7, out, &on), CE_TS_OK);
+        want("k crc", on == 4 && p_load_u32be(out) == ce_crc32(0, pg[p], 16), 1);
+        burned = -1;
+        cmd[0] = 'B';
+        want("B", ask(&s, cmd, 3, out, &on), CE_TS_BURN_OK);
+        want("B page", burned, p);
+    }
+    if (fails == 0)
+        printf("ok\n");
+    return fails != 0;
+}

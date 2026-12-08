@@ -128,3 +128,16 @@ int ce_cfg_preset(ce_cfg *c, int preset)
     c->year_preset = (p_u8)preset;    /* kept: a refused tune falls back to this car */
     return 1;
 }
+
+/* The preset, and both tune pages encoded from it (page 2 carries the preset's page-2 values),
+   for the TunerStudio buttons. Returns 0 (pages untouched) for an unknown preset. */
+int ce_cfg_preset_pages(ce_cfg *c, int preset, unsigned char *page, unsigned char *page2)
+{
+    if (!ce_cfg_preset(c, preset))
+        return 0;
+    memset(page, 0, CE_PAGE_SIZE);
+    ce_cfg_encode(c, page);
+    memset(page2, 0, CE_PAGE2_SIZE);
+    ce_cfg2_encode(c, page2);
+    return 1;
+}
