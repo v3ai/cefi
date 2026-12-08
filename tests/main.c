@@ -67,6 +67,7 @@ int main(void)
     test_feat();
     test_rfuel();
     test_log();
+    test_tslog();
     test_wbf();
     test_stim();
     test_board_miata();

@@ -231,7 +231,8 @@ static p_u32 clus_lba(const ce_fat *f, p_u32 c)
 static int lognum(const unsigned char *e)
 {
     int i, n = 0;
-    if (e[0] != 'L' || e[1] != 'O' || e[2] != 'G' || e[8] != 'M' || e[9] != 'L' || e[10] != 'G')
+    /* any extension counts (LOG00001.MLG, .TTH, .TTB): one number space for all logs */
+    if (e[0] != 'L' || e[1] != 'O' || e[2] != 'G' || e[11] == 0x0Fu)
         return -1;
     for (i = 3; i < 8; i++) {
         if (e[i] < '0' || e[i] > '9')
@@ -358,9 +359,8 @@ static int create_step(ce_fat *f)
         b[f->cr_slot_off + 2] = 'G';
         for (i = 7, n = (int)num; i >= 3; i--, n /= 10)
             b[f->cr_slot_off + i] = (unsigned char)('0' + n % 10);
-        b[f->cr_slot_off + 8] = 'M';
-        b[f->cr_slot_off + 9] = 'L';
-        b[f->cr_slot_off + 10] = 'G';
+        for (i = 0; i < 3; i++)
+            b[f->cr_slot_off + 8 + i] = (unsigned char)(f->ext[i] ? f->ext[i] : "MLG"[i]);
         b[f->cr_slot_off + 11] = 0x20u;
         ce_wr16le(b + f->cr_slot_off + 16, (46u << 9) | (1u << 5) | 1u);    /* 2026-01-01 */
         ce_wr16le(b + f->cr_slot_off + 18, (46u << 9) | (1u << 5) | 1u);

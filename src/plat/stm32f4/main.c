@@ -9,6 +9,8 @@
 #include "ce_can.h"
 #include "ce_mlg.h"
 #include "ce_ts.h"
+#include "ce_con.h"
+#include "ce_tlog.h"
 #include "ce_wbf.h"
 #include "ce_version.h"
 
@@ -23,6 +25,10 @@ static unsigned char page[CE_PAGE_SIZE];
 static ce_ts ts;
 static ce_can can;
 static ce_log logger;
+ce_tlog tlog;                       /* tooth / composite logger; fed from the interrupts in hw.c */
+static ce_con con;                  /* the text console behind TunerStudio's G and E commands */
+static ce_logopt logopt;            /* SD logging options (rate, mode, conditional logging) */
+static ce_logtrig logtrig;
 static ce_wbf wbf;
 static int page_dirty, sd_card, log_tried, wbf_on, can_up;
 static int restart_wait;          /* a layout change waits for the engine to stop */
@@ -40,9 +46,104 @@ static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
 
     (void)ctx;
     ce_engine_och(&eng, all);
+    if (ce_tlog_ready(&tlog))
+        all[91] |= CE_IN_TOOTHLOG;      /* "inputs" byte: toothLogReady for the logger panels */
     for (i = 0; i < n; i++)
         buf[i] = off + i < CE_OCH_SIZE ? all[off + i] : 0;
 }
+
+/* the tooth logger's consumers run in the main loop; its producers are the trigger and
+   output timer interrupts, so a consumer masks interrupts while it touches the queues */
+static unsigned tl_lock(void)
+{
+    unsigned p;
+
+    __asm__ volatile ("mrs %0, primask\n\tcpsid i" : "=r"(p) :: "memory");
+    return p;
+}
+
+static void tl_unlock(unsigned p)
+{
+    __asm__ volatile ("msr primask, %0" :: "r"(p) : "memory");
+}
+
+static p_u32 ts_uptime(void *ctx)
+{
+    (void)ctx;
+    return ms_now / 1000u;
+}
+
+static size_t ts_text(void *ctx, unsigned char *buf, size_t max)
+{
+    (void)ctx;
+    return ce_con_read(&con, buf, max);
+}
+
+static void ts_exec(void *ctx, char *line)
+{
+    (void)ctx;
+    ce_con_exec(&con, line);
+}
+
+/* console commands: "tooth_logger 0|1|2" (off, composite, primary tooth), "sniffer_rpm N"
+   (engineSnifferRpmThreshold), "sd_rate N" (sdCardLogFrequency), "uptime" */
+static int cmd_tooth(ce_con *c, int argc, char **argv)
+{
+    int ok;
+    long v = ce_con_atoi(argv[1], &ok);
+
+    (void)argc;
+    if (!ok || v < 0 || v > 2)
+        return -1;
+    if (v == 0)
+        ce_tlog_disable(&tlog, tlog.mode);
+    else
+        ce_tlog_enable(&tlog, v == 1 ? CE_TLM_FULL : CE_TLM_PRIMARY);
+    ce_con_put_int(c, "tooth logger", ce_tlog_is_enabled(&tlog) ? tlog.mode + 1 : 0);
+    return 0;
+}
+
+static int cmd_sniffer(ce_con *c, int argc, char **argv)
+{
+    int ok;
+    long v = ce_con_atoi(argv[1], &ok);
+
+    (void)argc;
+    if (!ok || v < 0 || v > 65535)
+        return -1;
+    tlog.cfg.sniffer_rpm = (p_u32)v;
+    ce_con_put_int(c, "engineSnifferRpmThreshold", v);
+    return 0;
+}
+
+static int cmd_sdrate(ce_con *c, int argc, char **argv)
+{
+    int ok;
+    long v = ce_con_atoi(argv[1], &ok);
+
+    (void)argc;
+    if (!ok || v < 1 || v > 250)
+        return -1;
+    logopt.rate_hz = (p_u32)v;
+    ce_log_options(&logger, &logopt);
+    ce_con_put_int(c, "sdCardLogFrequency", v);
+    return 0;
+}
+
+static int cmd_uptime(ce_con *c, int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    ce_con_put_int(c, "uptime", (long)(ms_now / 1000u));
+    return 0;
+}
+
+static const ce_con_cmd con_cmds[] = {
+    { "tooth_logger", 1, cmd_tooth },
+    { "engineSnifferRpmThreshold", 1, cmd_sniffer },
+    { "sd_rate", 1, cmd_sdrate },
+    { "uptime", 0, cmd_uptime }
+};
 
 static void ts_changed(void *ctx, size_t off, size_t n)
 {
@@ -337,6 +438,9 @@ static void log_service(void)
     /* key off (2003-05 hold the main relay): close the file before the power goes */
     if (cfg.ign_sense && !eng.key_on && logger.state == CE_LOG_ON)
         ce_log_stop(&logger, &eng);
+    /* sd_log_trigger: with conditional logging the file stays open and records pause */
+    ce_log_pause(&logger, !ce_logtrig_update(&logtrig, &logopt, ms_now, eng.rpm, eng.tps10,
+                                            eng.map10, eng.speed10, -1));
     ce_log_poll(&logger, &eng, ms_now, hw_us());
 }
 
@@ -363,6 +467,7 @@ static void tick_1ms(void)
     eng.din = hw_din((cfg.ac_sw_pol ? CE_DIN_AC : 0u) | (cfg.clutch_pol ? CE_DIN_CLUTCH : 0u) |
                      (cfg.n2o_pol ? CE_DIN_N2O : 0u));
     ce_engine_slow(&eng, ms_now, hw_us(), adc);
+    ce_tlog_slow(&tlog, eng.rpm);              /* the engine sniffer gate of the tooth logger */
     if (wbf_status)
         eng.bench_status = wbf_status;
     irq_disable();
@@ -411,6 +516,12 @@ int main(void)
     uint32_t ext = 0;
     int hse, load;
 
+    /* the tooth logger first: the trigger interrupts feed it once they are on */
+    ce_tlog_init(&tlog);
+    tlog.lock = tl_lock;
+    tlog.unlock = tl_unlock;
+    tlog.sample = ce_tlog_engine_sample;
+    tlog.sctx = &eng;
     hse = hw_clock_init();
     hw_init();
     hw_periph_init();
@@ -437,6 +548,21 @@ int main(void)
     h.changed = ts_changed;
     h.burn = ts_burn;
     h.command = ts_command;
+    h.och_size = CE_OCH_SIZE;
+    h.version = "cefi v" CE_VERSION;
+    h.build = __DATE__;
+    h.uptime = ts_uptime;
+    h.text = ts_text;
+    h.exec = ts_exec;
+    h.tlog = &tlog;                         /* TunerStudio's tooth and composite loggers */
+    h.scatter = 1;                        /* scattered output read: the scatter offsets page */
+    ce_con_init(&con, con_cmds, sizeof(con_cmds) / sizeof(con_cmds[0]), 0);
+    /* SD log options: rusEFI's defaults, except the rate, which stays at the 20 Hz of before */
+    ce_logopt_defaults(&logopt);
+    logopt.rate_hz = 20u;
+    ce_log_options(&logger, &logopt);
+    ce_log_tooth(&logger, &tlog);
+    ce_logtrig_init(&logtrig);
     ce_ts_init(&ts, &h);
     usb_on = hse;                         /* USB needs the crystal's accurate 48 MHz */
     if (usb_on)

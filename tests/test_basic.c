@@ -368,7 +368,12 @@ void test_ts(void)
     n = frame(buf, cmd, 1);
     ce_ts_rx(&s, buf, n, 7);
     EQ(reply(&s, 0, 0), CE_TS_UNKNOWN);
+    /* as rusEFI: an unknown command drops "in sync", and errors are only reported in
+       sync, so a good frame comes first (the CRC check itself is unchanged) */
     cmd[0] = 'Q';
+    n = frame(buf, cmd, 1);
+    ce_ts_rx(&s, buf, n, 7);
+    EQ(reply(&s, 0, 0), CE_TS_OK);
     n = frame(buf, cmd, 1);
     buf[n - 1] ^= 1u;
     ce_ts_rx(&s, buf, n, 8);

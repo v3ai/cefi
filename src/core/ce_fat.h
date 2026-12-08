@@ -52,6 +52,7 @@ typedef struct ce_fat {
     unsigned char tmp[512];     /* the directory sector in ce_fat_sync */
     /* the open file */
     int open;
+    char ext[3];                /* extension of the file ce_fat_create makes; zeros = "MLG" */
     p_u32 num;                  /* LOGnnnnn */
     p_u32 dir_lba;
     int dir_off;
@@ -62,7 +63,7 @@ typedef struct ce_fat {
 } ce_fat;
 
 int ce_fat_mount(ce_fat *f, ce_blk_rd rd, ce_blk_wr wr, void *ctx);
-/* create LOG<n>.MLG, n one above the highest present */
+/* create LOG<n>.<ext> (MLG unless f->ext is set), n one above the highest LOG number present */
 int ce_fat_create(ce_fat *f);
 int ce_fat_write(ce_fat *f, const unsigned char *p, p_u32 n);
 /* make what was written so far permanent: data, FAT, directory entry */

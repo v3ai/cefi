@@ -4,6 +4,7 @@
  *   @SIGNATURE@  the firmware signature (ce_version.h)
  *   @PAGESIZE@   CE_PAGE_SIZE
  *   @OCHSIZE@    CE_OCH_SIZE
+ *   @COMPOSITE_PACKET_SIZE@  CE_TL_PACKET (bytes of one tooth / composite logger entry)
  * and these whole lines:
  *   @CONSTANTS@  one line per field of ce_cfg_fields
  *   @SETTINGS@   the settings dialogs, one per group of scalars (by name prefix)
@@ -18,6 +19,7 @@
 #include "ce_engine.h"
 #include "ce_version.h"
 #include "ce_tt.h"
+#include "ce_tlog.h"
 
 /* ---------------------------------------------------------------- constants */
 
@@ -146,7 +148,8 @@ static const char *const st_bits[32] = {
     "idleClosed", "vvtOn", "launchOn", "n2oOn", "acOn", "fan2On", "lambdaCut", "overboost",
     "keyOn", "flexFail", "knockNow", "lambdaOk", "logging", "canOn", "sparkCut", "benchOn"
 };
-static const char *const in_bits[3] = { "acSwitch", "clutchSwitch", "n2oSwitch" };
+/* bit 3 is not an input: the tooth logger's "buffer ready" flag (ce_tlog.h CE_IN_TOOTHLOG), set when the block is read */
+static const char *const in_bits[4] = { "acSwitch", "clutchSwitch", "n2oSwitch", "toothLogReady" };
 
 static void outputs(FILE *o)
 {
@@ -160,7 +163,7 @@ static void outputs(FILE *o)
                 fprintf(o, "   %-12s = bits,   %s, %3d, [%d:%d]\n", st_bits[k], f->type,
                         f->offset, k, k);
         if (strcmp(f->name, "inputs") == 0)
-            for (k = 0; k < 3; k++)
+            for (k = 0; k < 4; k++)
                 fprintf(o, "   %-12s = bits,   %s, %3d, [%d:%d]\n", in_bits[k], f->type,
                         f->offset, k, k);
     }
@@ -193,6 +196,8 @@ static int line_out(FILE *o, const char *s, long lineno)
             fputs(CE_SIGNATURE, o);
         else if (n == 8 && memcmp(at + 1, "PAGESIZE", n) == 0)
             fprintf(o, "%d", CE_PAGE_SIZE);
+        else if (n == 21 && memcmp(at + 1, "COMPOSITE_PACKET_SIZE", n) == 0)
+            fprintf(o, "%d", CE_TL_PACKET);
         else if (n == 7 && memcmp(at + 1, "OCHSIZE", n) == 0)
             fprintf(o, "%d", CE_OCH_SIZE);
         else {

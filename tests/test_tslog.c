@@ -1,0 +1,1343 @@
+/* test_tslog.c - the tooth / composite logger, the TunerStudio command set, the text console
+ * and the SD logging options.
+ *
+ * Translated from rusEFI unit_tests/tests/test_tooth_logger_buffer.cpp, test_tooth_logger.cpp,
+ * test_tunerstudio.cpp (the command and frame tests) and test_sd_log_trigger.cpp at 4185dc5,
+ * (C) rusEFI contributors, GPL v3: same inputs, same expected numbers (rusEFI's own run of
+ * these tests passes: rusefi_test --gtest_filter='ToothLogger*:sdLog*:binary.*:Tunerstudio*').
+ * The protocol tests drive ce_ts byte for byte, as TunerStudio would. */
+#include <string.h>
+#include "t.h"
+#include "ce_ts.h"
+#include "ce_con.h"
+#include "ce_tlog.h"
+#include "ce_mlg.h"
+#include "p_util.h"
+
+/* ---------------------------------------------------------------- tooth logger */
+
+static ce_tlog tl;
+
+/* the fields of an entry, from its wire bytes */
+static p_u32 ent_ts(const ce_tl_buf *b, unsigned i)
+{
+    return p_load_u32be(b->ent + (size_t)i * CE_TL_PACKET + 4);
+}
+
+static unsigned ent_flags(const ce_tl_buf *b, unsigned i)
+{
+    return b->ent[(size_t)i * CE_TL_PACKET + 3];
+}
+
+/* n events of the primary tooth at base + k * step_us */
+static void feed(ce_tlog *t, p_u32 base, p_u32 step_us, unsigned n)
+{
+    unsigned k;
+
+    for (k = 0; k < n; k++)
+        ce_tlog_primary(t, base + k * step_us, 1);
+}
+
+static void test_buffers(void)
+{
+    ce_tl_buf *b;
+    unsigned k, drained;
+    p_u32 base = 1000000u;
+
+    /* StartStopBigBufferOwnership (no big buffer here): a fresh logger holds nothing */
+    ce_tlog_init(&tl);
+    CHECK(!ce_tlog_is_enabled(&tl));
+    CHECK(ce_tlog_enable(&tl, CE_TLM_FULL));
+    CHECK(!ce_tlog_enable(&tl, CE_TLM_FULL));          /* already on */
+    CHECK(!ce_tlog_has_data(&tl));
+    CHECK(ce_tlog_get(&tl) == 0);
+    CHECK(!ce_tlog_disable(&tl, CE_TLM_PRIMARY));      /* a mode that is not running */
+    CHECK(ce_tlog_disable(&tl, CE_TLM_FULL));
+    CHECK(!ce_tlog_disable(&tl, CE_TLM_FULL));
+
+    /* FillPostsBufferWithRelativeTimestamps */
+    ce_tlog_enable(&tl, CE_TLM_FULL);
+    feed(&tl, base, 100u, CE_TL_ENTRIES - 1u);         /* one entry shy of full */
+    CHECK(!ce_tlog_ready(&tl));
+    CHECK(ce_tlog_has_data(&tl));
+    CHECK(ce_tlog_get(&tl) == 0);
+    ce_tlog_primary(&tl, base + (CE_TL_ENTRIES - 1u) * 100u, 1);
+    CHECK(ce_tlog_ready(&tl));
+    b = ce_tlog_get(&tl);
+    CHECK(b != 0);
+    EQ(b->start, base);
+    EQ(b->n, CE_TL_ENTRIES);
+    EQ(ent_ts(b, 0), 0);
+    EQ(ent_ts(b, 1), 100);
+    EQ(ent_ts(b, CE_TL_ENTRIES - 1u), (CE_TL_ENTRIES - 1u) * 100u);
+    CHECK(ent_flags(b, 0) & CE_TLF_PRI);
+    t_mix(b->ent, CE_TL_ENTRIES * CE_TL_PACKET);
+    ce_tlog_return(&tl, b);
+    CHECK(!ce_tlog_ready(&tl));
+    ce_tlog_disable(&tl, CE_TLM_FULL);
+
+    /* CircularModeReusesBuffers */
+    CHECK(ce_tlog_enable(&tl, CE_TLM_BACKGROUND));
+    for (k = 0; k < CE_TL_BUFS; k++)
+        feed(&tl, base + k * 10000u, 1u, CE_TL_ENTRIES);
+    EQ(tl.fill_n, CE_TL_BUFS);
+    EQ(tl.free_n, 0);
+    EQ(tl.cur, -1);
+    ce_tlog_primary(&tl, base + 1000000u, 1);
+    CHECK(tl.cur >= 0);
+    EQ(tl.buf[tl.cur].n, 1);
+    for (k = 0; k + 1u < CE_TL_BUFS; k++) {
+        b = ce_tlog_get(&tl);
+        CHECK(b != 0 && b != &tl.buf[tl.cur]);
+    }
+    CHECK(ce_tlog_get(&tl) == 0);
+    ce_tlog_disable(&tl, CE_TLM_BACKGROUND);
+
+    /* NormalModeDoesNotReuseBuffers */
+    ce_tlog_enable(&tl, CE_TLM_FULL);
+    for (k = 0; k < CE_TL_BUFS; k++)
+        feed(&tl, base + k * 10000u, 1u, CE_TL_ENTRIES);
+    ce_tlog_primary(&tl, base + 1000000u, 1);
+    EQ(tl.cur, -1);
+    CHECK(tl.dropped >= 1u);
+    ce_tlog_disable(&tl, CE_TLM_FULL);
+
+    /* StaleBufferFlushedAfter5Seconds */
+    ce_tlog_enable(&tl, CE_TLM_FULL);
+    ce_tlog_primary(&tl, 0u, 1);
+    CHECK(!ce_tlog_ready(&tl));
+    ce_tlog_primary(&tl, 1000000u, 1);
+    ce_tlog_primary(&tl, 7000000u, 1);                 /* 6 s on: the first buffer is posted */
+    CHECK(ce_tlog_ready(&tl));
+    b = ce_tlog_get(&tl);
+    CHECK(b != 0);
+    EQ(b->n, 2);
+    EQ(ent_ts(b, 1), 1000000);
+    ce_tlog_return(&tl, b);
+    ce_tlog_primary(&tl, 13000000u, 1);                /* another 6 s: the third event goes out */
+    CHECK(ce_tlog_ready(&tl));
+    b = ce_tlog_get(&tl);
+    CHECK(b != 0);
+    EQ(b->n, 1);
+    ce_tlog_return(&tl, b);
+    ce_tlog_disable(&tl, CE_TLM_FULL);
+
+    /* StopWhileConsumerHoldsBufferThenRestartClean */
+    ce_tlog_enable(&tl, CE_TLM_FULL);
+    feed(&tl, base, 1u, CE_TL_ENTRIES);
+    b = ce_tlog_get(&tl);
+    CHECK(b != 0);
+    ce_tlog_disable(&tl, CE_TLM_FULL);
+    ce_tlog_return(&tl, b);                            /* tolerated: the post is dropped */
+    EQ(tl.free_n, 0);
+    CHECK(ce_tlog_enable(&tl, CE_TLM_FULL));
+    CHECK(!ce_tlog_has_data(&tl));
+    CHECK(ce_tlog_get(&tl) == 0);
+    EQ(tl.free_n, CE_TL_BUFS);
+    feed(&tl, base + 5000000u, 1u, CE_TL_ENTRIES);
+    CHECK(ce_tlog_get(&tl) != 0);
+    ce_tlog_disable(&tl, CE_TLM_FULL);
+
+    /* EntriesDroppedWhenAllBuffersFull */
+    ce_tlog_enable(&tl, CE_TLM_FULL);
+    for (k = 0; k < CE_TL_BUFS * CE_TL_ENTRIES + 2u; k++)
+        ce_tlog_primary(&tl, base + k, 1);
+    drained = 0;
+    while ((b = ce_tlog_get(&tl)) != 0) {
+        EQ(b->n, CE_TL_ENTRIES);
+        ce_tlog_return(&tl, b);
+        drained++;
+    }
+    EQ(drained, CE_TL_BUFS);
+    ce_tlog_primary(&tl, base + 100000u, 1);           /* with buffers back, logging resumes */
+    CHECK(ce_tlog_has_data(&tl));
+    ce_tlog_disable(&tl, CE_TLM_FULL);
+
+    /* FlushCurrentTakesPartialBuffer */
+    ce_tlog_enable(&tl, CE_TLM_FULL);
+    CHECK(ce_tlog_flush(&tl) == 0);
+    ce_tlog_primary(&tl, base, 1);
+    ce_tlog_primary(&tl, base + 100u, 1);
+    ce_tlog_primary(&tl, base + 200u, 1);
+    b = ce_tlog_flush(&tl);
+    CHECK(b != 0);
+    EQ(b->n, 3);
+    EQ(b->start, base);
+    CHECK(!ce_tlog_has_data(&tl));
+    CHECK(ce_tlog_flush(&tl) == 0);
+    ce_tlog_return(&tl, b);
+    ce_tlog_disable(&tl, CE_TLM_FULL);
+}
+
+/* ---- the snapshot taken with each entry */
+static ce_engine eng;
+static ce_cfg cfg;
+
+static void test_snapshot(void)
+{
+    ce_tl_buf *b;
+    ce_tl_snap s;
+
+    ce_cfg_defaults(&cfg);
+    ce_engine_init(&eng, &cfg);
+    ce_tlog_init(&tl);
+    tl.sample = ce_tlog_engine_sample;
+    tl.sctx = &eng;
+    ce_tlog_enable(&tl, CE_TLM_FULL);
+
+    /* AppendSamplesSensorSnapshotPerEvent: values exact at the snapshot scaling */
+    eng.vbat = 12500;
+    eng.clt10 = 800;
+    eng.tps10 = 105;
+    eng.map10 = 555;
+    ce_tlog_primary(&tl, 5000u, 1);
+    eng.vbat = 13750;
+    eng.clt10 = 950;
+    eng.tps10 = 250;
+    eng.map10 = 600;
+    ce_tlog_primary(&tl, 5100u, 0);
+    b = ce_tlog_flush(&tl);
+    CHECK(b != 0);
+    EQ(b->n, 2);
+    EQ(b->snap[0].vbatt, 1250);
+    EQ(b->snap[0].et, 120);                            /* 80 C = -40 + 120 */
+    EQ(b->snap[0].map, 5550);
+    EQ(b->snap[0].tps, 56);                            /* 10.5 % = -17.5 + 56 * 0.5 */
+    EQ(b->snap[1].vbatt, 1375);
+    EQ(b->snap[1].et, 135);
+    EQ(b->snap[1].map, 6000);
+    EQ(b->snap[1].tps, 85);
+    /* engine not running: phase unknown */
+    EQ(b->snap[0].phase, -40);
+    EQ(b->snap[1].phase, -40);
+    ce_tlog_return(&tl, b);
+
+    /* SnapshotByteFieldsRoundAndSaturate */
+    EQ(ce_tl_enc_et(-400), 0);                         /* -40.0 */
+    EQ(ce_tl_enc_et(2150), 255);                       /* 215.0 */
+    EQ(ce_tl_enc_et(896), 130);                        /* 89.6 -> 90 */
+    EQ(ce_tl_enc_et(-1000), 0);
+    EQ(ce_tl_enc_et(3000), 255);
+    EQ(ce_tl_enc_tps(-175), 0);                        /* -17.5 */
+    EQ(ce_tl_enc_tps(1100), 255);                      /* 110.0 */
+    EQ(ce_tl_enc_tps(333), 102);                       /* 33.3 -> 33.5 */
+    EQ(ce_tl_enc_tps(-500), 0);
+    EQ(ce_tl_enc_tps(1500), 255);
+
+    /* the engine phase at the event time (rusEFI: AppendSamplesEnginePhase): 3000 rpm,
+       tooth at 100 deg, 5 ms later is 90 deg on */
+    eng.trig.sync = CE_SYNC_FULL;
+    eng.trig.angle = 10000;
+    eng.trig.rev_us = 20000u;
+    eng.trig.t_tooth = 100000u;
+    ce_tlog_engine_sample(&eng, &s, 105000u);
+    EQ(s.phase, 7600);                                 /* 190 deg x 40 */
+    eng.trig.angle = 70000;                            /* wraps into the 720 degree cycle */
+    ce_tlog_engine_sample(&eng, &s, 105000u);
+    EQ(s.phase, 2800);                                 /* 70 deg x 40 */
+    eng.trig.sync = CE_SYNC_NONE;
+    ce_tlog_engine_sample(&eng, &s, 105000u);
+    EQ(s.phase, -40);
+    ce_tlog_disable(&tl, CE_TLM_FULL);
+}
+
+/* ---- the producers and the wire format */
+static void test_producers(void)
+{
+    ce_tl_buf *b;
+    static const unsigned char want[16] = {
+        /* acr  inj   coil  flags            time, big-endian */
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,     /* t0: primary up */
+        0x01, 0x05, 0x0A, 0x09, 0x00, 0x12, 0x34, 0x56      /* 1193046 us on: sync + primary,
+                                                               coils 1,3, injectors 0,2, ACR */
+    };
+
+    ce_tlog_init(&tl);
+    ce_tlog_enable(&tl, CE_TLM_FULL);
+    ce_tlog_primary(&tl, 70000u, 1);
+    /* state changes before the second entry carry into it; each one is an entry of its own,
+       so build the state first with the logger gated off (engine sniffer: rpm above the
+       threshold) and let only the last event through */
+    ce_tlog_slow(&tl, 3000u);
+    ce_tlog_sync(&tl, 70001u, 1);
+    ce_tlog_coil(&tl, 70002u, 1, 1);
+    ce_tlog_coil(&tl, 70003u, 3, 1);
+    ce_tlog_inj(&tl, 70004u, 0, 1);
+    ce_tlog_inj(&tl, 70005u, 2, 1);
+    ce_tlog_acr(&tl, 70006u, 1);
+    ce_tlog_slow(&tl, 2499u);                          /* below the 2500 rpm threshold again */
+    ce_tlog_primary(&tl, 70000u + 0x123456u, 1);
+    b = ce_tlog_flush(&tl);
+    CHECK(b != 0);
+    EQ(b->n, 2);
+    CHECK(memcmp(b->ent, want, 16) == 0);
+    t_mix(b->ent, 16);
+    ce_tlog_return(&tl, b);
+    ce_tlog_disable(&tl, CE_TLM_FULL);
+
+    /* the primary tooth logger keeps rising edges of the primary only */
+    ce_tlog_init(&tl);
+    ce_tlog_enable(&tl, CE_TLM_PRIMARY);
+    ce_tlog_primary(&tl, 1000u, 1);
+    ce_tlog_primary(&tl, 1100u, 0);
+    ce_tlog_cam(&tl, 1150u, 0, 1);
+    ce_tlog_tdc(&tl, 1160u);
+    ce_tlog_coil(&tl, 1170u, 0, 1);
+    ce_tlog_inj(&tl, 1180u, 0, 1);
+    ce_tlog_acr(&tl, 1190u, 1);
+    ce_tlog_primary(&tl, 1200u, 1);
+    b = ce_tlog_flush(&tl);
+    CHECK(b != 0);
+    EQ(b->n, 2);
+    EQ(ent_ts(b, 1), 200);
+    /* the falling edge was seen by the state: level 1 again, the other bits did not log but
+       are in the state */
+    EQ(ent_flags(b, 1) & CE_TLF_PRI, CE_TLF_PRI);
+    EQ(ent_flags(b, 1) & CE_TLF_CAM1, CE_TLF_CAM1);
+    EQ(b->ent[(size_t)CE_TL_PACKET + 2], 1);           /* coil 1 */
+    EQ(b->ent[(size_t)CE_TL_PACKET + 1], 1);           /* injector 1 */
+    ce_tlog_return(&tl, b);
+
+    /* TDC toggles, the camshaft gives the trigger flag, and the sniffer gate stops it all */
+    ce_tlog_init(&tl);
+    ce_tlog_enable(&tl, CE_TLM_FULL);
+    ce_tlog_tdc(&tl, 10u);
+    ce_tlog_tdc(&tl, 20u);
+    ce_tlog_cam(&tl, 30u, 1, 1);
+    ce_tlog_cam(&tl, 35u, 4, 1);                       /* no such cam: nothing */
+    ce_tlog_slow(&tl, 2500u);                          /* rpm < threshold is false at 2500 */
+    ce_tlog_primary(&tl, 40u, 1);
+    ce_tlog_slow(&tl, 100u);
+    b = ce_tlog_flush(&tl);
+    EQ(b->n, 3);
+    EQ(ent_flags(b, 0) & CE_TLF_TDC, CE_TLF_TDC);
+    EQ(ent_flags(b, 1) & CE_TLF_TDC, 0);
+    EQ(ent_flags(b, 2) & (CE_TLF_CAM2 | CE_TLF_TRIG), CE_TLF_CAM2 | CE_TLF_TRIG);
+    ce_tlog_return(&tl, b);
+
+    /* a clock that wraps: the buffer's start is 64 bit */
+    ce_tlog_init(&tl);
+    ce_tlog_enable(&tl, CE_TLM_FULL);
+    ce_tlog_primary(&tl, 0xFFFFFF00UL, 1);
+    ce_tlog_primary(&tl, 0x00000100UL, 0);
+    b = ce_tlog_flush(&tl);
+    EQ(ent_ts(b, 1), 0x200);
+    ce_tlog_return(&tl, b);
+}
+
+/* ---- CSV, rusEFI test_tooth_logger.cpp */
+static char csv[40000];
+
+static void put_entry(ce_tl_buf *b, unsigned i, p_u32 ts, unsigned flags, unsigned coil,
+                      unsigned inj, unsigned acr)
+{
+    unsigned char *e = b->ent + (size_t)i * CE_TL_PACKET;
+
+    e[0] = (unsigned char)acr;
+    e[1] = (unsigned char)inj;
+    e[2] = (unsigned char)coil;
+    e[3] = (unsigned char)flags;
+    p_store_u32be(e + 4, ts);
+}
+
+static void test_csv(void)
+{
+    static ce_tl_buf b;
+    int n, total;
+    unsigned i;
+    char *row1;
+    static const char head[] =
+        "Time[s], Phase, Primary, Cam 1, Cam 2, Cam 3, Cam 4, Sync, TDC, Coils, Injectors, ACR, "
+        "VBatt, ET, InstantMAP, TPS\r\n";
+
+    /* WriteCsvHeader */
+    n = ce_tlog_csv_header(csv, sizeof(csv));
+    EQ(n, (long)strlen(head));
+    CHECK(memcmp(csv, head, (size_t)n) == 0);
+    EQ(ce_tlog_csv_header(csv, 10), -1);
+
+    /* WriteCsvRows */
+    memset(&b, 0, sizeof(b));
+    b.n = 2;
+    b.start = 0;
+    b.snap[0].vbatt = 1234;
+    b.snap[0].et = ce_tl_enc_et(568);                  /* 56.78 -> 57 C */
+    b.snap[0].map = 10125;
+    b.snap[0].tps = ce_tl_enc_tps(432);                /* 43.21 -> 43.0 % */
+    b.snap[0].phase = 4938;                            /* 123.45 deg */
+    b.snap[1].vbatt = 1350;
+    b.snap[1].et = ce_tl_enc_et(572);
+    b.snap[1].map = 4575;
+    b.snap[1].tps = ce_tl_enc_tps(1000);
+    b.snap[1].phase = -40;                             /* unknown: -1 */
+    put_entry(&b, 0, 1000002u, CE_TLF_PRI | CE_TLF_SYNC, 3, 5, 1);
+    put_entry(&b, 1, 2000500u, CE_TLF_CAM1 | CE_TLF_CAM2 | CE_TLF_TDC, 0, 0, 0);
+    total = ce_tlog_csv_buffer(&b, csv, sizeof(csv));
+    CHECK(total > 0);
+    EQ(total, (long)strlen(csv));
+    row1 = strstr(csv, "\r\n");
+    CHECK(row1 != 0);
+    CHECK(memcmp(csv, "1.000002, 123.45, 1", 19) == 0);
+    CHECK(memcmp(row1 + 2, "2.000500, -1.00, 0", 18) == 0);
+    CHECK(strstr(csv, "12.34, 57.00, 101.25, 43.00\r\n") != 0);
+    CHECK(strstr(csv, "13.50, 57.00, 45.75, 100.00\r\n") != 0);
+    /* the whole rows, spelt out in rusEFI's "%d.%06d, %.2f, %d, ..." order */
+    CHECK(memcmp(csv, "1.000002, 123.45, 1, 0, 0, 0, 0, 1, 0, 3, 5, 1, 12.34, 57.00, 101.25, 43.00\r\n",
+                 77) == 0);
+    CHECK(strcmp(row1 + 2, "2.000500, -1.00, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 13.50, 57.00, 45.75, 100.00\r\n") == 0);
+    t_mix((const unsigned char *)csv, (size_t)total);
+
+    /* WriteCsvRowsRecoverAbsoluteTime */
+    memset(&b, 0, sizeof(b));
+    b.n = 3;
+    b.start = 100000000u;
+    put_entry(&b, 0, 0u, 0, 0, 0, 0);
+    put_entry(&b, 1, 1000002u, 0, 0, 0, 0);
+    put_entry(&b, 2, 4999999u, 0, 0, 0, 0);
+    total = ce_tlog_csv_buffer(&b, csv, sizeof(csv));
+    CHECK(total > 0);
+    CHECK(memcmp(csv, "100.000000, ", 12) == 0);
+    row1 = strstr(csv, "\r\n") + 2;
+    CHECK(memcmp(row1, "101.000002, ", 12) == 0);
+    row1 = strstr(row1, "\r\n") + 2;
+    CHECK(memcmp(row1, "104.999999, ", 12) == 0);
+    EQ(strstr(row1, "\r\n") + 2 - csv, total);
+
+    /* WriteCsvFullBuffer: one row per entry, the last one at 4.98 s */
+    memset(&b, 0, sizeof(b));
+    b.n = CE_TL_ENTRIES;
+    for (i = 0; i < CE_TL_ENTRIES; i++)
+        put_entry(&b, i, i * 20000u, (i % 2u) == 0u ? CE_TLF_PRI : 0u, 0, 0, 0);
+    total = ce_tlog_csv_buffer(&b, csv, sizeof(csv));
+    CHECK(total > 0);
+    CHECK(memcmp(csv, "0.000000, ", 10) == 0);
+    n = 0;
+    for (row1 = csv; (row1 = strstr(row1, "\r\n")) != 0; row1 += 2)
+        n++;
+    EQ(n, CE_TL_ENTRIES);
+    CHECK(strstr(csv, "4.980000, ") != 0);
+    /* it does not fit: -1, nothing half written is reported */
+    EQ(ce_tlog_csv_buffer(&b, csv, 100), -1);
+}
+
+/* ---------------------------------------------------------------- the protocol */
+
+static unsigned char tp[CE_PAGE_SIZE];
+static int tp_changed, tp_burns, exec_n;
+static char exec_line[CE_TS_RXMAX];
+static int test_err_code;
+static const char *test_err;
+
+static void h_och(void *ctx, unsigned char *buf, size_t off, size_t n)
+{
+    size_t i;
+
+    (void)ctx;
+    for (i = 0; i < n; i++)
+        buf[i] = (unsigned char)((off + i) & 0xFFu);
+}
+
+static void h_chg(void *ctx, size_t off, size_t n)
+{
+    (void)ctx;
+    (void)off;
+    (void)n;
+    tp_changed++;
+}
+
+static int h_burn(void *ctx)
+{
+    (void)ctx;
+    tp_burns++;
+    return CE_TS_BURN_OK;
+}
+
+static p_u32 h_uptime(void *ctx)
+{
+    (void)ctx;
+    return 42u;
+}
+
+static const char *h_error(void *ctx, int *code)
+{
+    (void)ctx;
+    *code = test_err_code;
+    return test_err;
+}
+
+static ce_con con;
+
+static size_t h_text(void *ctx, unsigned char *buf, size_t max)
+{
+    (void)ctx;
+    return ce_con_read(&con, buf, max);
+}
+
+static void h_exec(void *ctx, char *line)
+{
+    (void)ctx;
+    exec_n++;
+    strcpy(exec_line, line);
+    ce_con_exec(&con, line);
+}
+
+static int h_board(void *ctx, const unsigned char *in, size_t n, unsigned char *out, size_t max)
+{
+    (void)ctx;
+    if (n < 1 || in[0] != 0x42u || max < 3u)
+        return -1;
+    out[0] = 'o';
+    out[1] = 'k';
+    out[2] = (unsigned char)n;
+    return 3;
+}
+
+static int h_boot(void *ctx)
+{
+    (void)ctx;
+    return 1;
+}
+
+static size_t frame(unsigned char *buf, const unsigned char *cmd, size_t n)
+{
+    ce_wr16be(buf, (p_u32)n);
+    memcpy(buf + 2, cmd, n);
+    p_store_u32be(buf + 2 + n, ce_crc32(0, cmd, n));
+    return n + 6;
+}
+
+/* send one framed command; returns the status byte of the response (-1 if there is none,
+   -2 if the response is not a good frame), the data after it in out/outn */
+static int xfer(ce_ts *s, const unsigned char *cmd, size_t n, unsigned char *out, size_t *outn)
+{
+    unsigned char buf[CE_TS_RXMAX];
+    size_t len, m = frame(buf, cmd, n);
+    int st;
+
+    s->txn = 0;
+    ce_ts_rx(s, buf, m, 1000u);
+    if (s->txn == 0)
+        return -1;
+    len = (size_t)ce_rd16be(s->tx);
+    if (len + 6 != s->txn || p_load_u32be(s->tx + 2 + len) != ce_crc32(0, s->tx + 2, len)) {
+        s->txn = 0;
+        return -2;
+    }
+    st = s->tx[2];
+    if (out) {
+        memcpy(out, s->tx + 3, len - 1);
+        *outn = len - 1;
+    }
+    t_mix(s->tx, s->txn);
+    s->txn = 0;
+    return st;
+}
+
+static unsigned char rsp[CE_TS_TXMAX];
+
+static int cmd1(ce_ts *s, int c, size_t *n)
+{
+    unsigned char cmd[1];
+
+    cmd[0] = (unsigned char)c;
+    return xfer(s, cmd, 1, rsp, n);
+}
+
+/* raw bytes in, raw bytes out (probes) */
+static size_t raw(ce_ts *s, const char *in, size_t n)
+{
+    s->txn = 0;
+    ce_ts_rx(s, (const unsigned char *)in, n, 2000u);
+    n = s->txn;
+    s->txn = 0;
+    return n;
+}
+
+static ce_con_cmd cmds[1];
+
+static int cmd_set(ce_con *c, int argc, char **argv)
+{
+    int ok;
+    long v;
+
+    (void)argc;
+    v = ce_con_atoi(argv[1], &ok);
+    if (!ok)
+        return -1;
+    ce_con_put_int(c, argv[0], v);
+    return 0;
+}
+
+static void test_ts_commands(void)
+{
+    static ce_ts s;
+    ce_ts_hooks h;
+    unsigned char cmd[300], tmp[300];
+    size_t n, i;
+    int st;
+    p_u32 crc, prev;
+
+    /* rusEFI testWriteCrc: code 2, payload "123" frames to 00 04 02 31 32 33 FC 44 AD 57 */
+    cmd[0] = 2;
+    memcpy(cmd + 1, "123", 3);
+    n = frame(tmp, cmd, 4);
+    EQ(n, 10);
+    EQ(tmp[0], 0);
+    EQ(tmp[1], 4);
+    EQ(tmp[2], 2);
+    CHECK(memcmp(tmp + 3, "123", 3) == 0);
+    EQ(tmp[6], 252);
+    EQ(tmp[7], 68);
+    EQ(tmp[8], 173);
+    EQ(tmp[9], 87);
+
+    memset(&h, 0, sizeof(h));
+    memset(tp, 0, sizeof(tp));
+    h.page = tp;
+    h.page_size = sizeof(tp);
+    h.signature = "cefi test sig";
+    h.och = h_och;
+    h.changed = h_chg;
+    h.burn = h_burn;
+    h.och_size = CE_OCH_SIZE;
+    h.version = "cefi v1@123";
+    h.build = "Dec  8 2026";
+    h.uptime = h_uptime;
+    h.error = h_error;
+    h.text = h_text;
+    h.exec = h_exec;
+    h.bootloader = h_boot;
+    h.board = h_board;
+    h.tlog = &tl;
+    h.scatter = 1;
+    ce_tlog_init(&tl);
+    cmds[0].name = "set_x";
+    cmds[0].nparams = 1;
+    cmds[0].fn = cmd_set;
+    ce_con_init(&con, cmds, 1, 0);
+    ce_ts_init(&s, &h);
+    test_err = "";
+    test_err_code = 0;
+
+    /* plain probes: unframed answers */
+    EQ(raw(&s, "Q", 1), 13);
+    CHECK(memcmp(s.tx, "cefi test sig", 13) == 0);
+    EQ(raw(&s, "F", 1), 3);
+    CHECK(memcmp(s.tx, "001", 3) == 0);
+    n = raw(&s, "t", 1);
+    CHECK(n > 20);
+    s.tx[n] = 0;
+    CHECK(strcmp((const char *)s.tx, "cefi test sig 0 1 uptime=42s Dec  8 2026 ts_p_alive\r\n") == 0);
+    n = raw(&s, "T", 1);
+    s.tx[n] = 0;
+    CHECK(strstr((const char *)s.tx, "sig 0 2 uptime=42s") != 0);
+    EQ(raw(&s, "x", 1), 0);                            /* anything else is skipped */
+
+    /* Q, S, F, V, e framed */
+    st = cmd1(&s, 'Q', &n);
+    EQ(st, CE_TS_OK);
+    CHECK(n == 13 && memcmp(rsp, "cefi test sig", 13) == 0);
+    st = cmd1(&s, 'S', &n);
+    EQ(st, CE_TS_OK);
+    st = cmd1(&s, 'F', &n);
+    CHECK(n == 3 && memcmp(rsp, "001", 3) == 0);
+    st = cmd1(&s, 'V', &n);
+    EQ(st, CE_TS_OK);
+    EQ(n, 12);                                         /* with its NUL, as rusEFI sends it */
+    CHECK(strcmp((const char *)rsp, "cefi v1@123") == 0);
+    st = cmd1(&s, 'e', &n);
+    EQ(st, CE_TS_OK);
+    EQ(n, 0);
+    test_err = "no trigger input";
+    test_err_code = 7;
+    st = cmd1(&s, 'e', &n);
+    CHECK(n == 16 && memcmp(rsp, "no trigger input", 16) == 0);
+    st = cmd1(&s, 't', &n);                            /* framed, the test line is unframed text */
+    EQ(st, -2);
+    test_err = "";
+    test_err_code = 0;
+
+    /* O with offset and count; with none: the whole block; A: the same; out of range */
+    cmd[0] = 'O';
+    ce_wr16le(cmd + 1, 10);
+    ce_wr16le(cmd + 3, 3);
+    st = xfer(&s, cmd, 5, rsp, &n);
+    EQ(st, CE_TS_OK);
+    CHECK(n == 3 && rsp[0] == 10 && rsp[2] == 12);
+    st = cmd1(&s, 'O', &n);
+    EQ(st, CE_TS_OK);
+    EQ(n, CE_OCH_SIZE);
+    EQ(rsp[CE_OCH_SIZE - 1], CE_OCH_SIZE - 1);
+    st = cmd1(&s, 'A', &n);
+    EQ(st, CE_TS_OK);
+    EQ(n, CE_OCH_SIZE);
+    ce_wr16le(cmd + 1, CE_OCH_SIZE - 2);
+    ce_wr16le(cmd + 3, 4);
+    EQ(xfer(&s, cmd, 5, rsp, &n), CE_TS_RANGE);        /* cmdOutputChannels: too much outputs */
+
+    /* page write, read back, CRC of a range (k) and with 32-bit arguments (K, '(') */
+    cmd[0] = 'C';
+    ce_wr16le(cmd + 1, 0);
+    ce_wr16le(cmd + 3, 100);
+    ce_wr16le(cmd + 5, 4);
+    cmd[7] = 1;
+    cmd[8] = 2;
+    cmd[9] = 3;
+    cmd[10] = 4;
+    EQ(xfer(&s, cmd, 11, rsp, &n), CE_TS_OK);
+    EQ(tp_changed, 1);
+    EQ(tp[103], 4);
+    cmd[0] = 'R';
+    EQ(xfer(&s, cmd, 7, rsp, &n), CE_TS_OK);
+    CHECK(n == 4 && rsp[0] == 1 && rsp[3] == 4);
+    cmd[0] = 'k';
+    ce_wr16le(cmd + 3, 0);
+    ce_wr16le(cmd + 5, CE_PAGE_SIZE);
+    EQ(xfer(&s, cmd, 7, rsp, &n), CE_TS_OK);
+    crc = ce_crc32(0, tp, CE_PAGE_SIZE);
+    CHECK(n == 4 && p_load_u32be(rsp) == crc);
+    cmd[0] = 'K';
+    p_store_u32le(cmd + 1, 0u);
+    p_store_u32le(cmd + 5, 100u);
+    p_store_u32le(cmd + 9, 4u);
+    EQ(xfer(&s, cmd, 13, rsp, &n), CE_TS_OK);
+    CHECK(n == 4 && p_load_u32be(rsp) == ce_crc32(0, tp + 100, 4));
+    cmd[0] = '(';
+    EQ(xfer(&s, cmd, 13, rsp, &n), CE_TS_OK);
+    CHECK(n == 4 && rsp[0] == 1 && rsp[3] == 4);
+    /* a short '(' or 'K' gets no answer (rusEFI: the size test fails and nothing is sent) */
+    EQ(xfer(&s, cmd, 5, rsp, &n), -1);
+    cmd[0] = 'K';
+    EQ(xfer(&s, cmd, 5, rsp, &n), -1);
+
+    /* writeChunkCountBeyondPayload: a header with no data is an underrun, nothing written */
+    memset(tp + 100, 0, 16);
+    cmd[0] = 'C';
+    ce_wr16le(cmd + 1, 0);
+    ce_wr16le(cmd + 3, 100);
+    ce_wr16le(cmd + 5, 16);
+    EQ(xfer(&s, cmd, 7, rsp, &n), CE_TS_UNDERRUN);
+    for (i = 0; i < 16; i++)
+        EQ(tp[100 + i], 0);
+    memset(cmd + 7, 0x5A, 16);
+    EQ(xfer(&s, cmd, 23, rsp, &n), CE_TS_OK);
+    for (i = 0; i < 16; i++)
+        EQ(tp[100 + i], 0x5A);
+
+    /* outOfRange*SendsExactlyOneError: 0xFFFF bytes is one 7-byte error frame, counted once */
+    prev = s.st.err_range;
+    cmd[0] = 'R';
+    ce_wr16le(cmd + 3, 0);
+    ce_wr16le(cmd + 5, 0xFFFFu);
+    s.txn = 0;
+    n = frame(tmp, cmd, 7);
+    ce_ts_rx(&s, tmp, n, 3000u);
+    EQ(s.txn, 7);
+    EQ(s.tx[2], CE_TS_RANGE);
+    s.txn = 0;
+    EQ(s.st.err_range - prev, 1);
+    cmd[0] = 'k';
+    n = frame(tmp, cmd, 7);
+    ce_ts_rx(&s, tmp, n, 3001u);
+    EQ(s.txn, 7);
+    EQ(s.tx[2], CE_TS_RANGE);
+    s.txn = 0;
+    cmd[0] = 'C';
+    n = frame(tmp, cmd, 7);
+    ce_ts_rx(&s, tmp, n, 3002u);
+    EQ(s.txn, 7);
+    EQ(s.tx[2], CE_TS_UNDERRUN);                       /* no data behind a count of 0xFFFF */
+    s.txn = 0;
+    /* a page that does not exist */
+    cmd[0] = 'R';
+    ce_wr16le(cmd + 1, 3);
+    ce_wr16le(cmd + 5, 4);
+    EQ(xfer(&s, cmd, 7, rsp, &n), CE_TS_RANGE);
+    cmd[0] = 'B';
+    EQ(xfer(&s, cmd, 3, rsp, &n), CE_TS_RANGE);        /* ERROR: Burn invalid page */
+    ce_wr16le(cmd + 1, 0);
+    EQ(xfer(&s, cmd, 3, rsp, &n), CE_TS_BURN_OK);
+    EQ(tp_burns, 1);
+
+    /* the scatter page: 128 entries, a 3-bit type and a 13-bit offset (TS_PAGE_SCATTER_OFFSETS) */
+    cmd[0] = 'C';
+    ce_wr16le(cmd + 1, CE_TS_SCATTER_PAGE);
+    ce_wr16le(cmd + 3, 0);
+    ce_wr16le(cmd + 5, 8);
+    ce_wr16le(cmd + 7, (p_u32)((1u << 13) | 5u));     /* 1 byte at 5 */
+    ce_wr16le(cmd + 9, (p_u32)((2u << 13) | 8u));     /* 2 bytes at 8 */
+    ce_wr16le(cmd + 11, (p_u32)((3u << 13) | 32u));   /* 4 bytes at 32 */
+    ce_wr16le(cmd + 13, (p_u32)((4u << 13) | 64u));   /* 8 bytes at 64 */
+    EQ(xfer(&s, cmd, 15, rsp, &n), CE_TS_OK);
+    st = cmd1(&s, '9', &n);
+    EQ(st, CE_TS_OK);
+    EQ(n, 1 + 2 + 4 + 8);
+    EQ(s.txn, 0);
+    CHECK(rsp[0] == 5 && rsp[1] == 8 && rsp[2] == 9 && rsp[3] == 32 && rsp[6] == 35);
+    CHECK(rsp[7] == 64 && rsp[14] == 71);
+    /* the frame itself: 2 + 1 + 15 + 4 = 22 bytes, length 16 */
+    n = frame(tmp, (const unsigned char *)"9", 1);
+    s.txn = 0;
+    ce_ts_rx(&s, tmp, n, 3003u);
+    EQ(s.txn, 22);
+    EQ(s.tx[0], 0);
+    EQ(s.tx[1], 16);
+    EQ(s.tx[2], CE_TS_OK);
+    s.txn = 0;
+    /* page 2 read back and burned */
+    cmd[0] = 'R';
+    ce_wr16le(cmd + 5, 4);
+    EQ(xfer(&s, cmd, 7, rsp, &n), CE_TS_OK);
+    EQ(n, 4);
+    cmd[0] = 'B';
+    EQ(xfer(&s, cmd, 3, rsp, &n), CE_TS_BURN_OK);
+    /* scatterReadRejectsOversizedEntryType (#10155): a type 5..7 anywhere is one error */
+    cmd[0] = 'C';
+    ce_wr16le(cmd + 3, 10);
+    ce_wr16le(cmd + 5, 2);
+    ce_wr16le(cmd + 7, 7u << 13);
+    EQ(xfer(&s, cmd, 9, rsp, &n), CE_TS_OK);
+    prev = s.st.err_range;
+    n = frame(tmp, (const unsigned char *)"9", 1);
+    ce_ts_rx(&s, tmp, n, 3004u);
+    EQ(s.txn, 7);
+    EQ(s.tx[2], CE_TS_RANGE);
+    s.txn = 0;
+    EQ(s.st.err_range - prev, 1);
+
+    /* L, j, E, G */
+    st = cmd1(&s, 'L', &n);
+    CHECK(st == CE_TS_OK && n == 1 && rsp[0] == 1);
+    cmd[0] = 'j';
+    cmd[1] = 0x42;
+    cmd[2] = 9;
+    st = xfer(&s, cmd, 3, rsp, &n);
+    CHECK(st == CE_TS_OK && n == 3 && rsp[0] == 'o' && rsp[2] == 2);
+    cmd[1] = 0x41;
+    EQ(xfer(&s, cmd, 3, rsp, &n), CE_TS_UNKNOWN);
+    cmd[0] = 'E';
+    memcpy(cmd + 1, "  echo 5  ", 10);
+    EQ(xfer(&s, cmd, 11, rsp, &n), CE_TS_OK);
+    EQ(exec_n, 1);
+    CHECK(strcmp(exec_line, "echo 5") == 0);           /* trimmed, as handleExecuteCommand */
+    memcpy(cmd + 1, "set_x 7", 7);
+    EQ(xfer(&s, cmd, 8, rsp, &n), CE_TS_OK);
+    memcpy(cmd + 1, "nosuch", 6);
+    EQ(xfer(&s, cmd, 7, rsp, &n), CE_TS_OK);
+    st = cmd1(&s, 'G', &n);
+    EQ(st, CE_TS_OK);
+    rsp[n] = 0;
+    CHECK(strcmp((const char *)rsp,
+                 "got value: 5\r\nconfirmation_echo 5:6\r\nset_x 7\r\nconfirmation_set_x 7:7\r\n"
+                 "unknown command [nosuch]\r\nfailed to handle command [nosuch]\r\n") == 0);
+    st = cmd1(&s, 'G', &n);
+    CHECK(st == CE_TS_OK && n == 0);                   /* drained */
+
+    /* an unknown command: an error in sync, and then out of sync until a good frame */
+    EQ(cmd1(&s, 'z', &n), CE_TS_UNKNOWN);              /* '4' and 'z' are unknown in rusEFI too */
+    EQ(cmd1(&s, '4', &n), -1);                         /* out of sync: silent */
+    EQ(cmd1(&s, '_', &n), -1);                         /* perf trace: not supported here */
+    EQ(cmd1(&s, 'Q', &n), CE_TS_OK);                   /* in sync again */
+    /* a bad CRC is reported in sync, then silent */
+    n = frame(tmp, (const unsigned char *)"Q", 1);
+    tmp[n - 1] ^= 1u;
+    s.txn = 0;
+    ce_ts_rx(&s, tmp, n, 3005u);
+    EQ(s.txn, 7);
+    EQ(s.tx[2], CE_TS_CRC_ERR);
+    s.txn = 0;
+    ce_ts_rx(&s, tmp, n, 3006u);
+    EQ(s.txn, 0);
+    EQ(cmd1(&s, 'Q', &n), CE_TS_OK);
+    /* garbage in front of a frame is skipped while out of sync */
+    s.in_sync = 0;
+    tmp[0] = 0x77;
+    tmp[1] = 0x00;
+    n = frame(tmp + 2, (const unsigned char *)"Q", 1);
+    s.txn = 0;
+    ce_ts_rx(&s, tmp, n + 2, 3007u);
+    EQ(s.txn, 2 + 1 + 13 + 4);
+    s.txn = 0;
+    /* a size that is too big is an out-of-range error in sync */
+    tmp[0] = 0x01;
+    tmp[1] = 0xF0;
+    ce_ts_rx(&s, tmp, 2, 3008u);
+    EQ(s.txn, 7);
+    EQ(s.tx[2], CE_TS_RANGE);
+    s.txn = 0;
+    s.rxn = 0;
+    /* a frame cut short is an underrun after 200 ms of silence, in sync */
+    EQ(cmd1(&s, 'Q', &n), CE_TS_OK);
+    n = frame(tmp, (const unsigned char *)"Q", 1);
+    ce_ts_rx(&s, tmp, 4, 5000u);
+    EQ(s.txn, 0);
+    ce_ts_tick(&s, 5300u);
+    EQ(s.txn, 7);
+    EQ(s.tx[2], CE_TS_UNDERRUN);
+    s.txn = 0;
+    EQ(s.rxn, 0);
+    CHECK(s.st.err_underrun >= 2u);
+    CHECK(s.st.total > 20u && s.st.output >= 3u && s.st.crc32_check >= 2u);
+}
+
+static void test_ts_logger(void)
+{
+    static ce_ts s;
+    static ce_tl_buf copy;
+    ce_ts_hooks h;
+    unsigned char cmd[8];
+    size_t n;
+    int st;
+    unsigned k;
+
+    /* without a logger: 'l' is a command nobody knows, '8' is "out of range" */
+    memset(&h, 0, sizeof(h));
+    h.page = tp;
+    h.page_size = sizeof(tp);
+    h.signature = "x";
+    h.och = h_och;
+    ce_ts_init(&s, &h);
+    cmd[0] = 'l';
+    cmd[1] = CE_TL_ENABLE;
+    EQ(cmd1(&s, 'Q', &n), CE_TS_OK);
+    EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_UNKNOWN);
+    EQ(cmd1(&s, 'Q', &n), CE_TS_OK);
+    EQ(cmd1(&s, '8', &n), CE_TS_RANGE);
+
+    h.tlog = &tl;
+    ce_tlog_init(&tl);
+    ce_ts_init(&s, &h);
+    EQ(cmd1(&s, 'Q', &n), CE_TS_OK);
+
+    /* l 3 with the logger off: no buffer, out of range */
+    cmd[1] = CE_TL_READ;
+    EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_RANGE);
+    /* l 1: start; the entries of a full buffer come out of l 3 as 2000 bytes */
+    cmd[1] = CE_TL_ENABLE;
+    EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_OK);
+    CHECK(ce_tlog_is_enabled(&tl));
+    for (k = 0; k < CE_TL_ENTRIES; k++)
+        ce_tlog_primary(&tl, 10000u + k * 50u, (int)(k & 1u));
+    CHECK(ce_tlog_ready(&tl));
+    cmd[1] = CE_TL_READ;
+    EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_OK);
+    EQ(n, CE_TL_ENTRIES * CE_TL_PACKET);
+    EQ(rsp[3], 0);                                     /* entry 0: primary low */
+    EQ(rsp[(CE_TL_PACKET) + 3], 1);                    /* entry 1: high */
+    EQ(p_load_u32be(rsp + 4 + CE_TL_PACKET), 50);      /* 50 us later */
+    EQ(p_load_u32be(rsp + 4 + 249 * CE_TL_PACKET), 249 * 50);
+    CHECK(!ce_tlog_ready(&tl));
+    /* the next read has nothing */
+    EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_RANGE);
+    /* l 7 while running does not change the mode; l 2 stops it, whatever the mode */
+    cmd[1] = CE_TL_PRI_ENABLE;
+    EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_OK);
+    EQ(tl.mode, CE_TLM_FULL);
+    cmd[1] = CE_TL_DISABLE;
+    EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_OK);
+    CHECK(!ce_tlog_is_enabled(&tl));
+    cmd[1] = CE_TL_PRI_ENABLE;
+    EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_OK);
+    EQ(tl.mode, CE_TLM_PRIMARY);
+    /* '8' while the primary tooth logger runs: busy, out of range */
+    EQ(cmd1(&s, '8', &n), CE_TS_RANGE);
+    cmd[1] = CE_TL_DISABLE;
+    EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_OK);
+    CHECK(!ce_tlog_is_enabled(&tl));
+    /* an unknown sub-command, or none, is not answered */
+    cmd[1] = 99;
+    EQ(xfer(&s, cmd, 2, rsp, &n), -1);
+    EQ(xfer(&s, cmd, 1, rsp, &n), -1);
+    EQ(cmd1(&s, 'Q', &n), CE_TS_OK);                   /* the stream is still in step */
+
+    /* '8': starts the composite logger if it is off, and hands over a buffer when there is one */
+    st = cmd1(&s, '8', &n);
+    EQ(st, CE_TS_RANGE);                               /* nothing yet */
+    CHECK(ce_tlog_is_enabled(&tl));
+    EQ(tl.mode, CE_TLM_FULL);
+    for (k = 0; k < CE_TL_ENTRIES; k++)
+        ce_tlog_primary(&tl, 90000u + k * 10u, 1);
+    st = cmd1(&s, '8', &n);
+    EQ(st, CE_TS_OK);
+    EQ(n, CE_TL_ENTRIES * CE_TL_PACKET);
+    memcpy(copy.ent, rsp, n);
+    t_mix(copy.ent, n);
+    /* it works through the 5 s staleness too: a part-filled buffer is posted at the next event */
+    ce_tlog_primary(&tl, 200000u, 1);
+    ce_tlog_primary(&tl, 6500000u, 1);
+    st = cmd1(&s, '8', &n);
+    EQ(st, CE_TS_OK);
+    EQ(n, 1 * CE_TL_PACKET);
+    cmd[0] = 'l';
+    cmd[1] = CE_TL_DISABLE;
+    EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_OK);
+}
+
+/* ---------------------------------------------------------------- console */
+
+static void test_console(void)
+{
+    static ce_con c;
+    unsigned char out[600];
+    char line[64];
+    size_t n;
+    int ok;
+
+    ce_con_init(&c, cmds, 1, 0);
+    strcpy(line, "echo 239");
+    ce_con_exec(&c, line);
+    strcpy(line, "echo  240");
+    ce_con_exec(&c, line);
+    strcpy(line, "set_x");                             /* wrong number of parameters */
+    ce_con_exec(&c, line);
+    strcpy(line, "   ");
+    ce_con_exec(&c, line);
+    strcpy(line, "echo 1 2");
+    ce_con_exec(&c, line);
+    strcpy(line, "echo \"abc");                        /* an open quote is invalid input */
+    ce_con_exec(&c, line);
+    n = ce_con_read(&c, out, sizeof(out));
+    out[n] = 0;
+    CHECK(strcmp((const char *)out,
+                 "got value: 239\r\nconfirmation_echo 239:8\r\n"
+                 "got value: 240\r\nconfirmation_echo  240:9\r\n"
+                 "Incorrect argument count 0, expected 1\r\nfailed to handle command [set_x]\r\n"
+                 "invalid input\r\nfailed to handle command [   ]\r\n"
+                 "Incorrect argument count 2, expected 1\r\nfailed to handle command [echo 1 2]\r\n"
+                 "invalid input\r\nfailed to handle command [echo \"abc]\r\n") == 0);
+    EQ(c.handled, 2);
+    EQ(c.failed, 4);
+    t_mix(out, n);
+    strcpy(line, "help");
+    ce_con_exec(&c, line);
+    n = ce_con_read(&c, out, sizeof(out));
+    out[n] = 0;
+    CHECK(strstr((const char *)out, "5 actions available\r\n") == (const char *)out);
+    CHECK(strstr((const char *)out, "  set_x: 1 parameters\r\n") != 0);
+    CHECK(strstr((const char *)out, "wiki.rusefi.com") != 0);
+    strcpy(line, "hello");
+    ce_con_exec(&c, line);
+    n = ce_con_read(&c, out, sizeof(out));
+    CHECK(n > 10 && memcmp(out, "*** ", 4) == 0);
+    EQ(ce_con_atoi("-12", &ok), -12);
+    EQ(ok, 1);
+    ce_con_atoi("12x", &ok);
+    EQ(ok, 0);
+    ce_con_atoi("", &ok);
+    EQ(ok, 0);
+    /* the queue drops what does not fit and counts it */
+    for (n = 0; n < 100u; n++)
+        ce_con_puts(&c, "0123456789012345678901234567890123456789012345678901234567890123456789");
+    CHECK(c.dropped > 0u);
+    EQ(ce_con_read(&c, out, 100) , 100);
+}
+
+/* ---------------------------------------------------------------- SD logging options */
+
+#define NSEC 600u
+#define PART 8u
+static unsigned char disk[NSEC][512];
+
+static int d_rd(void *ctx, p_u32 lba, unsigned char *b)
+{
+    (void)ctx;
+    if (lba >= NSEC)
+        return -1;
+    memcpy(b, disk[lba], 512);
+    return 0;
+}
+
+static int d_wr(void *ctx, p_u32 lba, const unsigned char *b)
+{
+    (void)ctx;
+    if (lba >= NSEC)
+        return -1;
+    memcpy(disk[lba], b, 512);
+    return 0;
+}
+
+static void mkfs(void)
+{
+    unsigned char *b;
+    p_u32 tot = NSEC - PART - 8u, fat0 = PART + 32u;
+
+    memset(disk, 0, sizeof(disk));
+    b = disk[0];
+    b[446 + 4] = 0x0C;
+    p_store_u32le(b + 446 + 8, PART);
+    p_store_u32le(b + 446 + 12, tot);
+    b[510] = 0x55;
+    b[511] = 0xAA;
+    b = disk[PART];
+    b[0] = 0xEB;
+    b[1] = 0x58;
+    b[2] = 0x90;
+    memcpy(b + 3, "MSWIN4.1", 8);
+    ce_wr16le(b + 11, 512u);
+    b[13] = 1;
+    ce_wr16le(b + 14, 32u);
+    b[16] = 2;
+    b[21] = 0xF8;
+    p_store_u32le(b + 32, tot);
+    p_store_u32le(b + 36, 4u);
+    p_store_u32le(b + 44, 2u);
+    b[510] = 0x55;
+    b[511] = 0xAA;
+    p_store_u32le(disk[fat0] + 0, 0x0FFFFFF8UL);
+    p_store_u32le(disk[fat0] + 4, 0x0FFFFFFFUL);
+    p_store_u32le(disk[fat0] + 8, 0x0FFFFFFFUL);
+    memcpy(disk[fat0 + 4u], disk[fat0], 512);
+}
+
+static p_u32 fat_next(p_u32 c)
+{
+    return p_load_u32le(disk[PART + 32u + c / 128u] + (c % 128u) * 4u) & 0x0FFFFFFFUL;
+}
+
+/* a file of the root directory, read through its chain (1 sector a cluster) */
+static p_u32 file_read(const unsigned char *ent, unsigned char *out, p_u32 max)
+{
+    p_u32 c = (ce_rd16le(ent + 20) << 16) | ce_rd16le(ent + 26), size = p_load_u32le(ent + 28);
+    p_u32 n = 0, k;
+
+    while (n < size && c >= 2u && c < 0x0FFFFFF8UL) {
+        k = size - n < 512u ? size - n : 512u;
+        if (n + k > max)
+            return 0;
+        memcpy(out + n, disk[PART + 40u + (c - 2u)], k);
+        n += k;
+        c = fat_next(c);
+    }
+    return n;
+}
+
+static void test_sdlog_trigger(void)
+{
+    ce_logtrig t;
+    ce_logopt o;
+
+    ce_logopt_defaults(&o);
+    EQ(o.mode, CE_SDM_MLG);
+    EQ(o.rate_hz, 50);
+    EQ(o.cond, 0);
+    EQ(o.start_rpm, 800);
+    EQ(o.stop_rpm, 700);
+    EQ(o.stop_delay_s, 30);
+    ce_logtrig_init(&t);
+
+    /* sdLog.unconditionalWhenDisabled */
+    CHECK(ce_logtrig_update(&t, &o, 0u, 0u, 0, 0, 0, -1));
+    EQ(t.state, CE_SDL_UNCONDITIONAL);
+
+    /* sdLog.rpmHysteresisAndStopDelay */
+    o.cond = 1;
+    o.start_rpm = 4000u;
+    o.stop_rpm = 3000u;
+    o.stop_delay_s = 2u;
+    ce_logtrig_init(&t);
+    CHECK(!ce_logtrig_update(&t, &o, 1000u, 1000u, 0, 0, 0, -1));
+    EQ(t.state, CE_SDL_WAIT_RPM);
+    CHECK(ce_logtrig_update(&t, &o, 1010u, 5000u, 0, 0, 0, -1));
+    EQ(t.state, CE_SDL_ACTIVE);
+    CHECK(ce_logtrig_update(&t, &o, 1020u, 3500u, 0, 0, 0, -1));     /* dead zone: keep going */
+    EQ(t.state, CE_SDL_ACTIVE);
+    CHECK(ce_logtrig_update(&t, &o, 1030u, 1000u, 0, 0, 0, -1));     /* below stop, in the delay */
+    EQ(t.state, CE_SDL_STOP_DELAY);
+    CHECK(!ce_logtrig_update(&t, &o, 4030u, 1000u, 0, 0, 0, -1));    /* 3 s later */
+    EQ(t.state, CE_SDL_WAIT_RPM);
+
+    /* sdLog.secondaryConditionGatesEntry */
+    o.stop_delay_s = 30u;
+    o.min_tps = 50u;
+    ce_logtrig_init(&t);
+    CHECK(!ce_logtrig_update(&t, &o, 100u, 5000u, 100, 0, 0, -1));   /* tps 10 % < 50 % */
+    EQ(t.state, CE_SDL_WAIT_COND);
+    CHECK(ce_logtrig_update(&t, &o, 110u, 5000u, 800, 0, 0, -1));
+    EQ(t.state, CE_SDL_ACTIVE);
+    CHECK(ce_logtrig_update(&t, &o, 120u, 5000u, 0, 0, 0, -1));      /* gates entry only */
+    EQ(t.state, CE_SDL_ACTIVE);
+
+    /* the toggle button: press on, press off; it beats the sensors */
+    ce_logtrig_init(&t);
+    CHECK(!ce_logtrig_update(&t, &o, 0u, 9000u, 1000, 0, 0, 0));
+    EQ(t.state, CE_SDL_BUTTON_OFF);
+    CHECK(ce_logtrig_update(&t, &o, 10u, 0u, 0, 0, 0, 1));
+    EQ(t.state, CE_SDL_ACTIVE);
+    CHECK(ce_logtrig_update(&t, &o, 20u, 0u, 0, 0, 0, 1));           /* held: no second toggle */
+    CHECK(ce_logtrig_update(&t, &o, 30u, 0u, 0, 0, 0, 0));
+    CHECK(!ce_logtrig_update(&t, &o, 40u, 0u, 0, 0, 0, 1));
+    EQ(t.state, CE_SDL_BUTTON_OFF);
+    /* map and speed conditions */
+    o.min_tps = 0u;
+    o.min_map = 90u;
+    o.min_vss = 20u;
+    ce_logtrig_init(&t);
+    CHECK(!ce_logtrig_update(&t, &o, 0u, 5000u, 0, 899, 300, -1));
+    EQ(t.state, CE_SDL_WAIT_COND);
+    CHECK(!ce_logtrig_update(&t, &o, 1u, 5000u, 0, 900, 199, -1));
+    CHECK(ce_logtrig_update(&t, &o, 2u, 5000u, 0, 900, 200, -1));
+    /* a stop threshold above the start one is the start one */
+    o.min_map = 0u;
+    o.min_vss = 0u;
+    o.start_rpm = 1000u;
+    o.stop_rpm = 2000u;
+    o.stop_delay_s = 0u;
+    ce_logtrig_init(&t);
+    CHECK(ce_logtrig_update(&t, &o, 5u, 1000u, 0, 0, 0, -1));
+    CHECK(!ce_logtrig_update(&t, &o, 6u, 999u, 0, 0, 0, -1));
+}
+
+static p_u32 count_records(ce_log *l, ce_engine *e, const ce_logopt *o, p_u32 polls)
+{
+    static unsigned char out[60000];
+    p_u32 ms, size, hdr;
+
+    mkfs();
+    memset(l, 0, sizeof(*l));
+    ce_log_options(l, o);
+    ce_log_start(l, e, d_rd, d_wr, 0);
+    for (ms = 1; ms <= polls; ms++)
+        ce_log_poll(l, e, ms, ms * 1000u);
+    ce_log_stop(l, e);
+    size = file_read(disk[PART + 40u], out, sizeof(out));
+    hdr = (p_u32)(24 + 89 * ce_och_nfields);
+    return (size - hdr) / (p_u32)(ce_mlg_rec_len() + 5);
+}
+
+static void test_sdlog_rate(void)
+{
+    static ce_log l;
+    ce_logopt o;
+
+    ce_cfg_defaults(&cfg);
+    ce_engine_init(&eng, &cfg);
+    ce_logopt_defaults(&o);
+    /* sdCardLogFrequency: a record every 1000 / Hz ms, clamped to 1..250 Hz */
+    EQ(count_records(&l, &eng, &o, 1000u), 50);
+    o.rate_hz = 250u;
+    EQ(count_records(&l, &eng, &o, 1000u), 250);
+    o.rate_hz = 1000u;
+    EQ(count_records(&l, &eng, &o, 1000u), 250);
+    o.rate_hz = 10u;
+    EQ(count_records(&l, &eng, &o, 1000u), 10);
+    o.rate_hz = 0u;
+    EQ(count_records(&l, &eng, &o, 2000u), 2);
+    /* off */
+    o.rate_hz = 50u;
+    o.mode = CE_SDM_NONE;
+    mkfs();
+    memset(&l, 0, sizeof(l));
+    ce_log_options(&l, &o);
+    EQ(ce_log_start(&l, &eng, d_rd, d_wr, 0), 0);
+    CHECK(ce_log_idle(&l));
+    /* paused: the file is open and nothing is written until it is resumed */
+    o.mode = CE_SDM_MLG;
+    mkfs();
+    memset(&l, 0, sizeof(l));
+    ce_log_options(&l, &o);
+    CHECK(ce_log_start(&l, &eng, d_rd, d_wr, 0));
+    ce_log_pause(&l, 1);
+    {
+        p_u32 ms;
+        for (ms = 1; ms <= 500u; ms++)
+            ce_log_poll(&l, &eng, ms, ms * 1000u);
+        EQ(l.counter, 0);
+        ce_log_pause(&l, 0);
+        for (ms = 501; ms <= 700u; ms++)
+            ce_log_poll(&l, &eng, ms, ms * 1000u);
+        EQ(l.counter, 10);
+    }
+    ce_log_stop(&l, &eng);
+}
+
+static void test_sdlog_tooth(void)
+{
+    static ce_log l;
+    static ce_tlog t2;
+    static unsigned char out[30000];
+    static char want[4000];
+    p_u32 ms, size;
+    unsigned k;
+    ce_logopt o;
+    ce_tl_buf *b;
+    int n;
+
+    ce_cfg_defaults(&cfg);
+    ce_engine_init(&eng, &cfg);
+    ce_logopt_defaults(&o);
+
+    /* trigger bin: a filled buffer lands in LOGnnnnn.TTB as the raw entries, header-less */
+    ce_tlog_init(&t2);
+    o.mode = CE_SDM_TOOTH_BIN;
+    mkfs();
+    memset(&l, 0, sizeof(l));
+    ce_log_options(&l, &o);
+    ce_log_tooth(&l, &t2);
+    CHECK(ce_log_start(&l, &eng, d_rd, d_wr, 0));
+    CHECK(ce_tlog_is_enabled(&t2));                    /* sdLoggerStart: EnableToothLogger() */
+    for (k = 0; k < CE_TL_ENTRIES; k++)
+        ce_tlog_primary(&t2, 1000u + k * 10u, (int)(k & 1u));
+    for (ms = 1; ms <= 20u; ms++)
+        ce_log_poll(&l, &eng, ms, ms * 1000u);
+    ce_log_stop(&l, &eng);
+    CHECK(!ce_tlog_is_enabled(&t2));
+    CHECK(memcmp(disk[PART + 40u], "LOG00001TTB", 11) == 0);
+    size = file_read(disk[PART + 40u], out, sizeof(out));
+    EQ(size, CE_TL_ENTRIES * CE_TL_PACKET);
+    EQ(out[3], 0);
+    EQ(out[CE_TL_PACKET + 3], 1);
+    EQ(p_load_u32be(out + 4 + 7 * CE_TL_PACKET), 70);
+    t_mix(out, size);
+
+    /* trigger CSV: the header, then a row per entry; a part-filled buffer is flushed after
+       3 s without a filled one */
+    ce_tlog_init(&t2);
+    o.mode = CE_SDM_TOOTH_CSV;
+    mkfs();
+    memset(&l, 0, sizeof(l));
+    ce_log_options(&l, &o);
+    ce_log_tooth(&l, &t2);
+    CHECK(ce_log_start(&l, &eng, d_rd, d_wr, 0));
+    ce_tlog_primary(&t2, 5000000u, 1);
+    ce_tlog_primary(&t2, 5000100u, 0);
+    ce_tlog_primary(&t2, 5000200u, 1);
+    for (ms = 1; ms <= 2999u; ms++)
+        ce_log_poll(&l, &eng, ms, ms * 1000u);
+    ce_log_stop(&l, &eng);
+    size = file_read(disk[PART + 40u], out, sizeof(out));
+    EQ(size, ce_tlog_csv_header(want, sizeof(want)));   /* only the header: still inside the 3 s */
+    ce_log_options(&l, &o);
+    CHECK(ce_log_start(&l, &eng, d_rd, d_wr, 0));
+    ce_tlog_primary(&t2, 6000000u, 1);
+    ce_tlog_primary(&t2, 6000100u, 0);
+    ce_tlog_primary(&t2, 6000200u, 1);
+    for (ms = 1; ms <= 3100u; ms++)
+        ce_log_poll(&l, &eng, ms, ms * 1000u);
+    ce_log_stop(&l, &eng);
+    CHECK(memcmp(disk[PART + 40u + 0u], "LOG00001TTH", 11) == 0);
+    CHECK(memcmp(disk[PART + 40u] + 32, "LOG00002TTH", 11) == 0);
+    size = file_read(disk[PART + 40u] + 32, out, sizeof(out));
+    n = ce_tlog_csv_header(want, sizeof(want));
+    b = ce_tlog_flush(&t2);
+    CHECK(b == 0);                                     /* the logger took it */
+    CHECK(size > (p_u32)n);
+    CHECK(memcmp(out, want, (size_t)n) == 0);
+    out[size] = 0;
+    t_mix(out, size);
+    CHECK(strstr((const char *)out + n, "6.000000, ") == (const char *)out + n);
+    CHECK(strstr((const char *)out + n, "6.000200, ") != 0);
+}
+
+void test_tslog(void)
+{
+    test_buffers();
+    test_snapshot();
+    test_producers();
+    test_csv();
+    test_ts_commands();
+    test_ts_logger();
+    test_console();
+    test_sdlog_trigger();
+    test_sdlog_rate();
+    test_sdlog_tooth();
+}
