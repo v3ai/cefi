@@ -61,11 +61,15 @@ int ce_tle6240_add(ce_tle6240 *c, const ce_tle6240_cfg *cfg)
 {
     unsigned i;
 
+    /* deviation: rusEFI returns -1 once cfg is set, so a chip that failed its init can
+     * never be added again until reset; cefi also accepts a re-add from FAILED so that
+     * the board code can retry (state and config are rebuilt from scratch) */
     if (c->drv_state != CE_CHIP_DISABLED && c->drv_state != CE_CHIP_FAILED)
         return -1;
     c->cfg = *cfg;
     c->o_state = 0;
     c->o_state_cached = 0;
+    c->out_sent = 0;
     c->o_direct_mask = 0;
     c->diag[0] = 0;
     c->diag[1] = 0;
@@ -127,6 +131,7 @@ static void build_update(ce_tle6240 *c)
      * sets it again and is not lost (deviation: rusEFI signals a semaphore) */
     c->dirty = 0;
     out_data = (unsigned)c->o_state & ~(unsigned)c->o_direct_mask & 0xffffu;
+    c->out_sent = (p_u16)out_data;
     ce_seq_clear(&c->seq);
     /* without diag_8_requested the reply to the second frame holds 0..7 and the third
      * frame (the second one again) fetches 8..15 */
@@ -138,7 +143,6 @@ static void build_update(ce_tle6240 *c)
 
 static void finish_update(ce_tle6240 *c)
 {
-    unsigned out_data = (unsigned)c->o_state & ~(unsigned)c->o_direct_mask & 0xffffu;
 
     if (c->diag_8_requested) {
         c->diag[1] = c->seq.rx[0];
@@ -148,7 +152,9 @@ static void finish_update(ce_tle6240 *c)
         c->diag[0] = c->seq.rx[1];
         c->diag[1] = c->seq.rx[2];
     }
-    c->o_state_cached = (p_u16)out_data;
+    /* the value that went out (saved by build_update), not the current o_state: a write
+     * during the frames is not in it yet. same as rusEFI's o_state_cached = out_data. */
+    c->o_state_cached = c->out_sent;
     c->diag_8_requested = 1;
     c->update_cnt++;
     ce_seq_clear(&c->seq);
@@ -267,10 +273,13 @@ int ce_tle6240_write(ce_tle6240 *c, const ce_chip_hw *hw, unsigned pin, int valu
     if (pin >= CE_TLE6240_OUTPUTS)
         return -1;
 
+    /* rusEFI: CriticalSectionLocker around the read-modify-write */
+    CE_CHIP_LOCK(hw, 1);
     if (value)
         c->o_state = (p_u16)(c->o_state | (1u << pin));
     else
         c->o_state = (p_u16)(c->o_state & ~(1u << pin));
+    CE_CHIP_LOCK(hw, 0);
 
     /* direct driven? (TODO in rusEFI: ensure the chip is configured active high) */
     if (c->o_direct_mask & (1u << pin)) {

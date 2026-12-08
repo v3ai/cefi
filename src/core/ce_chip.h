@@ -20,13 +20,25 @@
  * deferred by about 0.92 ms; one deferral still fits the 64 kHz watchdog window (15.8 ..
  * 28.4 ms at the 27 ms period) but with little margin. So for the L9779 the platform
  * should complete the frame inside xfer (polled: about 40 us, done() returns 1 at once);
- * rusEFI only defers during such a short array transfer too. */
+ * rusEFI only defers during such a short array transfer too.
+ *
+ * Latency: because a step moves one frame, a write() to a SPI-driven output is sent
+ * after the frames ahead of it. L9779: the update (4 frames) can wait behind a diagnostic
+ * chunk of up to 9 frames, so at a 1 kHz step about 13 ms worst case; MC33810 (GPGD
+ * outputs) and TLE6240 (SPI outputs) 3 .. 6 ms. rusEFI's thread starts the update at
+ * once and a whole update takes well under 1 ms. A platform with a blocking xfer (done()
+ * returning 1 at once) gets rusEFI-like latency by calling step several times in a row
+ * (a few calls, the step returns when it has nothing to do), or from a faster tick. */
 #ifndef CE_CHIP_H
 #define CE_CHIP_H
 
 #include "port.h"
 
 P_BEGIN_DECLS
+
+/* the optional lock hook of ce_chip_hw */
+#define CE_CHIP_LOCK(hw, begin) \
+    do { if ((hw)->lock != 0) (hw)->lock((hw)->ctx, (begin)); } while (0)
 
 /* brain_pin_diag_e of rusEFI (rusefi_enums.h): a bit mask, 0 = fine */
 #define CE_PIN_OK              0x00
@@ -58,6 +70,13 @@ typedef struct ce_chip_hw {
     int (*done)(void *ctx, p_u16 *rx);
     /* drive a GPIO: direct output n, CE_CHIP_PIN_EN or CE_CHIP_PIN_RESET */
     void (*pin)(void *ctx, unsigned which, int level);
+
+    /* optional (may be NULL): mask (begin = 1) / unmask (begin = 0) the interrupts that
+     * can call write(), around its read-modify-write of the output state. rusEFI uses a
+     * CriticalSectionLocker there. Without it all write() calls must come from one
+     * interrupt priority, or a bit set by a preempted write can be lost until that
+     * output is written again. */
+    void (*lock)(void *ctx, int begin);
 
     /* L9779 only (may be NULL for the other chips): */
     /* one frame from the watchdog timer interrupt: blocking, bounded (rusEFI polls RXNE

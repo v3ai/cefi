@@ -15,7 +15,11 @@
  * interrupt does the whole watchdog question/answer burst (eight frames, the same as
  * rusEFI's TIM7 handler). The settings come from ce_l9779_cfg, rusEFI's l9779_config:
  * the chip has no tune fields besides its CS pin and SPI device, which the platform
- * owns. */
+ * owns.
+ *
+ * Concurrency: write() does a read-modify-write of o_state. rusEFI brackets it with a
+ * CriticalSectionLocker; here the platform provides hw->lock (ce_chip.h), or calls write()
+ * from one interrupt priority only. */
 #ifndef CE_L9779_H
 #define CE_L9779_H
 
@@ -158,6 +162,13 @@ int ce_l9779_diag(const ce_l9779 *c, unsigned pin);         /* CE_PIN_* mask */
 void ce_l9779_set_power_stage(ce_l9779 *c, int on);
 /* l9779_getWdaCounters(): 0 when the chip is not added */
 int ce_l9779_get_wda(const ce_l9779 *c, ce_l9779_wda *out);
+
+/* l9779_spi.h: L9779ReadTracker (push / consume by sub-address, 8 outstanding) and
+ * L9779SpiFrameLog (the newest 32 frames; oldest is index log_next once full, else 0);
+ * public so the tests can replay rusEFI's sequences. log_frame stores c->rx_subaddress. */
+int ce_l9779_track_push(ce_l9779 *c, unsigned sub);
+int ce_l9779_track_consume(ce_l9779 *c, unsigned sub);
+void ce_l9779_log_frame(ce_l9779 *c, p_u16 tx, p_u16 rx, int result);
 
 /* l9779_spi.h */
 int ce_l9779_odd_parity(p_u16 word);

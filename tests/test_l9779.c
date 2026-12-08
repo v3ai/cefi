@@ -2,7 +2,9 @@
  * (checked against values printed by rusEFI's own header, chip_gold.h), the SPI frames of
  * chip_reset / chip_init / update_output / the diagnostic refresh / the OUT_DIS heal, the
  * VDA 2.0 watchdog burst and its timing adaptation, key-on retries and the power stage.
- * rusEFI has no unit test for this driver (it needs ChibiOS and a timer). */
+ * The 19 L9779 unit tests of rusEFI (unit_tests/tests/controllers/test_at32_port.cpp)
+ * are translated in the test_rusefi_* functions at the end; the startup ones run the whole
+ * state machine against the emulated chip and count the frames of reset, init and update. */
 #include "chip_mock.h"
 #include "chip_gold.h"
 #include "ce_l9779.h"
@@ -12,6 +14,8 @@ typedef struct l9 {
     p_u16 fifo[4];
     unsigned delay;             /* replies come this many frames late (1 or 2) */
     int dead;                   /* no chip: all ones */
+    int die_addr;               /* the chip goes dead at the first frame to this address, -1 none */
+    int bad_addr;               /* the reply to a frame with this address has bad parity, -1 none */
     int corrupt;                /* frames still to answer with bad parity */
     unsigned wd_q, wd_ec, wd_int, wd_requhi;
     unsigned char answers[64];
@@ -53,6 +57,8 @@ static p_u16 l9_chip(void *self, p_u16 tx)
     p_u16 rx;
     unsigned i;
 
+    if (c->die_addr >= 0 && (int)addr == c->die_addr)
+        c->dead = 1;
     if (c->dead)
         return 0xffffu;
     if (addr == 0x10u) {
@@ -62,6 +68,8 @@ static p_u16 l9_chip(void *self, p_u16 tx)
         c->answers[c->nans++] = (unsigned char)(((unsigned)tx >> 1) & 0xffu);
     }
     w = pw(w);
+    if (c->bad_addr >= 0 && (int)addr == c->bad_addr)
+        w ^= 0x0100u;
     if (c->corrupt > 0) {
         c->corrupt--;
         w ^= 0x0100u;
@@ -85,6 +93,8 @@ static void l9_init(l9 *c, unsigned delay)
     for (i = 0; i < 4; i++)
         c->fifo[i] = pw(0x8000u);   /* the stale reply of a cold start: SPI_ERR set */
     c->dead = 0;
+    c->die_addr = -1;
+    c->bad_addr = -1;
     c->corrupt = 0;
     c->wd_q = 0;
     c->wd_ec = 0;
@@ -563,13 +573,14 @@ static void test_watchdog(void)
     EQ(c.wd_prev_cycle_clean, 1);
 
     /* the cycle before was clean (the interval before it is not known yet, so it counts):
-     * the chip reports "late" (REQUHI bit 0): the delay goes up 5 ms */
+     * REQUHI bit 0 = early (rusEFI's test: 0x01 is Early): the delay goes up 5 ms */
     k.wd_requhi = 0xc1;
     feed(&c, &m, &us, 27000);
     EQ(c.wd_timing_miss_cnt, 1);
     EQ(c.wd_delay_ms, 32);
     EQ(m.wd_ticks, (32000 - 80 + 3) / 4);
-    /* "no response" (bit 1) wins over late and steps back */
+    /* bit 1 = late / no response (rusEFI NO_RESP, -5 ms; 0x02 is Late, and 0x03 too: late
+     * wins over early) */
     k.wd_requhi = 0xc3;
     feed(&c, &m, &us, 32000);
     EQ(c.wd_timing_miss_cnt, 2);
@@ -751,6 +762,438 @@ static void test_burst_imminent(void)
     EQ(((m.tx[n0] >> 10) & 0x1fu), 0x10u);
 }
 
+
+/* ---- translations of rusEFI's unit tests (test_at32_port.cpp) -------------- */
+
+static unsigned cnt_tx(const mock *m, unsigned from, unsigned tx)
+{
+    unsigned i, n = 0;
+
+    for (i = from; i < m->n && i < MOCK_LOG; i++)
+        if (m->tx[i] == pw(tx))
+            n++;
+    return n;
+}
+
+static unsigned cnt_addr(const mock *m, unsigned from, unsigned addr)
+{
+    unsigned i, n = 0;
+
+    for (i = from; i < m->n && i < MOCK_LOG; i++)
+        if (((m->tx[i] >> 10) & 0x1fu) == addr)
+            n++;
+    return n;
+}
+
+/* chip_reset() and chip_init() frames of the key-on sequence, update_output()'s CONTR0 */
+#define F_RESET  0x3004u
+#define F_INIT   0x180cu
+#define A_CONTR0 0x08u
+
+typedef struct boot {
+    l9 k;
+    mock m;
+    ce_l9779 c;
+    p_u32 ms;
+    unsigned n0, stops0;
+} boot;
+
+/* add and start; stop as soon as the start (first reset) finished, before the key-on
+ * sequence begins: the frames are counted from here */
+static void boot_start(boot *b)
+{
+    unsigned i;
+
+    b->ms = 0;
+    setup(&b->k, &b->m, &b->c, 1, 0);
+    EQ(ce_l9779_start(&b->c, &b->m.hw, 0), 0);
+    for (i = 0; i < 20 && b->c.drv_state != CE_CHIP_READY; i++)
+        steps(&b->c, &b->m, &b->ms, 1);
+    EQ(b->c.drv_state, CE_CHIP_READY);
+    b->n0 = b->m.n;
+    b->stops0 = b->m.wd_stops;
+}
+
+/* step until the key-on sequence ended one attempt (init_error set) or succeeded */
+static void run_attempt(boot *b)
+{
+    unsigned i;
+
+    for (i = 0; i < 400 && b->c.init_error == 0 && b->c.ready == 0; i++)
+        steps(&b->c, &b->m, &b->ms, 1);
+}
+
+static boot bt;
+
+/* TEST(L9779Startup, ResetFailure): the chip does not answer, so chip_reset fails. rusEFI's
+ * fake counts 1 reset call and no init / output call. cefi's chip_reset is the IDENT read
+ * (no answer: the soft-reset frame 0x3004 is never sent) after the stop of the watchdog. */
+static void test_rusefi_startup_reset_failure(void)
+{
+    boot_start(&bt);
+    bt.k.dead = 1;
+    run_attempt(&bt);
+    EQ(bt.c.need_init, 1);
+    EQ(bt.c.wd_running, 0);
+    EQ(bt.c.init_error, -1);
+    EQ(bt.c.init_attempts, 1);
+    EQ(bt.m.wd_stops - bt.stops0, 1);
+    EQ(cnt_tx(&bt.m, bt.n0, F_RESET), 0);
+    EQ(cnt_tx(&bt.m, bt.n0, F_INIT), 0);
+    EQ(cnt_addr(&bt.m, bt.n0, A_CONTR0), 0);
+}
+
+/* TEST(L9779Startup, ConfigurationFailure): the chip goes away at the CONFIG_REG6 write:
+ * reset done once (0x3004 x1), init frame sent once, no output frame */
+static void test_rusefi_startup_config_failure(void)
+{
+    boot_start(&bt);
+    bt.k.die_addr = 0x06;
+    run_attempt(&bt);
+    EQ(bt.c.need_init, 1);
+    EQ(bt.c.wd_running, 0);
+    EQ(bt.c.init_error != 0, 1);
+    EQ(bt.c.init_attempts, 1);
+    EQ(cnt_tx(&bt.m, bt.n0, F_RESET), 1);
+    EQ(cnt_tx(&bt.m, bt.n0, F_INIT), 1);
+    EQ(cnt_addr(&bt.m, bt.n0, A_CONTR0), 0);
+    EQ(bt.m.wd_stops - bt.stops0, 1);
+}
+
+/* TEST(L9779Startup, OutputFailure): the update (CONTR0..3) is answered with bad parity */
+static void test_rusefi_startup_output_failure(void)
+{
+    boot_start(&bt);
+    bt.k.bad_addr = (int)A_CONTR0;
+    run_attempt(&bt);
+    EQ(bt.c.need_init, 1);
+    EQ(bt.c.wd_running, 0);
+    EQ(bt.c.init_error != 0, 1);
+    EQ(bt.c.init_attempts, 1);
+    EQ(cnt_tx(&bt.m, bt.n0, F_RESET), 1);
+    EQ(cnt_tx(&bt.m, bt.n0, F_INIT), 1);
+    /* the update script is sent (and retried by the SPI layer, which rusEFI's fake has not) */
+    CHECK(cnt_addr(&bt.m, bt.n0, A_CONTR0) >= 1);
+    EQ(bt.m.wd_stops - bt.stops0, 1);
+}
+
+/* TEST(L9779Startup, RetryThenSuccess): chip_init fails once, then works: reset x2, init
+ * x2, output update x1 */
+static void test_rusefi_startup_retry_then_success(void)
+{
+    unsigned i;
+
+    boot_start(&bt);
+    bt.k.die_addr = 0x06;
+    run_attempt(&bt);
+    EQ(bt.c.ready, 0);
+    EQ(bt.c.need_init, 1);
+    bt.k.die_addr = -1;
+    bt.k.dead = 0;
+    for (i = 0; i < 400 && !bt.c.ready; i++)
+        steps(&bt.c, &bt.m, &bt.ms, 1);
+    EQ(bt.c.ready, 1);
+    EQ(bt.c.need_init, 0);
+    EQ(bt.c.init_error, 0);
+    EQ(bt.c.init_attempts, 2);
+    EQ(cnt_tx(&bt.m, bt.n0, F_RESET), 2);
+    EQ(cnt_tx(&bt.m, bt.n0, F_INIT), 2);
+    EQ(cnt_addr(&bt.m, bt.n0, A_CONTR0), 1);
+    EQ(bt.m.wd_stops - bt.stops0, 2);
+}
+
+/* TEST(L9779Startup, RetryBudgetAndKeyCycle): the output keeps failing: exactly
+ * L9779_KEY_ON_MAX_ATTEMPTS (3) resets / inits / watchdog stops, however long we wait;
+ * a healthy link alone does not clear the exhaustion, nor does power off; a key cycle
+ * (power stage off, on) gives one more complete sequence */
+static void test_rusefi_startup_budget(void)
+{
+    unsigned c0;
+
+    boot_start(&bt);
+    bt.k.bad_addr = (int)A_CONTR0;
+    steps(&bt.c, &bt.m, &bt.ms, 300);
+    EQ(bt.c.init_attempts, CE_L9779_KEY_ON_MAX_ATTEMPTS);
+    EQ(cnt_tx(&bt.m, bt.n0, F_RESET), 3);
+    EQ(cnt_tx(&bt.m, bt.n0, F_INIT), 3);
+    EQ(bt.m.wd_stops - bt.stops0, 3);
+    EQ(bt.c.need_init, 1);
+    EQ(bt.c.ready, 0);
+
+    /* "A healthy link alone cannot clear exhaustion or bypass pending setup" */
+    bt.k.bad_addr = -1;
+    steps(&bt.c, &bt.m, &bt.ms, 300);
+    EQ(bt.c.ready, 0);
+    EQ(bt.c.need_init, 1);
+    EQ(cnt_tx(&bt.m, bt.n0, F_RESET), 3);
+    ce_l9779_set_power_stage(&bt.c, 0);
+    steps(&bt.c, &bt.m, &bt.ms, 100);
+    EQ(bt.c.ready, 0);
+    EQ(cnt_tx(&bt.m, bt.n0, F_RESET), 3);
+
+    /* l9779RequestInitialization + on: one fresh, complete sequence */
+    c0 = cnt_addr(&bt.m, bt.n0, A_CONTR0);
+    ce_l9779_set_power_stage(&bt.c, 1);
+    steps(&bt.c, &bt.m, &bt.ms, 300);
+    EQ(bt.c.ready, 1);
+    EQ(bt.c.need_init, 0);
+    EQ(cnt_tx(&bt.m, bt.n0, F_RESET), 4);
+    EQ(cnt_tx(&bt.m, bt.n0, F_INIT), 4);
+    EQ(cnt_addr(&bt.m, bt.n0, A_CONTR0) - c0, 1);
+}
+
+/* TEST(L9779Startup, SuccessfulSetupNotRepeated): one reset, init, update and a single
+ * stop of the watchdog (before the setup); the watchdog armed afterwards keeps running */
+static void test_rusefi_startup_not_repeated(void)
+{
+    boot_start(&bt);
+    steps(&bt.c, &bt.m, &bt.ms, 100);
+    EQ(bt.c.ready, 1);
+    EQ(bt.c.wd_running, 1);
+    steps(&bt.c, &bt.m, &bt.ms, 100);
+    EQ(bt.c.wd_running, 1);
+    EQ(bt.m.wd_on, 1);
+    EQ(bt.m.wd_stops - bt.stops0, 1);
+    EQ(cnt_tx(&bt.m, bt.n0, F_RESET), 1);
+    EQ(cnt_tx(&bt.m, bt.n0, F_INIT), 1);
+    EQ(cnt_addr(&bt.m, bt.n0, A_CONTR0), 1);
+    EQ(bt.c.init_attempts, 1);
+}
+
+/* TEST(L9779Startup, OffDoesNotInitializeOrConsumeAttempts): power stage off from the
+ * start: no attempt consumed, no reset / init / output frame */
+static void test_rusefi_startup_off(void)
+{
+    boot_start(&bt);
+    ce_l9779_set_power_stage(&bt.c, 0);
+    steps(&bt.c, &bt.m, &bt.ms, 200);
+    EQ(bt.c.init_attempts, 0);
+    EQ(bt.c.ready, 0);
+    EQ(bt.c.need_init, 1);
+    EQ(cnt_tx(&bt.m, bt.n0, F_RESET), 0);
+    EQ(cnt_tx(&bt.m, bt.n0, F_INIT), 0);
+    EQ(cnt_addr(&bt.m, bt.n0, A_CONTR0), 0);
+}
+
+static void test_rusefi_spi(void)
+{
+    static ce_l9779 c;
+    ce_l9779_cfg cfg;
+    ce_l9779_regs r, r2;
+    unsigned shift, i, j;
+    unsigned long payload;
+    int reg;
+    /* the datasheet vectors, as rusEFI's WatchdogResponsesMatchDatasheetVectors */
+    static const p_u8 expected[16][4] = {
+        {0xff, 0x0f, 0xf0, 0x00}, {0xb0, 0x40, 0xbf, 0x4f},
+        {0xe9, 0x19, 0xe6, 0x16}, {0xa6, 0x56, 0xa9, 0x59},
+        {0x75, 0x85, 0x7a, 0x8a}, {0x3a, 0xca, 0x35, 0xc5},
+        {0x63, 0x93, 0x6c, 0x9c}, {0x2c, 0xdc, 0x23, 0xd3},
+        {0xd2, 0x22, 0xdd, 0x2d}, {0x9d, 0x6d, 0x92, 0x62},
+        {0xc4, 0x34, 0xcb, 0x3b}, {0x8b, 0x7b, 0x84, 0x74},
+        {0x58, 0xa8, 0x57, 0xa7}, {0x17, 0xe7, 0x18, 0xe8},
+        {0x4e, 0xbe, 0x41, 0xb1}, {0x01, 0xf1, 0x0e, 0xfe}
+    };
+    /* L9779Spi.MapsOutputsToDatasheetDiagnosisFields: pin, register, shift */
+    static const unsigned loc[11][3] = {
+        {0, 7, 0}, {3, 7, 6}, {4, 0, 0}, {10, 1, 4}, {16, 2, 4}, {17, 2, 6},
+        {18, 3, 0}, {21, 3, 6}, {23, 4, 2}, {24, 5, 0}, {31, 6, 6}
+    };
+
+    /* ArrayWriteParity */
+    EQ(ce_l9779_prepare_word(0x0000), 0x0001);
+    EQ(ce_l9779_prepare_word(0x0600), 0x0601);
+    EQ(ce_l9779_prepare_word(0x0200), 0x0200);
+
+    /* AllPayloadsPreserveDataAndHaveOddParity: all 65536 payloads, idempotent */
+    for (payload = 0; payload <= 0xffffUL; payload++) {
+        p_u16 wire = ce_l9779_prepare_word((p_u16)payload);
+        unsigned ones = 0;
+
+        for (i = 0; i < 16; i++)
+            ones += ((unsigned)wire >> i) & 1u;
+        if ((payload & 0xfffeUL) != ((unsigned long)wire & 0xfffeUL) || ones % 2u != 1u ||
+            ce_l9779_prepare_word(wire) != wire) {
+            EQ(payload & 0xfffeUL, (unsigned long)wire & 0xfffeUL);
+            EQ(ones % 2u, 1);
+            EQ(ce_l9779_prepare_word(wire), wire);
+        }
+    }
+    EQ(payload, 0x10000UL);
+
+    /* ReadRepliesMatchBySubaddress */
+    ce_l9779_defaults(&cfg);
+    c.drv_state = CE_CHIP_DISABLED;
+    EQ(ce_l9779_add(&c, &cfg), 0);
+    EQ(ce_l9779_track_push(&c, 0x0e), 1);
+    EQ(ce_l9779_track_push(&c, 0x0f), 1);
+    EQ(c.pending_n, 2);
+    EQ(ce_l9779_track_consume(&c, 0x0f), 1);   /* a later request answered first */
+    EQ(c.pending_n, 1);
+    EQ(ce_l9779_track_consume(&c, 0x01), 0);   /* a stale reply shifts nothing */
+    EQ(c.pending_n, 1);
+    EQ(ce_l9779_track_consume(&c, 0x0e), 1);
+    EQ(c.pending_n, 0);
+
+    /* ReadTrackerBoundsOutstandingRequests */
+    for (i = 0; i < CE_L9779_TRACK_MAX; i++)
+        EQ(ce_l9779_track_push(&c, i), 1);
+    EQ(ce_l9779_track_push(&c, 0xff), 0);
+    EQ(c.pending_n, CE_L9779_TRACK_MAX);
+    c.pending_n = 0;                            /* clear() */
+    EQ(c.pending_n, 0);
+
+    /* FrameLogRetainsNewestFramesInChronologicalOrder: capacity + 2 records */
+    EQ(CE_L9779_LOG_MAX, 32);
+    c.log_count = 0;
+    c.log_next = 0;
+    for (i = 0; i < CE_L9779_LOG_MAX + 2; i++) {
+        c.rx_subaddress = (p_u8)i;
+        ce_l9779_log_frame(&c, (p_u16)(0x1000u + i), (p_u16)(0x2000u + i), -(int)i);
+    }
+    EQ(c.log_count, CE_L9779_LOG_MAX);
+    {
+        /* get(0) = oldest = index log_next; get(size - 1) = newest */
+        const ce_l9779_frame *oldest = &c.frame_log[c.log_next];
+        const ce_l9779_frame *newest =
+            &c.frame_log[(c.log_next + CE_L9779_LOG_MAX - 1u) % CE_L9779_LOG_MAX];
+
+        EQ(oldest->tx, 0x1002);
+        EQ(oldest->rx, 0x2002);
+        EQ(oldest->subaddress, 2);
+        EQ(oldest->result, -2);
+        EQ(newest->tx, 0x1000 + CE_L9779_LOG_MAX + 1);
+        EQ(newest->rx, 0x2000 + CE_L9779_LOG_MAX + 1);
+        EQ(newest->subaddress, CE_L9779_LOG_MAX + 1);
+        EQ(newest->result, -(int)(CE_L9779_LOG_MAX + 1));
+    }
+
+    /* DirectDriveChannelsUsePermanentEnableMask */
+    ce_l9779_pack_output(&r, 0, CE_L9779_DIRECT_DRIVE_MASK);
+    EQ(r.enabled_state, CE_L9779_DIRECT_DRIVE_MASK);
+    EQ(r.control[0], 0xf8);     /* OUT1..5 */
+    EQ(r.control[1], 0x0f);     /* IGN1..4 */
+    EQ(r.control[2], 0x03);     /* OUT6..7 */
+    EQ(r.control[3], 0x00);
+    /* a logical high cannot enable a direct channel with no physical input */
+    ce_l9779_pack_output(&r2, CE_L9779_DIRECT_DRIVE_MASK, 0);
+    EQ(r2.enabled_state, 0);
+
+    /* Output13And14PackIntoTheirOwnControlBits */
+    ce_l9779_pack_output(&r, (p_u32)1 << 16, 0);
+    EQ(r.control[1], 0x00);
+    EQ(r.control[2], 0x10);
+    ce_l9779_pack_output(&r, (p_u32)1 << 17, 0);
+    EQ(r.control[1], 0x40);
+    EQ(r.control[2], 0x00);
+
+    /* MapsOutputsToDatasheetDiagnosisFields */
+    for (i = 0; i < 11; i++) {
+        reg = ce_l9779_diag_location(loc[i][0], &shift);
+        EQ(reg, loc[i][1]);
+        EQ(shift, loc[i][2]);
+    }
+    EQ(ce_l9779_diag_location(11, &shift) < 0, 1);     /* OUT8 does not exist */
+    EQ(ce_l9779_diag_location(22, &shift) < 0, 1);     /* OUT19 does not exist */
+    EQ(ce_l9779_diag_location(32, &shift) < 0, 1);     /* MRD has no diagnosis */
+
+    /* DecodesDiagnosisAndResetCause: the 2 bit field decode (0 short to ground, 1 open,
+     * 2 short to battery, 3 ok) is checked through ce_l9779_diag in test_diag; the DIA10
+     * bits: */
+    EQ(ce_l9779_dia10_out_dis(0x02), 1);                /* OUT_DIS */
+    EQ(ce_l9779_dia10_lost_config(0x80), 1);            /* TNL_RST */
+    EQ(ce_l9779_dia10_lost_config(0x20), 1);            /* CRK_RST */
+    EQ(ce_l9779_dia10_lost_config(0x01), 1);            /* OV_RST */
+    EQ(ce_l9779_dia10_lost_config(0x40 | 0x10), 0);     /* F1 | F2 */
+    EQ(ce_l9779_dia10_lost_config(0x08 | 0x04), 0);     /* VDD5_OV | V3V3_UV */
+
+    /* FullAdaptiveVrsConfiguration: the two VRS frames of chip_init, 0x0404 and 0x15b0 in
+     * test_key_on, carry config1 = 0x02 and config5 = 0xd8 */
+    {
+        unsigned config1 = (unsigned)(ce_l9779_prepare_word(0x0404) >> 1) & 0xffu;
+        unsigned config5 = (unsigned)(ce_l9779_prepare_word(0x15b0) >> 1) & 0xffu;
+
+        EQ(config1, 0x02);
+        EQ(config5, 0xd8);
+        EQ(config1 & 0x02, 0x02);      /* full-adaptive mode */
+        EQ(config5 & 0x18, 0x18);      /* adaptive hysteresis and filter */
+        EQ(config5 & 0x07, 0x00);      /* nominal 17 uA manual selector */
+        EQ(config5 & 0x20, 0x00);      /* VRS diagnosis remains disabled */
+    }
+
+    /* WatchdogResponsesMatchDatasheetVectors */
+    for (i = 0; i < 16; i++)
+        for (j = 0; j < 4; j++)
+            EQ(ce_l9779_wda_responses[i][j], expected[i][j]);
+
+    /* WatchdogStatusAndTimingPolicy: the adjust values; the decode of 0xd9 and the
+     * alignment of REQUHI 0xc0 / 0x80 are in test_rusefi_wd_status */
+    EQ(ce_l9779_adjust_wda_delay(27, 0x02), 22);        /* late */
+    EQ(ce_l9779_adjust_wda_delay(27, 0x01), 32);        /* early */
+    EQ(ce_l9779_adjust_wda_delay(27, 0x03), 22);        /* late wins */
+    EQ(ce_l9779_adjust_wda_delay(17, 0x02), 17);
+    EQ(ce_l9779_adjust_wda_delay(38, 0x01), 38);
+}
+
+/* the other half of WatchdogStatusAndTimingPolicy: a status byte of 0xd9 (question 9, error
+ * count 5, interrupt 1) and the alignment of the response counter (REQUHI) */
+static void test_rusefi_wd_status(void)
+{
+    static l9 k;
+    static mock m;
+    static ce_l9779 c;
+    p_u32 ms = 0, us = 500000UL;
+    unsigned n0;
+    ce_l9779_wda w;
+
+    setup(&k, &m, &c, 1, 0);
+    EQ(ce_l9779_start(&c, &m.hw, 0), 0);
+    steps(&c, &m, &ms, 100);
+    EQ(c.ready, 1);
+
+    k.wd_q = 0xd9u & 0x0fu;
+    k.wd_ec = (0xd9u >> 4) & 7u;
+    k.wd_int = (0xd9u >> 7) & 1u;
+    feed(&c, &m, &us, 27000);
+    EQ(c.wd_last_req, 9);
+    EQ(c.wd_last_ec, 5);
+    EQ(ce_l9779_get_wda(&c, &w), 1);
+    EQ(w.wda_int, 1);
+    EQ(w.ec, 5);
+
+    /* 0xc0 is aligned: the four answers go out; 0x80 is not: none do */
+    k.wd_requhi = 0xc0;
+    n0 = m.n;
+    feed(&c, &m, &us, 27000);
+    EQ(m.n, n0 + 8);
+    k.wd_requhi = 0x80;
+    n0 = m.n;
+    feed(&c, &m, &us, 27000);
+    EQ(m.n, n0 + 4);
+    EQ(c.wd_cnt_bad, 1);
+}
+
+/* the optional lock hook brackets every write's read-modify-write */
+static void test_lock_hook(void)
+{
+    static l9 k;
+    static mock m;
+    static ce_l9779 c;
+    p_u32 ms = 0;
+
+    setup(&k, &m, &c, 1, 0);
+    EQ(ce_l9779_start(&c, &m.hw, 0), 0);
+    steps(&c, &m, &ms, 100);
+    EQ(ce_l9779_write(&c, &m.hw, 16, 1), 0);
+    EQ(ce_l9779_write(&c, &m.hw, 17, 1), 0);
+    EQ(m.lock_cnt, 2);
+    EQ(m.lock_depth, 0);
+    /* a null hook is allowed */
+    m.hw.lock = 0;
+    EQ(ce_l9779_write(&c, &m.hw, 18, 1), 0);
+    EQ(m.lock_cnt, 2);
+}
+
 void test_l9779(void)
 {
     test_helpers();
@@ -764,4 +1207,14 @@ void test_l9779(void)
     test_watchdog();
     test_watchdog_interleave();
     test_burst_imminent();
+    test_rusefi_startup_reset_failure();
+    test_rusefi_startup_config_failure();
+    test_rusefi_startup_output_failure();
+    test_rusefi_startup_retry_then_success();
+    test_rusefi_startup_budget();
+    test_rusefi_startup_not_repeated();
+    test_rusefi_startup_off();
+    test_rusefi_spi();
+    test_rusefi_wd_status();
+    test_lock_hook();
 }

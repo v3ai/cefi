@@ -229,7 +229,7 @@ int ce_l9779_dia10_lost_config(p_u8 v)
 
 /* ---- read request tracking and frame log ------------------------------- */
 
-static int track_consume(ce_l9779 *c, unsigned sub)
+int ce_l9779_track_consume(ce_l9779 *c, unsigned sub)
 {
     unsigned i, j;
 
@@ -244,7 +244,7 @@ static int track_consume(ce_l9779 *c, unsigned sub)
     return 0;
 }
 
-static int track_push(ce_l9779 *c, unsigned sub)
+int ce_l9779_track_push(ce_l9779 *c, unsigned sub)
 {
     if (c->pending_n == CE_L9779_TRACK_MAX)
         return 0;
@@ -252,7 +252,7 @@ static int track_push(ce_l9779 *c, unsigned sub)
     return 1;
 }
 
-static void log_frame(ce_l9779 *c, p_u16 tx, p_u16 rx, int result)
+void ce_l9779_log_frame(ce_l9779 *c, p_u16 tx, p_u16 rx, int result)
 {
     ce_l9779_frame *f = &c->frame_log[c->log_next];
 
@@ -287,7 +287,7 @@ static int spi_validate(ce_l9779 *c, p_u16 rx)
     /* read replies carry their own sub-address; content-addressed matching lets the
      * stream recover after a delayed or skipped response */
     reply_subaddress = MSG_GET_ADDR(rx);
-    if (!track_consume(c, reply_subaddress))
+    if (!ce_l9779_track_consume(c, reply_subaddress))
         c->spi_err++;
     else
         c->rx_subaddress = (p_u8)reply_subaddress;
@@ -305,9 +305,9 @@ static int account_frame(ce_l9779 *c, p_u16 tx, p_u16 rx)
     ret = spi_validate(c, rx);
     /* this request can only be answered by a later frame, so record it after validating
      * the reply received in the current frame */
-    if (MSG_GET_ADDR(tx) == MSG_READ_ADDR && !track_push(c, MSG_GET_SUBADDR(tx)))
+    if (MSG_GET_ADDR(tx) == MSG_READ_ADDR && !ce_l9779_track_push(c, MSG_GET_SUBADDR(tx)))
         c->spi_err++;
-    log_frame(c, tx, rx, ret);
+    ce_l9779_log_frame(c, tx, rx, ret);
     return ret;
 }
 
@@ -1056,10 +1056,13 @@ int ce_l9779_write(ce_l9779 *c, const ce_chip_hw *hw, unsigned pin, int value)
     if (pin >= 32u)
         return 0;
 
+    /* rusEFI: CriticalSectionLocker around the read-modify-write */
+    CE_CHIP_LOCK(hw, 1);
     if (value)
         c->o_state |= (p_u32)1 << pin;
     else
         c->o_state &= ~((p_u32)1 << pin);
+    CE_CHIP_LOCK(hw, 0);
 
     /* direct driven? */
     if (CE_L9779_DIRECT_DRIVE_MASK & ((p_u32)1 << pin)) {

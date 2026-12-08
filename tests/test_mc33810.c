@@ -400,6 +400,23 @@ static void test_spkdur(void)
     EQ(c.spark_fault_mask, 0xc0);
     EQ(ce_mc33810_write(&c, &m.hw, 8, 1), -12);
 
+    /* deviation of cefi: a spark of exactly 1 s still counts, 1 s + 1 us is a fault */
+    EQ(ce_mc33810_write(&c, &m.hw, 4, 1), 0);
+    EQ(ce_mc33810_write(&c, &m.hw, 4, 0), 0);
+    ce_mc33810_on_spkdur(&c, 5, 0);
+    ce_mc33810_on_spkdur(&c, 1000005UL, 1);
+    EQ(c.spark_sync_err, 1);
+    NEAR((long)c.spark_duration[0], 1000, 0);
+    EQ(c.spark_fault_mask & 0x10, 0);
+    EQ(ce_mc33810_write(&c, &m.hw, 4, 1), 0);
+    EQ(ce_mc33810_write(&c, &m.hw, 4, 0), 0);
+    ce_mc33810_on_spkdur(&c, 5, 0);
+    ce_mc33810_on_spkdur(&c, 1000006UL, 1);
+    EQ(c.spark_sync_err, 2);
+    NEAR((long)(c.spark_duration[0] * 1000.0f), 0, 0);
+    EQ(c.spark_fault_mask & 0x10, 0x10);
+    EQ(c.coil_state, CE_MC33810_COIL_IDLE);
+
     /* without SPKDUR wired nothing is tracked */
     cfg.has_spkdur = 0;
     ms = 0;

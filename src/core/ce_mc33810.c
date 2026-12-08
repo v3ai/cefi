@@ -232,6 +232,8 @@ static void finish_update(ce_mc33810 *c)
     c->gp_fault = c->seq.rx[3 + 1];
     c->ign_fault = c->seq.rx[4 + 1];
     c->alive_cnt++;
+    /* deviation: rusEFI only clears o_state_cached (in add); cefi records the SPI-driven state
+     * as of the finished cycle (diagnostic only, nothing reads it back) */
     c->o_state_cached = (p_u8)((unsigned)c->o_state & ~(unsigned)c->o_direct_mask);
     ce_seq_clear(&c->seq);
 }
@@ -418,10 +420,12 @@ int ce_mc33810_write(ce_mc33810 *c, const ce_chip_hw *hw, unsigned pin, int valu
     if (pin_mask & 0xf0u)
         ign_event(c, pin, value);
 
+    CE_CHIP_LOCK(hw, 1);
     if (value)
         c->o_state = (p_u8)(c->o_state | pin_mask);
     else
         c->o_state = (p_u8)(c->o_state & ~pin_mask);
+    CE_CHIP_LOCK(hw, 0);
 
     /* direct driven? (TODO in rusEFI: ensure that the output driver is enabled) */
     if (c->o_direct_mask & pin_mask)

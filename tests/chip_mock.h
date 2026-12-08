@@ -35,6 +35,8 @@ typedef struct mock {
     p_u32 wd_ticks, wd_left_v;
     unsigned wd_arms, wd_stops;
     int burst_depth, burst_max;
+    int lock_depth;
+    unsigned lock_cnt;
     ce_chip_hw hw;
 } mock;
 

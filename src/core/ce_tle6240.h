@@ -6,7 +6,15 @@
  * ce_tle6240_step() from the 1 kHz loop; ce_tle6240_write(pin, value) is rusEFI's
  * writePad(), ce_tle6240_diag(pin) its getDiag(). The step runs the reset pulse, the SPI
  * echo test, the direct-input test and then, every 100 ms or when a SPI-driven output
- * changed, writes the outputs and reads the 2 bit-per-channel diagnostic. */
+ * changed, writes the outputs and reads the 2 bit-per-channel diagnostic.
+ *
+ * Concurrency: write() does a read-modify-write of o_state. rusEFI brackets it with a
+ * CriticalSectionLocker; here the platform provides hw->lock (ce_chip.h), or calls write()
+ * from one interrupt priority only.
+ *
+ * Platform note: the init test leaves every direct input high (test #2). rusEFI relies on
+ * OutputPin init to clear them, so the platform must write every direct TLE6240 output
+ * low after the chip is READY, or OR-mode direct outputs are on until their first write. */
 #ifndef CE_TLE6240_H
 #define CE_TLE6240_H
 
@@ -33,6 +41,7 @@ typedef struct ce_tle6240 {
     int init_err;                   /* 0, or -2..-4 as chip_init() returns them */
     volatile p_u16 o_state;                /* state to be sent to the chip */
     p_u16 o_state_cached;           /* the state last sent */
+    p_u16 out_sent;                 /* what build_update put on the wire */
     p_u16 o_direct_mask;            /* outputs that are driven by their direct input */
     p_u16 diag[2];                  /* full diagnostic, outputs 0..7 and 8..15 */
     int diag_8_requested;           /* diag of 8..15 was requested by the last access */

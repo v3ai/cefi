@@ -68,6 +68,15 @@ static void m_pin(void *ctx, unsigned which, int level)
         m->pin_level[which] = level;
 }
 
+static void m_lock(void *ctx, int begin)
+{
+    mock *m = (mock *)ctx;
+
+    m->lock_depth += begin ? 1 : -1;
+    if (begin)
+        m->lock_cnt++;
+}
+
 static void m_burst(void *ctx, int begin)
 {
     mock *m = (mock *)ctx;
@@ -131,6 +140,9 @@ void mock_init(mock *m, mock_chip_fn chip, void *self)
     m->hw.xfer = m_xfer;
     m->hw.done = m_done;
     m->hw.pin = m_pin;
+    m->hw.lock = m_lock;
+    m->lock_depth = 0;
+    m->lock_cnt = 0;
     m->hw.frame_isr = m_frame_isr;
     m->hw.burst = m_burst;
     m->hw.wd_arm = m_wd_arm;

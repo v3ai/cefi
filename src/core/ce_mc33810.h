@@ -21,7 +21,9 @@
  * runs the ignition part of writePad() in a critical section against the SPKDUR EXTI.
  * Here the platform must either run ce_mc33810_write() and ce_mc33810_on_spkdur() at the
  * same interrupt priority (neither can preempt the other), or mask the SPKDUR interrupt
- * around ce_mc33810_write(). (The step clears the two spark masks once per chip_init,
+ * around ce_mc33810_write(). The o_state read-modify-write itself is bracketed by the
+ * optional hw->lock hook (ce_chip.h); set it if write() is called from several priorities.
+ * (The step clears the two spark masks once per chip_init,
  * before any spark is expected.) */
 #ifndef CE_MC33810_H
 #define CE_MC33810_H
