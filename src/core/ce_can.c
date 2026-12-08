@@ -1,6 +1,7 @@
 /* ce_can.c - wideband, broadcast and OBD-II over CAN (universal C). See ce_can.h. */
 #include "ce_can.h"
 #include "p_util.h"
+#include "ce_obd2.h"
 
 void ce_can_init(ce_can *s)
 {
@@ -40,62 +41,12 @@ static void w16(unsigned char *p, p_s32 v, int is_signed)
 
 /* ---------------------------------------------------------------- receive */
 
+/* OBD-II mode 01: the PID set of rusEFI (ce_obd2.c) from the engine's values */
 static int obd(const ce_engine *e, int pid, unsigned char *d)
 {
-    /* the PIDs answered; each table entry's support bitmap is built from this list */
-    static const unsigned char pids[] = { 0x04, 0x05, 0x06, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x11,
-                                          0x20, 0x40, 0x42, 0x52 };
-    p_u32 bits = 0, v;
-    int i, n = 1;
-
-    if (pid == 0x00 || pid == 0x20 || pid == 0x40) {
-        for (i = 0; i < (int)sizeof(pids); i++)
-            if (pids[i] > pid && pids[i] <= pid + 0x20)
-                bits |= 1UL << (31 - (pids[i] - pid - 1));
-        p_store_u32be(d, bits);
-        return 4;
-    }
-    switch (pid) {
-    case 0x04:                                   /* calculated load, % of 255 */
-        d[0] = u8c(ce_muldiv(e->map10, 255L, e->baro10 > 0 ? e->baro10 : 1013L));
-        break;
-    case 0x05:
-        d[0] = u8c(ce_muldiv(e->clt10, 1L, 10L) + 40L);
-        break;
-    case 0x06:                                   /* short-term trim: (A - 128) * 100 / 128 % */
-        d[0] = u8c(ce_muldiv(e->stft10, 128L, 1000L) + 128L);
-        break;
-    case 0x0B:
-        d[0] = u8c(ce_muldiv(e->map10, 1L, 10L));
-        break;
-    case 0x0C:
-        v = e->rpm * 4u;
-        ce_wr16be(d, v > 65535u ? 65535u : v);
-        n = 2;
-        break;
-    case 0x0D:
-        d[0] = u8c(ce_muldiv(e->speed10, 1L, 10L));
-        break;
-    case 0x0E:                                   /* timing advance: A / 2 - 64 deg */
-        d[0] = u8c(ce_muldiv(e->cur.adv, 2L, 100L) + 128L);
-        break;
-    case 0x0F:
-        d[0] = u8c(ce_muldiv(e->iat10, 1L, 10L) + 40L);
-        break;
-    case 0x11:
-        d[0] = u8c(ce_muldiv(e->tps10, 255L, 1000L));
-        break;
-    case 0x42:                                   /* control module voltage, mV */
-        ce_wr16be(d, (p_u32)ce_clamp(e->vbat, 0L, 65535L));
-        n = 2;
-        break;
-    case 0x52:
-        d[0] = u8c(ce_muldiv(e->eth, 255L, 100L));
-        break;
-    default:
-        return 0;
-    }
-    return n;
+    ce_obd_in in;
+    ce_obd2_in_from_engine(&in, e);
+    return ce_obd2_pid(&in, pid, d);
 }
 
 int ce_can_rx(ce_can *s, ce_engine *e, const ce_can_frame *f, ce_can_frame *reply)

@@ -413,7 +413,7 @@ static void test_can(void)
     EQ(ce_rd16be(rep.d + 3), 10000);               /* rpm x 4 */
     f.d[2] = 0x00;
     EQ(ce_can_rx(&s, &r->e, &f, &rep), 1);
-    EQ(p_load_u32be(rep.d + 3), 0x1C3E8001UL);
+    EQ(p_load_u32be(rep.d + 3), 0xBD3F8001UL);   /* rusEFI's full mode 01 list, ce_obd2.c */
     f.d[2] = 0x99;
     EQ(ce_can_rx(&s, &r->e, &f, &rep), 0);
 
