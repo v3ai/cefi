@@ -26,3 +26,20 @@ rusEFI's `firmware/controllers/lua/`. Start with `ce_lua.h` (the library, no eng
 knowledge) and `ce_lua_eng.h` (the connection to `ce_engine`). Tests: `tests/test_lua.c`.
 Build: `./build.sh test` includes it (`LUA=0` leaves it out); the firmware takes it with
 `LUA_FW=1` (see `build.sh`).
+
+Stack: Lua runs on the firmware's main stack. Its parser recurses up to LUAI_MAXCCALLS (200)
+levels; a script nested that deep needs tens of KB (about 50-64 KB measured on x86-64, 30-40 KB
+estimated on the M4). `./build.sh` links the Lua firmware with `ce_stack_min = 48 KB`, which
+the linker script asserts (the plain firmware keeps 4 KB). Main RAM is about 53.4 KB of .bss
+plus the stack; the 48 KB Lua heap is in CCM.
+
+Time: the poll runs last in the 1 ms tick, limited to `poll_limit_us` (400 us default), so a
+runaway script leaves 60% of the CPU to the engine loop and cannot delay the targets or make
+ms time run slow. A script (re)start waits until the engine is stopped (rpm 0).
+
+Not supported on the firmware (stored in `rt.env` or the engine struct, nothing consumes
+them): setDfcoDisabled, burnconfig (prints a message), startPwm/setPwmDuty/setPwmFreq,
+setDacVoltage, canSetBaud/canSetListenMode, setAirmass, setIdleAdd/Rpm, setEtbAdd/EwgAdd,
+the boost setters, spark-skip ratios, setClutch/Brake/AcRequest, selfStimulateRPM,
+startCrankingEngine, getTsButtonCount/secondsSinceTsActivity (always 0), CAN bus 2 frames
+(dropped, counted in tx_dropped). Script sensors (Sensor.new) are visible to scripts only.

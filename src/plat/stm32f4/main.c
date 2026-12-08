@@ -201,6 +201,8 @@ static void keep_layout(ce_cfg *a, const ce_cfg *b)
    A layout change restarts the engine core, which cuts every coil mid-dwell and
    drops sync, so with the engine running it waits until the engine stops; the rest
    of the edit applies now. */
+static void apply_live(void);
+
 static void apply_page(void)
 {
     page_dirty = 0;
@@ -223,13 +225,20 @@ static void apply_page(void)
             return;                       /* the rest needs the new layout too */
     }
     cfg = cand;                           /* the interrupts only read eng.cur, not cfg */
+    apply_live();
+    eng.tune_ok = 1;
+}
+
+/* the fields the engine copies from the tune and the interrupts use: also after a Lua
+   setCalibration */
+static void apply_live(void)
+{
     irq_disable();
     eng.trig.offset = (p_s32)cfg.trigger_offset * 10;   /* live: set timing with a light */
     eng.trig.rf.cam.cfg.offset[0] = (float)cfg.vvt_cam_off1 * 0.1f;   /* rusEFI vvtOffsets */
     eng.trig.rf.cam.cfg.offset[1] = (float)cfg.vvt_cam_off2 * 0.1f;
     eng.trig.rf.cam.cfg.offset[2] = (float)cfg.vvt_cam_off3 * 0.1f;
     eng.trig.rf.cam.cfg.offset[3] = (float)cfg.vvt_cam_off4 * 0.1f;
-    eng.tune_ok = 1;
     irq_enable();
 }
 
@@ -396,8 +405,7 @@ static void tick_1ms(void)
                      (cfg.n2o_pol ? CE_DIN_N2O : 0u));
     ce_engine_slow(&eng, ms_now, hw_us(), adc);
 #ifdef CE_LUA_FW
-    ce_lua_eng_poll(&lua, hw_us(), ms_now);
-    ce_lua_eng_apply(&lua);              /* the script's adjustments join this pass's targets */
+    ce_lua_eng_apply(&lua);              /* the script's adjustments (as of its last poll) join this pass's targets */
 #endif
     if (wbf_status)
         eng.bench_status = wbf_status;
@@ -406,6 +414,11 @@ static void tick_1ms(void)
     (void)ce_engine_stall(&eng, hw_us());
     hw_timer_arm();
     irq_enable();
+#ifdef CE_LUA_FW
+    /* last, after the targets are out: the script can delay nothing (its poll is limited
+       to poll_limit_us, ce_lua_cfg.c), and its results join the next pass */
+    ce_lua_eng_poll(&lua, hw_us(), ms_now);
+#endif
     hw_aux(eng.aux_duty, eng.aux_hz);
     hw_drivers(eng.drivers);
     hw_knock_poll();
@@ -465,6 +478,7 @@ int main(void)
     ce_lua_eng_init(&lua, &eng, &cfg, lua_heap.b, sizeof(lua_heap.b), lua_clock);
     lua.layout_changed = layout_changed;   /* setCalibration keeps the layout rules */
     lua.scratch = &cand;
+    lua.cfg_applied = apply_live;
     lua.lcfg.script = ce_lua_script;
 #endif
     ce_wbf_init(&wbf);

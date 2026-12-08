@@ -25,5 +25,8 @@ SECTIONS
     end = .;
     _end = .;
     _estack = ORIGIN(RAM) + LENGTH(RAM);
-    ASSERT(end + 4096 <= _estack, "less than 4 KB left for the stack")
+    /* the stack reserve: 4 KB; the Lua firmware (build.sh LUA_FW=1) asks for 48 KB with
+       --defsym, as Lua's parser and GC recurse on the main stack (src/lua/README.md) */
+    PROVIDE(ce_stack_min = 4096);
+    ASSERT(end + ce_stack_min <= _estack, "less than the stack reserve left for the stack")
 }

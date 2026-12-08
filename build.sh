@@ -201,6 +201,7 @@ firmware() {
         exit 1
     }
     FW=build/fw/$BOARD
+    if [ "${LUA_FW:-0}" = 1 ]; then FW=$FW-lua; fi
     rm -rf "$FW"
     mkdir -p "$FW"
     PLAT=src/plat/stm32f4
@@ -223,7 +224,7 @@ firmware() {
         ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/lua_script.c" -o "$FW/lua_script.o"
         LFW_PLAT="-DCE_LUA_FW -DLUA_HEAP=${LUA_HEAP:-49152} -Isrc/lua"
         # no float printf: ce_lua_fmt.c formats the numbers (bounded, no heap)
-        LFW_LD="-lm"
+        LFW_LD="-lm -Wl,--defsym=ce_stack_min=49152"   # 48 KB of stack: see src/lua/README.md
     fi
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
@@ -292,6 +293,11 @@ all_boards() {
         BOARD=$b
         firmware
     done
+}
+
+# one firmware with Lua built in (it has the check that the C library's heap and stdio stay out)
+lua_firmware() {
+    (BOARD=miata-ecus LUA_FW=1 firmware)
 }
 
 armtest() {
@@ -405,7 +411,7 @@ case ${1:-fw} in
     bench)   bench ;;
     ini)     ini ;;
     tools)   tools ;;
-    all)     host_test; tools_test; strict; all_boards; stim; stimboot; armtest ;;
+    all)     host_test; tools_test; strict; all_boards; lua_firmware; stim; stimboot; armtest ;;
     clean)   rm -rf build ;;
     *)       sed -n '2,31p' "$0"; exit 1 ;;
 esac

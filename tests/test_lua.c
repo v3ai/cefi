@@ -370,13 +370,13 @@ static void test_hooks(void)
     EQ(run_milli("function testFunc() return getCalibration(\"no.such\") == nil and 1 or 0 end"), 1000);
     /* TestGetSensorByIndex: index 10 invalid then 33 */
     M.sok[10] = 0;
-    CHECK(num("function testFunc() return getSensorByIndex(10) end", &v) == 4);   /* nil: not a number */
+    CHECK(num("function testFunc() return getSensorByIndex(10) end", &v) == 5);   /* nil: not a number */
     M.sok[10] = 1;
     M.sv[10] = 33.0f;
     EQ(run_milli("function testFunc() return getSensorByIndex(10) end"), 33000L);
     /* TestGetSensorByName ("CLT" is index 1) */
     M.sok[1] = 0;
-    CHECK(num("function testFunc() return getSensor(\"CLT\") end", &v) == 4);
+    CHECK(num("function testFunc() return getSensor(\"CLT\") end", &v) == 5);
     M.sok[1] = 1;
     M.sv[1] = 33.0f;
     EQ(run_milli("function testFunc() return getSensor(\"CLT\") end"), 33000L);
@@ -415,7 +415,7 @@ static void test_hooks(void)
         /* outside the bins: the end values */
         EQ(run_milli("function testFunc() return curve(4, -5) end"), 500000L);
         EQ(run_milli("function testFunc() return curve(4, 500) end"), 570000L);
-        CHECK(num("function testFunc() return findCurveIndex(\"none\") end", &v) == 4);
+        CHECK(num("function testFunc() return findCurveIndex(\"none\") end", &v) == 5);
     }
     /* findSetting and findTableIndex */
     strcpy(CFG.setting_name[2], "gain");
@@ -840,19 +840,19 @@ static void test_engine_glue(void)
     EQ(egl_milli("function testFunc() return getSensor('BatteryVoltage') end"), 13800L);
     EQ(egl_milli("function testFunc() return getSensor('VehicleSpeed') end"), 60000L);
     EQ(egl_milli("function testFunc() return getAuxAnalog(0) end"), 2500L);
-    CHECK(egl_run("function testFunc() return getSensor('Lambda1') end", &v) == 4);     /* no reading: nil */
+    CHECK(egl_run("function testFunc() return getSensor('Lambda1') end", &v) == 5);     /* no reading: nil */
     EENG.status |= CE_ST_CLT_FAIL;
-    CHECK(egl_run("function testFunc() return getSensor('CLT') end", &v) == 4);
+    CHECK(egl_run("function testFunc() return getSensor('CLT') end", &v) == 5);
     EENG.status = (p_u32)(EENG.status & ~CE_ST_CLT_FAIL);
     EQ(egl_milli("function testFunc() return getEngineState() end"), 2000L);
     /* getOutput() reads the output channel by name */
     EQ(egl_milli("function testFunc() return getOutput('rpm') end"), 2500000L);
     EQ(egl_milli("function testFunc() return getOutput('clt') end"), 85300L);
     EQ(egl_milli("function testFunc() return getOutput('vbat') end"), 13800L);
-    CHECK(egl_run("function testFunc() return getOutput('nope') end", &v) == 4);
+    CHECK(egl_run("function testFunc() return getOutput('nope') end", &v) == 5);
     /* a script's own sensor wins, and times out after 100 ms */
     EQ(egl_milli("function testFunc() local s = Sensor.new('Tps2') s:set(0.95) return getSensor('Tps2') end"), 950L);
-    CHECK(egl_run("function testFunc() return getSensor('Tps2') end", &v) == 4);       /* gone with the VM */
+    CHECK(egl_run("function testFunc() return getSensor('Tps2') end", &v) == 5);       /* gone with the VM */
     /* calibration by the tune's field names */
     EQ(egl_milli("function testFunc() return getCalibration('cylinders') end"), 4000L);
     /* a layout field (the cylinder count) is refused: the engine restarts for it, a script cannot */
@@ -876,7 +876,8 @@ static void test_engine_glue(void)
     EQ(out[0].len, 3);
     EQ(out[0].d[1], 2);
     EQ(ce_lua_eng_can_tx(&GL, out, 4), 0);
-    /* a frame in: a script reads it */
+    /* a frame in: a script reads it (the scripts start with the engine stopped) */
+    EENG.rpm = 0;
     GL.lcfg.script = "canRxAdd(0x321, function(bus, id, dlc, data) setFuelAdd(data[1]) end)";
     ce_lua_eng_poll(&GL, 1000, 1);
     memset(&cf, 0, sizeof cf);
@@ -942,9 +943,13 @@ static void test_engine_glue(void)
 /* ---- the adjustments clamped and applied before the injector model ---- */
 static void egl_tick(const char *script, p_u32 now)
 {
+    p_u32 rpm = EENG.rpm;
+
     GL.lcfg.script = script;
     ce_lua_reset(&GL.rt);
+    EENG.rpm = 0;                      /* a start waits for a stopped engine */
     ce_lua_eng_poll(&GL, now, now / 1000u);
+    EENG.rpm = rpm;
 }
 
 static void next_set(p_u32 fuel, p_s32 adv)
@@ -1278,10 +1283,10 @@ static void test_reseed_and_misc(void)
 
     /* getAuxAnalog with any integer: an index outside the inputs gives nil, no overflow */
     setup();
-    CHECK(num("function testFunc() return getAuxAnalog(2147483647) end", &a) == 4);
-    CHECK(num("function testFunc() return getAuxAnalog(0 - 2147483647 - 1) end", &a) == 4);
-    CHECK(num("function testFunc() return getAuxAnalog(8) end", &a) == 4);
-    CHECK(num("function testFunc() return getAuxAnalog(0 - 1) end", &a) == 4);
+    CHECK(num("function testFunc() return getAuxAnalog(2147483647) end", &a) == 5);
+    CHECK(num("function testFunc() return getAuxAnalog(0 - 2147483647 - 1) end", &a) == 5);
+    CHECK(num("function testFunc() return getAuxAnalog(8) end", &a) == 5);
+    CHECK(num("function testFunc() return getAuxAnalog(0 - 1) end", &a) == 5);
 }
 
 /* rusEFI's table3d(): bilinear over the script table's bins. The table is a plane,
@@ -1337,7 +1342,7 @@ static void test_rf_classes(void)
     setup();
     /* LuaPid.Offset, LuaSensor.Timeout, LuaBasic.MathLib / MathLibFloor */
     EQ(run_milli("function testFunc() pid = Pid.new(2, 0, 0, -100, 100) pid:setOffset(20) return pid:get(20, 21) end"), 18000L);
-    CHECK(num("function testFunc() cltSensor = Sensor.new(\"clt\") cltSensor:setTimeout(3000) end", &v) == 4);   /* returns nil */
+    CHECK(num("function testFunc() cltSensor = Sensor.new(\"clt\") cltSensor:setTimeout(3000) end", &v) == 5);   /* returns nil */
     EQ(run_milli("function testFunc() return math.min(3, 1, 2) end"), 1000L);
     EQ(run_milli("function testFunc() return math.floor(3.2) end"), 3000L);
     /* util.luaBiQuad100_1 and 100_10 (EPS2D = 0.01); 1000_01 is a fatal error in rusEFI */
@@ -1457,6 +1462,126 @@ static void test_rf_msb(void)
     rf_msb(23, 8, 0xB3);
 }
 
+/* ---- review fixes: stopEngine, CAN bus 2, configured sensors, live fields, the poll limit ---- */
+static p_u32 CLK;
+static p_u32 clk_step(void)
+{
+    CLK += 50u;                       /* every look at the clock costs 50 us */
+    return CLK;
+}
+
+static int LIVE_CALLS;
+static void live_cb(void)
+{
+    LIVE_CALLS++;
+}
+
+static void test_engine_safety(void)
+{
+    ce_can_frame out[4];
+    float v = 0.0f;
+    p_u32 t0, worst;
+    int i;
+
+    ce_cfg_defaults(&ECFG);
+    ce_engine_init(&EENG, &ECFG);
+    ce_lua_eng_init(&GL, &EENG, &ECFG, GHEAP.b, sizeof GHEAP.b, NULL);
+    GL.layout_changed = t_layout;
+    GL.scratch = &SCR;
+    GL.cfg_applied = live_cb;
+    EENG.rpm = 0;
+    /* stopEngine(): cuts fuel and spark while the engine turns, nothing at rpm 0 */
+    egl_tick("function onTick() stopEngine() end", 1000);
+    EQ(GL.rt.env.stop_requested, 1);
+    EENG.rpm = 3000;
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_cut, 1);
+    EQ(EENG.next.spark_cut, 1);
+    EQ(EENG.next.fuel_us, 4000UL);          /* the pulse itself is untouched */
+    EENG.rpm = 0;
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_cut, 0);
+    /* the request goes with the VM: a reset clears it */
+    EENG.rpm = 3000;
+    egl_tick("function onTick() end", 2000);
+    EQ(GL.rt.env.stop_requested, 0);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_cut, 0);
+    EQ(EENG.next.spark_cut, 0);
+    EENG.rpm = 0;
+
+    /* txCan: bus 1 (index 0) is sent, bus 2 is dropped and counted, not sent on bus 1 */
+    GL.tx_dropped = 0;
+    CHECK(egl_run("txCan(1, 0x100, 0, {1}) txCan(2, 0x200, 0, {2}) function testFunc() return 1 end", &v) == 0);
+    EQ(ce_lua_eng_can_tx(&GL, out, 4), 1);
+    EQ(out[0].id, 0x100);
+    EQ(GL.tx_dropped, 1UL);
+
+    /* a built-in sensor without an input does not exist: a script can provide it */
+    ECFG.vss_ppkm = 0;
+    ECFG.lambda_src = CE_LAM_NONE;
+    EENG.speed10 = 600;
+    CHECK(egl_run("function testFunc() return getSensor('VehicleSpeed') end", &v) == 5);
+    EQ(egl_milli("function testFunc() return hasSensor(36) and 1 or 0 end"), 0L);
+    EQ(egl_milli("function testFunc() return hasSensor(26) and 1 or 0 end"), 0L);
+    EQ(egl_milli("function testFunc() local s = Sensor.new('VehicleSpeed') s:set(88) return getSensor('VehicleSpeed') end"), 88000L);
+    ECFG.vss_ppkm = 4000;
+    EQ(egl_milli("function testFunc() return hasSensor(36) and 1 or 0 end"), 1000L);
+    EQ(egl_milli("function testFunc() return getSensor('VehicleSpeed') end"), 60000L);
+    CHECK(egl_run("function testFunc() local s = Sensor.new('VehicleSpeed') return 1 end", &v) != 0);   /* configured: refused */
+
+    /* setCalibration of a live field tells the platform */
+    LIVE_CALLS = 0;
+    EQ(egl_milli("function testFunc() setCalibration('trigger_offset', 3, false) return getCalibration('trigger_offset') end"), 3000L);
+    EQ(LIVE_CALLS, 1);
+    EQ(egl_milli("function testFunc() setCalibration('inj_flow', 10, false) return 1 end"), 1000L);   /* refused */
+    EQ(LIVE_CALLS, 1);
+
+    /* a start (the first, or a luareset) waits while the engine turns */
+    ce_lua_stop(&GL.rt);
+    GL.lcfg.script = "function onTick() setFuelMult(2) end";
+    GL.rt.failed = 0;
+    EENG.rpm = 1500;
+    ce_lua_eng_poll(&GL, 10000, 10);
+    EQ(GL.rt.started, 0);
+    EENG.rpm = 0;
+    ce_lua_eng_poll(&GL, 11000, 11);
+    EQ(GL.rt.started, 1);
+    EENG.rpm = 1500;
+    ce_lua_reset(&GL.rt);                  /* the running VM stays until the engine stops */
+    ce_lua_eng_poll(&GL, 20000, 20);
+    EQ(GL.rt.started, 1);
+    EQ(GL.rt.needs_reset, 1);
+    ce_lua_stop(&GL.rt);
+
+    /* the default limit: a runaway script at the fastest tick rate takes at most
+       poll_limit_us (400) of each poll (plus the one clock step the check is late by) */
+    EQ(GL.lcfg.poll_limit_us, 400UL);
+    ce_lua_eng_init(&GL, &EENG, &ECFG, GHEAP.b, sizeof GHEAP.b, clk_step);
+    GL.lcfg.script = "setTickRate(2000) function onTick() while true do getSensor('Rpm') end end";
+    EENG.rpm = 0;
+    worst = 0;
+    for (i = 0; i < 20; i++) {
+        p_u32 now = 1000000u + (p_u32)i * 1000u;   /* the host's time base is the clock's */
+
+        CLK = now;
+        ce_lua_eng_poll(&GL, now, (p_u32)i);
+        if (i == 0)
+            continue;                       /* the start and its time limit */
+        t0 = CLK - now;
+        if (t0 > worst)
+            worst = t0;
+    }
+    CHECK(worst >= 400u);                   /* it did run to the limit ... */
+    CHECK(worst <= 400u + 50u * 8u);        /* ... and no further than the clock steps allow */
+    CHECK(GL.rt.env.invocations >= 10);     /* every poll ran onTick */
+    t_mix_u32(worst);
+    ce_lua_stop(&GL.rt);
+}
+
 void test_lua(void)
 {
     test_basic();
@@ -1471,6 +1596,7 @@ void test_lua(void)
     test_lib();
     test_engine_glue();
     test_apply();
+    test_engine_safety();
     test_fmt();
     test_time_limit();
     test_defaults();

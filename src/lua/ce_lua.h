@@ -256,7 +256,9 @@ void  ce_lua_can_rx(ce_lua *rt, int bus, const ce_lua_frame *f);
 int   ce_lua_interactive(ce_lua *rt, const char *line);
 
 /* helpers for tests, like rusEFI's testLuaReturnsNumber(): load the script in a fresh VM,
-   call testFunc() and return its result; 0 = ok, else the error text in rt->last_error */
+   call testFunc() and return its result; 0 = ok, else the error text in rt->last_error: 1 start
+   failed, 2 no testFunc, 3 it raised an error, 4 it returned a non-number (boolean, string,
+   table), 5 it returned nil */
 int   ce_lua_run_number(ce_lua *rt, const char *script, float *out);
 
 /* Lua's strtof replacement (rusEFI strtof_rusefi) */

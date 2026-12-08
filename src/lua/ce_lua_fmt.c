@@ -6,12 +6,13 @@
  * never write more than the size given and need no heap, no libm and no C library I/O.
  *
  * ce_lua_fmt_num writes what printf("%.7f") (rusEFI's LUA_NUMBER_FMT) writes for a float,
- * exactly (round half to even on the exact binary value), using only float, double and
- * integer arithmetic. inf and nan print as "inf", "-inf", "nan". */
+ * exactly (round half to even on the exact binary value), using only float and integer
+ * arithmetic (no double). inf and nan print as "inf", "-inf", "nan". */
 #include <stdarg.h>
 #include <stddef.h>
 #include <string.h>
 
+#include "port.h"
 #include "ce_lua_fmt.h"
 
 /* the buffer being filled: never writes at or past index cap, always ends with a NUL */
@@ -184,10 +185,12 @@ int ce_lua_fmt_fixed(char *s, size_t sz, float x, int nd)
         if (k == 0) {
             nip = big_digits(m, e, ip);
         } else {
-            /* value = m / 2^k: integer part m >> k, fraction f / 2^k; the digit loop is
-             * exact in double (r stays below 2^48, p2 is a power of two) */
+            /* value = m / 2^k: integer part m >> k, fraction f / 2^k, digits by integer
+             * arithmetic (no double: soft-float on the Cortex-M4). For k < 52 the
+             * remainder r < 2^k and 10 r fit in 64 bits. From k = 52 the value is below
+             * 2^-28, under half a unit of the 8th digit: all digits are 0, no round up. */
             unsigned long f;
-            double r, p2 = 1.0;
+            p_u64 r = 0u, p2 = 0u;
             int dig;
 
             if (k < 24) {
@@ -196,18 +199,18 @@ int ce_lua_fmt_fixed(char *s, size_t sz, float x, int nd)
             } else {
                 f = m;   /* the value is below 2^-0, integer part 0 */
             }
-            for (i = 0; i < k; i++) {
-                p2 *= 2.0;
+            if (k < 52) {
+                p2 = (p_u64)1u << k;
+                r = (p_u64)f;
             }
-            r = (double)f;
-            for (i = 0; i < nd; i++) {
-                r *= 10.0;
-                dig = (int)(r / p2);   /* 0..9 */
-                r -= (double)dig * p2;
+            for (i = 0; i < nd && k < 52; i++) {
+                r *= 10u;
+                dig = (int)(r >> k);   /* 0..9 */
+                r -= (p_u64)dig << k;
                 fr[i] = (char)('0' + dig);
             }
             /* round half to even on the exact remainder */
-            if (r * 2.0 > p2 || (!(r * 2.0 < p2) && ((fr[nd - 1] - '0') & 1) != 0)) {
+            if (k < 52 && (r * 2u > p2 || (r * 2u == p2 && ((fr[nd - 1] - '0') & 1) != 0))) {
                 for (i = nd - 1; i >= 0; i--) {
                     if (fr[i] == '9') {
                         fr[i] = '0';

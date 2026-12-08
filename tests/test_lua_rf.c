@@ -11,6 +11,7 @@
 
 #ifdef CE_LUA
 
+#include "ce_fmath.h"
 #include "ce_lua.h"
 #include "ce_lua_lib.h"
 
@@ -35,7 +36,7 @@ static float rf_run(const char *const *p)
         strcat(RFBUF, *p);
     }
     r = ce_lua_run_number(&RFRT, RFBUF, &v);
-    if (r == 4)                      /* returned nil (not a number) */
+    if (r == 5)                      /* returned nil (any other non-number is 4: a failure) */
         return 0.0f;
     CHECK(r == 0);
     return v;
@@ -47,7 +48,7 @@ static void rf_near(const char *const *p, float want)
     float d = got - want;
 
     CHECK(d > -0.001f && d < 0.001f);
-    t_mix_u32((p_u32)((long)(got * 1000.0f)));
+    t_mix_u32((p_u32)ce_f2i(got * 1000.0f));
 }
 
 static void rf_LuaVag_Checksum(void)

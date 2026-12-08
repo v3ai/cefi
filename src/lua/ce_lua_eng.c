@@ -210,6 +210,23 @@ static int builtin(ce_lua_eng *g, int idx, float *v)
     return 0;
 }
 
+/* CEFI: a built-in sensor cefi has no input configured for does not exist (rusEFI: no
+   sensor registered), so a script can provide it with Sensor.new(). Script sensors are
+   visible to scripts (getSensor) only; the engine does not read them. */
+static int configured(const ce_lua_eng *g, int idx)
+{
+    const ce_cfg *c = g->cfg;
+
+    if (c == NULL)
+        return 1;
+    switch (idx) {
+    case 5:  return c->load_mode == CE_LOAD_MAF;       /* Maf */
+    case 26: return c->lambda_src != CE_LAM_NONE;      /* Lambda1 */
+    case 36: return c->vss_ppkm != 0u;                 /* VehicleSpeed */
+    default: return 1;
+    }
+}
+
 int ce_lua_eng_sensor(ce_lua_eng *g, int idx, float *v)
 {
     if (idx <= 0 || idx >= CE_LUA_NSENSOR)
@@ -222,7 +239,7 @@ int ce_lua_eng_sensor(ce_lua_eng *g, int idx, float *v)
         *v = g->s_val[idx];
         return 1;
     }
-    return builtin(g, idx, v);
+    return configured(g, idx) && builtin(g, idx, v);
 }
 
 /* ---- the host callbacks ---- */
@@ -268,6 +285,8 @@ static int h_has_sensor(void *c, int idx)
     if (g->s_flag[idx] & 1u)
         return 1;
     /* a sensor exists when cefi can give it a value (a failed one still exists) */
+    if (!configured(g, idx))
+        return 0;
     switch (idx) {
     case 1: case 2: case 3: case 4: case 5: case 13: case 14: case 31: case 32:
     case 33: case 34: case 36: case 80:
@@ -337,6 +356,8 @@ static int h_config_set(void *c, const char *name, float v)
     if (ce_cfg_check(g->scratch) != NULL || g->layout_changed(g->scratch, g->cfg))
         return 0;
     *g->cfg = *g->scratch;
+    if (g->cfg_applied != NULL)
+        g->cfg_applied();                 /* live fields (trigger offset, cam offsets) */
     return 1;
 }
 
@@ -444,7 +465,12 @@ static int h_can_tx(void *c, int bus, const ce_lua_frame *f)
     ce_can_frame *o;
     int i;
 
-    (void)bus;                                         /* the platform has one bus on the queue */
+    /* CEFI: the platform has one CAN bus (0); a frame for another bus is dropped and
+       counted, not sent on the vehicle bus */
+    if (bus != 0) {
+        g->tx_dropped++;
+        return -1;
+    }
     if (g->tx_n >= CE_LUA_TXQ) {
         g->tx_dropped++;
         return -1;
@@ -516,7 +542,12 @@ static void h_log(void *c, const char *m)
 
 static void h_burn(void *c)
 {
-    ((ce_lua_eng *)c)->burn_requested = 1;
+    /* CEFI: the platform burns the tune page the tuner holds, not the live tune a script
+       changes with setCalibration, so burnconfig is not supported: say so */
+    ce_lua_eng *g = (ce_lua_eng *)c;
+
+    if (g->log != NULL)
+        g->log(g->log_ctx, "LUA: burnconfig is not supported");
 }
 
 void ce_lua_eng_init(ce_lua_eng *g, ce_engine *e, ce_cfg *cfg, void *heap, size_t heap_bytes,
@@ -573,6 +604,12 @@ void ce_lua_eng_poll(ce_lua_eng *g, p_u32 now_us, p_u32 ms)
 {
     g->now_us = now_us;
     g->ms = ms;
+    /* A (re)start parses the script and runs its top level: tens of ms on the M4, far over
+       a poll's time limit. With the engine turning the 1 ms loop must not stall, so a
+       start (the first one, or a luareset) waits until rpm is 0; the running VM, if any,
+       keeps running meanwhile. */
+    if (g->e->rpm > 0u && (g->rt.needs_reset || (!g->rt.started && !g->rt.failed)))
+        return;
     ce_lua_poll(&g->rt, now_us);
 }
 
@@ -586,7 +623,10 @@ void ce_lua_eng_poll(ce_lua_eng *g, p_u32 now_us, p_u32 ms)
  * short-term trim (their order differs from rusEFI's), and the gram to us conversion
  * ignores the rail pressure compensation (fps_comp) that cefi already folded into fuel_us.
  * In batch mode each squirt carries half the cycle's fuel: half * mult + add per
- * injection. Timing: ignition_state.cpp, base * mult + add.
+ * injection. Timing: ignition_state.cpp, base * mult + add. DEVIATION: rusEFI applies them
+ * to getAdvance() (the table and its corrections) before the knock and limp retards; cefi
+ * applies them to e->next.adv, which already holds the soft-limiter, N2O and launch
+ * retards, so a multiplier scales those too.
  * cefi clamps the results to the ranges its engine guarantees (adv -2000..6000 cdeg, fuel
  * 0..100000 us, as ce_engine.c does): the interrupt does signed arithmetic on them, and a
  * script can set any float (1/0, NaN). rusEFI wraps the angle instead. */
@@ -644,6 +684,12 @@ void ce_lua_eng_apply(ce_lua_eng *g)
         e->next.fuel_cut = 1;
     if (v->ign_cut)
         e->next.spark_cut = 1;
+    /* stopEngine(): rusEFI doScheduleStopEngine (StopRequestedReason::Lua) cuts fuel and
+       spark while the engine turns. Cleared with the VM (a reset). */
+    if (v->stop_requested && e->rpm > 0u) {
+        e->next.fuel_cut = 1;
+        e->next.spark_cut = 1;
+    }
 }
 
 void ce_lua_eng_can_rx(ce_lua_eng *g, int bus, const ce_can_frame *f)

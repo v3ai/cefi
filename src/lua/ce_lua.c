@@ -663,6 +663,10 @@ static int run_number_inner(ce_lua *rt, const char *script, float *out)
         strncpy(rt->last_error, m, sizeof rt->last_error - 1u);
         return 3;
     }
+    if (lua_isnil(L, -1)) {
+        strcpy(rt->last_error, "Returned value is nil");
+        return 5;
+    }
     if (!lua_isnumber(L, -1)) {
         strcpy(rt->last_error, "Returned value is not a number");
         return 4;

@@ -1,11 +1,17 @@
 /* ce_lua_eng.h - Lua scripting on the cefi engine (universal C): the host callbacks of
  * ce_lua.h connected to ce_engine, ce_can and the tune.
  *
- * Calling pattern (the main loop, ~1 kHz, after ce_engine_slow and before
- * ce_engine_publish; the Lua heap is memory the caller provides, 16 kB or more):
+ * Calling pattern (the main loop, ~1 kHz; the Lua heap is memory the caller provides,
+ * 16 kB or more):
  *   ce_lua_eng_init(g, e, cfg, heap, sizeof heap)     once
- *   ce_lua_eng_poll(g, now_us, ms)                    every pass: scripts run in here
- *   ce_lua_eng_apply(g)                               adders, cuts, onto e->next
+ *   ce_engine_slow(...)
+ *   ce_lua_eng_apply(g)                               adders, cuts onto e->next, with the
+ *                                                     values of the previous poll
+ *   ce_engine_publish(...)                            the targets go out on time
+ *   ce_lua_eng_poll(g, now_us, ms)                    scripts run in here, last, within
+ *                                                     poll_limit_us (default 400 us)
+ * A script therefore never delays the targets; its output is one pass old, as rusEFI's
+ * Lua thread is asynchronous too.
  *   ce_lua_eng_can_rx(g, bus, f)                      each CAN frame received
  *   n = ce_lua_eng_can_tx(g, out, max)                frames the scripts queued: send them
  */
@@ -50,6 +56,8 @@ typedef struct ce_lua_eng {
        setCalibration to work; scratch is a ce_cfg the call may overwrite. */
     int (*layout_changed)(const ce_cfg *a, const ce_cfg *b);
     ce_cfg *scratch;
+    void (*cfg_applied)(void);       /* after a setCalibration took effect: the platform copies
+                                        the live fields (trigger offset ...) into the engine; may be 0 */
     void (*log)(void *ctx, const char *line);   /* print() and script errors; may be 0 */
     void *log_ctx;
 } ce_lua_eng;
