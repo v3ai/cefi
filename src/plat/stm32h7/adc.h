@@ -14,4 +14,7 @@ int adc_power_up(uint32_t base);
    the no-init words may be read. periph.c. */
 int h7_ram_kept(void);
 
+/* flash.c: initialise the flash scan guard's no-init words (first start after power-on) */
+void h7_scan_guard_init(void);
+
 #endif

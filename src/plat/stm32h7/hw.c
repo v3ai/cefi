@@ -113,7 +113,7 @@ void hw_init(void)
     (void)adc_power_up(ADC1_BASE);                 /* regulator, calibration, ADEN */
     ADC_CFGR(ADC1_BASE) = 3u | (6u << 2) | (1u << 12) | (1u << 13);   /* DMNGT circular DMA, 12 bit, OVRMOD, CONT */
     ADC_CFGR2(ADC1_BASE) = 0;
-    ADC_SMPR1(ADC1_BASE) = 0x36DB6DB6u;            /* 387.5 cycles (24 us) on channels 0-9 */
+    ADC_SMPR1(ADC1_BASE) = 0x36DB6DB6u;            /* 387.5 cycles on channels 0-9: 24 us at the 16 MHz ADC clock, 48 us on revision V silicon (see periph.c KN_FS_NOM) */
     ADC_SMPR2(ADC1_BASE) = 0x36DB6DB6u;            /* ... and 10-19 */
     ADC_SQR1(ADC1_BASE) = (uint32_t)(CE_NAN - 1);  /* L */
     ADC_SQR2(ADC1_BASE) = 0;

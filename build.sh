@@ -166,9 +166,11 @@ firmware() {
     PLAT=src/plat/$PLATNAME
     [ -d "$PLAT" ] || { echo "fw: board $BOARD wants platform '$PLATNAME', no $PLAT" >&2; exit 1; }
     ARMFLAGS_KEEP=$ARMFLAGS
+    LDSCRIPT=$PLAT/stm32f405vg.ld
     IRQS="EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 CAN1_RX0 CAN2_RX0"
     if [ "$PLATNAME" = stm32h7 ]; then
         ARMFLAGS=$ARMFLAGS_M7
+        LDSCRIPT=$PLAT/stm32h743.ld
         IRQS="EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 FDCAN1_IT0 FDCAN2_IT0"
     fi
     # The core is universal C; the platform files are the isolated, chip-specific
@@ -178,13 +180,13 @@ firmware() {
     ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -c $CORE
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
-        -Isrc/core -I"src/boards/$BOARD" -I$PLAT -c $PLAT/*.c
+        -Isrc/core -I"src/boards/$BOARD" -I$PLAT -c $PLAT/*.c src/plat/stm32common/main.c
     mv ./*.o "$FW"/
     wbo_image
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/wbo_image.c" -o "$FW/wbo_image.o"
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
-        -T $PLAT/*.ld -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
+        -T "$LDSCRIPT" -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
         "$FW"/*.o -o "$FW/cefi.elf"
     ARMFLAGS=$ARMFLAGS_KEEP
     # startup.c gives these handlers weak defaults (the stim firmware needs none of

@@ -320,6 +320,21 @@ BIT(1u << 16, M_DIVP1EN);
 BIT(1u << 17, M_DIVQ1EN);
 BIT(1u << 23, M_DIVQ3EN);
 BIT(1u << 8, M_DBP);
+/* the D2 SRAM clocks (startup.c), the USB OTG clocks cleared before the DFU reset
+   (periph.c), the PLL3 VCO range (clock.c), the voltage detector (flash.c), the chip
+   revision (periph.c knock) */
+BIT(1u << 29, RCC_AHB2ENR_SRAM1EN);
+BIT(1u << 30, RCC_AHB2ENR_SRAM2EN);
+BIT(1u << 31, RCC_AHB2ENR_SRAM3EN);
+BIT(7u << 29, RCC_AHB2ENR_SRAM1EN | RCC_AHB2ENR_SRAM2EN | RCC_AHB2ENR_SRAM3EN);
+BIT(1u << 25, RCC_AHB1ENR_USB1OTGHSEN);
+BIT(9, RCC_PLLCFGR_PLL3VCOSEL_Pos);
+BIT(4, PWR_CR1_PVDEN_Pos);
+BIT(5, PWR_CR1_PLS_Pos);
+BIT(5u << 5, PWR_CR1_PLS_LEV5);
+BIT(1u << 4, PWR_CSR1_PVDO);
+BIT(0x5C001000u, DBGMCU_BASE);
+BIT(16, DBGMCU_IDCODE_REV_ID_Pos);
 
 /* field positions of the registers written whole */
 BIT(4, RCC_PLLCKSELR_DIVM1_Pos);

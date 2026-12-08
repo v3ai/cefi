@@ -12,15 +12,23 @@
 P_BEGIN_DECLS
 
 /* A PLL setting for an input of in_mhz (whole MHz) and a VCO of vco_mhz: the input divider
-   M (1..63) giving a 1..2 MHz reference, as high as possible, and the multiplier N (4..512)
-   with N * in / M == vco exactly. 1 and *m, *n set, or 0 if no pair does (an odd crystal
-   such as 7 MHz that does not divide the VCO). */
+   M (1..63) giving a reference of 2..16 MHz, the one nearest 5 MHz (a reference of 1..2
+   MHz only if none in 2..16 exists), and the multiplier N (4..512) with N * in / M == vco
+   exactly. 1 and *m, *n set, or 0 if no pair does (an odd crystal such as 7 MHz that does
+   not divide the VCO). */
 int ce_h7_pll_fit(p_u32 in_mhz, p_u32 vco_mhz, p_u32 *m, p_u32 *n);
 
-/* the PLLxRGE code for a reference of in_mhz / m MHz: 0 for 1..2 MHz, 1 for 2..4 MHz */
+/* the PLLxRGE code for a reference of in_mhz / m MHz: 0 for 1..2 MHz, 1 for 2..4, 2 for
+   4..8, 3 for 8..16 */
 p_u32 ce_h7_pll_rge(p_u32 in_mhz, p_u32 m);
 
-/* The FDCAN NBTP register value for a bit rate: a whole number of 8..25 time quanta per
+/* the PLLxVCOSEL bit for a VCO of vco_mhz: 1 (medium range, 150..420 MHz) up to 420, else
+   0 (wide, 192..836 MHz), as ChibiOS's hal_lld_type1.h picks it */
+p_u32 ce_h7_pll_vcosel(p_u32 vco_mhz);
+
+/* The FDCAN NBTP register value for a bit rate. At the 80 MHz clock cefi uses, rusEFI's own
+   words for 33.3k, 50k, 83.3k, 100k, 125k, 250k, 500k, 666k and 1M (within 0.5 %), with
+   the jump width limited to the phase buffer 2. Otherwise a search: a whole number of 8..25 time quanta per
    bit from the kernel clock, the one whose sample point is closest to 87.5 %, the
    synchronisation jump width as large as the phase buffer 2 allows up to 4. 1 and *nbtp
    set, 0 if the rate cannot be made from the clock. */

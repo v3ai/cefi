@@ -89,7 +89,8 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 /* ---- PWR (0x58024800) ---- */
 #define PWR_BASE        0x58024800u
 #define PWR_CR1         REG(PWR_BASE + 0x00u)
-#define PWR_CSR1        REG(PWR_BASE + 0x04u)
+#define PWR_CSR1        REG(PWR_BASE + 0x04u)   /* PVDO bit 4, ACTVOSRDY bit 13 */
+#define DBGMCU_IDCODE   REG(0x5C001000u)         /* DEV_ID 11:0, REV_ID 31:16 (0x2003 = revision V) */
 #define PWR_CR3         REG(PWR_BASE + 0x0Cu)
 #define PWR_D3CR        REG(PWR_BASE + 0x18u)
 

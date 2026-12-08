@@ -25,31 +25,46 @@ by hand with a rusEFI checkout; the command is in the file).
 | DMA buffers | SRAM | first 32 KB of SRAM1 (`.dma`), MPU region non-cacheable |
 | Caches | ART accelerator | I- and D-cache on; D-cache invalidated over the tune sector after a burn |
 | Tune | sector 11, 128 KB, stalls the CPU while erasing | last sector of bank 2 (0x081E0000), no stall: code runs from bank 1 |
-| Clock | HSE measured on TIM11 (HSE/RTCPRE) | HSE measured on TIM17 (TI1SEL = HSE 1 MHz clock) against the 64 MHz HSI; PLL1 800 MHz VCO /2; PLL3 for 48 MHz USB; either falls back to HSI |
+| Clock | HSE measured on TIM11 (HSE/RTCPRE) | HSE measured on TIM17 (TI1SEL = HSE 1 MHz clock) against the 64 MHz HSI; PLL1 800 MHz VCO /2 (wide range); PLL3 for 48 MHz USB (VCO 48 x Q, medium range when <= 420 MHz, as ChibiOS); references of 2..16 MHz nearest 5 MHz; either falls back to HSI. A PLL that does not lock leaves the core on the HSI and sets `CE_ST_HSE_FAIL` |
+| D2 SRAM | - | SRAM1..3 clocks enabled in `Reset_Handler` before the `.dma` zeroing (RCC_AHB2ENR bits 29..31), as ChibiOS and ST's SystemInit |
 | ADC | ADC1 12 bit, 21 MHz, DMA2 S0 | ADCv4 12 bit, 16 MHz, linearity-calibrated, DMA2 S0 via DMAMUX1; channels are the H7's INPn numbers |
-| Knock | ADC3 + DMA2 S1, 218.75 kHz | ADC3 + DMA2 S1 via DMAMUX1, 225.35 kHz |
-| CAN | bxCAN | FDCAN, classic frames, 500 kbit/s from an 80 MHz kernel clock (PLL1_Q) |
+| Knock | ADC3 + DMA2 S1, 218.75 kHz | ADC3 + DMA2 S1 via DMAMUX1, 225.35 kHz nominal, half of that on revision V silicon (DBGMCU_IDC REV_ID 0x2003, as rusEFI's `KNOCK_SAMPLE_RATE / (isStm32H7revisionV() ? 2 : 1)`); the rate is also measured for each window (samples over the microseconds it was open) and used when within 25 % of nominal |
+| CAN | bxCAN | FDCAN, classic frames, 500 kbit/s from an 80 MHz kernel clock (PLL1_Q); bit timing is rusEFI's NBTP word for 33.3k, 50k, 83.3k, 100k, 125k, 250k, 500k, 666k and 1M, a search for other rates; the clock calibration unit is left at reset as ChibiOS does |
 | SD | SPI v1 | SPI v2: one frame per transaction, 20 MHz |
 | USB | OTG FS at 0x50000000 | USB2 OTG FS at 0x40080000, same core; GCCFG without VBUS sense, B-session forced valid |
-| DFU | ROM at 0x1FFF0000 | ROM at 0x1FF09800 |
+| DFU | ROM at 0x1FFF0000 | ROM at 0x1FF09800; the USB OTG clocks are switched off before the reset, as rusEFI's `rebootNow` (the ROM DFU does not enumerate otherwise) |
 
 ## Flash tune storage
 
 The H7 flash is programmed in 256-bit words, each once: the ECC covers the whole word.
 The F4's record format (magic, length, page, CRC-32) is kept, padded to whole 32-byte
 words and written in one pass (`src/core/ce_flash256.c`, universal C, tested on the host
-against a flash model that fails on a second program of a word and on a power failure at
-every word of a save). Its magic is not written last as on the F4 (a word cannot be
-programmed twice), so a record cut short is rejected by its CRC.
+against a flash model that fails on a second program of a word, on a power failure at
+every word of a save, and on reading a half-programmed word). Its magic is not written
+last as on the F4 (a word cannot be programmed twice).
 
-A power failure while a word is being programmed can leave an ECC error that faults on
-read. Every flash access in `flash.c` is guarded by a magic in a no-init RAM word; if the
-CPU resets with it set, the next start erases the sector and boots on the defaults rather
-than faulting in a loop. The H7 RAMs carry ECC and are not initialised by hardware, so
-the no-init words (this guard, the DFU request) are read only if the reset was not a
-power-on or brown-out one (RCC_RSR, read and cleared at every start). As on the F4, a
-power failure between the erase and the first
-record of a full sector loses the tune.
+A record cut short by a power failure takes one of two forms. If the cut falls between
+words, the record is short and its CRC fails: the scan skips it and the previous record
+stays the tune. If it falls inside a word, that word is half programmed: on the chip it
+fails its ECC and **faults when read**, which resets the CPU (`Default_Handler`). The
+scan keeps a guard in no-init RAM, kept over a software reset: while it reads flash, the
+address of the slot it is reading. At the next start `ce_f256_boot` finds the guard set,
+tries once more (the reset might have had another cause), and if the same slot kills the
+CPU again, it reads the last valid record **before** that slot, erases the sector and
+writes that record back: the previous tune survives (two extra resets at boot, a second
+or so plus the erase). Only if the torn slot has no valid record before it does the board
+boot on the defaults. The guard covers flash reads only, not the erase or programming. A
+power failure between the erase and the end of the rewrite loses the tune, as on the F4
+for a full sector.
+
+The H7 RAMs carry ECC and are not initialised by hardware, so the no-init words (the
+guard, the DFU request) are read only if the reset was not a power-on or brown-out one
+(RCC_RSR, read and cleared at every start); at the first start they are written first.
+
+As rusEFI's `flash_int.cpp` does (`intFlashSetPVD`, `intFlashGetPVDStatus`), the
+programmable voltage detector is armed (PLS level 5) and the supply is checked before the
+erase and before every flash word: at low voltage the burn fails and nothing more is
+written.
 
 ## Verification
 

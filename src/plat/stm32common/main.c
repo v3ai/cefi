@@ -1,6 +1,8 @@
-/* main.c - cefi on an STM32F4 board: start-up, the 1 kHz loop, the tuner link,
- * CAN, the SD log, controller commands and the wideband flasher. Platform code
- * (C99). The engine logic itself is the universal-C core. */
+/* main.c - cefi on an STM32 board (F4 and H7 share it): start-up, the 1 kHz loop, the tuner
+ * link, CAN, the SD log, controller commands and the wideband flasher. Platform code
+ * (C99). The engine logic itself is the universal-C core. It touches no register, only
+ * the platform's hw.h, usb.h and board_cfg.h, which build.sh puts on the include path
+ * (-I src/plat/<platform>); that is why it lives here and not in a platform directory. */
 #include <string.h>
 #include "board_cfg.h"
 #include "hw.h"

@@ -9,7 +9,7 @@
 #include <stddef.h>
 
 void     hw_outputs_safe(void);       /* every output low, driver enable released */
-int      hw_clock_init(void);         /* 168 MHz; returns 0 if the crystal failed (HSI used) */
+int      hw_clock_init(void);         /* 400 MHz; returns 0 if the crystal or a PLL failed (HSI used) */
 unsigned hw_hse_mhz(void);            /* the crystal as measured at start-up, 0 if not */
 void     hw_init(void);               /* GPIO, timer, ADC (after the clock) */
 uint32_t hw_us(void);                 /* free-running microseconds */

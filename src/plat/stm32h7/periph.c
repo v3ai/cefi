@@ -105,7 +105,16 @@ uint32_t hw_din(uint32_t idle)
 /* ================================================================ knock (ADC3, DMA2 S1) */
 
 #define KN_MAX 1024u
-#define KN_FS  225352u      /* 16 MHz ADC clock / (64.5 sample + 6.5 SAR cycles at 12 bit) */
+/* 16 MHz ADC clock / (64.5 sample + 6.5 SAR cycles at 12 bit). Deviation from rusEFI
+   (software_knock.cpp: KNOCK_SAMPLE_RATE / (isStm32H7revisionV() ? 2 : 1)): on
+   revision V silicon (DBGMCU_IDC REV_ID 0x2003) the ADC runs at half this rate, so the
+   nominal rate is halved there. Beyond rusEFI, the rate is also measured per window (the
+   samples taken over the microseconds the window was open) and used when it is within
+   25 % of the nominal one, so a wrong guess about the silicon cannot skew the bands. */
+#define KN_FS_NOM  225352u
+#define KN_REV_V   0x2003u
+static uint32_t kn_fs_nom = KN_FS_NOM;
+static volatile uint32_t kn_t0[2], kn_us[2];
 /* DMA targets: the non-cacheable SRAM1 window (startup.c) */
 static uint16_t kn_buf[2][KN_MAX] __attribute__((section(".dma"), aligned(32)));
 static volatile int kn_cur, kn_active, kn_pos;
@@ -121,6 +130,8 @@ static void knock_init(void)
     if (!p_knock.port)
         return;
     pin_mode(p_knock, 3u, 0u, 0u);
+    if ((DBGMCU_IDCODE >> 16) == KN_REV_V)
+        kn_fs_nom = KN_FS_NOM / 2u;
     RCC_AHB4ENR |= 1u << 24;                       /* ADC3 */
     (void)RCC_AHB4ENR;
     ADC_CCR(ADC3_COMMON) = 2u << 18;               /* async clock (per_ck 64 MHz) / 4 = 16 MHz */
@@ -160,6 +171,7 @@ void hw_knock_window(int pos, int on)
         ADC_CFGR(ADC3_BASE) = 1u | (6u << 2) | (1u << 12) | (1u << 13);   /* DMA one shot, 12 bit, OVRMOD, CONT */
         ADC_CR(ADC3_BASE) |= 1u << 2;              /* ADSTART */
         kn_pos = pos;
+        kn_t0[b] = hw_us();
         kn_active = 1;
         return;
     }
@@ -168,6 +180,7 @@ void hw_knock_window(int pos, int on)
     ADC_CR(ADC3_BASE) |= 1u << 4;                  /* ADSTP: stop converting */
     for (t = 0; (ADC_CR(ADC3_BASE) & ((1u << 2) | (1u << 4))) && t < 100000u; t++)
         ;
+    kn_us[b] = hw_us() - kn_t0[b];
     kn_n[b] = KN_MAX - DMA2_S1NDTR;
     DMA2_S1CR = 0;
     kn_rpos[b] = pos;
@@ -183,7 +196,15 @@ void hw_knock_poll(void)
     for (b = 0; b < 2; b++) {
         if (kn_ready[b]) {
             __asm__ volatile ("" ::: "memory");
-            ce_knock_window(&eng, kn_rpos[b], (const p_u16 *)kn_buf[b], (int)kn_n[b], KN_FS);
+            uint32_t fs = kn_fs_nom, n = kn_n[b], us = kn_us[b];
+
+            if (n < KN_MAX && us >= 100u) {        /* a full buffer ended before the close: no rate */
+                uint32_t m = n * 1000000u / us;    /* n < 1024: no overflow */
+
+                if (m >= fs - fs / 4u && m <= fs + fs / 4u)
+                    fs = m;
+            }
+            ce_knock_window(&eng, kn_rpos[b], (const p_u16 *)kn_buf[b], (int)n, fs);
             kn_ready[b] = 0;
         }
     }
@@ -250,7 +271,10 @@ int hw_can_init(void)
     if (!can_wait(1u, 1u))
         return 0;
     FDCAN_CCCR(CANX) |= 1u << 1;                   /* CCE: configuration change */
-    FDCAN_CCFG = 0;                                /* CDIV = /1: the kernel clock is PLL1_Q = 80 MHz */
+    /* Deviation from nothing: like ChibiOS's FDCANv2 and rusEFI, the clock calibration
+       unit (FDCAN_CCFG) is left at its reset value (bypass, CDIV /1), so the kernel clock
+       PLL1_Q = 80 MHz is the time-quantum clock. An earlier version wrote 0 there, which
+       clears BCC (bypass) and could have switched to the calibration unit. */
     FDCAN_NBTP(CANX) = nbtp;                       /* 16 quanta of 125 ns, sample point 87.5 % */
     FDCAN_GFC(CANX) = 3u;                          /* RRFS, RRFE: drop remote frames; the rest to FIFO 0 */
     FDCAN_SIDFC(CANX) = 0;                         /* no filter elements */
@@ -859,6 +883,9 @@ void hw_reboot(int dfu)
     irq_disable();
     hw_outputs_safe();
     dfu_magic = dfu ? DFU_MAGIC : 0u;
+    if (dfu)    /* as rusEFI's rebootNow (stm32_common.cpp): the ROM DFU does not enumerate
+                   if the USB OTG clocks are left on over the reset */
+        RCC_AHB1ENR &= ~((1u << 25) | (1u << 27));   /* USB1OTGHSEN, USB2OTGFSEN */
     dsb();
     SCB_AIRCR = 0x05FA0004u;
     for (;;)
@@ -888,7 +915,12 @@ void hw_dfu_check(void)
 
     RCC_RSR = RSR_RMVF;
     ram_kept = (rsr & (RSR_POR | RSR_BOR)) != 0u ? 0u : 1u;
-    if (!ram_kept || dfu_magic != DFU_MAGIC)
+    if (!ram_kept) {                               /* first start: write the words (initialises their ECC) */
+        dfu_magic = 0;
+        h7_scan_guard_init();
+        return;
+    }
+    if (dfu_magic != DFU_MAGIC)
         return;
     dfu_magic = 0;
     {

@@ -13,10 +13,17 @@
  *  - the data cache sits in front of the flash: it is invalidated over the sector after
  *    every erase or program, or a read would return the old contents;
  *  - a power loss inside a word's programming can leave it with an ECC error that
- *    faults on read. Every scan is guarded: if the CPU resets while the guard is set (the
- *    magic is in a no-init RAM word, kept over a software reset), the next start erases
- *    the sector (the tune is lost, the board boots on defaults) instead of resetting in
- *    a loop on the same word. */
+ *    faults on read. The scan of the core keeps the address of the slot it reads in
+ *    no-init RAM (kept over a software reset) while it reads flash; ce_f256_boot, at the
+ *    next start, retries once and, if the same slot kills the CPU again, keeps the last
+ *    valid record before it, erases the sector and writes that record back (the
+ *    previous tune survives; only with no record before the torn one does the board
+ *    boot on defaults). The guard covers the flash reads only, not the erase or the
+ *    programming;
+ *  - as rusEFI's flash_int.cpp (intFlashWrite, intFlashErase) does, the programmable
+ *    voltage detector is armed (PLS level 5) and the supply checked before the erase
+ *    and before every flash word; at low voltage the burn fails and nothing more is
+ *    written. */
 #include "board_cfg.h"
 #include "hw.h"
 #include "ce_engine.h"
@@ -44,9 +51,36 @@
 #define SR_ERRORS  0x07EE0000u            /* WRPERR PGSERR STRBERR INCERR OPERR RDPERR RDSERR SNECCERR DBECCERR */
 #define CCR_ALL    0x0FEF0000u            /* EOP + every error flag */
 
-/* set while the flash is read or written; a reset inside it leaves the magic in RAM */
-#define SCAN_GUARD 0x5CA11AD0u
-__attribute__((section(".noinit"))) static volatile uint32_t scan_guard;
+/* the scan guard (ce_flash256.h): while a flash read is in progress its magic and the
+   slot being read are in no-init RAM */
+__attribute__((section(".noinit"))) static volatile ce_f256_guard scan_guard;
+
+/* from hw_dfu_check at the first start after power-on (the RAM has never been written) */
+void h7_scan_guard_init(void)
+{
+    ce_f256_guard_init(&scan_guard);
+}
+
+/* the programmable voltage detector, as rusEFI's intFlashSetPVD / intFlashGetPVDStatus:
+   threshold level 5 (PLS = 0b101, about 2.8 V), enabled; 1 if the supply is above it */
+#define PWR_PLS5  (5u << 5)
+#define PWR_PVDEN (1u << 4)
+#define PVDO      (1u << 4)
+
+static void pvd_arm(void)
+{
+    uint32_t t;
+
+    PWR_CR1 = (PWR_CR1 & ~(7u << 5)) | PWR_PLS5;
+    PWR_CR1 |= PWR_PVDEN;
+    for (t = hw_us(); hw_us() - t < 20u; )         /* (not in rusEFI) let the comparator settle */
+        ;
+}
+
+static int pvd_ok(void)
+{
+    return (PWR_CSR1 & PVDO) == 0u;
+}
 
 /* drop the data cache's copy of the tune sector (a clean line: nothing is written back) */
 static void invalidate_tune(void)
@@ -64,6 +98,9 @@ static void invalidate_tune(void)
 
 static int fl_unlock(void)
 {
+    pvd_arm();
+    if (!pvd_ok())
+        return 0;                                  /* low voltage: refuse to burn */
     if (FL_CR & CR_LOCK) {
         FL_KEYR = 0x45670123u;
         FL_KEYR = 0xCDEF89ABu;
@@ -92,6 +129,8 @@ static int fl_wait(uint32_t timeout_us)
 
 static int fl_erase(void)
 {
+    if (!pvd_ok())
+        return 0;
     FL_CR = CR_PSIZE | CR_SER | (TUNE_SECTOR << 8);
     FL_CR |= CR_START;
     dsb();
@@ -104,6 +143,8 @@ static int fl_program(uint32_t a, const uint32_t *w)
 {
     unsigned k;
 
+    if (!pvd_ok())                                 /* as rusEFI: checked before every word */
+        return 0;
     FL_CR = CR_PSIZE | CR_PG;
     isb();
     dsb();
@@ -158,35 +199,14 @@ static int op_program(void *ctx, p_u32 a, const p_u32 *w)
     return fl_program(a, x);
 }
 
-static const ce_f256_ops ops = { 0, op_rd32, op_begin, op_end, op_erase, op_program };
+static const ce_f256_ops ops = { 0, op_rd32, op_begin, op_end, op_erase, op_program, &scan_guard };
 
 int hw_tune_load(uint8_t *page, size_t n)
 {
-    int ok;
-
-    if (h7_ram_kept() && scan_guard == SCAN_GUARD) {   /* the last access never finished: a bad word */
-        scan_guard = 0;
-        if (fl_unlock()) {
-            (void)fl_erase();
-            FL_CR = CR_LOCK;
-        }
-        invalidate_tune();
-        return 0;
-    }
-    scan_guard = SCAN_GUARD;
-    dsb();
-    ok = ce_f256_load(&ops, TUNE_ADDR, TUNE_SIZE, page, n);
-    scan_guard = 0;
-    return ok;
+    return ce_f256_boot(&ops, TUNE_ADDR, TUNE_SIZE, page, n, h7_ram_kept());
 }
 
 int hw_tune_save(const uint8_t *page, size_t n)
 {
-    int ok;
-
-    scan_guard = SCAN_GUARD;
-    dsb();
-    ok = ce_f256_save(&ops, TUNE_ADDR, TUNE_SIZE, page, n);
-    scan_guard = 0;
-    return ok;
+    return ce_f256_save(&ops, TUNE_ADDR, TUNE_SIZE, page, n);
 }
