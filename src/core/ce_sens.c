@@ -837,9 +837,16 @@ void ce_sreg_inhibit_timeouts(ce_sreg *r, int inhibit)
     r->inhibit_timeouts = (p_u8)(inhibit ? 1 : 0);
 }
 
+/* cefi: a last_us that is ahead of the registry clock (posted from an interrupt after the
+   caller sampled the clock) is fresh, not 2^32 us old: only an age in (timeout, 2^31) counts. */
 static int stored_timed_out(const ce_sreg *r, const ce_sens *s)
 {
-    return s->timeout_us != 0 && !r->inhibit_timeouts && ce_time_since(r->now_us, s->last_us) > s->timeout_us;
+    p_u32 d;
+
+    if (s->timeout_us == 0 || r->inhibit_timeouts)
+        return 0;
+    d = ce_time_since(r->now_us, s->last_us);
+    return d > s->timeout_us && d < 0x80000000u;
 }
 
 void ce_sreg_time(ce_sreg *r, p_u32 now_us)
@@ -853,8 +860,12 @@ void ce_sreg_time(ce_sreg *r, p_u32 now_us)
     for (i = 0; i < CE_ST_COUNT; i++) {
         s = r->e[i].s;
         if (s && (s->kind == CE_SK_STORED || s->kind == CE_SK_FUNC) && s->result.ok
-            && stored_timed_out(r, s))
-            s->result = ce_sres_bad(CE_SC_TIMEOUT);
+            && stored_timed_out(r, s)) {
+            /* an interrupt may have posted since the check: re-check, and never overwrite a
+               fresher post (single-word reads; ce_sreg_time is the only writer of the latch) */
+            if (stored_timed_out(r, s))
+                s->result = ce_sres_bad(CE_SC_TIMEOUT);
+        }
     }
 }
 
@@ -1116,6 +1127,7 @@ void ce_freqsens_init(ce_freqsens *f, int type, p_u32 timeout_us)
     f->use_biquad = 1;
     f->active = 0;
     f->events = 0;
+    f->has_edge = 0;
 }
 
 int ce_freqsens_start(ce_freqsens *f, ce_sreg *r, ce_conv *conv, float filter_param)
@@ -1144,8 +1156,9 @@ void ce_freqsens_stop(ce_freqsens *f)
 void ce_freqsens_edge(ce_freqsens *f, p_u32 now_us)
 {
     float elapsed, frequency;
-    int first = (f->events == 0);
+    int first = !f->has_edge;
 
+    f->has_edge = 1;   /* cefi: a flag, not events == 0, which would wrap after 2^32 edges */
     f->events++;
     elapsed = elapsed_s_and_reset(&f->last_edge_us, !first, now_us);
     /* cefi: two edges in the same microsecond would divide by zero */

@@ -296,7 +296,9 @@ void ce_scfg_defaults(ce_scfg *c)
     c->pps_alpha = 1.0f;
     c->func_pair_split = 0.5f;
     pos_zero(&c->wastegate);
-    c->wastegate.open = 4.0f;
+    /* 5 V: setDefaultBaseEngine() sets 4.0 (default_base_engine.cpp:391) but
+       setDefaultEngineConfiguration() overwrites it with 5.0 (engine_configuration.cpp:561) */
+    c->wastegate.open = 5.0f;
     pos_zero(&c->idle_pos);
     c->idle_pos.closed = 0.0f;             /* PACK_MULT_VOLTAGE * 0 .. * 5 */
     c->idle_pos.open = 5000.0f;
@@ -340,6 +342,12 @@ static void sub_touch_clear(ce_sensors *S)
         S->subs[i].touched = 0;
 }
 
+static void cfg_error(ce_sensors *S, const char *msg)
+{
+    S->config_errors++;
+    S->last_config_error = msg;
+}
+
 /* SubscribeSensor: an existing subscription keeps its filter state across a reconfiguration
    unless the channel changed */
 static void sub_add(ce_sensors *S, int type, int ch, float cutoff_hz)
@@ -374,7 +382,9 @@ static void sub_add(ce_sensors *S, int type, int ch, float cutoff_hz)
     e->updated = 0;
     e->touched = 1;
     ce_biquad_init(&e->f);
-    (void)ce_biquad_lowpass(&e->f, S->cfg->adc_rate_hz, cutoff_hz);
+    /* rusEFI: criticalError("Invalid ADC low-pass parameters") */
+    if (ce_biquad_lowpass(&e->f, S->cfg->adc_rate_hz, cutoff_hz) < 0)
+        cfg_error(S, "Invalid ADC low-pass parameters");
 }
 
 static void sub_prune(ce_sensors *S)
@@ -459,6 +469,16 @@ void ce_sensors_adc(ce_sensors *S, int type, float mcu_volts, p_u32 now_us)
         ce_sens_post_raw(s, filtered, now_us);
 }
 
+void ce_sensors_adc_update(ce_sensors *S, float (*read_volts)(int ch, void *ctx), void *ctx,
+                           p_u32 now_us)
+{
+    int i;
+
+    for (i = 0; i < CE_ASUBS; i++)
+        if (S->subs[i].type != CE_ST_Invalid && S->subs[i].ch != 0)
+            ce_sensors_adc(S, S->subs[i].type, read_volts(S->subs[i].ch, ctx), now_us);
+}
+
 float ce_sensors_adc_volts(const ce_sensors *S, int type)
 {
     int i;
@@ -470,12 +490,6 @@ float ce_sensors_adc_volts(const ce_sensors *S, int type)
 }
 
 /* ================================================================ helpers */
-
-static void cfg_error(ce_sensors *S, const char *msg)
-{
-    S->config_errors++;
-    S->last_config_error = msg;
-}
 
 static void reg(ce_sensors *S, ce_sens *s)
 {
@@ -645,9 +659,12 @@ float ce_sensors_therm_resistance(const ce_sensors *S, int type)
 
 float ce_sensors_afr(ce_sensors *S, int idx, float mcu_volts, p_u32 now_us)
 {
-    const ce_afr_cfg *a = &S->cfg->afr;
+    const ce_afr_cfg *a;
     float volts, afr, line_a, line_b;
 
+    if (!S->cfg)                    /* before ce_sensors_start() */
+        return 0.0f;
+    a = &S->cfg->afr;
     if ((idx == 1 ? a->ch : a->ch2) == 0)
         return 0.0f;
     volts = mcu_volts * S->cfg->adc_divider;       /* adcGetScaledVoltage */
@@ -930,7 +947,7 @@ void ce_sensors_oss_edge(ce_sensors *S, p_u32 now_us)
 
 void ce_sensors_flex_edge(ce_sensors *S, p_u32 now_us, int level)
 {
-    if (S->cfg->flex_enabled)
+    if (S->cfg && S->cfg->flex_enabled)
         ce_flexsens_callback(&S->flex, now_us, level);
 }
 
