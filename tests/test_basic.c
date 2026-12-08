@@ -189,7 +189,7 @@ void test_cfg(void)
         }
     }
     CHECK(ok);
-    EQ(ce_cfg_nfields, 276);                       /* 274 + tune_layout, year_preset */
+    EQ(ce_cfg_nfields, 301);                       /* 274 + tune_layout, year_preset + 25 cam inputs (ce_tcam) */
 
     ce_cfg_defaults(&c);
     CHECK(ce_cfg_check(&c) == 0);

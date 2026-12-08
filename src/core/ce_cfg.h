@@ -80,6 +80,16 @@ P_BEGIN_DECLS
     "\"check engine lamp\", \"generic PWM 1\", \"generic PWM 2\", \"nitrous relay\", \"on while running\""
 #define CE_ONOFF "\"off\", \"on\""
 #define CE_POL   "\"active high\", \"active low\""
+/* rusEFI's vvt_mode_e names, shortened (C89 caps a string at 509 characters); the
+   modes cefi does not run (MAP sync, board-specific) are INVALID */
+#define CE_VVT_MODES "\"inactive\", \"single tooth\", \"2JZ 3 tooth\", \"Miata NB2\", " \
+    "\"4G69\", \"Bosch quick start\", \"4/1\", \"ST 170\", \"Barra 3+1\", \"Nissan VQ\", " \
+    "\"Honda K int\", \"MR18\", \"3A92\", \"INVALID\", \"Phaser V8\", " \
+    "\"Skyactiv\", \"Honda K exh\", \"VANOS\", \"4G63\", " \
+    "\"Coyote\", \"6G72\", \"Honda 600\", \"Mazda L\", \"dev\", \"HR12DDR in\", " \
+    "\"INVALID\", \"INVALID\", \"UZ 3 tooth\", \"Subaru 3-1-2-1\", \"INVALID\", \"INVALID\", " \
+    "\"6G75\", \"INVALID\", \"INVALID\", \"INVALID\", \"VK56DE\", \"Phaser V6\""
+#define CE_CAMS  "\"bank 1 intake\", \"bank 1 exhaust\", \"bank 2 intake\", \"bank 2 exhaust\""
 #define CE_AXES  "\"MAP\", \"TPS\", \"coolant\", \"intake air\", \"vehicle speed\""
 
 #define CE_CFG_SCALARS(X) \
@@ -190,6 +200,31 @@ P_BEGIN_DECLS
  X(vvt_offset,      S16, 1766, "deg",  "0.1",   "-360", "360",   1, "") \
  X(vvt_min_clt,     S16, 1768, "C",    "0.1",   "-40",  "120",   1, "") \
  X(vvt_min_rpm,     U16, 1770, "rpm",  "1",     "0",    "5000",  0, "") \
+ X(vvt_cam_mode1,   U08, 3708, "",     "",      "",     "",      0, CE_VVT_MODES) \
+ X(vvt_cam_mode2,   U08, 3709, "",     "",      "",     "",      0, CE_VVT_MODES) \
+ X(vvt_cam_sync,    U08, 3710, "",     "",      "",     "",      0, CE_CAMS) \
+ X(vvt_cam_inv,     U08, 3711, "",     "",      "",     "",      0, "\"normal\", \"invert intake cams\", \"invert exhaust cams\", \"invert both\"") \
+ X(vvt_cam_in1,     U08, 3727, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(vvt_cam_in2,     U08, 3728, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(vvt_cam_in3,     U08, 3729, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(vvt_cam_in4,     U08, 3730, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(vvt_cam_off1,    S16, 3712, "deg",  "0.1",   "-720", "1000",  1, "") \
+ X(vvt_cam_off2,    S16, 3714, "deg",  "0.1",   "-720", "1000",  1, "") \
+ X(vvt_cam_off3,    S16, 3716, "deg",  "0.1",   "-720", "1000",  1, "") \
+ X(vvt_cam_off4,    S16, 3718, "deg",  "0.1",   "-720", "1000",  1, "") \
+ X(vvt_cam_maxrpm,  U16, 3720, "rpm",  "1",     "0",    "12500", 0, "") \
+ X(vvt_cam_2jz_pos, U16, 3722, "deg",  "1",     "0",    "360",   0, "") \
+ X(vvt_cam_2jz_prec,U08, 3724, "deg",  "1",     "0",    "255",   0, "") \
+ X(vvt_cam_gap_on,  U08, 3725, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(vvt_cam_gap_n,   U08, 3726, "",     "1",     "0",    "4",     0, "") \
+ X(vvt_cam_gfrom1,  U16, 3732, "ratio","0.001", "0",    "20",    3, "") \
+ X(vvt_cam_gto1,    U16, 3740, "ratio","0.001", "0",    "20",    3, "") \
+ X(vvt_cam_gfrom2,  U16, 3734, "ratio","0.001", "0",    "20",    3, "") \
+ X(vvt_cam_gto2,    U16, 3742, "ratio","0.001", "0",    "20",    3, "") \
+ X(vvt_cam_gfrom3,  U16, 3736, "ratio","0.001", "0",    "20",    3, "") \
+ X(vvt_cam_gto3,    U16, 3744, "ratio","0.001", "0",    "20",    3, "") \
+ X(vvt_cam_gfrom4,  U16, 3738, "ratio","0.001", "0",    "20",    3, "") \
+ X(vvt_cam_gto4,    U16, 3746, "ratio","0.001", "0",    "20",    3, "") \
  X(boost_hz,        U16, 1772, "Hz",   "1",     "0",    "1000",  0, "") \
  X(boost_p,         U16, 1774, "%/kPa","0.001", "0",    "60",    3, "") \
  X(boost_i,         U16, 1776, "%/kPa/s","0.001","0",   "60",    3, "") \

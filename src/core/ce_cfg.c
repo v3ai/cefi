@@ -2,6 +2,7 @@
 #include <string.h>
 #include "ce_cfg.h"
 #include "ce_trigtab.h"
+#include "ce_tcam.h"
 #include "p_util.h"
 
 #define CE_X_SFIELD(name, type, off, u, sc, lo, hi, dg, opts) \
@@ -380,6 +381,9 @@ const char *ce_cfg_check(const ce_cfg *c)
         return "a controller's minimum is above its maximum";
     if (c->crank_dwell < 1000 || c->crank_dwell > c->max_dwell)
         return "cranking dwell must be 1 ms to the max dwell";
+    why = ce_tcam_check(c);
+    if (why != 0)
+        return why;
     return 0;
 }
 
