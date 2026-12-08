@@ -1,0 +1,286 @@
+/* test_ctlf.c - rusEFI's float PID (ce_ctlf) against the values of rusEFI's
+ * unit_tests/tests/test_pid.cpp at 4185dc5, plus the 3-D lookup and the blend tables. */
+#include "t.h"
+#include "ce_ctlf.h"
+
+static void cfg_set(ce_fpid_cfg *c, float p, float i, float d, float off, float period, float mn, float mx)
+{
+    c->p = p;
+    c->i = i;
+    c->d = d;
+    c->offset = off;
+    c->period_ms = period;
+    c->min_v = mn;
+    c->max_v = mx;
+}
+
+static void common_params(ce_fpid_cfg *c)
+{
+    cfg_set(c, 0.0f, 50.0f, 0.0f, 0.0f, 1.0f, 10.0f, 40.0f);
+}
+
+static void common_test(ce_fpid *pid)
+{
+    pid->i_term_max = 45.0f;
+    FLT_EQ(ce_fpid_out_period(pid, 50.0f, 0.0f), 12.5f);
+    FLT_EQ(pid->i_term, 12.5f);
+    FLT_EQ(ce_fpid_out_period(pid, 50.0f, 0.0f), 25.0f);
+    FLT_EQ(ce_fpid_out_period(pid, 50.0f, 0.0f), 37.5f);
+    FLT_EQ(pid->i_term, 37.5f);
+    FLT_EQ(ce_fpid_out_period(pid, 50.0f, 0.0f), 40.0f);
+    FLT_EQ(pid->i_term, 45.0f);
+}
+
+static void scheduled_p(void)
+{
+    ce_fpid_cfg c;
+    ce_fpid pid;
+    cfg_set(&c, 99.0f, 2.0f, 0.1f, 5.0f, 0.0f, -100.0f, 100.0f);
+    ce_fpid_init(&pid, &c, CE_FPID_PARALLEL);
+    /* error 2: P=6, I=0.4, D=2, offset=5 */
+    FLT_NEAR(ce_fpid_unclamped_pf(&pid, 12.0f, 10.0f, 0.1f, 3.0f), 13.4f, 0.0001f);
+    FLT_EQ(c.p, 99.0f);
+    FLT_NEAR(ce_fpid_unclamped_pf(&pid, 12.0f, 10.0f, 0.1f, 4.0f), 13.8f, 0.0001f);
+    ce_fpid_reset(&pid);
+    FLT_NEAR(ce_fpid_unclamped(&pid, 12.0f, 10.0f, 0.1f), 205.4f, 0.0001f);
+}
+
+static void basic(void)
+{
+    ce_fpid_cfg c;
+    ce_fpid pid;
+    cfg_set(&c, 50.0f, 0.5f, 0.0f, 0.0f, 1.0f, 10.0f, 90.0f);
+    ce_fpid_init(&pid, &c, CE_FPID_PARALLEL);
+    FLT_EQ(ce_fpid_out(&pid, 14.0f, 12.0f, 0.1f), 90.0f);
+    FLT_EQ(ce_fpid_out(&pid, 14.0f, 16.0f, 0.1f), 10.0f);
+    FLT_EQ(ce_fpid_out(&pid, 14.0f, 16.0f, 1.0f), 10.0f);
+    c.p = 29.0f; c.i = 0.0f; c.d = 0.0f;            /* updateFactors */
+    ce_fpid_reset(&pid);
+    FLT_EQ(ce_fpid_out(&pid, 14.0f, 16.0f, 1.0f), 10.0f);
+    FLT_EQ(ce_fpid_out(&pid, 14.0f, 16.0f, 1.0f), 10.0f);
+    FLT_EQ(ce_fpid_out(&pid, 14.0f, 16.0f, 1.0f), 10.0f);
+    cfg_set(&c, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 100.0f);
+    ce_fpid_reset(&pid);
+    FLT_EQ(ce_fpid_out_period(&pid, 50.0f, 0.0f), 50.0f);
+    FLT_EQ(pid.i_term, 0.0f);
+    FLT_EQ(ce_fpid_out_period(&pid, 50.0f, 70.0f), 0.0f);
+    FLT_EQ(pid.i_term, 0.0f);
+    FLT_EQ(ce_fpid_out_period(&pid, 50.0f, 70.0f), 0.0f);
+    FLT_EQ(ce_fpid_out_period(&pid, 50.0f, 50.0f), 0.0f);
+    FLT_EQ(pid.i_term, 0.0f);
+}
+
+static void limits(void)
+{
+    ce_fpid_cfg c;
+    ce_fpid pid;
+    common_params(&c);
+    ce_fpid_init(&pid, &c, CE_FPID_PARALLEL);
+    common_test(&pid);
+    ce_fpid_init(&pid, &c, CE_FPID_INDUSTRIAL);       /* industrialPidLimits */
+    common_test(&pid);
+}
+
+static void conditional(void)
+{
+    ce_fpid_cfg c;
+    ce_fpid legacy, lim;
+    int i;
+    float sign;
+
+    cfg_set(&c, 1.2f, 1.4f, 0.0f, 0.0f, 0.0f, -15.0f, 15.0f);
+    ce_fpid_init(&legacy, &c, CE_FPID_PARALLEL);
+    ce_fpid_init(&lim, &c, CE_FPID_PARALLEL);
+    lim.cond_integration = 1;
+    for (i = 0; i < 100; i++) {
+        FLT_EQ(ce_fpid_out(&legacy, 120.0f, 96.0f, 0.05f), 15.0f);
+        FLT_EQ(ce_fpid_out(&lim, 120.0f, 96.0f, 0.05f), 15.0f);
+    }
+    CHECK(legacy.i_term > 150.0f);
+    FLT_NEAR(lim.i_term, 0.0f, 0.0001f);
+    CHECK(ce_fpid_out(&lim, 120.0f, 125.0f, 0.05f) < 0.0f);
+    FLT_EQ(ce_fpid_out(&legacy, 120.0f, 125.0f, 0.05f), 15.0f);
+    ce_fpid_reset(&lim);
+    for (i = 0; i < 100; i++)
+        FLT_EQ(ce_fpid_out(&lim, 96.0f, 120.0f, 0.05f), -15.0f);
+    FLT_NEAR(lim.i_term, 0.0f, 0.0001f);
+    CHECK(ce_fpid_out(&lim, 120.0f, 115.0f, 0.05f) > 0.0f);
+
+    /* pidConditionalIntegrationTracksPdOffsetAndPartialStep */
+    for (i = 0; i < 2; i++) {
+        ce_fpid pid;
+        sign = i == 0 ? -1.0f : 1.0f;
+        cfg_set(&c, 1.0f, 2.0f, 0.5f, sign, 0.0f, -10.0f, 10.0f);
+        ce_fpid_init(&pid, &c, CE_FPID_PARALLEL);
+        pid.cond_integration = 1;
+        FLT_EQ(ce_fpid_out(&pid, sign * 2.0f, 0.0f, 0.5f), sign * 7.0f);
+        FLT_EQ(pid.i_term, sign * 2.0f);
+        FLT_EQ(ce_fpid_out(&pid, sign * 2.0f, 0.0f, 0.5f), sign * 7.0f);
+        FLT_EQ(pid.i_term, sign * 4.0f);
+        FLT_EQ(ce_fpid_out(&pid, sign * 3.0f, 0.0f, 0.5f), sign * 10.0f);
+        FLT_EQ(pid.i_term, sign * 5.0f);
+        FLT_EQ(pid.d_term, sign);
+        FLT_EQ(pid.prev_err, sign * 3.0f);
+        FLT_EQ(pid.output, sign * 10.0f);
+        FLT_EQ(pid.target, sign * 3.0f);
+        FLT_EQ(pid.input, 0.0f);
+    }
+
+    /* ...UnwindsWhileStillSaturated */
+    {
+        ce_fpid pid;
+        cfg_set(&c, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, -10.0f, 10.0f);
+        ce_fpid_init(&pid, &c, CE_FPID_PARALLEL);
+        pid.cond_integration = 1;
+        pid.i_term = 20.0f;
+        FLT_EQ(ce_fpid_out(&pid, 0.0f, 2.0f, 0.5f), 10.0f);
+        FLT_EQ(pid.i_term, 19.0f);
+        pid.i_term = -20.0f;
+        FLT_EQ(ce_fpid_out(&pid, 2.0f, 0.0f, 0.5f), -10.0f);
+        FLT_EQ(pid.i_term, -19.0f);
+    }
+    /* ...ReachesLimitWithIntegralOnly */
+    {
+        ce_fpid pid;
+        cfg_set(&c, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, -10.0f, 10.0f);
+        ce_fpid_init(&pid, &c, CE_FPID_PARALLEL);
+        pid.cond_integration = 1;
+        FLT_EQ(ce_fpid_out(&pid, 12.0f, 0.0f, 1.0f), 10.0f);
+        FLT_EQ(pid.i_term, 10.0f);
+        FLT_EQ(ce_fpid_out(&pid, 12.0f, 0.0f, 1.0f), 10.0f);
+        FLT_EQ(pid.i_term, 10.0f);
+        ce_fpid_reset(&pid);
+        FLT_EQ(ce_fpid_out(&pid, 0.0f, 12.0f, 1.0f), -10.0f);
+        FLT_EQ(pid.i_term, -10.0f);
+    }
+    /* ...RespectsChangedIntegralBounds */
+    {
+        ce_fpid pid;
+        cfg_set(&c, 2.0f, 1.0f, 0.0f, 0.0f, 0.0f, -10.0f, 10.0f);
+        ce_fpid_init(&pid, &c, CE_FPID_PARALLEL);
+        pid.cond_integration = 1;
+        pid.i_term = -20.0f;
+        pid.i_term_min = -2.0f;
+        pid.i_term_max = 2.0f;
+        FLT_EQ(ce_fpid_out(&pid, 20.0f, 0.0f, 1.0f), 10.0f);
+        FLT_EQ(pid.i_term, -2.0f);
+        pid.i_term = 20.0f;
+        FLT_EQ(ce_fpid_out(&pid, 0.0f, 20.0f, 1.0f), -10.0f);
+        FLT_EQ(pid.i_term, 2.0f);
+        c.p = 0.0f;
+        ce_fpid_reset(&pid);
+        FLT_EQ(ce_fpid_out(&pid, 5.0f, 0.0f, 1.0f), 2.0f);
+        FLT_EQ(pid.i_term, 2.0f);
+    }
+}
+
+static void industrial(void)
+{
+    ce_fpid_cfg c;
+    ce_fpid pid, pid0;
+    float v;
+    int i;
+
+    cfg_set(&c, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f, 0.0f, 100.0f);
+    ce_fpid_init(&pid, &c, CE_FPID_INDUSTRIAL);
+    ce_fpid_init(&pid0, &c, CE_FPID_PARALLEL);
+    pid.deriv_filter_loss = 0.0f;
+    pid.antiwindup_freq = 0.0f;
+    v = ce_fpid_out_period(&pid, 1.0f, 0.0f);
+    FLT_EQ(v, 100.0f);
+    for (i = 0; i < 10; i++) {
+        float normal = ce_fpid_out_period(&pid0, 1.0f, 0.0f);
+        FLT_EQ(normal, v);
+        v = ce_fpid_out_period(&pid, 1.0f, 0.0f);
+    }
+    ce_fpid_reset(&pid);
+    pid.deriv_filter_loss = 0.01f;
+    FLT_EQ(ce_fpid_out_period(&pid, 1.0f, 0.0f), 67.671669f);
+    FLT_EQ(ce_fpid_out_period(&pid, 1.0f, 0.0f), 45.4544487f);
+    FLT_EQ(ce_fpid_out_period(&pid, 1.0f, 0.0f), 30.6446342f);
+    ce_fpid_reset(&pid);
+    pid.deriv_filter_loss = 0.1f;
+    FLT_NEAR(ce_fpid_out_period(&pid, 1.0f, 0.0f), 10.5288095f, 1e-4f);
+    FLT_NEAR(ce_fpid_out_period(&pid, 1.0f, 0.0f), 10.0802946f, 1e-4f);
+    FLT_NEAR(ce_fpid_out_period(&pid, 1.0f, 0.0f), 9.65337563f, 1e-4f);
+    ce_fpid_reset(&pid);
+    pid.deriv_filter_loss = 0.0f;
+    pid.antiwindup_freq = 0.1f;
+    FLT_EQ(ce_fpid_out_period(&pid, 1.0f, 0.0f), 100.0f);
+    FLT_NEAR(pid.i_term, -0.0455025025f, 1e-4f);
+    FLT_NEAR(ce_fpid_out_period(&pid, 1.0f, 0.0f), 0.959497511f, 1e-4f);
+}
+
+/* interpolate3d on a 3 x 3 table: rows follow y, columns x */
+static void interp3d(void)
+{
+    static const float t[9] = { 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 9.0f };
+    static const float rb[3] = { 0.0f, 10.0f, 20.0f };
+    static const float cb[3] = { 100.0f, 200.0f, 300.0f };
+    FLT_EQ(ce_f3d(t, rb, 3, 0.0f, cb, 3, 100.0f), 1.0f);
+    FLT_EQ(ce_f3d(t, rb, 3, 5.0f, cb, 3, 150.0f), 3.0f);       /* the middle of the first cell */
+    FLT_EQ(ce_f3d(t, rb, 3, 99.0f, cb, 3, 999.0f), 9.0f);      /* clamped high */
+    FLT_EQ(ce_f3d(t, rb, 3, -5.0f, cb, 3, 0.0f), 1.0f);        /* clamped low */
+    FLT_EQ(ce_f3d(t, rb, 3, 10.0f, cb, 3, 200.0f), 5.0f);
+}
+
+/* calculateBlend: a table value scaled by the blend factor of the parameter */
+static void blend(void)
+{
+    ce_blend_cfg b;
+    ce_blend_res r;
+    int i;
+
+    ce_blend_zero(&b);
+    for (i = 0; i < CE_BLEND_N * CE_BLEND_N; i++)
+        b.table[i] = 10.0f;
+    for (i = 0; i < CE_BLEND_FACTOR; i++) {
+        b.blend_bins[i] = (float)i * 10.0f;
+        b.blend_values[i] = (float)i * 10.0f;        /* percent */
+    }
+    ce_blend_calc(&b, 3000.0f, 50.0f, 1, 40.0f, 0, 0.0f, &r);   /* disabled: GPPWM_Zero */
+    FLT_EQ(r.value, 0.0f);
+    b.param_on = 1;
+    ce_blend_calc(&b, 3000.0f, 50.0f, 1, 40.0f, 0, 0.0f, &r);
+    FLT_EQ(r.param, 40.0f);
+    FLT_EQ(r.bias, 40.0f);
+    FLT_EQ(r.value, 4.0f);                           /* 40 % of 10 */
+    FLT_EQ(r.y_axis, 50.0f);
+    ce_blend_calc(&b, 3000.0f, 50.0f, 0, 40.0f, 0, 0.0f, &r);   /* invalid parameter: zeros */
+    FLT_EQ(r.value, 0.0f);
+    b.yaxis_override = 1;
+    ce_blend_calc(&b, 3000.0f, 50.0f, 1, 40.0f, 1, 7.0f, &r);
+    FLT_EQ(r.y_axis, 7.0f);
+    ce_blend_calc(&b, 3000.0f, 50.0f, 1, 40.0f, 0, 7.0f, &r);
+    FLT_EQ(r.y_axis, 0.0f);                          /* value_or(0) */
+}
+
+/* PidCic: the I term is a moving average of 32 buckets, so it starts slowly */
+static void cic(void)
+{
+    ce_fpid_cfg c;
+    ce_fpid pid;
+    int i;
+    cfg_set(&c, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, -100.0f, 100.0f);
+    ce_fpid_init(&pid, &c, CE_FPID_CIC);
+    for (i = 0; i < 64; i++)
+        tf_mix(ce_fpid_out(&pid, 10.0f, 0.0f, 1.0f));
+    CHECK(pid.i_term > 0.0f);
+    ce_fpid_reset(&pid);
+    FLT_EQ(pid.i_term, 0.0f);
+    CHECK(ce_fpid_same(&pid, &c));
+    c.p = 1.0f;
+    CHECK(ce_fpid_same(&pid, &c));                   /* same cfg object: always the same */
+}
+
+void test_ctlf(void)
+{
+    scheduled_p();
+    basic();
+    limits();
+    conditional();
+    industrial();
+    interp3d();
+    blend();
+    cic();
+}

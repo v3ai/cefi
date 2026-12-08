@@ -71,6 +71,11 @@ int main(void)
     test_stim();
     test_board_miata();
     test_board_proteus();
+    test_ctlf();
+    test_boostx();
+    test_vvtx();
+    test_idlex();
+    test_igx();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);
     return t_fail ? 1 : 0;
