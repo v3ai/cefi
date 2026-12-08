@@ -100,6 +100,77 @@ static p_s32 exp_neg_q16(p_s32 x)
 
 #define CP(dst, src) memcpy(c->dst, src, sizeof(c->dst))
 
+/* The fuel models translated from rusEFI (ce_fuel.c): all off, so the factory fuel is
+   as before; the values are rusEFI's defaults (controllers/algo/defaults/default_fuel.cpp,
+   default_cranking.cpp, modules/wot_enrichment at 4185dc5) where it has them, so turning
+   a model on starts from rusEFI's numbers. */
+static const p_s16 ww_clt_bins[8] = { -400, -200, 0, 200, 400, 600, 800, 1000 };
+static const p_u8 ww_map_bins[8]  = { 10, 20, 30, 40, 50, 60, 70, 80 };
+static const p_u8 ww_tau_clt[8]   = { 145, 130, 117, 105, 90, 82, 75, 70 };
+static const p_u8 ww_tau_map[8]   = { 38, 55, 69, 86, 90, 95, 97, 100 };
+static const p_u8 ww_beta_clt[8]  = { 73, 66, 57, 46, 38, 31, 24, 19 };
+static const p_u8 ww_beta_map[8]  = { 21, 40, 60, 79, 85, 90, 95, 100 };
+/* cefi's own (rusEFI leaves these zero): air flow bins, kg/h, and the air-interpolation
+   line (0.098 at 0 .. 0.902 at 153.6 kg/h) at them */
+static const p_s16 tchg_bins[8]   = { 0, 25, 50, 75, 100, 125, 150, 200 };
+static const p_u8 tchg_vals[8]    = { 10, 23, 36, 49, 62, 75, 88, 90 };
+static const p_s16 ve_idle_load[4] = { 20, 30, 40, 60 };
+static const p_s16 ve_idle_rpm[4]  = { 600, 800, 1000, 1200 };
+
+static void fuel_models(ce_cfg *c)
+{
+    int i, j;
+
+    c->tchg_mode = 0;                      /* off: the intake air temperature, as before */
+    c->tchg_k_500_0 = 250;                 /* tChargeMinRpmMinTps 0.25 */
+    c->tchg_k_500_100 = 250;
+    c->tchg_k_8000_0 = 250;
+    c->tchg_k_8000_100 = 900;
+    c->tchg_coef_min = 98;
+    c->tchg_coef_max = 902;
+    c->tchg_flow_max = 1536;
+    c->tchg_incr = 10;                     /* 1 C/s */
+    c->tchg_decr = 125;                    /* 12.5 C/s */
+    for (i = 0; i < 8; i++) {
+        c->tchg_bins[i] = tchg_bins[i];
+        c->tchg_vals[i] = tchg_vals[i];
+        c->iat_fuel_bins[i] = iat_adv_bins[i];
+        c->iat_fuel[i] = 1000;             /* 100 %: no correction */
+        c->ww_clt_bins[i] = ww_clt_bins[i];
+        c->ww_map_bins[i] = ww_map_bins[i];
+        c->ww_tau_clt[i] = ww_tau_clt[i];
+        c->ww_tau_map[i] = ww_tau_map[i];
+        c->ww_beta_clt[i] = ww_beta_clt[i];
+        c->ww_beta_map[i] = ww_beta_map[i];
+        c->wot_time[i] = (p_s16)ce_muldiv(300L, (p_s32)i, 7L);   /* 0 .. 30 s */
+        c->wot_afr[i] = 0;
+        c->crank_tps_bins[i] = (p_s16)ce_muldiv(1000L, (p_s32)i, 7L); /* 0 .. 100 % */
+        c->crank_tps[i] = 100;             /* 1.00 */
+    }
+    c->iat_fuel_on = 0;
+    c->ww_tau = 0;                         /* tau or beta below 0.01: wall wetting off */
+    c->ww_beta = 0;
+    c->ww_complex = 0;
+    c->inj_nl_mode = 0;
+    c->inj_nl_below = 0;
+    c->inj_ford_slope = 0;
+    c->inj_ford_bp = 0;
+    c->wot_on = 0;
+    c->wot_tps = 900;                      /* smWotTpsThreshold 90 % */
+    c->crank_tps_on = 0;
+    /* idle VE: off; filled from the main VE table at its bins, so turning it on starts
+       from the same fuel */
+    c->ve_idle_on = 0;
+    for (i = 0; i < 4; i++) {
+        c->ve_idle_rpm[i] = (p_u8)(ve_idle_rpm[i] / 10);
+        c->ve_idle_load[i] = (p_u8)ve_idle_load[i];
+    }
+    for (j = 0; j < 4; j++)
+        for (i = 0; i < 4; i++)
+            c->ve_idle[j * 4 + i] = (p_s16)ce_interp2(c->ve_rpm, 16, c->ve_map, 16, c->ve, (p_s32)ve_idle_rpm[i],
+                                                      (p_s32)ve_idle_load[j] * 10L);
+}
+
 void ce_cfg_defaults(ce_cfg *c)
 {
     int r, m;
@@ -436,4 +507,5 @@ void ce_cfg_defaults(ce_cfg *c)
             c->gp2[m * 8 + r] = 0;
         }
     }
+    fuel_models(c);
 }

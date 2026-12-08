@@ -4,6 +4,7 @@
  * knock processing in ce_knock.c. See ce_engine.h for the call pattern. */
 #include "ce_engine.h"
 #include "p_util.h"
+#include "ce_fmath.h"
 
 /* Cylinders are indexed 0..n-1 (cylinder 1 is index 0). Injector and coil channel k
    belong to cylinder k; the platform maps channels to pins. The firing order gives
@@ -36,6 +37,7 @@ void ce_engine_init(ce_engine *e, const ce_cfg *cfg)
     e->baro10 = 1013;
     e->bench.out = -1;
     e->key_on = 1;
+    ce_fx_init(&e->fx);
     /* inputs start at their idle (inactive) levels until the platform reads them */
     e->din = (cfg->ac_sw_pol ? CE_DIN_AC : 0u) | (cfg->clutch_pol ? CE_DIN_CLUTCH : 0u) |
              (cfg->n2o_pol ? CE_DIN_N2O : 0u);
@@ -329,8 +331,9 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     else
         e->ase10 = 0;
 
-    /* air */
-    e->ve10 = ce_interp2(c->ve_rpm, 16, c->ve_map, 16, c->ve, (p_s32)rpm, load);
+    /* air: VE (or the idle VE table while idling), the charge temperature */
+    e->ve10 = ce_fx_idle_ve(e, ce_interp2(c->ve_rpm, 16, c->ve_map, 16, c->ve, (p_s32)rpm, load), load);
+    ce_fx_tcharge_update(e, dt);
     e->lam1000 = ce_interp2(c->lam_rpm, 8, c->lam_map, 8, c->lambda, (p_s32)rpm, load);
     e->wue10 = ce_interp1(c->wue_bins, c->wue, 8, e->clt10);
     if (c->load_mode == CE_LOAD_MAF)
@@ -338,7 +341,7 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     else if (c->load_mode == CE_LOAD_ALPHAN)
         air = sd_air_ug(c, e->ve10, e->baro10, e->iat10);
     else
-        air = sd_air_ug(c, e->ve10, e->map10, e->iat10);
+        air = sd_air_ug(c, e->ve10, e->map10, e->fx.tchg10);
 
     e->air_ug = air > (p_u64)0xFFFFFFFFUL ? 0xFFFFFFFFUL : (p_u32)air;
 
@@ -346,8 +349,11 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     stoich = (p_s32)c->stoich;
     if (c->flex_on)
         stoich += ce_muldiv((p_s32)c->flex_stoich - stoich, e->eth, 100L);
+    e->lam1000 = ce_fx_wot_lambda(e, e->lam1000, stoich);
     fuel = (p_s32)ce_fuel_air_us(c, air, stoich, e->lam1000);
     fuel = ce_muldiv(fuel, ce_clamp(e->wue10, 500L, 5000L), 1000L);
+    if (c->iat_fuel_on)
+        fuel = ce_muldiv(fuel, ce_fx_iat_corr(e), 1000L);
     fuel = ce_muldiv(fuel, (p_s32)1000 + e->ae10 + e->ase10, 1000L);
 
     /* overrun fuel cut */
@@ -371,6 +377,8 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     fuel = ce_muldiv(fuel, 1000L + e->stft10, 1000L);
     if (e->n2o)
         fuel = ce_muldiv(fuel, 1000L + (p_s32)c->n2o_fuel, 1000L);
+    /* wall wetting acts on the fuel mass, before the rail pressure compensation */
+    fuel = ce_fx_wall(e, fuel);
     /* returnless rail: the injector sees rail + baro - MAP; flow goes with its square root */
     if (c->fps_comp) {
         p_s32 dp = (p_s32)c->fps_rail + e->baro10 - e->map10;
@@ -379,12 +387,17 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
                                     (p_u64)1000u);
     }
     g->fuel_us = (p_u32)ce_clamp(fuel, 0L, 100000L);
+    /* each squirt through the injector's small-pulse correction */
+    g->seq_us = ce_fx_pulse(e, g->fuel_us);
+    g->batch_us = ce_fx_pulse(e, (g->fuel_us + 1u) / 2u);
     fuel = ce_clamp(ce_interp1(c->crank_bins, c->crank_pw, 8, e->clt10), 0L, 50000L);
     if (c->flex_on)
         fuel = ce_muldiv(fuel, ce_interp1(c->flex_bins, c->flex_crank, 8, e->eth), 1000L);
+    fuel = ce_clamp(ce_fx_crank_tps(e, fuel), 0L, 50000L);
     if (e->tps10 >= (p_s32)c->flood_tps)
         fuel = 0;                         /* flood clear: throttle open while cranking */
-    g->crank_us = (p_u32)fuel;
+    e->fx.crank_us = (p_u32)fuel;
+    g->crank_us = ce_fx_pulse(e, (p_u32)fuel);
     g->dead_us = (p_u32)ce_clamp(ce_interp1(c->dead_bins, c->dead, 8, e->vbat), 0L, 10000L);
     g->inj_end = ce_interp2(c->phase_rpm, 8, c->phase_map, 8, c->inj_phase, (p_s32)rpm, load) * 10L;
     g->ncyl = c->cylinders >= 1 && c->cylinders <= CE_NCYL_MAX ? c->cylinders : 0;
@@ -476,6 +489,8 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
                  e->tps10 >= (p_s32)c->launch_tps && rpm > (p_u32)c->nls_rpm);
     g->fuel_cut = cut_fuel;
     g->spark_cut = cut_spark;
+    /* wall film and fuel used, once per engine cycle */
+    ce_fx_cycle(e, dt, cut_fuel, e->dfco);
 
     /* everything else: idle, VVT, boost, alternator, fans, relays, PWM outputs */
     e->drivers = e->tune_ok && ms >= (p_u32)c->drv_delay * 10u;
@@ -783,10 +798,10 @@ static void schedule(ce_engine *e)
         return;
     if (g->inj_mode == CE_INJ_SEQ && full && !g->cranking) {
         evp = CE_CYCLE;
-        base = g->fuel_us;
+        base = g->seq_us;
     } else {
         evp = CE_REV;
-        base = g->cranking ? g->crank_us : (g->fuel_us + 1u) / 2u;
+        base = g->cranking ? g->crank_us : g->batch_us;
     }
     evp_us = ang_us(evp, sc);
     cap = evp_us * 9u / 10u;             /* 90 % duty at most */
@@ -899,4 +914,14 @@ void ce_engine_och(const ce_engine *e, unsigned char *b)
     put16(b, 96, e->load10);
     b[98] = e->log_status;
     b[99] = e->bench_status;
+    put16(b, 100, e->fx.tchg10);
+    put16(b, 102, e->fx.iat_corr10);
+    put16(b, 104, ce_f2i_round(e->fx.wall.film * 1000000.0f));
+    put16(b, 106, ce_f2i_round(e->fx.wall.corr * 1000000.0f));
+    put16(b, 108, ce_f2i_round(e->fx.wot_afr * 100.0f));
+    put16(b, 110, ce_f2i_round(e->fx.trip.rate * 100.0f));
+    p_store_u32le(b + 112, e->fx.trip.grams);
+    p_store_u32le(b + 116, e->fx.trip.meters);
+    p_store_u32le(b + 120, e->fx.trip.run_s);
+    p_store_u32le(b + 124, e->fx.trip.ign_s);
 }

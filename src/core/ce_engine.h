@@ -21,6 +21,7 @@
 #include "ce_trig.h"
 #include "ce_sched.h"
 #include "ce_ctl.h"
+#include "ce_fuel.h"
 
 P_BEGIN_DECLS
 
@@ -142,9 +143,19 @@ P_BEGIN_DECLS
  X(maf,         U16, 94, "g/s",  "0.1",   1) \
  X(load,        U16, 96, "",     "0.1",   1) \
  X(logStatus,   U08, 98, "",     "1",     0) \
- X(benchStatus, U08, 99, "",     "1",     0)
+ X(benchStatus, U08, 99, "",     "1",     0) \
+ X(tCharge,     S16, 100, "C",   "0.1",   1) \
+ X(iatFuelCorr, U16, 102, "%",   "0.1",   1) \
+ X(wallFuel,    U16, 104, "mg",  "0.001", 3) \
+ X(wallFuelCorr, S16, 106, "mg", "0.001", 3) \
+ X(wotAfrAdder, S16, 108, "AFR", "0.01",  2) \
+ X(fuelRate,    U16, 110, "g/s", "0.01",  2) \
+ X(fuelUsed,    U32, 112, "g",   "1",     0) \
+ X(tripDist,    U32, 116, "m",   "1",     0) \
+ X(engineRunTime, U32, 120, "s", "1",     0) \
+ X(ignOnTime,   U32, 124, "s",   "1",     0)
 
-#define CE_OCH_SIZE 100
+#define CE_OCH_SIZE 128
 
 typedef struct ce_och_field {
     const char *name, *type;
@@ -159,6 +170,8 @@ extern const int ce_och_nfields;
 /* what the interrupt code needs; computed in the main loop */
 typedef struct ce_targets {
     p_u32 fuel_us;       /* fuel per cylinder per cycle, without dead time */
+    p_u32 seq_us;        /* sequential squirt (fuel_us after the injector correction) */
+    p_u32 batch_us;      /* batch / simultaneous squirt: half of fuel_us, corrected */
     p_u32 crank_us;      /* cranking squirt, without dead time */
     p_u32 dead_us;
     p_s32 adv;           /* spark advance, cdeg BTDC (before per-cylinder trims) */
@@ -209,6 +222,7 @@ typedef struct ce_engine {
     p_u32 air_ug;        /* air per cylinder per cycle, micrograms */
     p_s32 aux[3];
     p_s32 ve10, lam1000, wue10, ae10, ase10;
+    ce_fuelst fx;        /* the fuel models translated from rusEFI (ce_fuel.c) */
     p_s32 lam_meas;      /* measured lambda x1000; valid when lam_ok */
     int lam_ok;
     p_u32 rpm;
@@ -313,6 +327,16 @@ void  ce_knock_window(ce_engine *e, int pos, const p_u16 *samples, int n, p_u32 
 /* inside the core: the auxiliary controls (ce_aux.c), run by ce_engine_slow */
 void  ce_aux_slow(ce_engine *e, p_u32 dt_ms);
 void  ce_knock_slow(ce_engine *e, p_u32 dt_ms);
+/* the fuel models translated from rusEFI (ce_fuel.c), in the order ce_engine_slow runs
+   them; each is neutral while its setting is off */
+void  ce_fx_tcharge_update(ce_engine *e, p_u32 dt_ms);  /* -> e->fx.tchg10 */
+p_s32 ce_fx_idle_ve(ce_engine *e, p_s32 ve10, p_s32 load);
+p_s32 ce_fx_wot_lambda(ce_engine *e, p_s32 lam1000, p_s32 stoich100);
+p_s32 ce_fx_iat_corr(ce_engine *e);                     /* 0.1 %, 1000 = none */
+p_s32 ce_fx_wall(ce_engine *e, p_s32 fuel_us);           /* the pulse with wall wetting */
+p_s32 ce_fx_crank_tps(ce_engine *e, p_s32 crank_us);
+p_u32 ce_fx_pulse(ce_engine *e, p_u32 base_us);          /* injector small-pulse correction */
+void  ce_fx_cycle(ce_engine *e, p_u32 dt_ms, int fuel_cut, int dfco);
 
 /* exposed for tests */
 p_u32 ce_fuel_us(const ce_cfg *c, p_s32 ve10, p_s32 map10, p_s32 iat10, p_s32 lam1000);

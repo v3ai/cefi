@@ -1,6 +1,7 @@
 /* ce_cfg.c - tune page encode/decode (universal C). */
 #include <string.h>
 #include "ce_cfg.h"
+#include "ce_fuel.h"
 #include "ce_trigtab.h"
 #include "ce_tcam.h"
 #include "p_util.h"
@@ -94,6 +95,15 @@ static void ce_cfg_unused(void)
 }
 
 static p_bool ascending(const p_s16 *v, int n)
+{
+    int i;
+    for (i = 1; i < n; i++)
+        if (v[i] <= v[i - 1])
+            return P_FALSE;
+    return P_TRUE;
+}
+
+static p_bool ascending_u8(const p_u8 *v, int n)
 {
     int i;
     for (i = 1; i < n; i++)
@@ -370,6 +380,21 @@ const char *ce_cfg_check(const ce_cfg *c)
         return "one output is assigned to two jobs (or is above 32)";
     if (c->load_mode == CE_LOAD_MAF && !ascending(c->maf_mv, 16))
         return "maf_mv bins must ascend";
+    /* the fuel models translated from rusEFI (ce_fuel.c): their bins only when used */
+    if (c->tchg_mode > CE_TCHG_TABLE || c->ww_complex > 1 || c->inj_nl_mode > CE_INJNL_FORD)
+        return "a list setting has an invalid value";
+    if (c->tchg_mode == CE_TCHG_TABLE && !ascending(c->tchg_bins, 8))
+        return "tchg_bins bins must ascend";
+    if (c->iat_fuel_on && !ascending(c->iat_fuel_bins, 8))
+        return "iat_fuel_bins bins must ascend";
+    if (c->ww_complex && (!ascending(c->ww_clt_bins, 8) || !ascending_u8(c->ww_map_bins, 8)))
+        return "ww_clt_bins and ww_map_bins bins must ascend";
+    if (c->wot_on && !ascending(c->wot_time, 8))
+        return "wot_time bins must ascend";
+    if (c->ve_idle_on && (!ascending_u8(c->ve_idle_rpm, 4) || !ascending_u8(c->ve_idle_load, 4)))
+        return "ve_idle_rpm and ve_idle_load bins must ascend";
+    if (c->crank_tps_on && !ascending(c->crank_tps_bins, 8))
+        return "crank_tps_bins bins must ascend";
     if (c->lambda_src == CE_LAM_ANALOG && c->lam_v1 == c->lam_v0)
         return "analog lambda calibration voltages are equal";
     if (c->fps_comp && (c->fps_ref < 1000 || c->fps_rail < 1000))
