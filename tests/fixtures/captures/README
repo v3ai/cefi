@@ -1,0 +1,20 @@
+Logic-analyzer and rusEFI tooth-log captures of real engines' trigger signals, used by
+tests/capture (build/trigcap, run by tests/captures_test.sh).
+
+Copied unchanged (byte for byte) from rusEFI at commit 4185dc5, (C) rusEFI contributors,
+GPL v3, where rusEFI's unit tests unit_tests/tests/trigger/test_real_*.cpp read them:
+
+  unit_tests/tests/trigger/resources/<same name>   all files here except the ones below
+  unit_tests/tests/ignition_injection/resources/hd-req-sync_3.csv
+                                                   hd-req-sync_3.csv
+  unit_tests/tests/trigger/resources/kawasaki_8-1_trigger_teeth_logs/
+      with spark plug/re_NN.teeth      kawasaki_8-1_with_spark_plug_re_NN.teeth (10 11 12)
+      without spark plug/re_NN.teeth   kawasaki_8-1_without_spark_plug_re_NN.teeth (18 19 20)
+  (renamed: no spaces or directories in fixture names)
+
+nb2_rev-d-1..4.csv (NB2 Miata) are in rusEFI's resources without a test at 4185dc5;
+tests/capture/captures.c checks them against values from running rusEFI's code on them.
+
+Not copied: captures only used by tests asserting the cam/VVT decoder (real-bmw-e90.teeth),
+and twelve_plus_one_long.csv (9.6 MB; its rusEFI test, realCas24Plus1.longTimeIdling, is
+empty) and 3000gt_cranking_*.csv (test_real_6g72_3000gt.cpp asserts nothing it can reach).
