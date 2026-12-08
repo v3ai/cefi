@@ -1,0 +1,598 @@
+/* ce_lua.c - the Lua runtime: heap, VM set-up, script loading, the periodic onTick call
+ * (universal C).
+ * Translated from rusEFI firmware/controllers/lua/lua.cpp (VM life cycle, luaProtectedCall,
+ * runOneLua, loadScript, doInteractive, strtof_rusefi), lua_heap.cpp (the heap: rusEFI
+ * allocates from a ChibiOS memory_heap_t, here a first-fit list over a caller-given
+ * block) and util/tinymt32.c + lua_hooks.cpp (random()) at 4185dc5, (C) rusEFI
+ * contributors, GPL v3. tinymt32 is (C) 2011 Mutsuo Saito, Makoto Matsumoto, Hiroshima
+ * University and The University of Tokyo, 3-clause BSD.
+ *
+ * Deviations from rusEFI:
+ *  - no thread: ce_lua_poll() is called from the main loop and does what one pass of
+ *    runOneLua()'s while loop does, when the tick period has elapsed; the sleep between
+ *    ticks became a deadline (setTickRate keeps its meaning)
+ *  - only the math library is opened, like rusEFI (loadLibraries); the base library is
+ *    not (rusEFI: "TODO: do we even need the base lib?")
+ *  - bindings are registered eagerly (rusEFI's default); its lazy native hook registry
+ *    (LUA_LAZY_NATIVE_HOOKS, lua_hooks_registry.cpp) is not translated
+ *  - a Lua panic (an API error outside any protected call, which cannot happen through
+ *    this file's entry points) longjmps out of the entry point and abandons the VM;
+ *    rusEFI sleeps forever in the panic handler
+ *  - efiPrintf and warning() go through host callbacks */
+#include <string.h>
+#include <stdio.h>
+#include "lua.h"
+#include "lauxlib.h"
+#include "lualib.h"
+#include "ce_lua.h"
+#include "ce_lua_int.h"
+
+/* ---- Lua's own output hooks (luaconf.h): nothing to write to on the controller ---- */
+void ce_lua_out(const char *s, size_t l)
+{
+    (void)s;
+    (void)l;
+}
+
+void ce_lua_err(const char *fmt, const char *p)
+{
+    (void)fmt;
+    (void)p;
+}
+
+/* ---- the heap ---- */
+typedef union ce_cell {
+    struct {
+        p_u32 size;       /* cells in this block, header included */
+        p_u32 next;       /* free blocks: index of the next free block (address order) */
+    } h;
+    double align;
+} ce_cell;
+
+#define CELL_END 0xFFFFFFFFUL
+
+void ce_lua_heap_init(ce_lua_heap *h, void *mem, size_t bytes)
+{
+    ce_cell *c = (ce_cell *)mem;
+    size_t n = bytes / sizeof(ce_cell);
+
+    h->mem = mem;
+    h->cells = n;
+    h->used_cells = 0;
+    h->peak_cells = 0;
+    h->denied = 0;
+    if (n < 2) {
+        h->cells = 0;
+        return;
+    }
+    c[0].h.size = 0;
+    c[0].h.next = 1;
+    c[1].h.size = (p_u32)(n - 1);
+    c[1].h.next = (p_u32)CELL_END;
+}
+
+static void heap_free(ce_lua_heap *h, void *p)
+{
+    ce_cell *c = (ce_cell *)h->mem;
+    p_u32 idx = (p_u32)((ce_cell *)p - c) - 1u;
+    p_u32 prev = 0, cur;
+
+    h->used_cells -= c[idx].h.size;
+    cur = c[0].h.next;
+    while (cur != CELL_END && cur < idx) {
+        prev = cur;
+        cur = c[cur].h.next;
+    }
+    c[idx].h.next = cur;
+    c[prev].h.next = idx;
+    if (cur != CELL_END && idx + c[idx].h.size == cur) {     /* merge with the next block */
+        c[idx].h.size += c[cur].h.size;
+        c[idx].h.next = c[cur].h.next;
+    }
+    if (prev != 0 && prev + c[prev].h.size == idx) {         /* merge with the previous one */
+        c[prev].h.size += c[idx].h.size;
+        c[prev].h.next = c[idx].h.next;
+    }
+}
+
+static void *heap_alloc(ce_lua_heap *h, size_t bytes)
+{
+    ce_cell *c = (ce_cell *)h->mem;
+    size_t need;
+    p_u32 prev = 0, cur;
+
+    if (h->cells == 0 || bytes > (size_t)h->cells * sizeof(ce_cell))
+        return NULL;
+    need = (bytes + sizeof(ce_cell) - 1u) / sizeof(ce_cell) + 1u;
+    cur = c[0].h.next;
+    while (cur != CELL_END) {
+        if (c[cur].h.size >= need) {
+            if (c[cur].h.size - need >= 2u) {               /* split */
+                p_u32 rest = cur + (p_u32)need;
+
+                c[rest].h.size = c[cur].h.size - (p_u32)need;
+                c[rest].h.next = c[cur].h.next;
+                c[cur].h.size = (p_u32)need;
+                c[prev].h.next = rest;
+            } else {
+                c[prev].h.next = c[cur].h.next;
+            }
+            h->used_cells += c[cur].h.size;
+            if (h->used_cells > h->peak_cells)
+                h->peak_cells = h->used_cells;
+            return &c[cur + 1u];
+        }
+        prev = cur;
+        cur = c[cur].h.next;
+    }
+    h->denied++;
+    return NULL;
+}
+
+/* lua_Alloc. rusEFI's luaHeapAlloc: free when nsize is 0; shrinking never fails */
+void *ce_lua_heap_alloc(void *ud, void *ptr, size_t osize, size_t nsize)
+{
+    ce_lua_heap *h = (ce_lua_heap *)ud;
+    ce_cell *c = (ce_cell *)h->mem;
+    void *n;
+    size_t cap;
+
+    if (nsize == 0) {
+        if (ptr != NULL)
+            heap_free(h, ptr);
+        return NULL;
+    }
+    if (ptr == NULL)
+        return heap_alloc(h, nsize);
+    cap = ((size_t)c[(p_u32)((ce_cell *)ptr - c) - 1u].h.size - 1u) * sizeof(ce_cell);
+    if (nsize <= cap)
+        return ptr;
+    n = heap_alloc(h, nsize);
+    if (n == NULL)
+        return NULL;
+    memcpy(n, ptr, osize < nsize ? osize : nsize);
+    heap_free(h, ptr);
+    return n;
+}
+
+size_t ce_lua_heap_used(const ce_lua_heap *h)
+{
+    return h->used_cells * sizeof(ce_cell);
+}
+
+size_t ce_lua_heap_size(const ce_lua_heap *h)
+{
+    return h->cells * sizeof(ce_cell);
+}
+
+/* ---- strtof_rusefi: Lua's string to number (lua.cpp) ----
+   "technically non-compliant, but only used for lua float parsing: doesn't properly
+   handle very small and very large numbers, and doesn't parse 1.3e5 at all" */
+float strtof_rusefi(const char *str, char **end)
+{
+    int after = 0;
+    float div = 1.0f;
+    float ipart = 0.0f, fpart = 0.0f;
+
+    if (end != NULL)
+        *end = (char *)str;
+    while (*str != '\0') {
+        char ch = *str;
+
+        if (ch >= '0' && ch <= '9') {
+            float d = (float)(ch - '0');
+
+            if (!after) {
+                ipart = 10.0f * ipart + d;
+            } else {
+                fpart = 10.0f * fpart + d;
+                div *= 10.0f;
+            }
+        } else if (ch == '.') {
+            after = 1;
+        } else {
+            break;
+        }
+        str++;
+        if (end != NULL)
+            *end = (char *)str;
+    }
+    return ipart + fpart / div;
+}
+
+/* ---- random(): tinymt32 as rusEFI uses it ----
+   rusEFI never sets the generator's mat1, mat2 and tmat (a static, so zero); the same
+   here, so random() gives rusEFI's numbers. */
+static void rng_next(p_u32 *s)
+{
+    p_u32 x, y;
+
+    y = s[3];
+    x = (s[0] & 0x7fffffffUL) ^ s[1] ^ s[2];
+    x ^= (x << 1) & 0xFFFFFFFFUL;
+    y ^= (y >> 1) ^ x;
+    s[0] = s[1];
+    s[1] = s[2];
+    s[2] = (x ^ (y << 10)) & 0xFFFFFFFFUL;
+    s[3] = y;
+}
+
+void ce_lua_rng_seed(ce_lua *rt, p_u32 seed)
+{
+    p_u32 *s = rt->rng;
+    p_u32 i;
+
+    s[0] = seed;
+    s[1] = s[2] = s[3] = 0;
+    for (i = 1; i < 8; i++) {
+        p_u32 p = s[(i - 1) & 3u];
+
+        s[i & 3u] ^= (i + 1812433253UL * (p ^ (p >> 30))) & 0xFFFFFFFFUL;
+    }
+    if ((s[0] & 0x7fffffffUL) == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0) {
+        s[0] = 'T';
+        s[1] = 'I';
+        s[2] = 'N';
+        s[3] = 'Y';
+    }
+    for (i = 0; i < 8; i++)
+        rng_next(s);
+}
+
+float ce_lua_random(ce_lua *rt)
+{
+    p_u32 t0, t1;
+
+    rng_next(rt->rng);
+    t0 = rt->rng[3];
+    t1 = (rt->rng[0] + (rt->rng[2] >> 8)) & 0xFFFFFFFFUL;
+    t0 ^= t1;
+    return (float)(t0 >> 8) * (1.0f / 16777216.0f);
+}
+
+/* ---- the runtime ---- */
+ce_lua *ce_lua_of(lua_State *L)
+{
+    return *(ce_lua **)lua_getextraspace(L);
+}
+
+p_u32 ce_lua_now(ce_lua *rt)
+{
+    return rt->host.now_us != NULL ? rt->host.now_us(rt->host.ctx) : 0;
+}
+
+static void warn(ce_lua *rt, const char *what, const char *msg)
+{
+    char b[160];
+
+    sprintf(b, "Lua %.40s: %.100s", what, msg);
+    strncpy(rt->last_error, msg, sizeof rt->last_error - 1u);
+    rt->last_error[sizeof rt->last_error - 1u] = '\0';
+    if (rt->host.warning != NULL)
+        rt->host.warning(rt->host.ctx, b);
+}
+
+/* rusEFI luaProtectedCall(): a zero-upvalue C function and a light userdata do not
+   allocate; no message handler (a traceback could need memory) */
+int ce_lua_pcall(ce_lua *rt, lua_CFunction cb, void *context, const char *what)
+{
+    lua_State *L = rt->L;
+
+    lua_pushcfunction(L, cb);
+    lua_pushlightuserdata(L, context);
+    if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
+        /* only read an existing string: converting a number could allocate when we are
+           already out of memory */
+        const char *m = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1)
+                                                       : "non-string error";
+
+        warn(rt, what, m);
+        lua_pop(L, 1);
+        return 0;
+    }
+    return 1;
+}
+
+static int on_panic(lua_State *L)
+{
+    ce_lua *rt = ce_lua_of(L);
+    const char *m = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "non-string error";
+
+    warn(rt, "panic", m);
+    if (rt->in_panic_scope)
+        longjmp(rt->panic, 1);
+    return 0;                  /* Lua aborts */
+}
+
+/* rusEFI lua_setTickRate: 1..2000 Hz (clamped) */
+static int lua_set_tick_rate(lua_State *L)
+{
+    ce_lua *rt = ce_lua_of(L);
+    float f = luaL_checknumber(L, 1);
+
+    if (!(f >= 1.0f))
+        f = 1.0f;
+    if (f > 2000.0f)
+        f = 2000.0f;
+    if (f > 150.0f && !rt->cfg->can_rx_workaround && rt->host.print != NULL)
+        rt->host.print(rt->host.ctx, "LUA luaCanRxWorkaround recommended at high tick rate!");
+    rt->env.tick_period_us = (int)(1000000.0f / f);
+    return 0;
+}
+
+/* rusEFI initializeLuaState(): runs inside a protected call so that an allocation
+   failure while registering cannot be fatal */
+static int init_state(lua_State *L)
+{
+    luaL_requiref(L, LUA_MATHLIBNAME, luaopen_math, 1);
+    lua_pop(L, 1);
+    lua_register(L, "setTickRate", lua_set_tick_rate);
+    ce_lua_register_hooks(L);
+    ce_lua_register_classes(L);
+    lua_gc(L, LUA_GCCOLLECT, 0);
+    /* https://www.lua.org/manual/5.4/manual.html#2.5.1 */
+    lua_gc(L, LUA_GCINC, 50, 1000, 9);
+    return 0;
+}
+
+void ce_lua_env_reset(ce_lua_env *e)
+{
+    int i;
+
+    memset(e, 0, sizeof *e);
+    e->timing_mult = 1.0f;
+    e->fuel_mult = 1.0f;
+    e->boost_target_mult = 1.0f;
+    e->can_tx_enabled = 1;
+    e->tick_period_us = 5000;
+    for (i = 0; i < CE_LUA_NGAUGE; i++)
+        e->gauge_valid[i] = 0;
+}
+
+void ce_lua_init(ce_lua *rt, void *heap, size_t heap_bytes, const ce_lua_host *host,
+                 ce_lua_cfg *cfg)
+{
+    memset(rt, 0, sizeof *rt);
+    if (host != NULL)
+        rt->host = *host;
+    rt->cfg = cfg;
+    ce_lua_heap_init(&rt->heap, heap, heap_bytes);
+    ce_lua_env_reset(&rt->env);
+    ce_lua_rng_seed(rt, 1534525UL);       /* rusEFI: tinymt32_init(&tinymt, 1534525) */
+}
+
+void ce_lua_stop(ce_lua *rt)
+{
+    if (rt->L != NULL) {
+        if (setjmp(rt->panic) == 0) {
+            rt->in_panic_scope = 1;
+            lua_close(rt->L);
+        }
+        rt->in_panic_scope = 0;
+        rt->L = NULL;
+    }
+    /* rusEFI: memory still used after teardown is a leak; reset the heap so the next
+       run does not overflow */
+    if (ce_lua_heap_used(&rt->heap) != 0)
+        ce_lua_heap_init(&rt->heap, rt->heap.mem, ce_lua_heap_size(&rt->heap));
+    /* resetLua(): de-init pins, forget the CAN filters, put the adjustments back */
+    ce_lua_can_reset(rt);
+    if (rt->host.pwm_stop_all != NULL)
+        rt->host.pwm_stop_all(rt->host.ctx);
+    ce_lua_env_reset(&rt->env);
+    rt->started = 0;
+    rt->loaded_ok = 0;
+}
+
+/* rusEFI doString(): the chunk name is not the script (lua_chunk_name) */
+static int do_string(lua_State *L, const char *script, const char *name)
+{
+    int status = luaL_loadbufferx(L, script, strlen(script), name, "t");
+
+    return status == LUA_OK ? lua_pcall(L, 0, LUA_MULTRET, 0) : status;
+}
+
+static int start_inner(ce_lua *rt, const char *script)
+{
+    lua_State *L;
+    int status;
+
+    L = lua_newstate(ce_lua_heap_alloc, &rt->heap);
+    if (L == NULL) {
+        warn(rt, "start", "Failed to start Lua interpreter: not enough memory");
+        return 0;
+    }
+    *(ce_lua **)lua_getextraspace(L) = rt;
+    rt->L = L;
+    lua_atpanic(L, on_panic);
+    if (!ce_lua_pcall(rt, init_state, NULL, "initialization failed")) {
+        /* a half-registered VM is not usable: close it, wait for a reset */
+        lua_close(L);
+        rt->L = NULL;
+        return 0;
+    }
+    rt->env.tick_period_us = 5000;      /* "Reset default tick rate" */
+    status = do_string(L, script, "@script.lua");
+    if (status != LUA_OK) {
+        const char *m = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "non-string error";
+
+        if (status == LUA_ERRMEM)
+            warn(rt, "script", "script loading failed: not enough memory");
+        else
+            warn(rt, "script", m);
+        lua_pop(L, 1);
+        return 0;
+    }
+    lua_settop(L, 0);
+    return 1;
+}
+
+int ce_lua_start(ce_lua *rt, const char *script)
+{
+    int ok = 0;
+
+    ce_lua_stop(rt);
+    rt->needs_reset = 0;
+    rt->failed = 0;
+    if (setjmp(rt->panic) == 0) {
+        rt->in_panic_scope = 1;
+        ok = start_inner(rt, script != NULL ? script : "");
+    } else {
+        rt->L = NULL;
+        ok = 0;
+    }
+    rt->in_panic_scope = 0;
+    if (!ok) {
+        /* the VM, if there is one, is dropped; the heap may hold its pieces */
+        if (rt->L != NULL) {
+            lua_close(rt->L);
+            rt->L = NULL;
+        }
+        ce_lua_heap_init(&rt->heap, rt->heap.mem, ce_lua_heap_size(&rt->heap));
+        rt->failed = 1;
+        return 0;
+    }
+    rt->started = 1;
+    rt->loaded_ok = 1;
+    rt->next_tick_us = ce_lua_now(rt);
+    return 1;
+}
+
+void ce_lua_reset(ce_lua *rt)
+{
+    rt->needs_reset = 1;
+}
+
+int ce_lua_interactive(ce_lua *rt, const char *line)
+{
+    if (rt->interactive_pending)
+        return 0;
+    strncpy(rt->interactive, line, sizeof rt->interactive - 1u);
+    rt->interactive[sizeof rt->interactive - 1u] = '\0';
+    rt->interactive_pending = 1;
+    return 1;
+}
+
+/* rusEFI doInteractive(): run the pending console command, print what it returns */
+static void do_interactive(ce_lua *rt)
+{
+    lua_State *L = rt->L;
+    char b[160];
+    int status;
+
+    if (!rt->interactive_pending)
+        return;
+    status = do_string(L, rt->interactive, "@interactive.lua");
+    if (status == LUA_OK) {
+        if (lua_isinteger(L, -1))
+            sprintf(b, "LUA interactive returned integer: %ld", (long)lua_tointeger(L, -1));
+        else if (lua_isnumber(L, -1))
+            sprintf(b, "LUA interactive returned number: %.60s", lua_tostring(L, -1));
+        else if (lua_isstring(L, -1))
+            sprintf(b, "LUA interactive returned string: '%.60s'", lua_tostring(L, -1));
+        else if (lua_isboolean(L, -1))
+            sprintf(b, "LUA interactive returned bool: %s", lua_toboolean(L, -1) ? "true" : "false");
+        else if (lua_isnil(L, -1))
+            sprintf(b, "LUA interactive returned nil.");
+        else
+            sprintf(b, "LUA interactive returned nothing.");
+    } else {
+        if (status == LUA_ERRMEM)
+            warn(rt, "interactive", "command failed: not enough memory");
+        sprintf(b, "LUA interactive error: %.100s",
+                lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "non-string error");
+    }
+    if (rt->host.print != NULL)
+        rt->host.print(rt->host.ctx, b);
+    rt->interactive_pending = 0;
+    lua_settop(L, 0);
+}
+
+/* rusEFI invokeTickCallback(): the global lookup can allocate, so it is inside the same
+   protected call as onTick */
+static int tick_cb(lua_State *L)
+{
+    lua_getglobal(L, "onTick");
+    if (lua_isnil(L, -1))
+        return 0;
+    lua_call(L, 0, 0);
+    return 0;
+}
+
+static void poll_inner(ce_lua *rt, p_u32 now_us)
+{
+    p_u32 end;
+
+    /* "First, process any pending can RX messages" */
+    rt->rx_total += (unsigned long)ce_lua_can_process(rt);
+    do_interactive(rt);
+    if ((p_s32)(now_us - rt->next_tick_us) < 0)
+        return;
+    ce_lua_pcall(rt, tick_cb, NULL, "onTick failed");
+    lua_settop(rt->L, 0);
+    end = ce_lua_now(rt);
+    rt->env.last_cycle_us = end - now_us;
+    if (rt->env.last_cycle_us > rt->env.max_cycle_us)
+        rt->env.max_cycle_us = rt->env.last_cycle_us;
+    rt->env.invocations++;
+    rt->next_tick_us = now_us + (p_u32)rt->env.tick_period_us;
+}
+
+void ce_lua_poll(ce_lua *rt, p_u32 now_us)
+{
+    if (rt->needs_reset)
+        ce_lua_start(rt, rt->cfg->script);
+    else if (!rt->started && !rt->failed)
+        ce_lua_start(rt, rt->cfg->script);
+    if (!rt->started)
+        return;
+    if (setjmp(rt->panic) == 0) {
+        rt->in_panic_scope = 1;
+        poll_inner(rt, now_us);
+    } else {
+        rt->L = NULL;
+        rt->started = 0;
+        rt->failed = 1;
+        ce_lua_heap_init(&rt->heap, rt->heap.mem, ce_lua_heap_size(&rt->heap));
+    }
+    rt->in_panic_scope = 0;
+}
+
+/* rusEFI runScript() / testLuaReturnsNumber(): a fresh VM, run the chunk, call testFunc */
+static int run_number_inner(ce_lua *rt, const char *script, float *out)
+{
+    lua_State *L;
+    int status;
+
+    if (!ce_lua_start(rt, script))
+        return 1;
+    L = rt->L;
+    lua_getglobal(L, "testFunc");
+    if (lua_isnil(L, -1)) {
+        strcpy(rt->last_error, "Failed to find function testFunc");
+        return 2;
+    }
+    status = lua_pcall(L, 0, 1, 0);
+    if (status != LUA_OK) {
+        const char *m = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "non-string error";
+
+        strncpy(rt->last_error, m, sizeof rt->last_error - 1u);
+        return 3;
+    }
+    if (!lua_isnumber(L, -1)) {
+        strcpy(rt->last_error, "Returned value is not a number");
+        return 4;
+    }
+    *out = lua_tonumber(L, -1);
+    return 0;
+}
+
+int ce_lua_run_number(ce_lua *rt, const char *script, float *out)
+{
+    int r;
+
+    rt->last_error[0] = '\0';
+    r = run_number_inner(rt, script, out);
+    ce_lua_stop(rt);
+    return r;
+}

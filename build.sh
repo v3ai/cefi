@@ -49,6 +49,34 @@ TESTS=$(ls tests/*.c)
 # rusEFI's real-engine trigger capture tests (host program build/trigcap, stdio)
 CAPTURE=$(ls tests/capture/*.c)
 
+# Lua scripting (src/lua): the Lua 5.4 interpreter as standard C (src/lua/l*.c, built with
+# its own warning set LWARN, see lua_objs) and cefi's runtime and bindings
+# (src/lua/ce_lua*.c, built like the core). LUA=0 leaves it all out of the host tests and
+# the Cortex-M4 test; LUA_FW=1 builds it into the firmware (LUA_HEAP bytes of heap).
+LUA=${LUA:-1}
+LUA_STD="-DLUA_USE_C89 -DLUA_USE_JUMPTABLE=0"
+if [ "$LUA" = 1 ]; then
+    LUAFLAGS="-DCE_LUA $LUA_STD -Isrc/lua"
+    LUA_CE=$(ls src/lua/ce_lua*.c)
+    LUA_LIB=$(ls src/lua/l*.c)
+else
+    LUAFLAGS=""
+    LUA_CE=""
+    LUA_LIB=""
+fi
+# the interpreter is C89 and pedantic, but not held to -Wconversion: it is not cefi's code
+LWARN="-Wall -Wextra -pedantic-errors -Werror"
+
+# lua_objs <compiler> <dir> <flags>: the interpreter's objects in <dir>
+lua_objs() {
+    mkdir -p "$2"
+    rm -f "$2"/*.o
+    for f in $LUA_LIB; do
+        # shellcheck disable=SC2086
+        $1 -std=c89 $LUA_STD $LWARN $FPFLAGS $3 -Isrc/lua -c "$f" -o "$2/$(basename "$f" .c).o"
+    done
+}
+
 find_cross() {
     if command -v "${CROSS}gcc" >/dev/null 2>&1; then
         return 0
@@ -66,8 +94,13 @@ find_cross() {
 
 host_test() {
     mkdir -p build/host
+    LUAOBJ=
+    if [ "$LUA" = 1 ]; then
+        lua_objs "$CC" build/host/lua "-O2 -g"
+        LUAOBJ=$(ls build/host/lua/*.o)
+    fi
     # shellcheck disable=SC2086
-    $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core $CORE $TESTS -o build/host/cefi_test
+    $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core $LUAFLAGS $CORE $TESTS $LUA_CE $LUAOBJ -o build/host/cefi_test -lm
     ./build/host/cefi_test | tee build/host/test.out
 }
 
@@ -76,7 +109,10 @@ strict() {
         command -v $c >/dev/null 2>&1 || { echo "strict: $c not found, skipped"; continue; }
         for s in c89 c99 c11 c17 c2x; do
             # shellcheck disable=SC2086
-            $c -std=$s $CWARN -Isrc/core -fsyntax-only $CORE $TESTS
+            $c -std=$s $CWARN -Isrc/core $LUAFLAGS -fsyntax-only $CORE $TESTS $LUA_CE
+            # the interpreter: standard C under its own warning set (no -Wconversion)
+            # shellcheck disable=SC2086
+            [ -z "$LUA_LIB" ] || $c -std=$s $LUA_STD $LWARN -Isrc/lua -fsyntax-only $LUA_LIB
             # shellcheck disable=SC2086
             $c -std=$s $CWARN -Isrc/core -Itests/capture -fsyntax-only $CAPTURE
             printf '%s ' "$c/$s"
@@ -94,7 +130,7 @@ strict() {
         mkdir -p build/host
         # shellcheck disable=SC2086
         gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,address -fno-sanitize-recover=all \
-            -Isrc/core $CORE $TESTS -o build/host/cefi_test_san
+            -Isrc/core $LUAFLAGS $CORE $TESTS $LUA_CE $LUA_LIB -o build/host/cefi_test_san -lm
         ./build/host/cefi_test_san | tail -2
         # shellcheck disable=SC2086
         gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,address -fno-sanitize-recover=all \

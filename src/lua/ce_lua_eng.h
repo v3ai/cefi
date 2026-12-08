@@ -1,0 +1,66 @@
+/* ce_lua_eng.h - Lua scripting on the cefi engine (universal C): the host callbacks of
+ * ce_lua.h connected to ce_engine, ce_can and the tune.
+ *
+ * Calling pattern (the main loop, ~1 kHz, after ce_engine_slow and before
+ * ce_engine_publish; the Lua heap is memory the caller provides, 16 kB or more):
+ *   ce_lua_eng_init(g, e, cfg, heap, sizeof heap)     once
+ *   ce_lua_eng_poll(g, now_us, ms)                    every pass: scripts run in here
+ *   ce_lua_eng_apply(g)                               adders, cuts, onto e->next
+ *   ce_lua_eng_can_rx(g, bus, f)                      each CAN frame received
+ *   n = ce_lua_eng_can_tx(g, out, max)                frames the scripts queued: send them
+ */
+#ifndef CE_LUA_ENG_H
+#define CE_LUA_ENG_H
+
+#include "ce_lua.h"
+#include "ce_can.h"
+
+P_BEGIN_DECLS
+
+#define CE_LUA_TXQ 16
+
+typedef struct ce_lua_eng {
+    ce_lua rt;
+    ce_lua_cfg lcfg;                 /* the script settings (a tune page; see the report) */
+    ce_engine *e;
+    ce_cfg *cfg;                     /* the running tune: getCalibration / setCalibration */
+    p_u32 now_us, ms;
+    /* sensors made by scripts (Sensor.new) */
+    float s_val[CE_LUA_NSENSOR];
+    p_u32 s_ms[CE_LUA_NSENSOR];      /* when set */
+    p_u32 s_timeout[CE_LUA_NSENSOR];
+    unsigned char s_flag[CE_LUA_NSENSOR];   /* 1 registered, 2 valid, 4 redundant */
+    /* CAN frames from scripts */
+    ce_can_frame txq[CE_LUA_TXQ];
+    int tx_n;
+    unsigned long tx_dropped;
+    int baud_req[CE_LUA_NBUS];       /* canSetBaud: kbit/s asked for, 0 = none */
+    int listen_req[CE_LUA_NBUS];     /* canSetListenMode: -1 none, 0, 1 */
+    /* outputs for the platform */
+    float pwm_hz[CE_LUA_NPWM], pwm_duty[CE_LUA_NPWM];
+    unsigned char pwm_on[CE_LUA_NPWM];
+    float dac_volts[2];
+    int burn_requested, config_version;
+    int ts_seconds;                  /* seconds since the tuner last asked (platform sets) */
+    int buttons[CE_LUA_NBUTTON];     /* TunerStudio lua buttons (platform counts) */
+    void (*log)(void *ctx, const char *line);   /* print() and script errors; may be 0 */
+    void *log_ctx;
+} ce_lua_eng;
+
+void ce_lua_eng_init(ce_lua_eng *g, ce_engine *e, ce_cfg *cfg, void *heap, size_t heap_bytes);
+void ce_lua_eng_poll(ce_lua_eng *g, p_u32 now_us, p_u32 ms);
+void ce_lua_eng_apply(ce_lua_eng *g);
+void ce_lua_eng_can_rx(ce_lua_eng *g, int bus, const ce_can_frame *f);
+int  ce_lua_eng_can_tx(ce_lua_eng *g, ce_can_frame *out, int max);
+
+/* the sensor value a script sees by rusEFI index; 1 if valid */
+int  ce_lua_eng_sensor(ce_lua_eng *g, int idx, float *v);
+/* an output channel (ce_och_fields) by name, as a number; 1 if the name exists */
+int  ce_lua_eng_output(const ce_engine *e, const char *name, float *v);
+/* a tune scalar by name (ce_cfg_fields), scaled to its units */
+int  ce_lua_eng_cfg_get(const ce_cfg *c, const char *name, float *v);
+int  ce_lua_eng_cfg_set(ce_cfg *c, const char *name, float v);
+
+P_END_DECLS
+
+#endif /* CE_LUA_ENG_H */
