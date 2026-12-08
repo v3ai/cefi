@@ -44,7 +44,7 @@ typedef struct {
     p_u8 direct_used[CE_TLE9104_OUT_COUNT];   /* direct_io[i].port != NULL */
     p_u8 resn_used;                           /* resn pin is valid */
     p_u8 en_used;                             /* en pin is valid */
-    p_u8 burst;                               /* frames per step, 0 = default 32 */
+    p_u8 burst;                               /* platform constant (not tune data): frames per step, 0 = 32 */
 } ce_tle9104_cfg;
 
 typedef struct {

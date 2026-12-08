@@ -295,34 +295,93 @@ static void test_frames(void)
     EQ(E.regs[0x1c], 0x02);
 }
 
-/* frames are the same whatever the burst size, only their timing differs */
+/* frames and their order are the same whatever the burst size (bursts under the minimum are
+ * raised to it); the watchdog is never violated at any burst */
 static void test_burst(void)
 {
     static ce_tle8888 c1, c2;
-    static p_u16 log1[60];
+    static p_u16 log1[LOGMAX];
+    static const int bursts[] = {1, 4, 8, 16, 64};
     ce_tle8888_cfg cfg1, cfg2;
-    int i;
+    int i, b, n1;
 
     emu_reset();
     ce_tle8888_defaults(&cfg1);
-    cfg1.burst = 1;
+    cfg1.burst = 8;
     EQ(ce_tle8888_init(&c1, &cfg1, &hw, 0), 0);
     run(&c1, 200000, 1000);
     EQ(c1.drv, CE_TLE8888_READY);
-    for (i = 0; i < 56; i++) {
+    n1 = E.nlog;
+    for (i = 0; i < n1; i++) {
         log1[i] = E.log[i];
     }
-    emu_reset();
-    ce_tle8888_defaults(&cfg2);
-    cfg2.burst = 64;
-    EQ(ce_tle8888_init(&c2, &cfg2, &hw, 0), 0);
-    run(&c2, 200000, 1000);
-    for (i = 0; i < 56; i++) {
-        if (log1[i] != E.log[i]) {
-            printf("  burst: frame %d differs\n", i);
+    for (b = 0; b < 5; b++) {
+        emu_reset();
+        ce_tle8888_defaults(&cfg2);
+        cfg2.burst = (p_u8)bursts[b];
+        c2.drv = CE_TLE8888_DISABLED;
+        EQ(ce_tle8888_init(&c2, &cfg2, &hw, 0), 0);
+        run(&c2, 200000, 1000);
+        /* bursts 1..8 all run as 8: the whole 200 ms log is identical. Larger bursts fit
+         * more iterations in the same time (more diag frames), so only the init prefix
+         * is the same. */
+        if (bursts[b] <= CE_TLE8888_MIN_BURST) {
+            EQ(E.nlog, n1);
         }
-        EQ(log1[i], E.log[i]);
+        for (i = 0; i < 56 && i < n1 && i < E.nlog; i++) {
+            if (log1[i] != E.log[i]) {
+                printf("  burst %d: frame %d differs\n", bursts[b], i);
+            }
+            EQ(log1[i], E.log[i]);
+        }
+        EQ(E.wwd_err, 0);
+        EQ(c2.wwd_window_viol, 0);
     }
+}
+
+/* a jittered loop and re-init storms must never break the window watchdog */
+static void jitter_run(p_u32 period, int burst)
+{
+    static ce_tle8888 c;
+    ce_tle8888_cfg cfg;
+    p_u32 end;
+    int n = 0;
+
+    emu_reset();
+    ce_tle8888_defaults(&cfg);
+    cfg.burst = (p_u8)burst;
+    c.drv = CE_TLE8888_DISABLED;
+    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    end = 5000000u;
+    while (E.now < end) {
+        E.now += period;
+        if (++n % 50 == 0) {
+            ce_tle8888_req_init(&c);
+        }
+        if (n % 7 == 0) {
+            ce_tle8888_write(&c, 13, (n / 7) & 1);  /* SPI output traffic */
+        }
+        ce_tle8888_step(&c, E.now);
+    }
+    EQ(E.wwd_err, 0);
+    EQ(c.wwd_window_viol, 0);
+    EQ(c.wwd_err_cnt, 0);
+}
+
+static void test_wwd_jitter(void)
+{
+    jitter_run(1003, 0);
+    jitter_run(997, 0);
+    jitter_run(1003, 16);
+    jitter_run(1000, 4);
+    jitter_run(1000, 1);
+}
+
+static void test_write_before_init(void)
+{
+    static ce_tle8888 z;
+
+    EQ(ce_tle8888_write(&z, 3, 1), -1);
 }
 
 static void test_watchdog(void)
@@ -448,8 +507,20 @@ static void test_outputs(void)
     EQ(E.gpio[CE_TLE8888_GPIO_DIRECT(11)], 1);
     EQ(ce_tle8888_write(&c, 21, 0), 0);
     EQ(ce_tle8888_write(&c, 4, 0), 0);
+    /* direct outputs need no SPI wake and no CONT/output frames */
+    EQ(c.wake, 0);
+    n0 = E.nlog;
     run(&c, 5000, 1000);
-    EQ(E.nlog, n0 + (E.nlog - n0));     /* (the periodic traffic only) */
+    {
+        int k, bad = 0;
+        for (k = n0; k < E.nlog; k++) {
+            p_u8 a = (p_u8)((E.log[k] >> 1) & 0x7fu);   /* register address, if a write */
+            if ((E.log[k] & 1u) != 0 && a >= 0x7b && a <= 0x7e && (E.log[k] >> 8) != 0) {
+                bad++;
+            }
+        }
+        EQ(bad, 0);
+    }
 
     /* OUT14 (index 13) goes over SPI and wakes the driver */
     n0 = E.nlog;
@@ -735,6 +806,8 @@ void test_tle8888(void)
 {
     test_frames();
     test_burst();
+    test_wwd_jitter();
+    test_write_before_init();
     test_watchdog();
     test_wd_reset();
     test_outputs();

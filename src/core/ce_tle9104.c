@@ -353,6 +353,12 @@ void ce_tle9104_step(ce_tle9104 *c, p_u32 now_us, int ign_voltage)
             c->stage = ST_BOOT;
             break;
         case ST_WAIT:
+            /* DEVIATIONS from rusEFI's Tle9104::thread: (1) SEMAPHORE_DECL(tle9104_wake, 10)
+             * makes its first 10 polls back to back; here every poll waits the 100 ms.
+             * (2) rusEFI checks the gatekeeper before the 100 ms wait, this checks it
+             * after. (3) rusEFI never sets IgnVoltageGatekeeper.isInitialized, so its
+             * "Power loss?" branch is dead; had_voltage/power_loss_cnt make it live (an
+             * extra counter, not in rusEFI). */
             if (!due(now_us, c->t_next)) {
                 return;
             }

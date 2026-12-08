@@ -17,13 +17,18 @@
  * Window watchdog: the closed window is 100.8 ms and the open window 12.8 ms, so a service
  * must come 100.8..113.6 ms after the previous one. rusEFI services it every 107 ms
  * (WWD_PERIOD_MS 100.8 + 12.8/2 = 107.2, truncated to ms ticks by TIME_MS2I). The loop
- * must therefore call ce_tle8888_step() at least every 6 ms (the 1 kHz loop does);
+ * must therefore call ce_tle8888_step() at least every 6 ms (the 1 kHz loop does; the
+ * past-due deadline clamp and CE_TLE8888_MIN_BURST keep this true for re-init storms);
  * ce_tle8888_next_us() says when the next call is needed. The functional watchdog is
  * answered every 20 ms, one of the four answers per time. */
 #ifndef CE_TLE8888_H
 #define CE_TLE8888_H
 
 #include "port.h"
+
+/* Smallest burst honoured (6 output frames + the WWD frame, rounded up). A smaller value is
+ * raised to it. burst is a platform constant, NOT tune data. */
+#define CE_TLE8888_MIN_BURST        8
 
 #define CE_TLE8888_OUTPUTS_REGULAR  28
 #define CE_TLE8888_OUTPUT_MR        (CE_TLE8888_OUTPUTS_REGULAR + 0)
@@ -61,7 +66,7 @@ typedef struct {
     p_u8 inj_en_used;
     p_u8 direct_used[CE_TLE8888_DIRECT_OUTPUTS];  /* direct_gpio[i].port != NULL */
     p_u8 direct_map[CE_TLE8888_DIRECT_MISC];      /* IN9..IN12 -> OUT n (1 based) */
-    p_u8 burst;                 /* SPI frames per ce_tle8888_step() call, 0 = default 32 */
+    p_u8 burst;                 /* platform constant (not tune): frames per step, 0 = 32, min 8 */
 } ce_tle8888_cfg;
 
 typedef struct {

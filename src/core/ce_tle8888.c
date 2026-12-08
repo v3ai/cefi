@@ -456,13 +456,16 @@ void ce_tle8888_deinit(ce_tle8888 *c)
 
 /* ---- the driver thread ---- */
 
-/* Tle8888::calc_sleep_interval(); unsigned differences as in rusEFI (a deadline in the past
- * is a huge delay) */
+/* Tle8888::calc_sleep_interval(). DEVIATION: rusEFI uses the unsigned difference, so a
+ * deadline already in the past reads as ~2^32 us; that never matters there because an
+ * iteration is 0.3..0.6 ms inside one tick. Here an iteration can span several step()
+ * calls, so a deadline (the WWD one above all) can pass mid-iteration: past deadlines
+ * count as 0 so the earliest one is always picked. */
 static p_u32 sleep_us(const ce_tle8888 *c, p_u32 now)
 {
-    p_u32 wwd = c->wwd_ts - now;
-    p_u32 fwd = c->fwd_ts - now;
-    p_u32 dg = c->diag_ts - now;
+    p_u32 wwd = due(now, c->wwd_ts) ? 0u : c->wwd_ts - now;
+    p_u32 fwd = due(now, c->fwd_ts) ? 0u : c->fwd_ts - now;
+    p_u32 dg = due(now, c->diag_ts) ? 0u : c->diag_ts - now;
 
     if (dg <= wwd && dg <= fwd) {
         return dg;
@@ -732,7 +735,15 @@ void ce_tle8888_step(ce_tle8888 *c, p_u32 now_us)
         return;
     }
     c->now = now_us;
+    /* stale diagnostics are dropped here so their age can never wrap (71.6 min); rusEFI's
+     * 64 bit Timer saturates instead */
+    if (c->diag_valid && (p_u32)(now_us - c->diag_ok_ts) > DIAG_STALE_US) {
+        c->diag_valid = 0;
+    }
     budget = c->cfg->burst != 0 ? (int)c->cfg->burst : 32;
+    if (budget < CE_TLE8888_MIN_BURST) {
+        budget = CE_TLE8888_MIN_BURST;  /* the 6 output frames must not starve the WWD frame */
+    }
     for (;;) {
         if (c->qpos < c->qn || (c->job == J_DUMP && c->dump_pos < DUMP_FRAMES)) {
             if (budget <= 0) {
@@ -820,8 +831,8 @@ static int update_direct_output(ce_tle8888 *c, unsigned int pin, int value)
 
 int ce_tle8888_write(ce_tle8888 *c, unsigned int pin, int value)
 {
-    if (pin >= CE_TLE8888_OUTPUTS) {
-        return -1;
+    if (pin >= CE_TLE8888_OUTPUTS || c->hw == 0) {
+        return -1;      /* not initialised yet (rusEFI would only update o_state) */
     }
     lock(c);
     if (value) {
