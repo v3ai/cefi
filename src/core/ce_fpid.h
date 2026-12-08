@@ -13,7 +13,7 @@ typedef struct ce_pidcfg {
     float p;              /* pFactor */
     float i;              /* iFactor */
     float d;              /* dFactor */
-    float offset;
+    p_s16 offset;         /* offset: int16_t in rusEFI */
     p_s16 period_ms;      /* periodMs, used only by ce_fpid_out_period */
     p_s16 min_value;      /* minValue, output limit */
     p_s16 max_value;      /* maxValue, output limit */

@@ -15,6 +15,15 @@
  *   every 2 ms (500 Hz, ETB_LOOP_FREQUENCY): fill env, ce_etbs_update(&s, &env);
  *   then drive the H-bridge pins from ce_dcm_out()/ce_dcm_disable_pin() of s.m[i]
  *   (ce_dcm.h).
+ * Threading: everything here is single-context. The setters (ce_etb_set_idle_position,
+ * ce_etb_set_wastegate_position, ce_etb_set_lua_adjustment and the ce_etbs_set_*
+ * wrappers) write multi-field state (a value and its timer) that ce_etbs_update reads, so
+ * call them from the ETB task itself, or with the task's interrupt masked; a torn update
+ * could apply a stale adjustment for one cycle. Config changes (ce_etbs_config_changed)
+ * and ce_etb_sensors_init likewise must not run concurrently with ce_etbs_update.
+ * ce_dcm_start is once-only (rusEFI's DcHardware::isStarted): pin roles, motor type and
+ * frequency changes need a restart. A ce_etb_sensors_init that returns P_TRUE (bad TPS
+ * calibration) must be treated as fatal: call ce_etb_limp_fatal().
  * Safety: the motor is disabled (the throttle returns to its spring position) whenever
  * the output is not valid, the limp state forbids it, control is paused, a sensor is
  * implausible, or a jam was detected; a disabled motor has 0 duty. */
@@ -126,7 +135,7 @@ typedef struct ce_etb_cfg {
     p_bool disable_when_stopped;      /* disableEtbWhenEngineStopped */
     p_bool pause;                     /* pauseEtbControl */
     p_s32 als_etb_add;                /* ALSEtbAdd, % */
-    p_u16 freq;                       /* etbFreq, Hz */
+    p_s16 freq;                       /* etbFreq, Hz */
     p_bool two_wires;                 /* etb_use_two_wires */
     p_bool dc_inverted;               /* stepperDcInvertedPins */
     p_bool use_hbridges_for_stepper;  /* useHbridgesToDriveIdleStepper */
@@ -147,10 +156,10 @@ typedef struct ce_etb_cfg {
 
 /* The position sensors' calibration (init_tps.cpp's inputs). */
 typedef struct ce_etb_senscfg {
-    p_u16 tps1_min, tps1_max;             /* tpsMin, tpsMax: closed/open, 5 mV counts */
-    p_u16 tps1_sec_min, tps1_sec_max;     /* tps1SecondaryMin/Max */
-    p_u16 tps2_min, tps2_max;             /* tps2Min/Max */
-    p_u16 tps2_sec_min, tps2_sec_max;     /* tps2SecondaryMin/Max */
+    p_s16 tps1_min, tps1_max;             /* tpsMin, tpsMax: closed/open, 5 mV counts */
+    p_s16 tps1_sec_min, tps1_sec_max;     /* tps1SecondaryMin/Max */
+    p_s16 tps2_min, tps2_max;             /* tps2Min/Max */
+    p_s16 tps2_sec_min, tps2_sec_max;     /* tps2SecondaryMin/Max */
     float pedal_up_v, pedal_wot_v;        /* throttlePedalUpVoltage, throttlePedalWOTVoltage */
     float pedal_sec_up_v, pedal_sec_wot_v;/* throttlePedalSecondaryUpVoltage/WOTVoltage */
     float wg_closed_v, wg_open_v;         /* wastegatePositionClosedVoltage/OpenedVoltage */
@@ -170,6 +179,9 @@ typedef struct ce_etb_senscfg {
 /* setDefaultEtbParameters + setDefaultEtbBiasCurve + the ETB parts of the base defaults */
 void ce_etb_defaults(ce_etb_cfg *c);
 void ce_etb_senscfg_defaults(ce_etb_senscfg *s);
+/* the ETB sensor part of applyDefaultsOrFixAfterBurn: repairs an invalid smoothing alpha
+ * (to 1) and reset threshold / time (to 10 / 50); returns P_TRUE when it changed anything */
+p_bool ce_etb_senscfg_fix(ce_etb_senscfg *s);
 /* board / vendor presets (electronic_throttle.cpp) */
 void ce_etb_set_bosch_vag(ce_etb_cfg *c, ce_etb_senscfg *s);       /* setBoschVAGETB */
 void ce_etb_set_bosch_vnh2sp30(ce_etb_cfg *c);                     /* setBoschVNH2SP30Curve */
@@ -406,8 +418,10 @@ typedef struct ce_etb_sensors {
 } ce_etb_sensors;
 
 /* initTps: errors (a bad calibration, one sensor on both inputs) are in err[] and leave
- * that sensor unconfigured, like rusEFI's firmwareError() path. */
-void ce_etb_sensors_init(ce_etb_sensors *x, const ce_etb_senscfg *sc, const ce_etb_chan *ch);
+ * that sensor unconfigured. In rusEFI these are firmwareError(), which makes the limp
+ * manager fatal (no ETB, 0 rpm limit): returns P_TRUE when any err[] is set, and the
+ * engine MUST then call ce_etb_limp_fatal(). */
+p_bool ce_etb_sensors_init(ce_etb_sensors *x, const ce_etb_senscfg *sc, const ce_etb_chan *ch);
 /* resolve, filter and fill env->pos[], env->pedal, env->driver_intent (and the raw volts) */
 void ce_etb_sensors_read(ce_etb_sensors *x, const ce_etb_senscfg *sc, const ce_etb_adc *adc,
                          ce_etb_env *env);

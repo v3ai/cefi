@@ -25,6 +25,7 @@ P_BEGIN_DECLS
 typedef struct ce_dcm {
     float value;               /* m_value: last duty asked for, -1 .. +1 */
     p_bool configured;         /* configure() was called */
+    p_bool started;            /* DcHardware::isStarted: ce_dcm_start runs once only */
     p_bool inverted;           /* m_isInverted */
     int type;                  /* CE_DCM_PWM_* */
     p_bool pwm_pin[CE_DCM_PINS]; /* the pin is driven by PWM (otherwise on/off at 50 %) */
@@ -39,11 +40,16 @@ typedef struct ce_dcm {
 
 /* TwoPinDcMotor(disablePin): starts disabled ("init") */
 void ce_dcm_init(ce_dcm *m);
+/* resetDcHardwareForUnitTest: clears the started latch (and the rest, like ce_dcm_init) */
+void ce_dcm_reset_for_test(ce_dcm *m);
 /* TwoPinDcMotor::configure and setType: which pins are PWM (the others are on/off) */
 void ce_dcm_configure(ce_dcm *m, p_bool pwm_enable, p_bool pwm_dir1, p_bool pwm_dir2,
                       p_bool inverted);
 void ce_dcm_set_type(ce_dcm *m, int type);
 /* DcHardware::start for the motor: pin roles, type, frequency (clamped to >= 100 Hz).
+ * Like rusEFI it runs once: after the first call (even a failed one) it returns 0 at once
+ * and touches nothing, so a live tune change of pins, type, frequency or inversion is
+ * ignored until a restart (rusEFI: "actually implement stop()").
  * Returns 0, or -1 when `hz` is above CE_ETB_HW_MAX_HZ (rusEFI: criticalError,
  * "Electronic throttle frequency too high"); the motor then stays disabled. */
 int  ce_dcm_start(ce_dcm *m, p_bool two_wires, p_bool inverted, p_u32 hz);

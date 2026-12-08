@@ -7,7 +7,9 @@
  * keeps rusEFI's name in a comment. Where rusEFI mocks an object (StrictMock<MockMotor>,
  * MockVp3d) the test uses the real ce_dcm or a small function and checks the same
  * calls through the motor's state. Not translated: EtbLifetime (C++ static object
- * lifetime), sentTps* (SENT input), the HbridgeGpio* pool tests (GPIO chip driver).
+ * lifetime), sentTps* (SENT input), the HbridgeGpio* pool tests (GPIO chip driver). The TPS
+ * smoothing / init_tps / linear function tests are in their own section below (it names
+ * the few cases left out: SENT, OBD and external-provider registry checks).
  * Tests after "own tests" are not rusEFI's (autotune, auto calibration, bench test,
  * limp state, init_tps checks, defaults, TLE9201 protocol). */
 #include <string.h>
@@ -40,10 +42,33 @@ static void fnear(float got, float want, float eps, const char *what, int line)
     }
 }
 
+/* EXPECT_FLOAT_EQ: equal within 4 ULP (gtest's FloatingPoint::AlmostEquals), NaN never equal */
+static p_u32 ulp_biased(float f)
+{
+    p_u32 u = 0;
+    if (sizeof(float) == 4) {
+        memcpy(&u, &f, 4);
+    }
+    return (u & 0x80000000u) != 0u ? (~u + 1u) : (u | 0x80000000u);
+}
+
+static void fulp(float got, float want, const char *what, int line)
+{
+    p_u32 a, b, d;
+    mix_f(got);
+    if (ce_fisnan(got) || ce_fisnan(want)) {
+        t_check(0, what, __FILE__, line);
+        return;
+    }
+    a = ulp_biased(got);
+    b = ulp_biased(want);
+    d = a > b ? a - b : b - a;
+    t_check(d <= 4u, what, __FILE__, line);
+}
+
 /* EXPECT_NEAR(want, got, eps) */
 #define FN(got, want, eps) fnear((got), (want), (eps), #got " ~ " #want, __LINE__)
-/* EXPECT_FLOAT_EQ: 4 ULP; here a tight relative bound */
-#define FEQ(got, want) fnear((got), (want), 1e-5f * (1.0f + ce_fabs(want)), #got " == " #want, __LINE__)
+#define FEQ(got, want) fulp((got), (want), #got " == " #want, __LINE__)
 
 /* ---------------------------------------------------------------- fixtures */
 
@@ -1204,8 +1229,23 @@ static void t_dcm_frequency(void)
     ce_dcm_init(&DM);
     EQ(ce_dcm_start(&DM, P_FALSE, P_FALSE, 50), 0);   /* "Clamp to >100hz" */
     EQ(DM.hz, 100);
+    /* DcHardware::isStarted: a second start is swallowed (the test resets the latch,
+     * as rusEFI's resetDcHardwareForUnitTest does) */
+    EQ(ce_dcm_start(&DM, P_TRUE, P_FALSE, CE_ETB_HW_MAX_HZ), 0);
+    EQ(DM.hz, 100);
+    ce_dcm_reset_for_test(&DM);
     EQ(ce_dcm_start(&DM, P_TRUE, P_FALSE, CE_ETB_HW_MAX_HZ), 0);
     EQ(DM.hz, CE_ETB_HW_MAX_HZ);
+}
+
+/* the isStarted latch: a failed first start also latches; a later bad frequency is ignored */
+static void t_dcm_latch(void)
+{
+    ce_dcm_init(&DM);
+    EQ(ce_dcm_start(&DM, P_FALSE, P_FALSE, CE_ETB_HW_MAX_HZ + 1), -1);
+    EQ(ce_dcm_start(&DM, P_FALSE, P_FALSE, 500), 0);
+    EQ(DM.hz, 0);
+    CHECK(ce_dcm_disable_pin(&DM));
 }
 
 /* ---------------------------------------------------------------- redundant sensors */
@@ -1294,7 +1334,7 @@ static void t_pid_scheduled_p(void)
     par.p = 99.0f;
     par.i = 2.0f;
     par.d = 0.1f;
-    par.offset = 5.0f;
+    par.offset = 5;
     par.min_value = -100;
     par.max_value = 100;
     ce_fpid_init(&pid, &par);
@@ -1314,7 +1354,7 @@ static void t_pid(void)
     ce_pidcfg s;
     ce_fpid pid;
 
-    s.p = 50.0f; s.i = 0.5f; s.d = 0.0f; s.offset = 0.0f;
+    s.p = 50.0f; s.i = 0.5f; s.d = 0.0f; s.offset = 0;
     s.min_value = 10; s.max_value = 90; s.period_ms = 1;
     ce_fpid_init(&pid, &s);
 
@@ -1329,7 +1369,7 @@ static void t_pid(void)
     FEQ(ce_fpid_out(&pid, 14.0f, 16.0f, 1.0f), 10.0f);
     FEQ(ce_fpid_out(&pid, 14.0f, 16.0f, 1.0f), 10.0f);
 
-    s.p = 1.0f; s.i = 0.0f; s.d = 0.0f; s.offset = 0.0f;
+    s.p = 1.0f; s.i = 0.0f; s.d = 0.0f; s.offset = 0;
     s.min_value = 0; s.max_value = 100; s.period_ms = 1;
     ce_fpid_reset(&pid);
 
@@ -1349,7 +1389,7 @@ static void t_pid_limits(void)
     ce_pidcfg s;
     ce_fpid pid;
 
-    s.p = 0.0f; s.i = 50.0f; s.d = 0.0f; s.offset = 0.0f;
+    s.p = 0.0f; s.i = 50.0f; s.d = 0.0f; s.offset = 0;
     s.min_value = 10; s.max_value = 40; s.period_ms = 1;
     ce_fpid_init(&pid, &s);
     pid.i_term_max = 45.0f;
@@ -1409,7 +1449,7 @@ static void t_pid_cond_pd(void)
         par.p = 1.0f;
         par.i = 2.0f;
         par.d = 0.5f;
-        par.offset = sign;
+        par.offset = (p_s16)sign;
         par.min_value = -10;
         par.max_value = 10;
         ce_fpid_init(&pid, &par);
@@ -1833,6 +1873,53 @@ static void t_limp(void)
     CHECK(ce_dcm_disable_pin(&M));
 }
 
+/* a live config change after a jam must not release the bridge (the spring returns the
+ * plate), and a live frequency change is ignored, as rusEFI's DcHardware::isStarted */
+static void t_config_after_jam(void)
+{
+    ce_etbs s;
+    ce_etb_cfg prev;
+    fresh();
+    env.ign_on = P_TRUE;
+    env.sensors_should_work = P_TRUE;
+    env.rpm = 1000.0f;
+    env.engine_moved_recently = P_TRUE;
+    env.pedal_primary_present = P_TRUE;
+    C.jam_threshold = 5;
+    C.jam_timeout = 50;
+    set_pos(CE_POS_TPS1, 0.0f, P_TRUE);
+    set_pedal(80.0f, P_TRUE);
+    ce_etbs_create(&s, &C, &SC);
+    EQ(ce_etbs_init(&s, &env, P_TRUE), CE_ETB_OK);
+    env.now_us = 0;
+    ce_etb_check_jam(&s.e[0], &env, 0.0f, 0.0f);
+    ce_etbs_update(&s, &env);
+    env.now_us = 1100000u;
+    ce_etbs_update(&s, &env);
+    env.now_us = 1102000u;
+    ce_etbs_update(&s, &env);
+    CHECK(s.e[0].jamDetected);
+    CHECK(ce_dcm_disable_pin(&s.m[0]));
+    /* a tune burn: config changed with the same functions */
+    prev = C;
+    C.etb.p = 2.0f;
+    C.freq = 5000;
+    ce_etbs_config_changed(&s, &env, &prev);
+    CHECK(ce_dcm_disable_pin(&s.m[0]));               /* still disabled, not released */
+    CHECK(!s.limp.fatal);                             /* the live frequency is ignored */
+    CHECK(s.limp.fault_rev_limit != 0);
+    /* but a too high frequency at the first start is fatal */
+    fresh();
+    C.freq = 5000;
+    set_pos(CE_POS_TPS1, 0.0f, P_TRUE);
+    set_pedal(0.0f, P_TRUE);
+    env.pedal_primary_present = P_TRUE;
+    ce_etbs_create(&s, &C, &SC);
+    EQ(ce_etbs_init(&s, &env, P_TRUE), CE_ETB_ERR_FREQ);
+    CHECK(s.limp.fatal);
+    EQ(s.limp.fault_rev_limit, 0);
+}
+
 /* engine stopped, Lua disable, redundancy and the other reasons the motor goes off */
 static void t_status_reasons(void)
 {
@@ -2074,6 +2161,633 @@ static void t_smoothing(void)
     FN(r.v, 40.0f, 1e-5f);
 }
 
+/* ---------------------------------------------------------------- TPS smoothing, init_tps */
+/* Translated from rusEFI unit_tests/tests/sensor/test_tps_smoothing.cpp (TpsSmoothing.*),
+ * test_sensor_init.cpp (SensorInit.Tps, TpsValuesTooClose, TpsRawVoltageAvailableWith
+ * InvalidCalibration, Pedal, DriverIntentNoPedal, DriverIntentWithPedal, FordTps) and
+ * lin_func.cpp (LinearFuncTest.*). Not translated: TpsSmoothing.SentHasOneResolvedProvider
+ * (SENT), ObdProviderIsNotReplaced (OBD), the registry halves of
+ * UnconfiguredTpsLeavesResolvedSlotAvailable and PreRegisteredRawProviderCanUseFilter
+ * (external sensor providers), SensorInit.OilPressure/Clt/AnalogDividerOverrideLifecycle
+ * (not ETB sensors).
+ * rusEFI's tests inject a position with Sensor::setMockValue(Tps1Primary, 20); cefi's
+ * ce_etb_sensors_read takes ADC volts, so the tests feed the volts of that position:
+ * tpsMin 200 / tpsMax 800 are 1 V / 4 V, so a position p is 1 + 0.03 p V, and positions
+ * compare with a 1e-3 tolerance (the volts-to-position conversion adds float rounding).
+ * Each ce_etb_sensors_read advances both TPS filters once, where rusEFI advances one
+ * filter per Sensor::get(Tps1/Tps2): the call sequences are arranged accordingly. */
+
+static float mk_special(p_u32 bits)
+{
+    float f = 0.0f;
+    if (sizeof(float) == 4) {
+        memcpy(&f, &bits, 4);
+    }
+    return f;
+}
+#define F_NAN mk_special(0x7FC00000u)
+#define F_INF mk_special(0x7F800000u)
+
+static ce_etb_sensors TX;
+static ce_etb_senscfg TS;
+static ce_etb_chan TC;
+static ce_etb_adc TA;
+static ce_etb_env TE;
+static p_u32 t_now_us;
+
+static ce_res tv(float pct)           /* volts of a position of the 200..800 calibration */
+{
+    return ce_res_val(1.0f + 0.03f * pct);
+}
+
+static ce_res tv_sec(float pct)       /* the falling secondary (800..200): 4 V - 0.03 p */
+{
+    return ce_res_val(4.0f - 0.03f * pct);
+}
+
+static void ts_clear(void)
+{
+    int i;
+    memset(&TX, 0, sizeof(TX));
+    memset(&TC, 0, sizeof(TC));
+    memset(&TA, 0, sizeof(TA));
+    memset(&TE, 0, sizeof(TE));
+    TE.board_adjust = NULL;
+    TE.ts = NULL;
+    for (i = 0; i < CE_POS_COUNT; i++) {
+        TE.pos[i].val = bad();
+    }
+    TE.pedal.val = bad();
+    TE.driver_intent = bad();
+    TA.tps1_1 = TA.tps1_2 = TA.tps2_1 = TA.tps2_2 = bad();
+    TA.pedal1 = TA.pedal2 = TA.wastegate = TA.idle = bad();
+    ce_etb_senscfg_defaults(&TS);
+    t_now_us = 0;
+}
+
+/* configureAnalogTps() */
+static void ts_analog(void)
+{
+    ts_clear();
+    TC.tps1_1 = P_TRUE;
+    TC.tps2_1 = P_TRUE;
+    TS.tps1_min = 200;
+    TS.tps1_max = 800;
+    TS.tps2_min = 200;
+    TS.tps2_max = 800;
+    TS.tps_alpha = 1.0f;
+    TS.tps_reset_threshold = 0.0f;
+    TS.tps_reset_time_ms = 0.0f;
+}
+
+static p_bool ts_init(void)
+{
+    return ce_etb_sensors_init(&TX, &TS, &TC);
+}
+
+static void ts_read(void)
+{
+    TE.now_us = t_now_us;
+    ce_etb_sensors_read(&TX, &TS, &TA, &TE);
+}
+
+static void ts_read2(ce_res v1, ce_res v2)
+{
+    TA.tps1_1 = v1;
+    TA.tps2_1 = v2;
+    ts_read();
+}
+
+/* seedTps(value): a deterministic starting point, then alpha 0.5 */
+static void ts_seed(float v)
+{
+    TS.tps_alpha = 1.0f;
+    ts_read2(tv(v), tv(v));
+    FN(TE.pos[CE_POS_TPS1].val.v, v, 1e-3f);
+    TS.tps_alpha = 0.5f;
+}
+
+/* TEST(TpsSmoothing, InitialZeroIsARealSample) */
+static void t_ts_initial_zero(void)
+{
+    ce_smartavg f;
+    ce_smartavg_reset(&f);
+    FEQ(ce_smartavg_update(&f, 0.0f, 0.5f, 0.0f, 0.0f, 0u), 0.0f);
+    /* "A closed-throttle sample participates in the next exponential average." */
+    FEQ(ce_smartavg_update(&f, 20.0f, 0.5f, 0.0f, 0.0f, 0u), 10.0f);
+}
+
+/* TEST(TpsSmoothing, InvalidReadingClearsHistory) */
+static void t_ts_invalid_clears(void)
+{
+    ts_analog();
+    CHECK(!ts_init());
+    ts_seed(20.0f);
+    ts_read2(bad(), bad());
+    CHECK(!TE.pos[CE_POS_TPS1].val.ok);
+    ts_read2(tv(80.0f), tv(80.0f));
+    /* "Seed recovery from the new valid input, not from before the fault." */
+    FN(TE.pos[CE_POS_TPS1].val.v, 80.0f, 1e-3f);
+}
+
+/* TEST(TpsSmoothing, ReinitializationClearsHistory) */
+static void t_ts_reinit(void)
+{
+    ts_analog();
+    CHECK(!ts_init());
+    ts_seed(20.0f);
+    ts_read2(tv(40.0f), tv(40.0f));
+    FN(TE.pos[CE_POS_TPS1].val.v, 30.0f, 1e-3f);
+    CHECK(!ts_init());                                /* deinitTps(); initTps() */
+    ts_read2(tv(80.0f), tv(80.0f));
+    FN(TE.pos[CE_POS_TPS1].val.v, 80.0f, 1e-3f);      /* "a fresh filter" */
+}
+
+/* TEST(TpsSmoothing, NonfiniteAlphaIsRepaired) */
+static void t_ts_nonfinite_alpha(void)
+{
+    ts_clear();
+    TS.tps_alpha = F_NAN;
+    CHECK(ce_etb_senscfg_fix(&TS));
+    FEQ(TS.tps_alpha, 1.0f);
+}
+
+/* TEST(TpsSmoothing, UnconfiguredTpsLeavesResolvedSlotAvailable): the part without an
+ * external provider; with no channel nothing is registered */
+static void t_ts_unconfigured(void)
+{
+    ts_clear();
+    CHECK(!ts_init());
+    ts_read();
+    CHECK(!TE.pos[CE_POS_TPS1].present);
+    CHECK(!TE.pos[CE_POS_TPS2].present);
+    CHECK(!TE.pos[CE_POS_TPS1].val.ok);
+}
+
+/* TEST(TpsSmoothing, NonfiniteReadingDoesNotPoisonRecovery) */
+static void t_ts_nonfinite_reading(void)
+{
+    ts_analog();
+    CHECK(!ts_init());
+    ts_seed(20.0f);
+    ts_read2(ce_res_val(F_NAN), tv(20.0f));
+    CHECK(!TE.pos[CE_POS_TPS1].val.ok);
+    ts_read2(tv(80.0f), tv(20.0f));
+    FN(TE.pos[CE_POS_TPS1].val.v, 80.0f, 1e-3f);
+}
+
+/* TEST(TpsSmoothing, Defaults) */
+static void t_ts_defaults(void)
+{
+    ts_clear();
+    FEQ(TS.tps_alpha, 1.0f);
+    FEQ(TS.tps_reset_threshold, 0.0f);
+    FEQ(TS.tps_reset_time_ms, 0.0f);
+}
+
+/* TEST(TpsSmoothing, CalibrationRepairPreservesDisabledReset) */
+static void t_ts_repair(void)
+{
+    float alphas[5];
+    float invalid[3];
+    int i;
+
+    alphas[0] = 0.0f; alphas[1] = -1.0f; alphas[2] = 1.1f; alphas[3] = F_INF; alphas[4] = F_NAN;
+    invalid[0] = -1.0f; invalid[1] = F_NAN; invalid[2] = F_INF;
+    ts_clear();
+    for (i = 0; i < 5; i++) {
+        TS.tps_alpha = alphas[i];
+        CHECK(ce_etb_senscfg_fix(&TS));
+        FEQ(TS.tps_alpha, 1.0f);
+    }
+    TS.tps_alpha = 0.25f;
+    (void)ce_etb_senscfg_fix(&TS);
+    FEQ(TS.tps_alpha, 0.25f);
+    FEQ(TS.tps_reset_threshold, 0.0f);
+    FEQ(TS.tps_reset_time_ms, 0.0f);
+    for (i = 0; i < 3; i++) {
+        TS.tps_reset_threshold = invalid[i];
+        TS.tps_reset_time_ms = invalid[i];
+        CHECK(ce_etb_senscfg_fix(&TS));
+        FEQ(TS.tps_reset_threshold, 10.0f);
+        FEQ(TS.tps_reset_time_ms, 50.0f);
+    }
+}
+
+/* TEST(TpsSmoothing, TransientResetThresholdAndTimeBoundaries) */
+static void t_ts_boundaries(void)
+{
+    ce_smartavg f;
+    p_u32 t = 0;
+    ce_smartavg_reset(&f);
+    FEQ(ce_smartavg_update(&f, 20.0f, 0.5f, 10.0f, 50.0f, t), 20.0f);
+    t += 49000u;                                      /* moveTimeForwardMs(49) */
+    /* "Equality meets the threshold, while the elapsed-time check is strict." */
+    FEQ(ce_smartavg_update(&f, 30.0f, 0.5f, 10.0f, 50.0f, t), 30.0f);
+    t += 50000u;
+    FEQ(ce_smartavg_update(&f, 40.0f, 0.5f, 10.0f, 50.0f, t), 35.0f);
+    t += 1000u;
+    FEQ(ce_smartavg_update(&f, 20.0f, 0.5f, 10.0f, 50.0f, t), 20.0f);
+    t += 1000u;
+    FEQ(ce_smartavg_update(&f, 29.0f, 0.5f, 10.0f, 50.0f, t), 24.5f);
+}
+
+/* TEST(TpsSmoothing, BothResetSettingsMustBePositive) */
+static void t_ts_both_positive(void)
+{
+    float thr[2];
+    float tm[2];
+    int i;
+    thr[0] = 0.0f; tm[0] = 50.0f;
+    thr[1] = 10.0f; tm[1] = 0.0f;
+    for (i = 0; i < 2; i++) {
+        ce_smartavg f;
+        ce_smartavg_reset(&f);
+        FEQ(ce_smartavg_update(&f, 20.0f, 0.5f, thr[i], tm[i], 0u), 20.0f);
+        FEQ(ce_smartavg_update(&f, 80.0f, 0.5f, thr[i], tm[i], 1000u), 50.0f);
+    }
+}
+
+/* TEST(TpsSmoothing, InvalidAlphaPassesThroughUntilBurn) */
+static void t_ts_invalid_alpha(void)
+{
+    float alphas[5];
+    int i;
+    alphas[0] = 0.0f; alphas[1] = -1.0f; alphas[2] = 1.1f; alphas[3] = F_INF; alphas[4] = F_NAN;
+    for (i = 0; i < 5; i++) {
+        ce_smartavg f;
+        ce_smartavg_reset(&f);
+        FEQ(ce_smartavg_update(&f, 20.0f, alphas[i], 0.0f, 0.0f, 0u), 20.0f);
+        FEQ(ce_smartavg_update(&f, 80.0f, alphas[i], 0.0f, 0.0f, 0u), 80.0f);
+    }
+}
+
+/* TEST(TpsSmoothing, IndependentFiltersAndDriverIntent) */
+static void t_ts_independent(void)
+{
+    ce_res u1, u2;
+    p_bool red;
+    ts_analog();
+    TC.pedal1 = P_FALSE;                              /* throttlePedalPositionAdcChannel NONE */
+    TS.tps_alpha = 0.5f;
+    CHECK(!ts_init());
+    ts_read2(tv(10.0f), tv(60.0f));
+    FN(TE.pos[CE_POS_TPS1].val.v, 10.0f, 1e-3f);
+    FN(TE.pos[CE_POS_TPS2].val.v, 60.0f, 1e-3f);
+    TA.tps1_1 = tv(30.0f);
+    TA.tps2_1 = tv(80.0f);
+    u1 = ce_tpspair_get(&TX.tps1, TA.tps1_1, TA.tps1_2, &red);   /* Tps1Unfiltered */
+    u2 = ce_tpspair_get(&TX.tps2, TA.tps2_1, TA.tps2_2, &red);
+    FN(u1.v, 30.0f, 1e-3f);
+    FN(u2.v, 80.0f, 1e-3f);
+    ts_read();
+    FN(TE.pos[CE_POS_TPS1].val.v, 20.0f, 1e-3f);
+    FN(TE.pos[CE_POS_TPS2].val.v, 70.0f, 1e-3f);
+    /* "Match the fork/PPS convention: each resolved read advances the EMA." (one more
+     * read advances both filters here) */
+    ts_read();
+    FN(TE.driver_intent.v, 25.0f, 1e-3f);
+    CHECK(!TE.pos[CE_POS_TPS1].redundant);
+}
+
+/* TEST(TpsSmoothing, DisagreementIsCheckedBeforeFiltering) */
+static void t_ts_disagreement(void)
+{
+    ce_res u;
+    p_bool red;
+    ts_analog();
+    TC.tps1_2 = P_TRUE;
+    TS.tps1_sec_min = 800;
+    TS.tps1_sec_max = 200;
+    TS.etb_split = (p_u8)(CE_MAX_TPS_PPS_DISCREPANCY * 10);   /* x0.1 % */
+    TS.tps_alpha = 0.1f;
+    CHECK(!ts_init());
+    ts_read();
+    CHECK(TE.pos[CE_POS_TPS1].redundant);
+    TA.tps1_1 = tv(20.0f);
+    /* the secondary exactly etbSplit above the primary: mock values are exact positions in
+     * rusEFI, volts are not (20 % is 19.999996 here), so take the volts of the largest
+     * secondary position that does not exceed the split */
+    TA.tps1_2 = tv_sec(20.0f + (float)CE_MAX_TPS_PPS_DISCREPANCY);
+    while (ce_linunit_get(&TX.tps1.sec, TA.tps1_2).v - ce_linunit_get(&TX.tps1.pri, TA.tps1_1).v
+           > (float)CE_MAX_TPS_PPS_DISCREPANCY) {
+        TA.tps1_2.v += 1e-6f;                         /* falling secondary: more volts, less % */
+    }
+    ts_read();
+    FN(TE.pos[CE_POS_TPS1].val.v, 20.0f + (float)CE_MAX_TPS_PPS_DISCREPANCY / 2.0f, 1e-3f);
+    TA.tps1_2 = tv_sec(20.5f + (float)CE_MAX_TPS_PPS_DISCREPANCY);
+    u = ce_tpspair_get(&TX.tps1, TA.tps1_1, TA.tps1_2, &red);
+    EQ(u.code, CE_SR_INCONSISTENT);                   /* Tps1Unfiltered */
+    ts_read();
+    EQ(TE.pos[CE_POS_TPS1].val.code, CE_SR_INCONSISTENT);
+    TA.tps1_1 = tv(80.0f);
+    TA.tps1_2 = tv_sec(80.0f);
+    ts_read();
+    FN(TE.pos[CE_POS_TPS1].val.v, 80.0f, 1e-3f);
+}
+
+/* TEST(TpsSmoothing, FordRedundancyIsPreserved) */
+static void t_ts_ford(void)
+{
+    ce_res u;
+    p_bool red;
+    ts_analog();
+    TC.tps1_2 = P_TRUE;
+    TS.tps1_sec_min = 800;
+    TS.tps1_sec_max = 200;
+    TS.ford_tps = P_TRUE;
+    TS.tps_sec_max = 100;                             /* tpsSecondaryMaximum 50 %: stored x0.5 */
+    TS.tps_alpha = 0.5f;
+    CHECK(!ts_init());
+    ts_read();
+    CHECK(TE.pos[CE_POS_TPS1].redundant);
+    TA.tps1_1 = tv(20.0f);
+    TA.tps1_2 = tv_sec(40.0f);
+    ts_read();
+    FN(TE.pos[CE_POS_TPS1].val.v, 20.0f, 1e-3f);
+    TA.tps1_1 = tv(30.0f);
+    TA.tps1_2 = tv_sec(60.0f);
+    u = ce_tpspair_get(&TX.tps1, TA.tps1_1, TA.tps1_2, &red);
+    FN(u.v, 30.0f, 1e-3f);
+    ts_read();
+    FN(TE.pos[CE_POS_TPS1].val.v, 25.0f, 1e-3f);
+}
+
+/* TEST(TpsSmoothing, CalibrationInvalidityAndTimeoutPropagate) */
+static void t_ts_cal_timeout(void)
+{
+    ce_res u;
+    p_bool red;
+    ts_analog();
+    TS.tps_alpha = 0.5f;
+    CHECK(!ts_init());
+    TA.tps1_1 = ce_res_val(1.0f);
+    TA.tps2_1 = ce_res_val(1.0f);
+    ts_read();
+    FN(TE.pos[CE_POS_TPS1].val.v, 0.0f, 1e-6f);
+    TA.tps1_1 = ce_res_val(1.6f);
+    u = ce_tpspair_get(&TX.tps1, TA.tps1_1, TA.tps1_2, &red);
+    FN(u.v, 20.0f, 1e-3f);
+    ts_read();
+    FN(TE.pos[CE_POS_TPS1].val.v, 10.0f, 1e-3f);
+    FEQ(TE.pos[CE_POS_TPS1].raw_pri, 1.6f);
+    TA.tps1_1 = ce_res_val(-1.0f);
+    ts_read();
+    CHECK(!TE.pos[CE_POS_TPS1].val.ok);
+    TA.tps1_1 = ce_res_val(2.5f);
+    ts_read();
+    FN(TE.pos[CE_POS_TPS1].val.v, 50.0f, 1e-3f);
+    /* moveTimeForwardMs(11): the sample is older than the 10 ms timeout; here the ADC layer
+     * reports the stale sample as a timeout result */
+    TA.tps1_1 = ce_res_err(CE_SR_TIMEOUT);
+    ts_read();
+    EQ(TE.pos[CE_POS_TPS1].val.code, CE_SR_TIMEOUT);
+    TA.tps1_1 = ce_res_val(4.0f);
+    ts_read();
+    FN(TE.pos[CE_POS_TPS1].val.v, 100.0f, 1e-3f);
+}
+
+/* TEST(TpsSmoothing, PreRegisteredRawProviderCanUseFilter): the filter part (the raw
+ * provider is registered by the caller in cefi: ce_tps_filter takes its value) */
+static void t_ts_raw_provider(void)
+{
+    ce_smartavg f;
+    ce_res r;
+    ce_smartavg_reset(&f);
+    r = ce_tps_filter(&f, ce_res_val(40.0f), 1.0f, 0.0f, 0.0f, 0u);
+    FEQ(r.v, 40.0f);
+    r = ce_tps_filter(&f, ce_res_val(60.0f), 0.5f, 0.0f, 0.0f, 0u);
+    FEQ(r.v, 50.0f);
+}
+
+/* TEST(TpsSmoothing, FaultAndRecoveryOnlyResetTheAffectedThrottle) */
+static void t_ts_fault_recovery(void)
+{
+    ts_analog();
+    TS.tps_alpha = 0.5f;
+    CHECK(!ts_init());
+    ts_read2(tv(20.0f), tv(60.0f));
+    FN(TE.pos[CE_POS_TPS1].val.v, 20.0f, 1e-3f);
+    FN(TE.pos[CE_POS_TPS2].val.v, 60.0f, 1e-3f);
+
+    ts_read2(bad(), tv(80.0f));
+    CHECK(!TE.pos[CE_POS_TPS1].val.ok);
+    FN(TE.pos[CE_POS_TPS2].val.v, 70.0f, 1e-3f);
+    ts_read2(tv(80.0f), tv(80.0f));
+    FN(TE.pos[CE_POS_TPS1].val.v, 80.0f, 1e-3f);
+    FN(TE.pos[CE_POS_TPS2].val.v, 75.0f, 1e-3f);
+
+    ts_read2(tv(60.0f), ce_res_val(F_INF));
+    CHECK(!TE.pos[CE_POS_TPS2].val.ok);
+    FN(TE.pos[CE_POS_TPS1].val.v, 70.0f, 1e-3f);
+    /* rusEFI reads only Tps2 here; this read advances throttle 1 too, not checked */
+    ts_read2(tv(60.0f), tv(20.0f));
+    FN(TE.pos[CE_POS_TPS2].val.v, 20.0f, 1e-3f);
+}
+
+/* TEST(SensorInit, Tps) */
+static void t_si_tps(void)
+{
+    ts_clear();
+    TC.tps1_1 = P_TRUE;
+    TS.tps1_min = 200;                                /* 1 volt */
+    TS.tps1_max = 800;                                /* 4 volts */
+    CHECK(!ts_init());
+    CHECK(TX.tps1.configured);
+    TA.tps1_1 = ce_res_val(1.0f); ts_read();
+    CHECK(TE.pos[CE_POS_TPS1].val.ok);
+    FN(TE.pos[CE_POS_TPS1].val.v, 0.0f, 0.01f);       /* closed throttle */
+    TA.tps1_1 = ce_res_val(2.5f); ts_read();
+    FN(TE.pos[CE_POS_TPS1].val.v, 50.0f, 0.01f);      /* half throttle */
+    TA.tps1_1 = ce_res_val(4.0f); ts_read();
+    FN(TE.pos[CE_POS_TPS1].val.v, 100.0f, 0.01f);     /* full throttle */
+    TA.tps1_1 = ce_res_val(0.0f); ts_read();
+    CHECK(!TE.pos[CE_POS_TPS1].val.ok);               /* out of range */
+    TA.tps1_1 = ce_res_val(5.0f); ts_read();
+    CHECK(!TE.pos[CE_POS_TPS1].val.ok);
+    TA.tps1_1 = ce_res_val(2.5f); ts_read();          /* the passthru (redundant sensor) */
+    FN(TE.pos[CE_POS_TPS1].val.v, 50.0f, 0.01f);
+}
+
+/* TEST(SensorInit, TpsValuesTooClose): initTps's firmwareError is the return value */
+static void t_si_too_close(void)
+{
+    ts_clear();
+    TC.tps1_1 = P_TRUE;
+    TS.tps1_min = 200; TS.tps1_max = 298;             /* "Should fail, 0.49 volts apart" */
+    CHECK(ts_init());
+    TS.tps1_min = 298; TS.tps1_max = 200;             /* "-0.49 volts apart" */
+    CHECK(ts_init());
+    TS.tps1_min = 200; TS.tps1_max = 302;             /* "Should succeed, 0.51 volts apart" */
+    CHECK(!ts_init());
+    TS.tps1_min = 302; TS.tps1_max = 200;             /* "-0.51 volts apart" */
+    CHECK(!ts_init());
+    /* "With no pin, it should be ok that they are the same" (a bogus pin index is the
+     * same in cefi: a channel is assigned or not) */
+    TC.tps1_1 = P_FALSE;
+    TS.tps1_min = 200; TS.tps1_max = 200;
+    CHECK(!ts_init());
+    /* "de-init and re-init should also work without error" */
+    CHECK(!ts_init());
+}
+
+/* TEST(SensorInit, TpsRawVoltageAvailableWithInvalidCalibration) */
+static void t_si_raw_voltage(void)
+{
+    ts_clear();
+    TC.tps1_1 = P_TRUE;
+    TA.tps1_1 = ce_res_val(2.5f);
+    /* control: a usable calibration shows the raw voltage */
+    TS.tps1_min = 200; TS.tps1_max = 800;
+    CHECK(!ts_init());
+    ts_read();
+    FN(TE.pos[CE_POS_TPS1].raw_pri, 2.5f, 0.01f);
+    /* 0.49 volts apart: rejected */
+    TS.tps1_min = 200; TS.tps1_max = 298;
+    CHECK(ts_init());
+    ts_read();
+    FN(TE.pos[CE_POS_TPS1].raw_pri, 2.5f, 0.01f);
+    CHECK(!TE.pos[CE_POS_TPS1].present);              /* !Sensor::hasSensor(Tps1) */
+    CHECK(!TE.pos[CE_POS_TPS1].val.ok);
+    /* repairing the calibration brings the position back */
+    TS.tps1_min = 200; TS.tps1_max = 800;
+    CHECK(!ts_init());
+    ts_read();
+    FN(TE.pos[CE_POS_TPS1].val.v, 50.0f, 0.5f);
+}
+
+/* TEST(SensorInit, Pedal) */
+static void t_si_pedal(void)
+{
+    ts_clear();
+    TC.pedal1 = P_TRUE;
+    TS.pedal_up_v = 1.0f;
+    TS.pedal_wot_v = 4.0f;
+    CHECK(!ts_init());
+    CHECK(TX.pedal.configured);
+    TA.pedal1 = ce_res_val(1.0f); ts_read();
+    FN(TE.pedal.val.v, 0.0f, 0.01f);
+    TA.pedal1 = ce_res_val(2.5f); ts_read();
+    FN(TE.pedal.val.v, 50.0f, 0.01f);
+    TA.pedal1 = ce_res_val(4.0f); ts_read();
+    FN(TE.pedal.val.v, 100.0f, 0.01f);
+    TA.pedal1 = ce_res_val(0.0f); ts_read();
+    CHECK(!TE.pedal.val.ok);
+    TA.pedal1 = ce_res_val(5.0f); ts_read();
+    CHECK(!TE.pedal.val.ok);
+    TA.pedal1 = ce_res_val(2.5f); ts_read();
+    FN(TE.pedal.val.v, 50.0f, 0.01f);
+}
+
+/* TEST(SensorInit, DriverIntentNoPedal) */
+static void t_si_intent_no_pedal(void)
+{
+    ts_analog();
+    TC.pedal1 = P_FALSE;
+    CHECK(!ts_init());
+    TA.tps1_1 = tv(25.0f);
+    TA.pedal1 = ce_res_val(0.75f * 5.0f);             /* the pedal at 75 %: not proxied */
+    ts_read();
+    CHECK(TE.pos[CE_POS_TPS1].present);
+    CHECK(TE.driver_intent.ok);
+    FN(TE.driver_intent.v, 25.0f, 1e-3f);             /* "Should get the TPS" */
+}
+
+/* TEST(SensorInit, DriverIntentWithPedal) */
+static void t_si_intent_pedal(void)
+{
+    ts_analog();
+    TC.pedal1 = P_TRUE;
+    CHECK(!ts_init());
+    TA.tps1_1 = tv(25.0f);
+    TA.pedal1 = ce_res_val(0.75f * 5.0f);             /* default calibration 0 V .. 5 V */
+    ts_read();
+    CHECK(TE.driver_intent.ok);
+    FN(TE.driver_intent.v, 75.0f, 1e-3f);             /* "Should get the pedal" */
+}
+
+/* TEST(SensorInit, FordTps) */
+static void t_si_ford(void)
+{
+    ts_clear();
+    TC.pedal1 = TC.pedal2 = P_TRUE;
+    TC.tps1_1 = TC.tps1_2 = P_TRUE;
+    TS.ford_tps = P_TRUE;
+    TS.ford_pps = P_TRUE;
+    TS.tps1_min = 200;                                /* 1.00 volt */
+    TS.tps1_max = 302;                                /* 1.51 volts */
+    CHECK(!ts_init());                                /* "Should succeed, 0.51 volts apart" */
+    CHECK(!ts_init());                                /* re-init */
+}
+
+/* TEST_F(LinearFuncTest, TestInRange / TestOutOfRange): maps (1, 4) -> (100, -100) */
+static void lf_point(const ce_linf *f, float in, float out)
+{
+    ce_res r = ce_linf_convert(f, in);
+    CHECK(r.ok);
+    FN(r.v, out, 1e-4f);
+}
+
+static void t_linear_func(void)
+{
+    ce_linf f;
+    ce_linf_init(&f, 1.0f);
+    ce_linf_configure(&f, 1.0f, 100.0f, 4.0f, -100.0f, -110.0f, 110.0f);
+    lf_point(&f, 2.5f, 0.0f);
+    lf_point(&f, 1.0f, 100.0f);
+    lf_point(&f, 4.0f, -100.0f);
+    CHECK(!ce_linf_convert(&f, 0.5f).ok);
+    CHECK(!ce_linf_convert(&f, 4.5f).ok);
+}
+
+/* a cable throttle car: no pedal pair configured, ProxySensor::hasSensor() is false and
+ * blinkEtbErrorCodes returns early, the blinkers stay as they were */
+static void t_blink_no_pedal(void)
+{
+    ce_etbs s;
+    fresh();
+    ce_etbs_create(&s, &C, &SC);
+    s.e[0].etbErrorCode = (p_s8)CE_ETBST_TPS_ERROR;
+    s.e[0].etbErrorCodeBlinker = 0;
+    ts_clear();
+    CHECK(!ts_init());
+    ts_read();
+    CHECK(!TE.pedal.present);                         /* from ce_etb_sensors_read */
+    env.pedal.present = TE.pedal.present;
+    ce_etbs_blink(&s, &env, P_FALSE, P_FALSE);
+    EQ(s.e[0].etbErrorCodeBlinker, 0);
+    /* with a pedal pair it blinks */
+    TC.pedal1 = P_TRUE;
+    CHECK(!ts_init());
+    ts_read();
+    CHECK(TE.pedal.present);
+    env.pedal.present = TE.pedal.present;
+    ce_etbs_blink(&s, &env, P_FALSE, P_FALSE);
+    EQ(s.e[0].etbErrorCodeBlinker, CE_ETBST_TPS_ERROR);
+}
+
+/* the first closed-loop cycle after init: an unset timer saturates at 2^32 / 168 MHz = 25.6 s,
+ * not 4295 s */
+static void t_first_dt(void)
+{
+    fresh();
+    env.ign_on = P_TRUE;
+    env.sensors_should_work = P_TRUE;
+    env.rpm = 1000.0f;
+    env.engine_moved_recently = P_TRUE;
+    set_pos(CE_POS_TPS1, 10.0f, P_TRUE);
+    set_pedal(50.0f, P_TRUE);
+    mk(0);
+    mk_motor();
+    ce_etb_init(&E, &env, CE_DC_THROTTLE1, &M, &C.etb, ce_etb_pedal_table, &C);
+    env.now_us = 5000000u;
+    ce_etb_update(&E, &env);
+    FN(E.m_lastPidDtMs, 25565.281f, 0.01f);
+    env.now_us = 5002000u;
+    ce_etb_update(&E, &env);
+    FN(E.m_lastPidDtMs, 2.0f, 1e-3f);
+}
+
 /* TLE9201 H-bridge diagnosis over a fake SPI */
 static p_u8 g_tle_diag, g_tle_rev;
 static p_u16 g_tle_last_tx;
@@ -2262,11 +2976,40 @@ void test_etb(void)
     t_autocal_ts();
     t_bench();
     t_limp();
+    t_first_dt();
+    t_blink_no_pedal();
+    t_config_after_jam();
+    t_dcm_latch();
     t_status_reasons();
     t_blink();
     t_config_change();
     t_tps_init();
     t_smoothing();
+    t_ts_initial_zero();
+    t_ts_invalid_clears();
+    t_ts_reinit();
+    t_ts_nonfinite_alpha();
+    t_ts_unconfigured();
+    t_ts_nonfinite_reading();
+    t_ts_defaults();
+    t_ts_repair();
+    t_ts_boundaries();
+    t_ts_both_positive();
+    t_ts_invalid_alpha();
+    t_ts_independent();
+    t_ts_disagreement();
+    t_ts_ford();
+    t_ts_cal_timeout();
+    t_ts_raw_provider();
+    t_ts_fault_recovery();
+    t_si_tps();
+    t_si_too_close();
+    t_si_raw_voltage();
+    t_si_pedal();
+    t_si_intent_no_pedal();
+    t_si_intent_pedal();
+    t_si_ford();
+    t_linear_func();
     t_tle9201();
     t_dcm_pwm();
 }

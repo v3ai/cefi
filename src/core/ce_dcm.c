@@ -21,6 +21,7 @@ void ce_dcm_init(ce_dcm *m)
     int i;
     m->value = 0.0f;
     m->configured = P_FALSE;
+    m->started = P_FALSE;
     m->inverted = P_FALSE;
     m->type = CE_DCM_PWM_DIRECTION_PINS;
     for (i = 0; i < CE_DCM_PINS; i++) {
@@ -34,6 +35,11 @@ void ce_dcm_init(ce_dcm *m)
     m->batt_v = 14.0f;
     m->batt_ok = P_FALSE;
     ce_dcm_disable(m, "init");
+}
+
+void ce_dcm_reset_for_test(ce_dcm *m)
+{
+    ce_dcm_init(m);
 }
 
 void ce_dcm_configure(ce_dcm *m, p_bool pwm_enable, p_bool pwm_dir1, p_bool pwm_dir2,
@@ -53,6 +59,12 @@ void ce_dcm_set_type(ce_dcm *m, int type)
 
 int ce_dcm_start(ce_dcm *m, p_bool two_wires, p_bool inverted, p_u32 hz)
 {
+    if (m->started) {
+        /* rusEFI: "if (isStarted) return;" - a config change must not re-run the start
+         * (it would release the bridge, or make a high frequency fatal, live) */
+        return 0;
+    }
+    m->started = P_TRUE;
     ce_dcm_set_type(m, two_wires ? CE_DCM_PWM_DIRECTION_PINS : CE_DCM_PWM_ENABLE_PIN);
     /* "Configure the disable pin first - ensure things are in a safe state": rusEFI drives
      * the pin to 0 here; the ETB controller disables the motor on its next update. */

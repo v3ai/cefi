@@ -9,14 +9,18 @@
  * Deviations from rusEFI, besides the structure (C structs and functions instead of the
  * C++ classes, the sensor registry and the RTOS thread; see ce_etb.h):
  *  - time is p_u32 microseconds; a timer not reset for 2^31 us is treated as never reset
- *    (rusEFI saturates at 2^32 ticks); ce_etb_update ages every timer, so a stale Lua
+ *    (rusEFI saturates at 2^32 ticks); elapsed seconds (PID dt, jam timer) saturate at
+ *    2^32 / 168 MHz = 25.6 s like the F4 does, so the first closed-loop cycle after init has
+ *    dt 25.6 s as in rusEFI (the iTerm limits bound its effect); ce_etb_update ages every timer, so a stale Lua
  *    adjustment cannot come back after 71 minutes;
  *  - NaN: a NaN pedal or target is clamped to the lower limit (closed), where rusEFI's
  *    min/max would pass a NaN on to the motor; ce_dcm_set turns a NaN duty into 0;
  *  - the pedal, trim and traction tables are read as rusEFI's Map3D does, by converting
  *    the stored integers to float for interpolate3d;
  *  - firmwareError / criticalError become the fw_error field / return codes plus the limp
- *    state's fatal flag;
+ *    state's fatal flag; except the init_tps calibration errors, which only set
+ *    ce_etb_sensors.err[] and make ce_etb_sensors_init return P_TRUE: the integrator
+ *    must treat that as fatal (call ce_etb_limp_fatal), as rusEFI's firmwareError does;
  *  - not translated: console output (showStatus, etbinfo), the TunerStudio PID status
  *    posting (the PID state is public), onTransitionEvent, LiveData plumbing, the
  *    antilag/Lua modules themselves (their results come in through ce_etb_env). */
@@ -86,9 +90,18 @@ static p_u32 tmr_elapsed_us(const ce_etb_tmr *t, p_u32 now)
     return (p_u32)(now - t->last);
 }
 
+/* Timer::getElapsedNt saturates at UINT32_MAX ticks: 2^32 / 168 MHz = 25565281 us on the
+ * F4 (rusEFI's tick is the CPU clock). A never reset timer (or one older than that) reads
+ * this, not 2^32 us = 4295 s; so the first PID dt after init is 25.6 s, as on the F4. */
+#define TMR_SATURATE_US 25565281u
+
 static float tmr_seconds(const ce_etb_tmr *t, p_u32 now)
 {
-    return 1.0f / 1000000.0f * (float)tmr_elapsed_us(t, now);
+    p_u32 us = tmr_elapsed_us(t, now);
+    if (us > TMR_SATURATE_US) {
+        us = TMR_SATURATE_US;
+    }
+    return 1.0f / 1000000.0f * (float)us;
 }
 
 static p_bool tmr_has_elapsed_us(const ce_etb_tmr *t, p_u32 now, float us)
@@ -430,7 +443,8 @@ p_bool ce_etb_init(ce_etb *e, const ce_etb_env *env, int function, ce_dcm *motor
     /* "Ignore 3% position error before complaining" */
     e->target_err.ignore = 3.0f;
     e->target_err.dt = 1.0f / (float)CE_ETB_LOOP_HZ;
-    e->target_err.integral = 0.0f;
+    /* ErrorAccumulator::init sets only the threshold and dt: the integral survives a
+     * re-init (ce_etb_create zeroes it); ce_etb_reset clears it as rusEFI's reset() does */
 
     e->state = CE_ETBS_SUCCESSFUL_INIT;
     return P_TRUE;
@@ -1005,15 +1019,15 @@ static int do_autocal(ce_etb *e, const ce_etb_env *env, int phase)
                 ce_etb_senscfg *s = e->sens;
                 if (s != NULL) {
                     if (f == CE_DC_THROTTLE1) {
-                        s->tps1_min = (p_u16)ce_f2u((float)ce_volts_to_adc10(e->prim_min));
-                        s->tps1_max = (p_u16)ce_f2u((float)ce_volts_to_adc10(e->prim_max));
-                        s->tps1_sec_min = (p_u16)ce_f2u((float)ce_volts_to_adc10(e->sec_min));
-                        s->tps1_sec_max = (p_u16)ce_f2u((float)ce_volts_to_adc10(e->sec_max));
+                        s->tps1_min = (p_s16)ce_volts_to_adc10(e->prim_min);
+                        s->tps1_max = (p_s16)ce_volts_to_adc10(e->prim_max);
+                        s->tps1_sec_min = (p_s16)ce_volts_to_adc10(e->sec_min);
+                        s->tps1_sec_max = (p_s16)ce_volts_to_adc10(e->sec_max);
                     } else if (f == CE_DC_THROTTLE2) {
-                        s->tps2_min = (p_u16)ce_f2u((float)ce_volts_to_adc10(e->prim_min));
-                        s->tps2_max = (p_u16)ce_f2u((float)ce_volts_to_adc10(e->prim_max));
-                        s->tps2_sec_min = (p_u16)ce_f2u((float)ce_volts_to_adc10(e->sec_min));
-                        s->tps2_sec_max = (p_u16)ce_f2u((float)ce_volts_to_adc10(e->sec_max));
+                        s->tps2_min = (p_s16)ce_volts_to_adc10(e->prim_min);
+                        s->tps2_max = (p_s16)ce_volts_to_adc10(e->prim_max);
+                        s->tps2_sec_min = (p_s16)ce_volts_to_adc10(e->sec_min);
+                        s->tps2_sec_max = (p_s16)ce_volts_to_adc10(e->sec_max);
                     } else if (f == CE_DC_WASTEGATE) {
                         s->wg_closed_v = e->prim_min;
                         s->wg_open_v = e->prim_max;
@@ -1126,7 +1140,9 @@ int ce_etbs_init(ce_etbs *s, const ce_etb_env *env, p_bool startup)
             /* "The H-bridge GPIO driver owns and initializes this DC hardware slot." */
             continue;
         }
-        if (ce_dcm_start(&s->m[i], s->cfg->two_wires, s->cfg->dc_inverted, s->cfg->freq) != 0) {
+        if (ce_dcm_start(&s->m[i], s->cfg->two_wires, s->cfg->dc_inverted,
+                         /* etbFreq is int16_t: rusEFI's maxI(100, f) clamps a negative one */
+                         (p_u32)(s->cfg->freq < 0 ? 0 : s->cfg->freq)) != 0) {
             ret = CE_ETB_ERR_FREQ;
             ce_etb_limp_fatal(&s->limp);
         }
@@ -1347,7 +1363,7 @@ void ce_etb_defaults(ce_etb_cfg *c)
     c->etb.p = 1.0f;
     c->etb.i = 10.0f;
     c->etb.d = 0.05f;
-    c->etb.offset = 0.0f;
+    c->etb.offset = 0;
     c->etb.period_ms = 0;        /* "Update rate, unused" */
     c->etb.min_value = -100;
     c->etb.max_value = 100;
@@ -1377,9 +1393,44 @@ void ce_etb_defaults(ce_etb_cfg *c)
     rpm_bins_x100(c->t2_rpm_bins, CE_ETB2_TRIM_RPM_SIZE);
 }
 
+p_bool ce_etb_senscfg_fix(ce_etb_senscfg *s)
+{
+    p_bool changed = P_FALSE;
+
+    /* "ppsExpAverageAlpha <= 0 || > 1" (the NaN case is not in rusEFI for pps; a NaN
+     * fails both comparisons there; here it is repaired too) */
+    if (!(s->pps_alpha > 0.0f && s->pps_alpha <= 1.0f)) {
+        s->pps_alpha = 1.0f;
+        changed = P_TRUE;
+    }
+    if (!ce_fisfinite(s->tps_alpha) || s->tps_alpha <= 0.0f || s->tps_alpha > 1.0f) {
+        s->tps_alpha = 1.0f;
+        changed = P_TRUE;
+    }
+    if (!ce_fisfinite(s->tps_reset_threshold) || s->tps_reset_threshold < 0.0f) {
+        s->tps_reset_threshold = 10.0f;
+        changed = P_TRUE;
+    }
+    if (!ce_fisfinite(s->tps_reset_time_ms) || s->tps_reset_time_ms < 0.0f) {
+        s->tps_reset_time_ms = 50.0f;
+        changed = P_TRUE;
+    }
+    return changed;
+}
+
 void ce_etb_senscfg_defaults(ce_etb_senscfg *s)
 {
     memset(s, 0, sizeof(*s));
+    /* engine_configuration.cpp: setTPS1Calibration(adc10(0), adc10(5), adc10(5), adc10(0)) and
+     * the same for throttle 2, the idle and wastegate position ranges */
+    s->tps1_min = s->tps2_min = (p_s16)ce_volts_to_adc10(0.0f);
+    s->tps1_max = s->tps2_max = (p_s16)ce_volts_to_adc10(5.0f);
+    s->tps1_sec_min = s->tps2_sec_min = (p_s16)ce_volts_to_adc10(5.0f);
+    s->tps1_sec_max = s->tps2_sec_max = (p_s16)ce_volts_to_adc10(0.0f);
+    s->idle_min_mv = 0;
+    s->idle_max_mv = (p_u16)(CE_PACK_MULT_VOLTAGE * 5.0f);
+    s->wg_closed_v = 0.0f;
+    s->wg_open_v = 5.0f;
     /* setPPSCalibration(0, 5, 5, 0): voltage, not ADC like with TPS */
     s->pedal_up_v = 0.0f;
     s->pedal_wot_v = 5.0f;
@@ -1387,8 +1438,10 @@ void ce_etb_senscfg_defaults(ce_etb_senscfg *s)
     s->pedal_sec_wot_v = 0.0f;
     s->etb_split = (p_u8)(CE_MAX_TPS_PPS_DISCREPANCY * 10);   /* x0.1 */
     s->tps_alpha = 1.0f;
-    s->tps_reset_threshold = 10.0f;
-    s->tps_reset_time_ms = 50.0f;
+    /* rusEFI leaves the reset threshold and time at 0 (reset logic off) in the defaults;
+     * applyDefaultsOrFixAfterBurn only replaces invalid (negative, NaN) ones by 10 / 50 */
+    s->tps_reset_threshold = 0.0f;
+    s->tps_reset_time_ms = 0.0f;
     s->pps_alpha = 1.0f;
     s->err_too_low = CE_TPS_PPS_TOO_LOW;
     s->err_too_high = CE_TPS_PPS_TOO_HIGH;
@@ -1412,7 +1465,7 @@ void ce_etb_set_bosch_vag(ce_etb_cfg *c, ce_etb_senscfg *s)
     c->etb.p = 5.12f;
     c->etb.i = 47.0f;
     c->etb.d = 0.088f;
-    c->etb.offset = 0.0f;
+    c->etb.offset = 0;
 }
 
 void ce_etb_set_bosch_vnh2sp30(ce_etb_cfg *c)
@@ -1451,7 +1504,7 @@ void ce_etb_set_hitachi(ce_etb_cfg *c, ce_etb_senscfg *s)
     c->etb.p = 2.7999f;
     c->etb.i = 25.5f;
     c->etb.d = 0.053f;
-    c->etb.offset = 0.0f;
+    c->etb.offset = 0;
     c->etb.period_ms = 5;
     c->etb.min_value = -100;
     c->etb.max_value = 100;
@@ -1469,7 +1522,7 @@ static float half_pct(p_u8 v)
     return (float)v * (1.0f / 2.0f);          /* x0.5 */
 }
 
-void ce_etb_sensors_init(ce_etb_sensors *x, const ce_etb_senscfg *sc, const ce_etb_chan *ch)
+p_bool ce_etb_sensors_init(ce_etb_sensors *x, const ce_etb_senscfg *sc, const ce_etb_chan *ch)
 {
     ce_tpscfg p, q;
     float lo = (float)sc->err_too_low, hi = (float)sc->err_too_high;
@@ -1522,6 +1575,13 @@ void ce_etb_sensors_init(ce_etb_sensors *x, const ce_etb_senscfg *sc, const ce_e
     (void)ce_linunit_setup(&x->wastegate, &p, &x->err[3]);
     p.has_channel = ch->idle; p.closed = (float)sc->idle_min_mv; p.open = (float)sc->idle_max_mv;
     (void)ce_linunit_setup(&x->idle, &p, &x->err[4]);
+
+    for (e = 0; e < 5; e++) {
+        if (x->err[e] != CE_TPSERR_NONE) {
+            return P_TRUE;
+        }
+    }
+    return P_FALSE;
 }
 
 static void fill_pos(ce_etb_pos *o, ce_res val, p_bool present, p_bool redundant,
@@ -1557,14 +1617,16 @@ void ce_etb_sensors_read(ce_etb_sensors *x, const ce_etb_senscfg *sc, const ce_e
                                                 sc->tps_reset_time_ms, now) : none,
              x->tps2.configured, red, adc->tps2_1, adc->tps2_2);
 
-    fill_pos(&env->pos[CE_POS_IDLE], ce_linunit_get(&x->idle, adc->idle), x->idle.cal_ok,
+    fill_pos(&env->pos[CE_POS_IDLE], ce_linunit_get(&x->idle, adc->idle), x->idle.present,
              P_FALSE, adc->idle, none);
     fill_pos(&env->pos[CE_POS_WASTEGATE], ce_linunit_get(&x->wastegate, adc->wastegate),
-             x->wastegate.cal_ok, P_FALSE, adc->wastegate, none);
+             x->wastegate.present, P_FALSE, adc->wastegate, none);
 
-    /* the pedal: the proxy sensor is always registered */
+    /* the pedal: ProxySensor::hasSensor() is Sensor::hasSensor(AcceleratorPedalUnfiltered),
+     * false when no pedal pair is configured (the blink codes then return early) */
     u = ce_tpspair_get(&x->pedal, adc->pedal1, adc->pedal2, &red);
-    fill_pos(&env->pedal, ce_pps_filter(&x->pps_avg, u, sc->pps_alpha), P_TRUE, red,
+    fill_pos(&env->pedal, ce_pps_filter(&x->pps_avg, u, sc->pps_alpha), x->pedal.configured,
+             red,
              adc->pedal1, adc->pedal2);
     env->pedal_primary_present = x->pedal.pri.present;
     env->driver_intent = ce_driver_intent(x->pedal_has_channel, env->pedal.val,

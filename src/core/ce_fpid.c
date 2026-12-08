@@ -42,7 +42,7 @@ p_bool ce_fpid_is_same(const ce_fpid *p, const ce_pidcfg *o)
         return P_FALSE;   /* "could happen on first execution during initialization" */
     }
     return (same(p->par->p, o->p) && same(p->par->i, o->i) && same(p->par->d, o->d)
-            && same(p->par->offset, o->offset) && p->par->period_ms == o->period_ms)
+            && same((float)p->par->offset, (float)o->offset) && p->par->period_ms == o->period_ms)
                ? P_TRUE : P_FALSE;
 }
 
@@ -89,9 +89,9 @@ float ce_fpid_unclamped_pf(ce_fpid *p, float target, float input, float dtime, f
     p->prev_error = error;
     if (dtime <= 0.0f) {
         /* rusEFI: warning "PID: unexpected dTime" */
-        return p_term + p->par->offset;
+        return p_term + (float)p->par->offset;
     }
-    return p_term + p->i_term + p->d_term + p->par->offset;
+    return p_term + p->i_term + p->d_term + (float)p->par->offset;
 }
 
 float ce_fpid_out(ce_fpid *p, float target, float input, float dtime)
