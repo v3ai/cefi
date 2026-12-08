@@ -55,8 +55,8 @@ void     hw_wbo_pins(int boot0, int nrst);
 void     hw_reboot(int dfu);
 void     hw_dfu_check(void);
 /* tune storage: load returns 1 if a valid tune was found */
-/* the stored tune pages (0: page 1, 1: page 2); load returns 1 if a valid record was
-   found. save writes page `id` (pages[], sizes[] hold both pages, for a sector erase). */
+/* the stored tune pages (0: page 1, 1: page 2, 2: page 3); load returns 1 if a valid record was
+   found. save writes page `id` (pages[], sizes[] hold all three pages, for a sector erase). */
 int      hw_tune_load(int id, uint8_t *page, size_t n);
 int      hw_tune_save(int id, const uint8_t *const *pages, const size_t *sizes);
 

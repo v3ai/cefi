@@ -8,16 +8,18 @@
 
 static p_u32 magic_of(int id)
 {
-    return id == 0 ? (p_u32)CE_STORE_MAGIC1 : (p_u32)CE_STORE_MAGIC2;
+    return id == 0 ? (p_u32)CE_STORE_MAGIC1 : (id == 1 ? (p_u32)CE_STORE_MAGIC2 : (p_u32)CE_STORE_MAGIC3);
 }
 
-/* 0 or 1 for a record magic, else -1 */
+/* 0, 1 or 2 for a record magic, else -1 */
 static int id_of(p_u32 m)
 {
     if (m == (p_u32)CE_STORE_MAGIC1)
         return 0;
     if (m == (p_u32)CE_STORE_MAGIC2)
         return 1;
+    if (m == (p_u32)CE_STORE_MAGIC3)
+        return 2;
     return -1;
 }
 
@@ -82,13 +84,22 @@ int ce_store_load(const unsigned char *img, size_t size, int id, unsigned char *
         return 0;
     (void)scan(img, size, last, len);
     /* page 1 is exactly its size (an older firmware stored a different, shorter CEFI
-       record that must not be read with this layout); a shorter page 2 is zero-filled
-       (page 2 only grows, a field added in free space reads 0) */
+       record that must not be read with this layout); a shorter page 2 or 3 is
+       zero-filled (page 2 only grows, a field added in free space reads 0; a record
+       may also be written without its trailing zeros, see ce_store_trim) */
     if (last[id] >= size || len[id] > n || (id == 0 && len[id] != n))
         return 0;
     memcpy(page, img + last[id] + CE_STORE_HEAD, len[id]);
     memset(page + len[id], 0, n - len[id]);
     return 1;
+}
+
+size_t ce_store_trim(const unsigned char *page, size_t n)
+{
+    n &= ~(size_t)3u;
+    while (n > 4u && page[n - 1] == 0u && page[n - 2] == 0u && page[n - 3] == 0u && page[n - 4] == 0u)
+        n -= 4u;
+    return n;
 }
 
 size_t ce_store_free(const unsigned char *img, size_t size)
@@ -119,8 +130,8 @@ static int put(const ce_store_io *io, size_t off, int id, const unsigned char *p
 int ce_store_save(const unsigned char *img, size_t size, const ce_store_io *io, int id,
                   const unsigned char *const *pages, const size_t *sizes)
 {
-    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES], off;
-    int other = 1 - id, ok = 1;
+    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES], off, need;
+    int o, ok = 1;
 
     if (id < 0 || id >= CE_STORE_NPAGES || pages[id] == 0 || (sizes[id] & 3u) != 0u ||
         sizes[id] + CE_STORE_OVERHEAD > size)
@@ -129,19 +140,26 @@ int ce_store_save(const unsigned char *img, size_t size, const ce_store_io *io, 
         io->begin(io->ctx);
     off = scan(img, size, last, len);
     if (off + CE_STORE_OVERHEAD + sizes[id] > size) {
-        /* full: erase, and write the other page again from the caller's copy (flash is
-           gone after the erase). A copy that cannot be kept refuses the save before
-           anything is erased. */
-        if (pages[other] != 0 && ((sizes[other] & 3u) != 0u ||
-            sizes[other] + 2u * CE_STORE_OVERHEAD + sizes[id] > size)) {
+        /* full: erase, and write the other pages again from the caller's copies (flash
+           is gone after the erase). Copies that cannot all be kept refuse the save
+           before anything is erased. */
+        need = CE_STORE_OVERHEAD + sizes[id];
+        for (o = 0; o < CE_STORE_NPAGES; o++)
+            if (o != id && pages[o] != 0) {
+                if ((sizes[o] & 3u) != 0u)
+                    ok = 0;
+                need += CE_STORE_OVERHEAD + sizes[o];
+            }
+        if (need > size)
             ok = 0;
-        } else {
+        if (ok) {
             ok = io->erase(io->ctx);
             off = 0;
-            if (ok && pages[other] != 0) {
-                ok = put(io, off, other, pages[other], sizes[other]);
-                off += CE_STORE_OVERHEAD + sizes[other];
-            }
+            for (o = 0; ok && o < CE_STORE_NPAGES; o++)
+                if (o != id && pages[o] != 0) {
+                    ok = put(io, off, o, pages[o], sizes[o]);
+                    off += CE_STORE_OVERHEAD + sizes[o];
+                }
         }
     }
     if (ok)

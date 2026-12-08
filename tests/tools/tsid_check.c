@@ -1,6 +1,6 @@
 /* tsid_check.c - drives ce_ts with the page identifier bytes of ini/cefi.ini, as sent on
- * the wire (run by tests/msq2cefi_test.sh). Usage: tsid_check HEX1 HEX2 (e.g. 0000 0001:
- * the bytes of pageIdentifier for page 1 and page 2, in file order). Prints "ok", or the
+ * the wire (run by tests/msq2cefi_test.sh). Usage: tsid_check HEX1 HEX2 HEX3 (e.g. 0000 0001 0002:
+ * the bytes of pageIdentifier for pages 1, 2 and 3, in file order). Prints "ok", or the
  * failures, and exits 1 on one. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,7 +8,7 @@
 #include "ce_ts.h"
 #include "p_util.h"
 
-static unsigned char pg[2][64];
+static unsigned char pg[3][64];
 static int burned = -1;
 static int fails;
 
@@ -72,12 +72,12 @@ int main(int argc, char **argv)
 {
     static ce_ts s;
     ce_ts_hooks h;
-    unsigned char id[2][2], cmd[32], out[32];
+    unsigned char id[3][2], cmd[32], out[32];
     size_t on = 0;
-    int p;
+    int p, q;
 
-    if (argc != 3 || !hex(argv[1], id[0]) || !hex(argv[2], id[1])) {
-        printf("usage: tsid_check HEX4 HEX4\n");
+    if (argc != 4 || !hex(argv[1], id[0]) || !hex(argv[2], id[1]) || !hex(argv[3], id[2])) {
+        printf("usage: tsid_check HEX4 HEX4 HEX4\n");
         return 2;
     }
     memset(&h, 0, sizeof h);
@@ -85,11 +85,13 @@ int main(int argc, char **argv)
     h.page_size[0] = sizeof pg[0];
     h.page[1] = pg[1];
     h.page_size[1] = sizeof pg[1];
+    h.page[2] = pg[2];
+    h.page_size[2] = sizeof pg[2];
     h.signature = "x";
     h.och = och;
     h.burn = burn;
     ce_ts_init(&s, &h);
-    for (p = 0; p < 2; p++) {
+    for (p = 0; p < 3; p++) {
         cmd[0] = 'C';                       /* write 2 bytes at 4 */
         memcpy(cmd + 1, id[p], 2);
         ce_wr16le(cmd + 3, 4);
@@ -98,7 +100,9 @@ int main(int argc, char **argv)
         cmd[8] = 0x77;
         want("C", ask(&s, cmd, 9, out, &on), CE_TS_OK);
         want("C landed in its page", pg[p][4], 0x10 + p);
-        want("C left the other page", pg[1 - p][4], p == 0 ? 0 : 0x10);
+        for (q = 0; q < 3; q++)
+            if (q != p)
+                want("C left the other pages", pg[q][4], q < p ? 0x10 + q : 0);
         cmd[0] = 'R';
         want("R", ask(&s, cmd, 7, out, &on), CE_TS_OK);
         want("R data", on == 2 ? out[0] : -1, 0x10 + p);

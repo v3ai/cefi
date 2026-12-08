@@ -63,10 +63,44 @@ static void test_layout(void)
             EQ(found, 1);
         }
     }
-    EQ(CE_OCH_SIZE, 512);
+    EQ(CE_OCH_SIZE, 1024);
+
+    /* the ranges as docs/TUNE_LAYOUT.md fixes them: the first ten never move (ports are
+       written against them), the rest are the areas added for the ports */
+    {
+        static const struct { const char *id; int off, size, och_off, och_size; } want[] = {
+            { "knock", 0, 1024, 128, 48 },       { "ign", 1024, 1280, 176, 48 },
+            { "idle", 2304, 1024, 224, 48 },     { "prot", 3328, 1024, 272, 64 },
+            { "sens", 4352, 1024, 336, 48 },     { "fuel2", 5376, 1536, 384, 64 },
+            { "boost", 6912, 768, 448, 32 },     { "log", 7680, 128, 480, 16 },
+            { "misc", 7808, 256, 496, 16 },      { "sys", 8064, 128, 0, 0 },
+            { "etb", 8192, 2048, 512, 96 },      { "can", 10240, 768, 608, 64 },
+            { "candash", 11008, 512, 672, 64 },  { "chips", 11520, 768, 736, 64 },
+            { "lua", 12288, 2304, 800, 64 },     { "boards", 14592, 512, 864, 16 },
+            { "gdi", 15104, 768, 880, 48 },      { "vvt", 15872, 1024, 928, 64 },
+            { "ign2", 16896, 1024, 0, 0 },       { "idle2", 17920, 512, 0, 0 },
+            { "boost2", 18432, 1024, 0, 0 },     { "spare", 19456, 1024, 0, 0 }
+        };
+        EQ(CE_P2_NAREAS, (int)(sizeof(want) / sizeof(want[0])));
+        for (a = 0; a < CE_P2_NAREAS; a++) {
+            EQ(strcmp(ce_p2_areas[a].id, want[a].id), 0);
+            EQ(ce_p2_areas[a].off, want[a].off);
+            EQ(ce_p2_areas[a].size, want[a].size);
+            EQ(ce_p2_areas[a].och_off, want[a].och_off);
+            EQ(ce_p2_areas[a].och_size, want[a].och_size);
+        }
+        EQ(CE_PAGE2_SIZE, 20480);
+        EQ(CE_PAGE3_SIZE, 8192);
+        EQ(CE_NPAGES, 3);
+        EQ(CE_STORE_NPAGES, CE_NPAGES);
+        EQ(CE_TS_NPAGES, CE_NPAGES);
+        CHECK(CE_TS_TXMAX >= CE_OCH_SIZE + 6);
+        CHECK(CE_TS_OCHMAX >= CE_OCH_SIZE);
+    }
     EQ(ce_cfg_page_size(0), CE_PAGE_SIZE);
     EQ(ce_cfg_page_size(1), CE_PAGE2_SIZE);
-    EQ(ce_cfg_page_size(2), 0);
+    EQ(ce_cfg_page_size(2), CE_PAGE3_SIZE);
+    EQ(ce_cfg_page_size(3), 0);
 }
 
 /* ---------------------------------------------------------------- defaults, check, codec */
@@ -275,7 +309,7 @@ static void test_signature(void)
 {
     char want[32];
 
-    sprintf(want, "p%d+%d", CE_PAGE_SIZE, CE_PAGE2_SIZE);
+    sprintf(want, "p%d+%d+%d", CE_PAGE_SIZE, CE_PAGE2_SIZE, CE_PAGE3_SIZE);
     CHECK(strstr(CE_SIGNATURE, want) != 0);
     sprintf(want, "och%d", CE_OCH_SIZE);
     CHECK(strstr(CE_SIGNATURE, want) != 0);
@@ -284,7 +318,7 @@ static void test_signature(void)
 
 /* ---------------------------------------------------------------- the flash record log */
 
-#define SIM_SIZE 40960UL
+#define SIM_SIZE 65536UL
 
 static unsigned char sim[SIM_SIZE];
 static int sim_erases, sim_words, sim_fail_at, sim_bad;
@@ -325,13 +359,19 @@ static int sim_word(void *ctx, size_t off, p_u32 v)
 static ce_store_io sim_io = { 0, sim_begin, 0, sim_erase, sim_word };
 
 static unsigned char sa[CE_PAGE_SIZE], sb[CE_PAGE2_SIZE], la[CE_PAGE_SIZE], lb[CE_PAGE2_SIZE];
+static unsigned char sc[CE_PAGE3_SIZE], lc[CE_PAGE3_SIZE];
+
+/* the store tests below use a page 2 of its old length (8192 bytes, a record of 8204): the
+   record log does not care how long a page is, and the arithmetic of the offsets stays
+   short. test_store3 stores the full pages. */
+#define P2REC 8192
 
 static int save(int id)
 {
-    const unsigned char *const pages[2] = { sa, sb };
-    size_t sizes[2];
+    const unsigned char *const pages[3] = { sa, sb, 0 };
+    size_t sizes[3] = { 0, 0, 0 };
     sizes[0] = sizeof(sa);
-    sizes[1] = sizeof(sb);
+    sizes[1] = P2REC;
     return ce_store_save(sim, sizeof(sim), &sim_io, id, pages, sizes);
 }
 
@@ -388,14 +428,14 @@ static void test_store(void)
     EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 0);   /* no page 2 yet */
 
     /* burn page 2, then page 1 again: each page's newest record */
-    fill(sb, sizeof(sb), 3);
+    fill(sb, P2REC, 3);
     EQ(save(1), 1);
     fill(sa, sizeof(sa), 4);
     EQ(save(0), 1);
     EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 1);
     EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 1);
     CHECK(same(la, sa, sizeof(sa)));
-    CHECK(same(lb, sb, sizeof(sb)));
+    CHECK(same(lb, sb, P2REC));
     EQ(ce_store_free(sim, sizeof(sim)), 8216 + 8204 + 4108);
     EQ(sim_bad, 0);
 
@@ -411,7 +451,7 @@ static void test_store(void)
 
     /* a second page-2 burn, then that one damaged: the older page 2 comes back */
     memcpy(la, sb, 16);
-    fill(sb, sizeof(sb), 5);
+    fill(sb, P2REC, 5);
     EQ(save(1), 1);
     at = 8216 + 8204 + 4108;
     sim[at + 8 + 5000] ^= 0x01;
@@ -420,23 +460,23 @@ static void test_store(void)
     EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 1);
     CHECK(same(la, sa, sizeof(sa)));                /* page 1 still the newest of its own */
     sim[at + 8 + 5000] ^= 0x01;
-    fill(sb, sizeof(sb), 5);
+    fill(sb, P2REC, 5);
     EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 1);
-    CHECK(same(lb, sb, sizeof(sb)));
+    CHECK(same(lb, sb, P2REC));
 
     /* a torn write (power cut before the magic): never valid, stepped over, the next burn
        lands after it and wins */
     sim_words = 0;
     sim_fail_at = 600;
-    fill(sb, sizeof(sb), 6);
+    fill(sb, P2REC, 6);
     EQ(save(1), 0);
     sim_fail_at = 0;
     CHECK(ce_store_free(sim, sizeof(sim)) > 8216 + 8204 + 4108 + 8204);
     EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 1);
-    CHECK(!same(lb, sb, sizeof(sb)));               /* still the previous burn */
+    CHECK(!same(lb, sb, P2REC));               /* still the previous burn */
     EQ(save(1), 1);
     EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 1);
-    CHECK(same(lb, sb, sizeof(sb)));
+    CHECK(same(lb, sb, P2REC));
 
     /* a power cut in the middle of the length word (garbage there, the magic blank) is
        walked past word by word */
@@ -456,7 +496,7 @@ static void test_store(void)
     /* a shorter page-2 record (an older, smaller page 2) reads with the rest zero; one
        longer than the buffer is not valid */
     sim_erase(0);
-    fill(sb, sizeof(sb), 8);
+    fill(sb, P2REC, 8);
     memset(sim, 0xFF, sizeof(sim));
     p_store_u32le(sim, CE_STORE_MAGIC2);
     p_store_u32le(sim + 4, 4096u);
@@ -476,7 +516,7 @@ static void test_store(void)
         sim_erase(0);
         fill(sa, sizeof(sa), 40);
         EQ(save(0), 1);
-        fill(sb, sizeof(sb), 41);
+        fill(sb, P2REC, 41);
         if (i == 0) {
             memset(sb + 100, 0xFF, 8);
         } else {
@@ -497,10 +537,10 @@ static void test_store(void)
         EQ(save(0), 1);                             /* and the next burn works */
         EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 1);
         CHECK(same(la, sa, sizeof(sa)));
-        fill(sb, sizeof(sb), 44);
+        fill(sb, P2REC, 44);
         EQ(save(1), 1);
         EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 1);
-        CHECK(same(lb, sb, sizeof(sb)));
+        CHECK(same(lb, sb, P2REC));
         EQ(sim_bad, 0);
     }
 
@@ -514,10 +554,10 @@ static void test_store(void)
 
     /* a page that cannot be kept beside this one refuses the save; nothing is erased */
     {
-        const unsigned char *const pages[2] = { sa, sb };
-        size_t sizes[2];
+        const unsigned char *const pages[3] = { sa, sb, 0 };
+        size_t sizes[3] = { 0, 0, 0 };
         sizes[0] = sizeof(sa);
-        sizes[1] = sizeof(sb);
+        sizes[1] = P2REC;
         sim_erases = 0;
         EQ(ce_store_save(sim, 8300, &sim_io, 0, pages, sizes), 1);
         EQ(ce_store_save(sim, 8300, &sim_io, 0, pages, sizes), 1);
@@ -530,14 +570,14 @@ static void test_store(void)
     sim_erase(0);
     sim_erases = 0;
     fill(sa, sizeof(sa), 10);
-    fill(sb, sizeof(sb), 11);
+    fill(sb, P2REC, 11);
     EQ(save(0), 1);
     EQ(save(1), 1);
     erases = 0;
     for (i = 0; i < 12; i++) {
         int before = sim_erases;
         if (i & 1)
-            fill(sb, sizeof(sb), 20u + (unsigned)i);
+            fill(sb, P2REC, 20u + (unsigned)i);
         else
             fill(sa, sizeof(sa), 20u + (unsigned)i);
         EQ(save(i & 1), 1);
@@ -545,7 +585,7 @@ static void test_store(void)
         EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 1);
         EQ(ce_store_load(sim, sizeof(sim), 1, lb, sizeof(lb)), 1);
         CHECK(same(la, sa, sizeof(sa)));
-        CHECK(same(lb, sb, sizeof(sb)));
+        CHECK(same(lb, sb, P2REC));
     }
     CHECK(erases >= 1);
     EQ(sim_bad, 0);
@@ -554,8 +594,8 @@ static void test_store(void)
 
     /* bad arguments */
     {
-        const unsigned char *const pages[2] = { sa, 0 };
-        size_t sizes[2];
+        const unsigned char *const pages[3] = { sa, 0, 0 };
+        size_t sizes[3] = { 0, 0, 0 };
         sizes[0] = sizeof(sa);
         sizes[1] = 0;
         EQ(ce_store_save(sim, sizeof(sim), &sim_io, 1, pages, sizes), 0);
@@ -564,9 +604,123 @@ static void test_store(void)
     }
 }
 
+/* all three pages, at their full size and trimmed: page 3 (the Lua script) is a record of
+   its own, an erase keeps all the pages, a short record reads back zero-filled */
+static unsigned char s3[CE_PAGE2_SIZE];
+static int save3(int id, int trim)
+{
+    const unsigned char *const pages[3] = { sa, s3, sc };
+    size_t sizes[3];
+    sizes[0] = sizeof(sa);
+    sizes[1] = trim ? ce_store_trim(s3, sizeof(s3)) : sizeof(s3);
+    sizes[2] = trim ? ce_store_trim(sc, sizeof(sc)) : sizeof(sc);
+    return ce_store_save(sim, sizeof(sim), &sim_io, id, pages, sizes);
+}
+
+static void test_store3(void)
+{
+    int i, erases = 0;
+    static unsigned char l2[CE_PAGE2_SIZE];
+
+    /* ce_store_trim: whole words, down to the last nonzero word, at least 4 */
+    memset(sc, 0, sizeof(sc));
+    EQ(ce_store_trim(sc, sizeof(sc)), 4);
+    sc[0] = 'x';
+    EQ(ce_store_trim(sc, sizeof(sc)), 4);
+    sc[4] = 1;
+    EQ(ce_store_trim(sc, sizeof(sc)), 8);
+    sc[11] = 1;
+    EQ(ce_store_trim(sc, sizeof(sc)), 12);
+    sc[CE_PAGE3_SIZE - 1] = 1;
+    EQ(ce_store_trim(sc, sizeof(sc)), CE_PAGE3_SIZE);
+    EQ(ce_store_trim(sc, 7), 4);
+
+    /* the three pages full size: a page-3 record is its own (CEF3), found by its id */
+    sim_erase(0);
+    sim_erases = 0;
+    sim_bad = 0;
+    fill(sa, sizeof(sa), 50);
+    fill(s3, sizeof(s3), 51);
+    fill(sc, sizeof(sc), 52);
+    EQ(save3(0, 0), 1);
+    EQ(save3(1, 0), 1);
+    EQ(save3(2, 0), 1);
+    EQ(ce_store_free(sim, sizeof(sim)), 4108 + (CE_PAGE2_SIZE + 12) + (CE_PAGE3_SIZE + 12));
+    EQ(p_load_u32le(sim + 4108 + CE_PAGE2_SIZE + 12), CE_STORE_MAGIC3);
+    EQ(ce_store_load(sim, sizeof(sim), 2, lc, sizeof(lc)), 1);
+    CHECK(same(lc, sc, sizeof(sc)));
+    EQ(ce_store_load(sim, sizeof(sim), 1, l2, sizeof(l2)), 1);
+    CHECK(same(l2, s3, sizeof(s3)));
+    EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 1);
+    CHECK(same(la, sa, sizeof(sa)));
+    EQ(ce_store_load(sim, sizeof(sim), 3, lc, sizeof(lc)), 0);
+
+    /* a page 3 shorter than its page (a script): zero-filled on load, a longer one is not
+       valid, and a damaged newest record falls back to the one before it */
+    memset(sc, 0, sizeof(sc));
+    memcpy(sc, "print('a')", 11);
+    EQ(save3(2, 1), 1);
+    memset(lc, 0x55, sizeof(lc));
+    EQ(ce_store_load(sim, sizeof(sim), 2, lc, sizeof(lc)), 1);
+    CHECK(same(lc, sc, sizeof(sc)));
+    EQ(ce_store_load(sim, sizeof(sim), 2, lc, 8), 0);
+    EQ(ce_store_load(sim, sizeof(sim), 2, lc, 12), 1);
+    EQ(ce_store_free(sim, sizeof(sim)), 4108 + (CE_PAGE2_SIZE + 12) + (CE_PAGE3_SIZE + 12) + 12 + 12);
+    sim[ce_store_free(sim, sizeof(sim)) - 8] ^= 0x01;     /* its data */
+    EQ(ce_store_load(sim, sizeof(sim), 2, lc, sizeof(lc)), 1);
+    CHECK(!same(lc, sc, sizeof(sc)));                     /* the first burn's full page */
+    sim[ce_store_free(sim, sizeof(sim)) - 8] ^= 0x01;
+    EQ(ce_store_load(sim, sizeof(sim), 2, lc, sizeof(lc)), 1);
+    CHECK(same(lc, sc, sizeof(sc)));
+
+    /* a full sector: the erase rewrites the other two pages from the caller's copies,
+       whichever page is burnt, and the burn that triggered it lands last */
+    sim_erase(0);
+    sim_erases = 0;
+    fill(sa, sizeof(sa), 60);
+    fill(s3, sizeof(s3), 61);
+    memset(sc, 0, sizeof(sc));
+    memcpy(sc, "function f() end", 17);
+    EQ(save3(0, 1), 1);
+    EQ(save3(1, 1), 1);
+    EQ(save3(2, 1), 1);
+    for (i = 0; i < 40; i++) {
+        int before = sim_erases;
+        if (i % 3 == 0)
+            fill(sa, sizeof(sa), 70u + (unsigned)i);
+        else if (i % 3 == 1)
+            fill(s3, sizeof(s3), 70u + (unsigned)i);
+        else
+            sc[10] = (unsigned char)('a' + i % 20);
+        EQ(save3(i % 3, 1), 1);
+        erases += sim_erases - before;
+        EQ(ce_store_load(sim, sizeof(sim), 0, la, sizeof(la)), 1);
+        EQ(ce_store_load(sim, sizeof(sim), 1, l2, sizeof(l2)), 1);
+        EQ(ce_store_load(sim, sizeof(sim), 2, lc, sizeof(lc)), 1);
+        CHECK(same(la, sa, sizeof(sa)));
+        CHECK(same(l2, s3, sizeof(s3)));
+        CHECK(same(lc, sc, sizeof(sc)));
+    }
+    CHECK(erases >= 1);
+    EQ(sim_bad, 0);
+    t_mix_u32(ce_crc32(0, sim, sizeof(sim)));
+
+    /* the three pages cannot all be kept beside the one burnt: refused, nothing erased */
+    {
+        const unsigned char *const pages[3] = { sa, s3, sc };
+        size_t sizes[3];
+        sizes[0] = sizeof(sa);
+        sizes[1] = sizeof(s3);
+        sizes[2] = sizeof(sc);
+        sim_erases = 0;
+        EQ(ce_store_save(sim, CE_PAGE_SIZE + CE_PAGE2_SIZE + CE_PAGE3_SIZE + 3 * 12 - 4, &sim_io, 2, pages, sizes), 0);
+        EQ(sim_erases, 0);
+    }
+}
+
 /* ---------------------------------------------------------------- TunerStudio, by page */
 
-static unsigned char tsp[2][CE_PAGE2_SIZE];
+static unsigned char tsp[3][CE_PAGE2_SIZE];
 static int ts_chg_page, ts_chg_n, ts_burn_page, ts_burn_n;
 
 static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
@@ -632,7 +786,7 @@ static int ask(ce_ts *s, const unsigned char *cmd, size_t n, unsigned char *out,
 static size_t rw(unsigned char *cmd, int op, unsigned pg, unsigned off, unsigned cnt)
 {
     cmd[0] = (unsigned char)op;
-    ce_wr16le(cmd + 1, pg < 2 ? CE_TS_PAGE_ID(pg) : pg);   /* page 3 and up: as given */
+    ce_wr16le(cmd + 1, CE_TS_PAGE_ID(pg));
     ce_wr16le(cmd + 3, off);
     ce_wr16le(cmd + 5, cnt);
     return 7;
@@ -642,7 +796,7 @@ static void test_ts_pages(void)
 {
     static ce_ts s;
     ce_ts_hooks h;
-    unsigned char cmd[300], out[600];
+    unsigned char cmd[300], out[1100];
     size_t n, outn = 0;
     int i;
 
@@ -651,6 +805,8 @@ static void test_ts_pages(void)
     h.page_size[0] = CE_PAGE_SIZE;
     h.page[1] = tsp[1];
     h.page_size[1] = CE_PAGE2_SIZE;
+    h.page[2] = tsp[2];
+    h.page_size[2] = CE_PAGE3_SIZE;
     h.signature = "cefi test";
     h.och = ts_och;
     h.changed = ts_chg;
@@ -683,8 +839,8 @@ static void test_ts_pages(void)
     CHECK(outn == 2 && out[0] == 1 && out[1] == 2);
 
     /* the CRC of each whole page (CRC of a range of page 2 past page 1's size works) */
-    for (i = 0; i < 2; i++) {
-        size_t sz = i == 0 ? CE_PAGE_SIZE : CE_PAGE2_SIZE;
+    for (i = 0; i < 3; i++) {
+        size_t sz = i == 0 ? CE_PAGE_SIZE : (i == 1 ? CE_PAGE2_SIZE : CE_PAGE3_SIZE);
         n = rw(cmd, 'k', (unsigned)i, 0, (unsigned)sz);
         EQ(ask(&s, cmd, n, out, &outn), CE_TS_OK);
         CHECK(outn == 4 && p_load_u32be(out) == ce_crc32(0, tsp[i], sz));
@@ -699,12 +855,37 @@ static void test_ts_pages(void)
     EQ(ask(&s, cmd, n, out, &outn), CE_TS_RANGE);
     n = rw(cmd, 'R', 1, 4000, 200);                 /* ... but inside page 2 */
     EQ(ask(&s, cmd, n, out, &outn), CE_TS_OK);
-    n = rw(cmd, 'R', 1, 8100, 200);
+    n = rw(cmd, 'R', 1, CE_PAGE2_SIZE - 100, 200);
     EQ(ask(&s, cmd, n, out, &outn), CE_TS_RANGE);
-    n = rw(cmd, 'R', 2, 0, 4);                      /* no page 3 */
+    n = rw(cmd, 'R', 3, 0, 4);                      /* no page 4 */
     EQ(ask(&s, cmd, n, out, &outn), CE_TS_RANGE);
-    n = rw(cmd, 'k', 2, 0, 4);
+    n = rw(cmd, 'k', 3, 0, 4);
     EQ(ask(&s, cmd, n, out, &outn), CE_TS_RANGE);
+
+    /* page 3 (the Lua script text) is its own page: wire id 00 02 = 0x0200, 8192 bytes */
+    n = rw(cmd, 'C', 2, 0, 12);
+    memcpy(cmd + n, "print('hi')\0", 12);
+    EQ(ask(&s, cmd, n + 12, out, &outn), CE_TS_OK);
+    EQ(ts_chg_page, 2);
+    EQ(ts_chg_n, 3);
+    EQ(memcmp(tsp[2], "print('hi')", 11), 0);
+    EQ(tsp[0][0], 0);
+    EQ(tsp[1][0], 0);
+    n = rw(cmd, 'R', 2, 5, 5);
+    EQ(ask(&s, cmd, n, out, &outn), CE_TS_OK);
+    CHECK(outn == 5 && memcmp(out, "('hi'", 5) == 0);
+    n = rw(cmd, 'R', 2, CE_PAGE3_SIZE - 4, 8);      /* past the end of page 3 */
+    EQ(ask(&s, cmd, n, out, &outn), CE_TS_RANGE);
+    n = rw(cmd, 'R', 2, CE_PAGE3_SIZE - 4, 4);
+    EQ(ask(&s, cmd, n, out, &outn), CE_TS_OK);
+    cmd[0] = 'B';
+    cmd[1] = 0;                                     /* the bytes 00 02 */
+    cmd[2] = 2;
+    EQ(ask(&s, cmd, 3, out, &outn), CE_TS_BURN_OK);
+    EQ(ts_burn_page, 2);
+    ts_burn_n--;
+    memset(tsp[2], 0, CE_PAGE3_SIZE);
+    ts_chg_n--;
     n = rw(cmd, 'C', 7, 0, 1);
     cmd[n] = 1;
     EQ(ask(&s, cmd, n + 1, out, &outn), CE_TS_RANGE);
@@ -777,6 +958,7 @@ void test_page2(void)
     test_load();
     test_signature();
     test_store();
+    test_store3();
     test_ts_pages();
     test_och_block();
 }

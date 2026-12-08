@@ -23,7 +23,8 @@
 P_BEGIN_DECLS
 
 #define CE_PAGE_SIZE 4096     /* page 1, this file; page 2 (CE_PAGE2_SIZE) is ce_cfg2.h */
-#define CE_NPAGES    2
+#define CE_PAGE3_SIZE 8192    /* page 3: the Lua script text (not in ce_cfg; docs/TUNE_LAYOUT.md) */
+#define CE_NPAGES    3
 
 /* trigger_type */
 #define CE_TRIG_NA_CAS 0     /* 1990-97: CAS with 4 SGT + 2 SGC windows per cam turn */
@@ -491,7 +492,7 @@ typedef struct ce_field {
 extern const ce_field ce_cfg_fields[];
 extern const int ce_cfg_nfields;
 extern const int ce_cfg_nfields1;     /* how many of them are page 1's */
-/* bytes in page 0 (page 1) or 1 (page 2); 0 for any other number */
+/* bytes in page 0 (page 1), 1 (page 2) or 2 (page 3, the Lua script); 0 for any other number */
 int ce_cfg_page_size(int page);
 
 int  ce_type_size(const char *type);

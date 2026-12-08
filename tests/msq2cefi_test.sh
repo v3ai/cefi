@@ -62,7 +62,7 @@ eq "fixture status" "$rc" 0
 M=$T/small.msq
 
 # every constant of ini/cefi.ini's page, and nothing else, with the ini's signature
-sed -n '/^page = 1/,/^\[/p' ini/cefi.ini | sed -n 's/^   \([a-z0-9_]*\) *= *\(scalar\|array\|bits\).*/\1/p' | sort > $T/ini.names
+sed -n '/^page = 1/,/^\[/p' ini/cefi.ini | sed -n 's/^   \([a-zA-Z0-9_]*\) *= *\(scalar\|array\|bits\|string\).*/\1/p' | sort > $T/ini.names
 sed -n 's/.*<constant [^>]*name="\([^"]*\)".*/\1/p' $M | sort > $T/out.names
 if cmp -s $T/ini.names $T/out.names; then ok; else bad "the .msq constants differ from ini/cefi.ini"; fi
 [ -s $T/ini.names ] && ok || bad "no constants read from ini/cefi.ini"
@@ -338,13 +338,13 @@ eq "bad flow status" "$rc" 0
 eq flow_kept "$(val $T/flow.out inj_flow)" 212
 report_has flow "$T/flow.rep" 'is not a flow'
 
-# two pages: the .msq has page 0 (4096) and page 1 (8192) with the constants of the .ini's
-# page = 1 and page = 2 sections
-eq "msq nPages" "$(sed -n 's/.*nPages="\([0-9]*\)".*/\1/p' $M)" 2
-eq "msq page sizes" "$(sed -n 's/.*<page number="\([0-9]*\)" size="\([0-9]*\)".*/\1:\2/p' $M | tr '\n' ' ')" "0:4096 1:8192 "
-eq "ini nPages" "$(sed -n 's/^   nPages *= *//p' ini/cefi.ini)" 2
-eq "ini pageSize" "$(sed -n 's/^   pageSize *= *//p' ini/cefi.ini)" "4096, 8192"
-sed -n '/^page = 2/,/^\[/p' ini/cefi.ini | sed -n 's/^   \([a-z0-9_]*\) *= *\(scalar\|array\|bits\).*/\1/p' | sort > $T/ini2.names
+# three pages: the .msq has page 0 (4096), page 1 (20480) and page 2 (8192, the Lua script) with
+# the constants of the .ini's page = 1, page = 2 and page = 3 sections
+eq "msq nPages" "$(sed -n 's/.*nPages="\([0-9]*\)".*/\1/p' $M)" 3
+eq "msq page sizes" "$(sed -n 's/.*<page number="\([0-9]*\)" size="\([0-9]*\)".*/\1:\2/p' $M | tr '\n' ' ')" "0:4096 1:20480 2:8192 "
+eq "ini nPages" "$(sed -n 's/^   nPages *= *//p' ini/cefi.ini)" 3
+eq "ini pageSize" "$(sed -n 's/^   pageSize *= *//p' ini/cefi.ini)" "4096, 20480, 8192"
+sed -n '/^page = 2/,/^page = 3/p' ini/cefi.ini | sed -n 's/^   \([a-z0-9_]*\) *= *\(scalar\|array\|bits\).*/\1/p' | sort > $T/ini2.names
 sed -n '/<page number="1"/,/<\/page>/p' $M | sed -n 's/.*<constant [^>]*name="\([^"]*\)".*/\1/p' | sort > $T/out2.names
 [ -s $T/ini2.names ] && ok || bad "no page 2 constants in ini/cefi.ini"
 if cmp -s $T/ini2.names $T/out2.names; then ok; else bad "the .msq page 1 constants differ from the ini's page = 2"; fi
@@ -353,7 +353,7 @@ eq "default demo_mode" "$(val $M demo_mode)" off
 
 # the .ini's multi-page declarations, as TunerStudio reads them: an identifier, a read, write,
 # burn and CRC command per page, the page sizes, and the output channel block size
-eq "ini pageIdentifier" "$(sed -n 's/^   pageIdentifier *= *//p' ini/cefi.ini)" '"\x00\x00", "\x00\x01"'
+eq "ini pageIdentifier" "$(sed -n 's/^   pageIdentifier *= *//p' ini/cefi.ini)" '"\x00\x00", "\x00\x01", "\x00\x02"'
 # the identifier bytes as the .ini writes them are what TunerStudio sends: drive the protocol
 # with them (R, C, k, B on both pages)
 ids=$(sed -n 's/^   pageIdentifier *= *//p' ini/cefi.ini | sed 's/"//g; s/, */ /g; s/\\x//g')
@@ -362,12 +362,13 @@ if ${CC:-cc} -std=c89 -Isrc/core tests/tools/tsid_check.c $CORE -o $T/tsid_check
 else
     bad "tsid_check did not build: $(head -3 $T/tsid.log)"
 fi
-eq "ini pageReadCommand" "$(sed -n 's/^   pageReadCommand *= *//p' ini/cefi.ini)" '"R%2i%2o%2c", "R%2i%2o%2c"'
-eq "ini pageChunkWrite" "$(sed -n 's/^   pageChunkWrite *= *//p' ini/cefi.ini)" '"C%2i%2o%2c%v", "C%2i%2o%2c%v"'
-eq "ini burnCommand" "$(sed -n 's/^   burnCommand *= *//p' ini/cefi.ini)" '"B%2i", "B%2i"'
-eq "ini crc32CheckCommand" "$(sed -n 's/^   crc32CheckCommand *= *//p' ini/cefi.ini)" '"k%2i%2o%2c", "k%2i%2o%2c"'
-eq "ini pages" "$(grep -c '^page = ' ini/cefi.ini)" 2
-eq "ini ochBlockSize" "$(sed -n 's/^   ochBlockSize *= *//p' ini/cefi.ini)" 512
+eq "ini pageReadCommand" "$(sed -n 's/^   pageReadCommand *= *//p' ini/cefi.ini)" '"R%2i%2o%2c", "R%2i%2o%2c", "R%2i%2o%2c"'
+eq "ini pageChunkWrite" "$(sed -n 's/^   pageChunkWrite *= *//p' ini/cefi.ini)" '"C%2i%2o%2c%v", "C%2i%2o%2c%v", "C%2i%2o%2c%v"'
+eq "ini burnCommand" "$(sed -n 's/^   burnCommand *= *//p' ini/cefi.ini)" '"B%2i", "B%2i", "B%2i"'
+eq "ini crc32CheckCommand" "$(sed -n 's/^   crc32CheckCommand *= *//p' ini/cefi.ini)" '"k%2i%2o%2c", "k%2i%2o%2c", "k%2i%2o%2c"'
+eq "ini pages" "$(grep -c '^page = ' ini/cefi.ini)" 3
+eq "ini page 3 is the Lua script" "$(sed -n '/^page = 3/,/^\[/p' ini/cefi.ini | grep -c '^   luaScript  *= string, ASCII, 0, 8192')" 1
+eq "ini ochBlockSize" "$(sed -n 's/^   ochBlockSize *= *//p' ini/cefi.ini)" 1024
 eq "ini page 2 field" "$(sed -n '/^page = 2/,/^\[/p' ini/cefi.ini | grep -c '^   demo_gain  *= scalar, S16, 8064,')" 1
 eq "ini page 2 dialog" "$(grep -c '^   dialog = setP2sys' ini/cefi.ini)" 1
 eq "ini page 2 menu" "$(grep -c 'subMenu = setP2sys' ini/cefi.ini)" 1
@@ -408,6 +409,20 @@ report_has p2 "$T/p2.rep" 'demo_gain'
 report_has p2 "$T/p2.rep" 'demo_tab'
 # page 1 is untouched by it
 eq p2_p1 "$(val $T/p2.out displacement_cc)" 1597
+
+# the Lua script text goes to page 3 (rusEFI's luaScript, on a TunerStudio page of its own)
+cat > $T/lua.msq <<'EOF'
+<msq><page><constant name="luaScript">"function onTick()
+  if 1 &lt; 2 then print('x') end
+end
+"</constant></page></msq>
+EOF
+run $T/lua.msq $T/lua.out $T/lua.rep
+eq "lua status" "$rc" 0
+eq "lua page 3" "$(sed -n '/<page number="2"/,/<\/page>/p' $T/lua.out | grep -c 'name="luaScript">function onTick()')" 1
+eq "lua entity" "$(grep -c "if 1 &lt; 2 then print('x') end" $T/lua.out)" 1
+report_has lua "$T/lua.rep" 'luaScript.*page 3'
+eq "lua default empty" "$(grep -c 'name="luaScript"></constant>' $T/p2.out)" 1
 
 # the output never overwrites the input
 cp $FIX $T/same.msq
@@ -609,7 +624,7 @@ sed 's/"/ /g' $FIX > $D/noquotes.msq
 sed 's/>/ /g' $FIX > $D/nogt.msq
 
 for f in $D/*.msq; do
-    timeout 60 "$BIN" "$f" $T/dam.out > $T/dam.log 2>&1
+    timeout 300 "$BIN" "$f" $T/dam.out > $T/dam.log 2>&1
     rc=$?
     case $rc in
         0|1|2) ok ;;

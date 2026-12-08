@@ -1,4 +1,4 @@
-/* ce_cfg2.h - tune page 2: the second byte page of the tune (8192 bytes).
+/* ce_cfg2.h - tune page 2: the second byte page of the tune (20480 bytes).
  *
  * Page 1 (ce_cfg.h) is full. Page 2 is declared the same way, with the same X-macros,
  * but its fields live in per-area headers (ce_p2_<area>.h), each owning a reserved byte
@@ -21,13 +21,25 @@
 #include "ce_p2_log.h"
 #include "ce_p2_misc.h"
 #include "ce_p2_sys.h"
+#include "ce_p2_etb.h"
+#include "ce_p2_can.h"
+#include "ce_p2_candash.h"
+#include "ce_p2_chips.h"
+#include "ce_p2_lua.h"
+#include "ce_p2_boards.h"
+#include "ce_p2_gdi.h"
+#include "ce_p2_vvt.h"
+#include "ce_p2_ign2.h"
+#include "ce_p2_idle2.h"
+#include "ce_p2_boost2.h"
+#include "ce_p2_spare.h"
 
 P_BEGIN_DECLS
 
 /* Size of page 2 in bytes. The stored record and the TunerStudio page are this long.
    It may grow later without invalidating a stored tune: a shorter stored page 2 is read
    with the rest zero (then ce_cfg_check decides), see ce_store.h. */
-#define CE_PAGE2_SIZE 8192
+#define CE_PAGE2_SIZE 20480
 
 /* Bump when a page-2 field moves or changes meaning (a field added in free space needs
    no bump: an older tune reads it as 0). A page 2 whose tune2_layout is not this is
@@ -38,17 +50,26 @@ P_BEGIN_DECLS
 #define CE_CFG2_SCALARS(X) \
     CE_P2_KNOCK_SCALARS(X) CE_P2_IGN_SCALARS(X) CE_P2_IDLE_SCALARS(X) CE_P2_PROT_SCALARS(X) \
     CE_P2_SENS_SCALARS(X) CE_P2_FUEL2_SCALARS(X) CE_P2_BOOST_SCALARS(X) CE_P2_LOG_SCALARS(X) \
-    CE_P2_MISC_SCALARS(X) CE_P2_SYS_SCALARS(X)
+    CE_P2_MISC_SCALARS(X) CE_P2_SYS_SCALARS(X) \
+    CE_P2_ETB_SCALARS(X) CE_P2_CAN_SCALARS(X) CE_P2_CANDASH_SCALARS(X) CE_P2_CHIPS_SCALARS(X) \
+    CE_P2_LUA_SCALARS(X) CE_P2_BOARDS_SCALARS(X) CE_P2_GDI_SCALARS(X) CE_P2_VVT_SCALARS(X) \
+    CE_P2_IGN2_SCALARS(X) CE_P2_IDLE2_SCALARS(X) CE_P2_BOOST2_SCALARS(X) CE_P2_SPARE_SCALARS(X)
 #define CE_CFG2_ARRAYS(X) \
     CE_P2_KNOCK_ARRAYS(X) CE_P2_IGN_ARRAYS(X) CE_P2_IDLE_ARRAYS(X) CE_P2_PROT_ARRAYS(X) \
     CE_P2_SENS_ARRAYS(X) CE_P2_FUEL2_ARRAYS(X) CE_P2_BOOST_ARRAYS(X) CE_P2_LOG_ARRAYS(X) \
-    CE_P2_MISC_ARRAYS(X) CE_P2_SYS_ARRAYS(X)
+    CE_P2_MISC_ARRAYS(X) CE_P2_SYS_ARRAYS(X) \
+    CE_P2_ETB_ARRAYS(X) CE_P2_CAN_ARRAYS(X) CE_P2_CANDASH_ARRAYS(X) CE_P2_CHIPS_ARRAYS(X) \
+    CE_P2_LUA_ARRAYS(X) CE_P2_BOARDS_ARRAYS(X) CE_P2_GDI_ARRAYS(X) CE_P2_VVT_ARRAYS(X) \
+    CE_P2_IGN2_ARRAYS(X) CE_P2_IDLE2_ARRAYS(X) CE_P2_BOOST2_ARRAYS(X) CE_P2_SPARE_ARRAYS(X)
 
 /* the output channels of every area (appended to CE_OCH_FIELDS in ce_engine.h) */
 #define CE_P2_OCH(X) \
     CE_P2_KNOCK_OCH(X) CE_P2_IGN_OCH(X) CE_P2_IDLE_OCH(X) CE_P2_PROT_OCH(X) \
     CE_P2_SENS_OCH(X) CE_P2_FUEL2_OCH(X) CE_P2_BOOST_OCH(X) CE_P2_LOG_OCH(X) \
-    CE_P2_MISC_OCH(X) CE_P2_SYS_OCH(X)
+    CE_P2_MISC_OCH(X) CE_P2_SYS_OCH(X) \
+    CE_P2_ETB_OCH(X) CE_P2_CAN_OCH(X) CE_P2_CANDASH_OCH(X) CE_P2_CHIPS_OCH(X) \
+    CE_P2_LUA_OCH(X) CE_P2_BOARDS_OCH(X) CE_P2_GDI_OCH(X) CE_P2_VVT_OCH(X) \
+    CE_P2_IGN2_OCH(X) CE_P2_IDLE2_OCH(X) CE_P2_BOOST2_OCH(X) CE_P2_SPARE_OCH(X)
 
 /* The areas, for the .ini generator, the layout tests and the docs. */
 typedef struct ce_p2_area {
@@ -58,7 +79,7 @@ typedef struct ce_p2_area {
     int och_off, och_size; /* its output channel bytes (0, 0: none) */
 } ce_p2_area;
 
-#define CE_P2_NAREAS 10
+#define CE_P2_NAREAS 22
 extern const ce_p2_area ce_p2_areas[CE_P2_NAREAS];
 
 P_END_DECLS

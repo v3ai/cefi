@@ -4,6 +4,6 @@
 #define CE_VERSION_H
 
 #define CE_VERSION   "0.4.0"
-#define CE_SIGNATURE "cefi 0.4.0 p4096+8192 och512"
+#define CE_SIGNATURE "cefi 0.4.0 p4096+20480+8192 och1024"
 
 #endif

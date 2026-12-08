@@ -156,9 +156,9 @@ P_BEGIN_DECLS
  X(ignOnTime,   U32, 124, "s",   "1",     0) \
  CE_P2_OCH(X)
 
-/* Output channel block: bytes 0-127 are the list above; 128-511 are reserved for the
+/* Output channel block: bytes 0-127 are the list above; 128-1023 are reserved for the
    page-2 areas (ce_cfg2.h: each ce_p2_<area>.h owns a range, docs/TUNE_LAYOUT.md). */
-#define CE_OCH_SIZE 512
+#define CE_OCH_SIZE 1024
 
 typedef struct ce_och_field {
     const char *name, *type;

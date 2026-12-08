@@ -48,7 +48,7 @@ static void tx_raw(ce_ts *s, const char *str)
 }
 
 /* the page index for the page identifier in p[1..2] (the wire bytes 00 00 are page 1,
-   00 01 are page 2); -1 if there is no such page */
+   00 01 are page 2, 00 02 page 3); -1 if there is no such page */
 static int get_page(const ce_ts *s, const unsigned char *p)
 {
     p_u32 id = ce_rd16le(p + 1), pg;

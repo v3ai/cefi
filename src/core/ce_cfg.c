@@ -33,7 +33,7 @@ const int ce_cfg_nfields1 = (int)(0
 
 int ce_cfg_page_size(int page)
 {
-    return page == 0 ? CE_PAGE_SIZE : (page == 1 ? CE_PAGE2_SIZE : 0);
+    return page == 0 ? CE_PAGE_SIZE : (page == 1 ? CE_PAGE2_SIZE : (page == 2 ? CE_PAGE3_SIZE : 0));
 }
 
 int ce_type_size(const char *type)

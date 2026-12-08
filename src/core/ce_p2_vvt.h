@@ -1,0 +1,40 @@
+/* ce_p2_vvt.h - tune page 2, area "vvt": declarations.
+ * VVT per cam (intake and exhaust, banks): tables, targets, PID.
+ *
+ * Page-2 bytes [15872, 15872 + 1024) and output-channel bytes [928, 928 + 64) are reserved for this
+ * area (docs/TUNE_LAYOUT.md). Add fields to the lists below in the same X-macro form as
+ * ce_cfg.h (offsets are relative to the start of page 2, and must stay inside the range);
+ * add the checks and defaults in ce_p2_vvt.c.
+ *
+ * Scalar:  X(name, type, offset, "units", "scale", "lo", "hi", digits, "bit options")
+ * Array:   X(name, type, offset, rows, cols, "units", "scale", "lo", "hi", digits)
+ * Output channel: X(name, type, offset, "units", "scale", digits)
+ */
+#ifndef CE_P2_VVT_H
+#define CE_P2_VVT_H
+
+#include "port.h"
+
+P_BEGIN_DECLS
+
+#define CE_P2_VVT_OFF      15872
+#define CE_P2_VVT_SIZE     1024
+#define CE_P2_VVT_OCH_OFF  928
+#define CE_P2_VVT_OCH_SIZE 64
+
+#define CE_P2_VVT_SCALARS(X)
+#define CE_P2_VVT_ARRAYS(X)
+#define CE_P2_VVT_OCH(X)
+
+struct ce_cfg;
+struct ce_engine;
+/* set this area's fields in a factory tune (called by ce_cfg_defaults) */
+void ce_p2_vvt_defaults(struct ce_cfg *c);
+/* NULL if this area's settings are usable, else a short reason (ce_cfg_check) */
+const char *ce_p2_vvt_check(const struct ce_cfg *c);
+/* write this area's output channels into the block (ce_engine_och) */
+void ce_p2_vvt_och(const struct ce_engine *e, unsigned char *b);
+
+P_END_DECLS
+
+#endif /* CE_P2_VVT_H */

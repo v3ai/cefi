@@ -9,6 +9,7 @@
 #include "ce_can.h"
 #include "ce_mlg.h"
 #include "ce_ts.h"
+#include "ce_store.h"
 #include "ce_wbf.h"
 #include "ce_version.h"
 
@@ -21,6 +22,7 @@ static ce_cfg cfg;                  /* the tune the engine runs on */
 static ce_cfg cand;                 /* an edited tune being checked */
 static unsigned char page[CE_PAGE_SIZE];     /* tune page 1 */
 static unsigned char page2[CE_PAGE2_SIZE];   /* tune page 2 */
+static unsigned char page3[CE_PAGE3_SIZE];   /* tune page 3: the Lua script text (zero-terminated) */
 static ce_ts ts;
 static ce_can can;
 static ce_log logger;
@@ -48,10 +50,12 @@ static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
 static void ts_changed(void *ctx, int pg, size_t off, size_t n)
 {
     (void)ctx;
-    (void)pg;
     (void)off;
     (void)n;
-    page_dirty = 1;
+    if (pg < 2)
+        page_dirty = 1;
+    else
+        page3[sizeof(page3) - 1] = 0;     /* page 3 (the Lua script) is not a ce_cfg page */
 }
 
 /* stopped, and no output pulse (a bench test, a priming squirt) still to end */
@@ -64,8 +68,8 @@ static int engine_stopped(void)
    engine stopped. */
 static int ts_burn(void *ctx, int pg)
 {
-    const unsigned char *const pages[2] = { page, page2 };
-    const size_t sizes[2] = { sizeof(page), sizeof(page2) };
+    const unsigned char *const pages[3] = { page, page2, page3 };
+    size_t sizes[3];
 
     (void)ctx;
     if (!engine_stopped())
@@ -76,6 +80,10 @@ static int ts_burn(void *ctx, int pg)
     ce_cfg2_decode(&cand, page2);
     if (ce_cfg_check(&cand) != 0)
         return CE_TS_BUSY;
+    /* page 1 whole; pages 2 and 3 without their trailing zeros (read back zero-filled) */
+    sizes[0] = sizeof(page);
+    sizes[1] = ce_store_trim(page2, sizeof(page2));
+    sizes[2] = ce_store_trim(page3, sizeof(page3));
     return hw_tune_save(pg, pages, sizes) ? CE_TS_BURN_OK : CE_TS_BUSY;
 }
 
@@ -430,6 +438,8 @@ int main(void)
         have |= CE_HAVE_P1;
     if (hw_tune_load(1, page2, sizeof(page2)))
         have |= CE_HAVE_P2;
+    (void)hw_tune_load(2, page3, sizeof(page3));   /* none stored: no script */
+    page3[sizeof(page3) - 1] = 0;                 /* always zero-terminated */
     load = ce_cfg_load(&cfg, &cand, page, page2, have, board_defaults);
     if (load & CE_LOAD_DEFAULTS)
         ext |= CE_ST_DEFAULTS;
@@ -449,6 +459,8 @@ int main(void)
     h.page_size[0] = sizeof(page);
     h.page[1] = page2;
     h.page_size[1] = sizeof(page2);
+    h.page[2] = page3;
+    h.page_size[2] = sizeof(page3);
     h.signature = CE_SIGNATURE;
     h.och = ts_och;
     h.changed = ts_changed;

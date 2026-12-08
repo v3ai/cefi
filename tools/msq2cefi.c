@@ -517,6 +517,7 @@ static int get_str(const char *name, char *out, size_t cap)
 /* the two tune pages (page 1, page 2); a field's f->page says which, f->offset is within it */
 static unsigned char page[CE_PAGE_SIZE];
 static unsigned char page2[CE_PAGE2_SIZE];
+static unsigned char page3[CE_PAGE3_SIZE];   /* the Lua script text, zero-terminated (not a ce_cfg page) */
 
 static unsigned char *page_of(const ce_field *f)
 {
@@ -2137,9 +2138,39 @@ static const unmapped not_carried[] = {
     { "knockBandCustom", "knock detection (knock*): set cefi's knock_* by hand" },
     { "canNbcType", "CAN settings (can*, canTx*): set cefi's can_* by hand" },
     { "gppwm1_pin", "general-purpose PWM channels (gppwm*): set cefi's gp1/gp2 by hand" },
-    { "luaScript", "Lua script: cefi has no Lua" },
     { NULL, NULL }
 };
+
+/* ================================================================ page 3 */
+
+/* rusEFI keeps the Lua script text in one string constant (luaScript, up to 8000 bytes, on
+   its own TunerStudio page); cefi keeps it as page 3, a zero-terminated text. A pair of
+   quotes around the whole text is dropped. */
+static void map_lua_script(void)
+{
+    const kv *k = find("luaScript");
+    const char *t;
+    size_t n;
+
+    if (!k)
+        return;
+    t = k->text;
+    n = strlen(t);
+    while (n > 0 && isspace((unsigned char)t[n - 1]))
+        n--;
+    if (n >= 2 && t[0] == '"' && t[n - 1] == '"') {
+        t++;
+        n -= 2;
+    }
+    if (n > 8000) {
+        rpt(&r_notes, "luaScript: %lu bytes, only the first 8000 (rusEFI's limit) kept on page 3", (unsigned long)n);
+        n = 8000;
+    }
+    memcpy(page3, t, n);
+    page3[n] = 0;
+    if (n)
+        rpt(&r_mapped, "%-34s -> %-16s %s", "luaScript", "page 3", "the script text, for the Lua build");
+}
 
 /* ================================================================ page 2 */
 
@@ -2231,10 +2262,16 @@ static void write_msq(FILE *o)
     fputs("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n", o);
     fputs("<msq xmlns=\"http://www.msefi.com/:msq\">\n", o);
     fputs("    <bibliography author=\"msq2cefi\" writeDate=\"imported\"/>\n", o);
-    fprintf(o, "    <versionInfo fileFormat=\"5.0\" firmwareInfo=\"cefi %s\" nPages=\"2\" signature=\"%s\"/>\n",
+    fprintf(o, "    <versionInfo fileFormat=\"5.0\" firmwareInfo=\"cefi %s\" nPages=\"3\" signature=\"%s\"/>\n",
             CE_VERSION, CE_SIGNATURE);
-    for (pg = 0; pg < 2; pg++) {
+    for (pg = 0; pg < CE_NPAGES; pg++) {
         fprintf(o, "    <page number=\"%d\" size=\"%d\">\n", pg, ce_cfg_page_size(pg));
+        if (pg == 2) {                    /* page 3: the Lua script text (a string constant) */
+            fputs("        <constant name=\"luaScript\">", o);
+            xml_out(o, (const char *)page3);
+            fputs("</constant>\n    </page>\n", o);
+            continue;
+        }
         for (i = 0; i < ce_cfg_nfields; i++) {
             const ce_field *f = &ce_cfg_fields[i];
             if (f->page != pg)
@@ -2370,6 +2407,8 @@ int main(int argc, char **argv)
     memset(page2, 0, sizeof(page2));
     ce_cfg2_encode(&cfg, page2);
 
+    memset(page3, 0, sizeof(page3));
+    map_lua_script();
     map_page2();                 /* first: a port's mapping of the same name (a unit
                                     conversion) then wins over the raw copy */
     map_engine();

@@ -1,34 +1,66 @@
-# The tune layout: two pages
+# The tune layout: three pages
 
-The tune is two byte pages, both in the one `ce_cfg` struct the engine code reads
-(`cfg->rev_limit` and `cfg->knock_x` look alike).
+The tune is three byte pages. Pages 1 and 2 are fields of the one `ce_cfg` struct the engine
+code reads (`cfg->rev_limit` and `cfg->knock_x` look alike). Page 3 is the Lua script text,
+plain bytes that are not in `ce_cfg` (rusEFI also keeps `luaScript` on a TunerStudio page of its
+own, `page5_s`, so it does not eat the main page's budget).
 
-| | Page 1 | Page 2 |
-|---|---|---|
-| Declared in | `src/core/ce_cfg.h` (`CE_CFG_SCALARS`, `CE_CFG_ARRAYS`) | `src/core/ce_p2_<area>.h`, joined by `src/core/ce_cfg2.h` |
-| Size | 4096 bytes (`CE_PAGE_SIZE`), **full** | 8192 bytes (`CE_PAGE2_SIZE`) |
-| Layout number | `CE_CFG_LAYOUT`, field `tune_layout` at 4092 | `CE_CFG2_LAYOUT`, field `tune2_layout` at 8190 |
-| TunerStudio | `page = 1` (wire id bytes `00 00` = 0x0000) | `page = 2` (wire id bytes `00 01` = 0x0100) |
-| Flash record | magic `CEFI`, 4096 bytes | magic `CEF2`, 8192 bytes |
+| | Page 1 | Page 2 | Page 3 |
+|---|---|---|---|
+| Holds | the original tune | every new setting and table | the Lua script text (zero-terminated; rusEFI allows 8000 bytes) |
+| Declared in | `src/core/ce_cfg.h` (`CE_CFG_SCALARS`, `CE_CFG_ARRAYS`) | `src/core/ce_p2_<area>.h`, joined by `src/core/ce_cfg2.h` | no fields: one string, `luaScript` (in `cefi.ini.in`) |
+| Size | 4096 bytes (`CE_PAGE_SIZE`), **full** | 20480 bytes (`CE_PAGE2_SIZE`) | 8192 bytes (`CE_PAGE3_SIZE`) |
+| Layout number | `CE_CFG_LAYOUT`, field `tune_layout` at 4092 | `CE_CFG2_LAYOUT`, field `tune2_layout` at 8190 | none (text) |
+| In RAM | `ce_cfg` members and the page buffer | `ce_cfg` members and the page buffer | the page buffer only (the Lua port reads the text from it) |
+| TunerStudio | `page = 1` (wire id bytes `00 00` = 0x0000) | `page = 2` (`00 01` = 0x0100) | `page = 3` (`00 02` = 0x0200) |
+| Flash record | magic `CEFI`, 4096 bytes | magic `CEF2`, trailing zeros trimmed | magic `CEF3`, trailing zeros trimmed |
+| msq2cefi | the `.msq` page 0 | the `.msq` page 1 | the `.msq` page 2: constant `luaScript` |
 
 Page 1's offsets never change (stored tunes and `msq2cefi` depend on them). **New fields go on
-page 2.**
+page 2.** The ranges that existed before page 2 grew (0 - 8191) never move either.
 
-## Why 8192 bytes
+## Why these sizes
 
-- Flash: the tune log is one 128 KB sector (`src/plat/stm32f4`, `ce_store.c`). A page 2 record is
-  8204 bytes, a page 1 record 4108: roughly ten burns of both pages (up to 15 of page 2 alone) per erase, and a full-sector
-  erase rewrites both pages. Erase wear is no concern (10,000 cycles guaranteed).
-- RAM (STM32F405: 128 KB SRAM + 64 KB CCM, firmware bss was ~46 KB): page 2 costs the 8192-byte
-  TunerStudio page buffer and the extra members in the two decoded `ce_cfg` copies (`cfg`, `cand`; `cand` doubles as the load-time scratch tune).
-  Loading uses no buffer of its own: `ce_cfg_load` decodes the stored page 2 straight into the
-  tune and `ce_cfg2_zero` / `ce_cfg2_defaults` restore it, so nothing is held after boot. When
-  page 2 is full `ce_cfg` is about 12 KB, so `cfg` + `cand` + both page buffers are about
-  36 KB, and bss stays near 75 KB of the 128 KB SRAM with the linker's 4 KB stack check intact
-  (the engine struct, 21 KB, grows with the ports). The 64 KB CCM is free if `cand` or the page
-  buffers need to move (the DMA/interrupt code does not touch them).
+The port branches (electronic throttle, CAN, CAN dashes, smart driver chips, Lua, boards and
+presets, GDI, VVT per cam, more ignition, idle and boost tables) need roughly 12 KB of tune
+space beyond the first plan. rusEFI's own sizes, for scale: ETB about 1.5 KB, Lua tables and
+curves about 2 KB, the Lua script 8000 bytes.
+
+- **Page 2 is 20480 bytes** (`CE_PAGE2_SIZE`): the old 8192 plus 12288 for the new areas (table
+  below). A reserved range costs only the TunerStudio page buffer, not `ce_cfg` members:
+  `ce_cfg` holds only the fields that are declared, so an area that is not written yet costs 0
+  bytes in the two decoded copies (`cfg`, `cand`).
+- **Page 3 is the Lua script, 8192 bytes** (`CE_PAGE3_SIZE`), not a field of `ce_cfg`: 8000 bytes
+  of text in each of the two `ce_cfg` copies would waste 16 KB, and the Lua port wants the text
+  as one string in one place anyway. It is a plain byte buffer (`page3` in `main.c`) the port
+  reads. The last byte is forced to 0 after every TunerStudio write, so the text is always
+  terminated. rusEFI made the same split (`config_page_5.txt`, `luaScript` on its own page).
+- Flash: the tune log is one 128 KB sector (`src/plat/stm32f4`, `ce_store.c`). A record is
+  `12 + n` bytes: page 1 is 4108. Pages 2 and 3 are stored **without their trailing zero
+  words** (`ce_store_trim`; a shorter record reads back zero-filled, as `ce_store_load` always
+  did): page 3 costs the length of the script (a 2 KB script is a 2 KB record, not 8 KB) and
+  page 2 costs up to its last used byte. Today `tune2_layout` at byte 8190 makes page 2 8204
+  bytes (15 burns per erase); with every area written it is up to 20492 (6 per erase). A burn
+  writes one page only, so tuning a page-1 table is about 30 burns per erase. A full sector
+  is erased (1-2 s with the CPU stalled, engine stopped) and the other two pages are written
+  again from RAM: worst case 4108 + 20492 + 8204 = 32.8 KB, so the sector still holds about
+  three full rewrites of everything. Erase wear is no concern (10,000 cycles guaranteed).
+- RAM (STM32F405: 128 KB SRAM + 64 KB CCM). Measured on `miata-ecus` at the layout change:
+  bss 77660 bytes (was about 57 KB: +12 KB for page 2's buffer, +8 KB for page 3's). The
+  `ce_cfg` members of a field cost only when the field is declared, twice (`cfg` and `cand`;
+  `cand` doubles as the load-time scratch tune). Worst case with every area written and the
+  Lua port in: `ce_cfg` 4 KB + about 14 KB of page-2 members = 18 KB, so `cfg` + `cand` 36 KB;
+  page buffers 4 + 20 + 8 = 32 KB; engine about 25 KB; drivers, logger, SD and the rest about
+  20 KB: 113 KB of the 128 KB SRAM, which leaves no room for a Lua heap of 32-48 KB.
+  **The CCM takes the CPU-only memory** (it cannot be DMA'd, and the interrupt and DMA code
+  touch none of these): `cand` (18 KB) and the three page buffers (32 KB) are 50 KB, so SRAM
+  falls to about 63 KB plus the Lua heap (48 KB), 111 KB. Moving them is a linker section
+  (`.ccm`, NOLOAD, zeroed at start-up) and `__attribute__((section(".ccm")))` on `cand`,
+  `page`, `page2`, `page3` in `main.c`; it is **not done yet**, because nothing needs it until
+  the Lua port brings its heap. The linker's 4 KB stack check stays.
 - A bigger page 2 is a one-number change (`CE_PAGE2_SIZE`) and needs no layout bump: a stored page
-  2 that is shorter reads with the rest zero. 16384 would cost another ~24 KB of RAM.
+  2 that is shorter reads with the rest zero. The `spare` area is the headroom: 1024 bytes
+  unassigned. Another 4096 bytes beyond it costs 4 KB of RAM.
 
 ## Adding a field
 
@@ -73,13 +105,15 @@ move). Same form, offsets within 0..4095, `tune_layout` (4092) and `year_preset`
 
 ## Output channels
 
-The channel block (`CE_OCH_SIZE` = 512 bytes) feeds TunerStudio, the SD log (`ce_mlg.c`, which
+The channel block (`CE_OCH_SIZE` = 1024 bytes) feeds TunerStudio, the SD log (`ce_mlg.c`, which
 logs every channel in `ce_och_fields`) and CAN. Bytes 0-127 are the base list `CE_OCH_FIELDS` in
-`ce_engine.h`. Bytes 128-511 are split between the areas: add to the area's
+`ce_engine.h`. Bytes 128-1023 are split between the areas: add to the area's
 `CE_P2_<AREA>_OCH(X)` list (`X(name, type, offset, "units", "scale", digits)`, offset absolute in
 the block, inside the area's channel range) and fill the bytes in `ce_p2_<area>_och(e, b)`; the
 engine calls it from `ce_engine_och`. The `.ini` outputs and datalog entries come from the same
-list. Bytes not claimed read as zero.
+list. Bytes not claimed read as zero. 1024 bytes is rusEFI's order of size; one `O` read
+returns the whole block (`CE_TS_TXMAX` 1100, `CE_TS_OCHMAX` 1024, the USB transmit buffer),
+so a bigger block needs those three raised together with `CE_OCH_SIZE` and the signature.
 
 ## Reserved ranges
 
@@ -98,6 +132,34 @@ test fails otherwise); ask before borrowing from a neighbour.
 | Tooth / composite logger | `ce_p2_log` | 7680 - 7807 | 128 | 480 - 495 | 16 |
 | Instant rpm / misc | `ce_p2_misc` | 7808 - 8063 | 256 | 496 - 511 | 16 |
 | System and demonstration | `ce_p2_sys` | 8064 - 8191 | 128 | none | 0 |
+| Electronic throttle (2 throttles, pedal map, PID, bias tables, autocal, sensor calibration) | `ce_p2_etb` | 8192 - 10239 | 2048 | 512 - 607 | 96 |
+| CAN core (buses, bit rates, OBD, CAN sensors, CAN VSS) | `ce_p2_can` | 10240 - 11007 | 768 | 608 - 671 | 64 |
+| CAN dashes and devices (protocol selectors, AEM / MS io box, IMU) | `ce_p2_candash` | 11008 - 11519 | 512 | 672 - 735 | 64 |
+| Smart driver chips (TLE8888, TLE9104, MC33810, L9779, TLE6240: settings and pins) | `ce_p2_chips` | 11520 - 12287 | 768 | 736 - 799 | 64 |
+| Lua (settings, 4 script tables, 6 script curves, names; the text is page 3) | `ce_p2_lua` | 12288 - 14591 | 2304 | 800 - 863 | 64 |
+| Boards and engine presets (pin assignments) | `ce_p2_boards` | 14592 - 15103 | 512 | 864 - 879 | 16 |
+| GDI and high-pressure pump | `ce_p2_gdi` | 15104 - 15871 | 768 | 880 - 927 | 48 |
+| VVT per cam (intake / exhaust, per bank: tables, targets, PID) | `ce_p2_vvt` | 15872 - 16895 | 1024 | 928 - 991 | 64 |
+| More ignition tables (extends Ignition) | `ce_p2_ign2` | 16896 - 17919 | 1024 | none | 0 |
+| More idle tables (extends Idle) | `ce_p2_idle2` | 17920 - 18431 | 512 | none | 0 |
+| More boost tables (extends Boost) | `ce_p2_boost2` | 18432 - 19455 | 1024 | none | 0 |
+| Spare (headroom, unassigned) | `ce_p2_spare` | 19456 - 20479 | 1024 | none | 0 |
+
+Output channel bytes 992 - 1023 are unassigned. The areas for which the sizes were estimated
+(each from its branch's tune-field report and rusEFI's `rusefi_config.txt`):
+
+- ETB: rusEFI is about 1.5 KB for two throttles, the pedal map, PID x3 (20 bytes each), bias
+  tables, autocal and the sensor calibrations; 2048 leaves room for more.
+- Lua: 8 settings (32 bytes) with 8 names of 16 (128), 6 curves (2 x 16 points, 4 x 8, 512
+  bytes of floats) with names (96), 4 tables (3 x 8x8 and 8x10 floats, 1088) with their bins
+  (about 150) and names (64), the VIN (17) and the CAN switches: about 2.1 KB, 2304 reserved.
+- CAN: baud and listen for 3 buses, nbuses, read/write enables, VIN (18) and calibration id
+  (17), the CAN sensors and CAN VSS. Dashes: protocol selector, AEM x N (type, id, id), alpha,
+  IMU type, MS io box id / period / bus.
+- Chips: mode and enable bytes, MC33810 currents and dwell, TLE9104 settings, and the pins.
+- Knock and misfire (about 900 bytes of the 1024 in `ce_p2_knock`) and the other first-wave
+  areas stay as they were.
+
 
 `ce_p2_sys` holds `tune2_layout` (8190, never moves) and the `demo_*` fields (bytes 8064 - 8091)
 that exercise every kind of page-2 field for the tests; delete the demos once real fields cover
@@ -105,19 +167,25 @@ the same cases. Stored tunes keep the demo values in those bytes, so **8064 - 80
 after the demos are deleted**: reuse them for a real field only together with a bump of
 `CE_CFG2_LAYOUT` (an older page 2 is then refused and replaced by the factory page 2). The
 area table lives in `ce_cfg2.c` (`ce_p2_areas`) and is what the `.ini` generator and the tests
-use. If an area runs out, grow `CE_PAGE2_SIZE` and give it the new bytes at the end of the page
-(do not move another area's range).
+use. If an area runs out, give it the `spare` bytes (shrink `ce_p2_spare`, extend the area into
+them only if they are adjacent, otherwise add a `<area>2` area as `ign2` / `idle2` / `boost2`
+do), or grow `CE_PAGE2_SIZE` and put the new bytes at the end of the page (do not move another
+area's range). Adding an area: copy a `ce_p2_<area>.[ch]` skeleton, add it to `ce_cfg2.h` (the
+include, the three lists, `CE_P2_NAREAS`) and `ce_cfg2.c` (`ce_p2_areas`, defaults, check, och).
 
 ## Storage and the protocol, briefly
 
 - Flash (`src/core/ce_store.c`, used by `hw_tune_save` / `hw_tune_load`): each burn appends one
   CRC-checked record for one page; the newest valid record of each page wins; a damaged or torn
-  record falls back to the older one of the same page. A tune stored before page 2 existed is a
-  page 1 record: it loads, and page 2 starts from the factory values. A damaged or other-layout
+  record falls back to the older one of the same page. A page-2 or page-3 record may be shorter
+  than its page (`ce_store_trim`: trailing zero words are not stored; they read back as zero),
+  and page 3 has no layout number or check: any stored script loads. A tune stored before page
+  2 existed is a page 1 record: it loads, and page 2 starts from the factory values; no page-3
+  record is an empty script. A damaged or other-layout
   page 2 is replaced by the factory page 2 and never costs page 1 (`ce_cfg_load`).
-- Storing: a burn appends one record. When the sector is full it is erased and the *other* page
-  is written again from the RAM page buffer, not from flash, so edits in that buffer that were
-  not burned yet (and edits `apply_page` refused) are burned with it. If the other page cannot
+- Storing: a burn appends one record. When the sector is full it is erased and the *other two* pages
+  are written again from the RAM page buffers, not from flash, so edits in those buffers that were
+  not burned yet (and edits `apply_page` refused) are burned with it. If the other pages cannot
   fit beside the one being burned, the save is refused before anything is erased. The walk of the
   log steps over every record with a valid magic by its length, so a damaged older record cannot
   hide the newer ones. `ts_burn` refuses (busy) when the RAM pair fails `ce_cfg_check`, so a full
@@ -128,13 +196,13 @@ use. If an area runs out, grow `CE_PAGE2_SIZE` and give it the new bytes at the 
   After running this firmware, erase the tune sector (or re-burn the tune) before going back to
   older firmware.
 - Signature: `CE_SIGNATURE` (`ce_version.h`) spells out the page sizes and the output channel
-  block (`p4096+8192 och512`); change it with them (a test checks), so TunerStudio sees a
+  block (`p4096+20480+8192 och1024`); change it with them (a test checks), so TunerStudio sees a
   mismatch instead of reading page ids an old firmware does not know.
 - Page-2 factory values must pass `ce_cfg_check` beside any valid page 1: an accepted page 1 is
   judged together with the factory page 2, so a default that conflicts with a user's page 1 (an
   output pin already used by a page-1 aux output, a feature that needs another setting) would
   refuse their whole page 1 on upgrade. Default pins to 0 (none) and features to off.
-- Year presets: the TunerStudio year button (`ce_cfg_preset_pages`) encodes both pages. Whenever
+- Year presets: the TunerStudio year button (`ce_cfg_preset_pages`) encodes pages 1 and 2 (page 3, the script, is not part of a preset and is left as it is). Whenever
   page 2 is not the stored one (no page-2 record, or it was refused), it is the factory page 2
   built like page 1's: the board hook, the year preset, then the board hook again (a preset restarts page 2 from its defaults) (the refused page 1's `year_preset`, or
   the accepted page 1's) applied. `ce_cfg_load` builds that tune in a scratch `ce_cfg` and copies
@@ -142,8 +210,11 @@ use. If an area runs out, grow `CE_PAGE2_SIZE` and give it the new bytes at the 
   board- and year-specific page-2 values in the board hook and `ce_cfg_preset`.
 - TunerStudio (`ce_ts.c`): `R`, `C`, `B`, `k` take the page identifier in their first argument:
   the two bytes of the `.ini`'s `pageIdentifier` as sent, read little-endian as rusEFI does.
-  `"\x00\x00"` is 0x0000 (page 1) and `"\x00\x01"` is 0x0100 (page 2, `CE_TS_PAGE_ID(1)`).
-  Offsets restart in each page; any other id answers "out of range". The `.ini` declares
-  `nPages = 2`, per-page sizes, the identifiers and the per-page commands. TunerStudio burns each
+  `"\x00\x00"` is 0x0000 (page 1), `"\x00\x01"` is 0x0100 (page 2, `CE_TS_PAGE_ID(1)`) and
+  `"\x00\x02"` is 0x0200 (page 3, the Lua script). Offsets restart in each page; any other id
+  answers "out of range". The `.ini` declares `nPages = 3`, per-page sizes, the identifiers and the per-page commands. TunerStudio burns each
   page it changed with its own `B`. `tests/tools/tsid_check.c` (run by `msq2cefi_test.sh`) reads
-  the identifiers from `ini/cefi.ini` and drives R, C, k and B with them.
+  the identifiers from `ini/cefi.ini` and drives R, C, k and B with them on all three pages.
+  Page 3 changes do not touch `ce_cfg` (the engine port reads the text from the page buffer).
+- Adding page 4 later: `CE_STORE_NPAGES`, `CE_TS_NPAGES`, `CE_NPAGES`, a new magic, the `.ini`
+  `nPages` lists and one `ce_cfg_page_size` case; `ce_store_save` and `ce_ts` are generic.
