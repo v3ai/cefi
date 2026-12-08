@@ -222,6 +222,9 @@ void ce_cfg_defaults(ce_cfg *c)
     c->vvt_offset = 0;
     c->vvt_min_clt = 400;
     c->vvt_min_rpm = 1200;
+    /* cam inputs for the trigger library (ce_tcam): none, rusEFI's 2JZ window */
+    c->vvt_cam_2jz_pos = 95;
+    c->vvt_cam_2jz_prec = 40;
     c->boost_hz = 33;
     c->boost_p = 500;
     c->boost_i = 200;
