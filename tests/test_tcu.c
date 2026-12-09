@@ -202,7 +202,14 @@ static void test_manual_shift(void)
         for (k = 0; k < CE_TCU_RANGE_INPUTS; k++)
             r.tune.range[i][k] = 3.0f;      /* never matches a pin */
     r.tune.range_adc[0] = 0;
-    r.tune.range_pin[0] = 0;
+    r.tune.range_pin[0] = 1;                        /* pin 0: the Manual2 switch */
+    r.tune.range_mode[0] = CE_TCU_PI_PULLUP;
+    r.tune.range[CE_SG_MANUAL][0] = 0.0f;
+    r.tune.range[CE_SG_MANUAL_PLUS][0] = 0.0f;
+    r.tune.range[CE_SG_MANUAL_MINUS][0] = 0.0f;
+    r.tune.range[CE_SG_MANUAL2][0] = 1.0f;
+    r.tune.range[CE_SG_MANUAL2][1] = 0.0f;
+    r.tune.range[CE_SG_MANUAL2][2] = 0.0f;
     r.tune.range[CE_SG_MANUAL][1] = 0.0f;           /* + released */
     r.tune.range[CE_SG_MANUAL][2] = 0.0f;           /* - released */
     r.tune.range[CE_SG_MANUAL_PLUS][1] = 1.0f;
@@ -229,6 +236,49 @@ static void test_manual_shift(void)
     adv(&r, 1000UL);
     upd(&r);
     EQ(r.tcu.last_range, CE_SG_MANUAL);
+
+    /* get to gear 2 through Manual2, then pass through Manual */
+    r.in.range_raw[0] = 0;
+    adv(&r, 1000UL);
+    upd(&r);
+    EQ(r.tcu.last_range, CE_SG_MANUAL2);
+    EQ(r.tcu.desired, CE_GEAR_2);
+    r.in.range_raw[0] = 1;
+    adv(&r, 1000UL);
+    upd(&r);
+    EQ(r.tcu.last_range, CE_SG_MANUAL);
+    EQ(r.tcu.desired, CE_GEAR_2);
+    /* + : 3 (the earlier neutral + press started the 500 ms limit: wait it out) */
+    r.in.range_raw[1] = 0;
+    adv(&r, 600000UL);
+    upd(&r);
+    EQ(r.tcu.desired, CE_GEAR_3);
+    /* released, + again within 500 ms: no change */
+    r.in.range_raw[1] = 1;
+    adv(&r, 1000UL);
+    upd(&r);
+    EQ(r.tcu.last_range, CE_SG_MANUAL);
+    r.in.range_raw[1] = 0;
+    adv(&r, 100000UL);
+    upd(&r);
+    EQ(r.tcu.desired, CE_GEAR_3);
+    /* released, + after 500 ms: 4 */
+    r.in.range_raw[1] = 1;
+    adv(&r, 1000UL);
+    upd(&r);
+    r.in.range_raw[1] = 0;
+    adv(&r, 600000UL);
+    upd(&r);
+    EQ(r.tcu.desired, CE_GEAR_4);
+    /* - after another 500 ms: 3 */
+    r.in.range_raw[1] = 1;
+    adv(&r, 1000UL);
+    upd(&r);
+    EQ(r.tcu.last_range, CE_SG_MANUAL);
+    r.in.range_raw[2] = 0;
+    adv(&r, 600000UL);
+    upd(&r);
+    EQ(r.tcu.desired, CE_GEAR_3);
     mix_state(&r.tcu);
 }
 
@@ -409,6 +459,46 @@ static void test_shift_fallback(void)
     /* ASSERT_FLOAT_EQ(0.5, ...): 500 * 0.001f, as rusEFI computes it */
     CHECK(r.tcu.last_shift_time > 0.4999f && r.tcu.last_shift_time < 0.5001f);
     EQ(ce_f2i(r.tcu.last_shift_time * 1000000.0f), 500000);
+    /* the shift is only reported once (rusEFI's last assert) */
+    adv(&r, 100000UL);
+    upd(&r);
+    EQ(r.tcu.is_shifting, 0);
+    EQ(ce_f2i(r.tcu.last_shift_time * 1000000.0f), 500000);
+}
+
+/* cefi: the detected gear already equals the target when the shift starts (one now_us per
+   update: a 0 us shift must still complete in the same update) */
+static void test_shift_zero_time(void)
+{
+    rig r;
+    ce_tcu_tune d;
+
+    rig_init(&r);
+    setup_auto_curves(&r);
+    r.in.iss_ok = 1;  r.in.iss_rpm = 1500.0f;
+    r.in.detected_ok = 1;  r.in.detected_gear = 1.0f;
+    upd(&r);                           /* neutral -> 1, detected 1 */
+    EQ(r.tcu.is_shifting, 0);
+    CHECK(r.tcu.last_shift_time > 0.0f);
+    /* the same ECU starting with detected gear 4 at speed: steps to 4 and ends not shifting */
+    rig_init(&r);
+    setup_auto_curves(&r);
+    r.in.tps_ok = 1;  r.in.tps = 25.0f;
+    r.in.vss_ok = 1;  r.in.vss = 100.0f;
+    r.in.iss_ok = 1;  r.in.iss_rpm = 1500.0f;
+    r.in.detected_ok = 1;  r.in.detected_gear = 4.0f;
+    upd(&r);
+    upd(&r);
+    upd(&r);
+    upd(&r);
+    EQ(r.tcu.desired, CE_GEAR_4);
+    EQ(r.tcu.is_shifting, 0);
+    /* rusEFI's defaults that are not zero (default_base_engine.cpp:588-589 and the OSS pair) */
+    ce_tcu_defaults(&d);
+    EQ(d.iss_teeth, 1);
+    EQ(d.iss_filter, 2);
+    EQ(d.oss_teeth, 1);
+    EQ(d.oss_filter, 3);
 }
 
 /* the generic 4-speed controller: line pressure per gear and per shift, TCC, solenoids */
@@ -672,7 +762,28 @@ static void test_shaft(void)
         ce_tcu_shaft_edge(&s, now);
     }
     EQ(ce_tcu_shaft_rpm(&s, now, &rpm), 1);
-    NEAR(ce_f2i(rpm * 10000.0f), 50950630L, 100);
+    /* rusEFI's formulas in a scratch C program give 5095.0630; this float product
+       (rpm * 10000 is 5.09e7, where a float step is 4) lands on 50950628: the same value,
+       one float step apart in the check, not a different filter */
+    NEAR(ce_f2i(rpm * 10000.0f), 50950630L, 4);
+    EQ(s.edges, 100UL);
+    /* rusEFI's FrequencySensor has its edge timer started at construction, so its first
+       period is the time since then (here: 10 ms, a 100 Hz first sample); the same
+       scratch program gives 5120.8760 */
+    ce_tcu_shaft_config(&s, 1, 200);
+    s.has_edge = 1;
+    s.last_edge = now;
+    for (i = 0; i < 100; i++) {
+        now += 10000UL;
+        ce_tcu_shaft_edge(&s, now);
+    }
+    EQ(ce_tcu_shaft_rpm(&s, now, &rpm), 1);
+    NEAR(ce_f2i(rpm * 1000.0f), 5120876L, 4);
+    ce_tcu_shaft_config(&s, 1, 200);
+    for (i = 0; i < 100; i++) {
+        now += 10000UL;
+        ce_tcu_shaft_edge(&s, now);
+    }
     /* a bad parameter (2 gives 3) */
     ce_tcu_shaft_config(&s, 1, 2);
     for (i = 0; i < 100; i++) {
@@ -682,6 +793,66 @@ static void test_shaft(void)
     EQ(ce_tcu_shaft_rpm(&s, now, &rpm), 1);
     NEAR(ce_f2i(rpm), 6000, 30);                         /* 100 Hz * 60 / 1 tooth */
     t_mix_u32((p_u32)ce_f2i(rpm * 100.0f));
+}
+
+/* sensor/test_frequency_sensor.cpp: 10 Hz edges, filter 0.1 (reciprocal 10), identity
+   converter (60 teeth: rpm = Hz) */
+static void test_shaft_frequency(void)
+{
+    ce_tcu_shaft s;
+    float rpm;
+    p_u32 now = 0UL;
+    int i;
+
+    ce_tcu_shaft_config(&s, 60, 10);
+    EQ(ce_tcu_shaft_rpm(&s, now, &rpm), 0);              /* not valid before any edge */
+    for (i = 0; i < 1000; i++) {
+        now += 100000UL;
+        ce_tcu_shaft_edge(&s, now);
+    }
+    EQ(ce_tcu_shaft_rpm(&s, now, &rpm), 1);
+    NEAR(ce_f2i(rpm * 1000.0f), 10000, 1);               /* EXPECT_NEAR(10, ., 1e-3) */
+    /* testZeroFilterParameter: 0 is clamped, edges still give 10 +- 0.01 */
+    ce_tcu_shaft_config(&s, 60, 0);
+    for (i = 0; i < 10000; i++) {
+        now += 100000UL;
+        ce_tcu_shaft_edge(&s, now);
+    }
+    EQ(ce_tcu_shaft_rpm(&s, now, &rpm), 1);
+    NEAR(ce_f2i(rpm * 100.0f), 1000, 1);
+    EQ(s.edges, 10000UL);
+    t_mix_u32((p_u32)ce_f2i(rpm * 100.0f));
+}
+
+/* ce_tcu_shaft_age: the value does not come back after the 32-bit clock wraps */
+static void test_shaft_age(void)
+{
+    ce_tcu_shaft s;
+    float rpm;
+    p_u32 now = 0xFFF00000UL;
+    int i;
+
+    ce_tcu_shaft_config(&s, 20, 3);
+    for (i = 0; i < 50; i++) {
+        now += 1000UL;
+        ce_tcu_shaft_edge(&s, now);
+    }
+    EQ(ce_tcu_shaft_rpm(&s, now, &rpm), 1);
+    ce_tcu_shaft_age(&s, now + 400000UL);                /* still fresh */
+    EQ(ce_tcu_shaft_rpm(&s, now + 400000UL, &rpm), 1);
+    ce_tcu_shaft_age(&s, now + 600000UL);                /* stale: forgotten */
+    EQ(ce_tcu_shaft_rpm(&s, now + 600000UL, &rpm), 0);
+    /* 2^32 us later (71.6 min) plus 100 us: the old value must not be valid again */
+    EQ(ce_tcu_shaft_rpm(&s, now + 100UL, &rpm), 0);
+    /* the first edge after the gap is a first edge (rusEFI's idle sample), not a 100 us
+       period (which would read 600000 rpm through the biquad: it keeps its old state, as
+       rusEFI's does) */
+    ce_tcu_shaft_edge(&s, now + 100UL);
+    EQ(ce_tcu_shaft_rpm(&s, now + 100UL, &rpm), 1);
+    CHECK(rpm < 10000.0f);
+    ce_tcu_shaft_edge(&s, now + 1100UL);
+    EQ(ce_tcu_shaft_rpm(&s, now + 1100UL, &rpm), 1);
+    CHECK(rpm < 10000.0f);
 }
 
 void test_tcu(void)
@@ -697,10 +868,13 @@ void test_tcu(void)
     test_shift_not_started();
     test_shift_detected();
     test_shift_fallback();
+    test_shift_zero_time();
     test_generic4();
     test_tcc();
     test_gm4l6x();
     test_modes();
     test_range_ohms();
     test_shaft();
+    test_shaft_frequency();
+    test_shaft_age();
 }

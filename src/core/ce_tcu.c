@@ -126,7 +126,9 @@ void ce_tcu_defaults(ce_tcu_tune *t)
         for (k = 0; k < CE_TCU_RANGE_INPUTS; k++)
             t->range[i][k] = 0.0f;
     }
-    /* default_base_engine.cpp */
+    /* default_base_engine.cpp:588-589 (tcuInputSpeedSensorTeeth, issFilterReciprocal) and
+       the output shaft pair next to them */
+    t->iss_teeth = 1;
     t->iss_filter = 2;
     t->oss_filter = 3;
     t->oss_teeth = 1;
@@ -314,8 +316,16 @@ static float tc_shift_completed(ce_tcu *t, const ce_tcu_cfg *c, const ce_tcu_in 
     /* If gear detection is set up and the gear we are trying to shift into has been
        detected */
     if (in->detected_ok && t->shift_timing && feq((float)t->shift_timing_gear, in->detected_gear)) {
+        p_u32 us = tm_elapsed(&t->shift_timer, in->now_us);
+
         t->shift_timing = 0;
-        return 1.0f / 1000000.0f * (float)tm_elapsed(&t->shift_timer, in->now_us);
+        /* cefi: rusEFI reads the clock at two different moments (measureShiftTime,
+           isShiftCompleted), so the shift always lasts a few ticks. One now_us per update
+           gives 0 when the detected gear already matches at the start, and 0 means "not
+           completed" to the caller: report at least 1 us so that shift completes at once. */
+        if (us == 0u)
+            us = 1u;
+        return 1.0f / 1000000.0f * (float)us;
     }
     /* If ISS isn't configured, we want to use a fixed value. */
     if (!in->iss_ok && t->shift_timing && tm_has_elapsed_ms_f(&t->shift_timer, in->now_us, c->shift_time_ms)) {
@@ -468,6 +478,9 @@ static void tc_set32_state(ce_tcu *t, const ce_tcu_cfg *c, const ce_tcu_in *in, 
             return;
         pct = ce_f2i(interp8(in->vss, c->s32_bins, 1, c->s32_vals, 8));
         t->s32_duty = (float)pct * 0.01f;
+        /* cefi: SimplePwm::setSimplePwmDutyCycle clamps to 0..1; tcu_32Vals goes to 255 */
+        if (t->s32_duty > 1.0f)
+            t->s32_duty = 1.0f;
     } else {
         t->s32_duty = 0.0f;
     }
@@ -838,6 +851,7 @@ void ce_tcu_shaft_config(ce_tcu_shaft *s, p_u8 teeth, p_u8 filter_reciprocal)
     s->rpm = 0.0f;
     s->last_edge = 0;
     s->stamp = 0;
+    s->edges = 0;
     s->has_edge = 0;
     s->has_value = 0;
 }
@@ -847,6 +861,7 @@ void ce_tcu_shaft_edge(ce_tcu_shaft *s, p_u32 now_us)
     p_u32 us = s->has_edge ? ce_time_since(now_us, s->last_edge) : 0xFFFFFFFFUL;
     float freq, out;
 
+    s->edges++;                    /* FrequencySensor::eventCounter (wraps, unsigned) */
     s->last_edge = now_us;
     s->has_edge = 1;
     if (us == 0u)                  /* cefi: two edges in one microsecond: rusEFI divides by 0 */
@@ -876,4 +891,16 @@ int ce_tcu_shaft_rpm(const ce_tcu_shaft *s, p_u32 now_us, float *rpm)
         return 0;
     *rpm = s->rpm;
     return 1;
+}
+
+/* cefi: the 32-bit microsecond clock wraps every 71.6 min, after which an old value would
+   look recent again (and the first edge would compute a bogus period). Forget the value
+   and the last edge after 500 ms without an edge, as the validity test does. */
+void ce_tcu_shaft_age(ce_tcu_shaft *s, p_u32 now_us)
+{
+    if (s->has_edge && ce_time_since(now_us, s->last_edge) > 500000UL) {
+        s->has_edge = 0;
+        s->has_value = 0;
+        s->rpm = 0.0f;
+    }
 }

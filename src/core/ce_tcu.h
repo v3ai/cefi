@@ -16,8 +16,12 @@
  * struct that holds rusEFI's defaults and that the tests use, and a tune page would
  * fill the pointers itself). Inputs come in a ce_tcu_in, outputs go out in a ce_tcu:
  * the platform maps ce_tcu.sol[] / tcc_onoff / the three PWM duties to pins.
- * Call ce_tcu_update() from the 1 kHz loop (rusEFI: engine_controller.cpp
- * periodicSlowCallback; the gear controllers are polled there).
+ * Call ce_tcu_update() at 20 Hz, every 50 ms (rusEFI: doPeriodicSlowCallback at
+ * SLOW_CALLBACK_RATE = 20 Hz, main_loop.h; the gear controllers are polled there). The rate
+ * matters: the automatic and generic controllers step one gear per update, so 20 Hz makes
+ * 1->4 take 150 ms and holds the intermediate solenoid/pressure patterns for 50 ms each; a
+ * faster call (cefi deviation, not recommended) cascades through them in a few ms. The
+ * ISS/OSS edge handling is interrupt driven at any update rate.
  *
  * Gears are rusEFI's gear_e: -1 reverse, 0 neutral, 1..8. Time is p_u32 microseconds.
  * Speeds are km/h (the tune stores them in km/h; the TunerStudio mph display is a
@@ -211,7 +215,7 @@ typedef struct ce_tcu {
     int  tcc_onoff;                /* tcuTccOnoffSolenoid level */
     float pc_duty;                 /* line pressure PWM duty, 0..1 */
     float tcc_pwm_duty;            /* TCC PWM duty (rusEFI never sets it: always 0) */
-    float s32_duty;                /* 3-2 shift solenoid PWM duty, 0..1 */
+    float s32_duty;                /* 3-2 shift solenoid PWM duty, clamped to 0..1 */
     p_u8  pins_dirty;              /* a controller was (re)started: the platform
                                       re-reads the pin settings, then clears it */
     /* tcu_controller_s and the output channel tcuDesiredGear */
@@ -226,13 +230,17 @@ typedef struct ce_tcu {
 } ce_tcu;
 
 void ce_tcu_init(ce_tcu *t);
-/* One pass of the controllers (rusEFI: once per 1 kHz slow callback, only while
+/* One pass of the controllers (rusEFI: once per 20 Hz slow callback, only while
    tcuEnabled and a gear controller mode is set). */
 void ce_tcu_update(ce_tcu *t, const ce_tcu_cfg *c, const ce_tcu_in *in);
 
 /* Range sensor: volts from the pin to ohms through the bias resistor (ResistanceFunc,
    5 V supply). Returns 0 and *ohms = 0 for a short (under 0.05 V) or open circuit
-   (over 98 % of 5 V); the platform feeds in.range_ohms with *ohms. */
+   (over 98 % of 5 V); the platform feeds in.range_ohms with *ohms.
+   Integration (rusEFI init_range): `volts` is the sensor voltage, i.e. the pin voltage
+   scaled by the board's analog divider; rusEFI subscribes the ADC channel with a 10 Hz
+   low-pass filter and the sensor has a 50 ms timeout (no fresh sample: invalid, so
+   in.range_ohms must be reported invalid and the selector keeps its last range). */
 int ce_tcu_range_ohms(const ce_tcu_cfg *c, float volts, float *ohms);
 
 /* ------------------------------------------------------------------ shaft speed */
@@ -244,14 +252,20 @@ typedef struct ce_tcu_shaft {
     float rpm;
     float teeth;
     p_u32 last_edge, stamp;
+    p_u32 edges;                   /* FrequencySensor::eventCounter (issEdgeCounter) */
     int   has_edge, has_value;
 } ce_tcu_shaft;
 
-/* filter_reciprocal as the tune stores it (below 3 or above 200 gives 3) */
+/* filter_reciprocal as the tune stores it (below 3 or above 200 gives 3). Rewrites the
+   state the edge handler updates: call it with the edge interrupt disabled. */
 void ce_tcu_shaft_config(ce_tcu_shaft *s, p_u8 teeth, p_u8 filter_reciprocal);
 void ce_tcu_shaft_edge(ce_tcu_shaft *s, p_u32 now_us);
 /* 1 and *rpm if an edge came within the last 500 ms and the teeth count is set */
 int ce_tcu_shaft_rpm(const ce_tcu_shaft *s, p_u32 now_us, float *rpm);
+
+/* Main loop, with the edge interrupt disabled (irq_disable): drops the old value after
+   500 ms without an edge so that the 32-bit clock wrap cannot make it valid again. */
+void ce_tcu_shaft_age(ce_tcu_shaft *s, p_u32 now_us);
 
 P_END_DECLS
 
