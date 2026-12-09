@@ -15,6 +15,7 @@
 #include "ce_tws_init.h"
 #include "ce_kick.h"
 #include "ce_fmath.h"
+#include "ce_tdec.h"
 
 /* ------------------------------------------------ test_trigger_noiseless.cpp */
 
@@ -266,11 +267,13 @@ static void bg_gap(bg *b, p_u32 us)
 }
 
 /* rusEFI realBmwE90.ColdStart{Intake,Exhaust}GapWarns9004AndRecovers (cam 0, 1) and
-   Intake/ExhaustGapDuringRequestedStop (stop = 1). Falling-edge intervals from a real
+   Intake/ExhaustGapDuringRequestedStop: not applicable, they differ from the cold-start
+   runs only in warning counts (suppressed while a stop is requested), which cefi's decoder
+   does not have. Falling-edge intervals from a real
    N52 log, cold start. Deviation: rusEFI also counts warnings (CUSTOM_CAM_TOO_MANY_TEETH
    once, none while a stop is requested); cefi's decoder has no warning list, so those
    expectations are not checked. */
-static void bmw_cold_start(int cam, int stop)
+static void bmw_cold_start(int cam)
 {
     static const p_u32 gaps[2][11] = {
         {193731, 139354, 193431, 282899, 108226, 137350, 134050, 77509, 94824, 107126, 66942},
@@ -280,7 +283,6 @@ static void bmw_cold_start(int cam, int stop)
     ce_tdec init;
     float want, got;
 
-    (void)stop;
     memset(b, 0, sizeof(*b));
     ce_tw_reset(&b->s);
     ce_tws_init(&b->s, CE_TT_BMW_VANOS_RELUCTOR, CE_OM_CAM, 0, 0);
@@ -485,7 +487,44 @@ static void test_override_gaps(void)
     ce_tws_init(&s, CE_TT_VVT_SUBARU_7_WITHOUT_6, CE_OM_CRANK, 0, 0);
     ce_trigrf_gap_override(&s, &g);
     EQ(s.gap_len, 2);
-    CHECK(!s.def_error);
+    /* rusEFI asserts shapeDefinitionError after calculateTriggerSynchPoint: search it */
+    {
+        static ce_tdec d;
+
+        memset(&d, 0, sizeof(d));
+        d.ticks_per_s = 100000000UL;
+        d.trigger_type = CE_TT_VVT_SUBARU_7_WITHOUT_6;
+        (void)ce_tdec_find_sync(&d, &s);
+        CHECK(!s.def_error);
+        EQ(s.sync_index, 6);
+        /* a gap window that never matches is a definition error */
+        ce_tw_reset(&s);
+        ce_tws_init(&s, CE_TT_VVT_SUBARU_7_WITHOUT_6, CE_OM_CRANK, 0, 0);
+        g.from[0] = 100.0f;
+        g.to[0] = 200.0f;
+        ce_trigrf_gap_override(&s, &g);
+        memset(&d, 0, sizeof(d));
+        d.ticks_per_s = 100000000UL;
+        d.trigger_type = CE_TT_VVT_SUBARU_7_WITHOUT_6;
+        (void)ce_tdec_find_sync(&d, &s);
+        CHECK(s.def_error);
+        /* an out-of-range length from the tune is clamped to the arrays */
+        ce_tw_reset(&s);
+        ce_tws_init(&s, CE_TT_VVT_SUBARU_7_WITHOUT_6, CE_OM_CRANK, 0, 0);
+        g.len = 100;
+        ce_trigrf_gap_override(&s, &g);
+        EQ(s.gap_len, CE_TW_GAPS);
+        g.len = -5;
+        ce_trigrf_gap_override(&s, &g);
+        EQ(s.gap_len, 0);
+        /* back to the good override for the rest */
+        ce_tw_reset(&s);
+        ce_tws_init(&s, CE_TT_VVT_SUBARU_7_WITHOUT_6, CE_OM_CRANK, 0, 0);
+        g.len = 2;
+        g.from[0] = 0.75f * 11.3f;
+        g.to[0] = 1.75f * 11.3f;
+        ce_trigrf_gap_override(&s, &g);
+    }
     CHECK(s.ratio_set[0] && s.ratio_set[1] && !s.ratio_set[2]);
 
     /* through the engine's set-up: a shape cefi can run with the override on, the
@@ -793,17 +832,133 @@ static void test_optispark(void)
     t_mix_u32(ce_trig_rpm(&OT));
 }
 
+/* Regression: the noise filter is for the primary input only (rusEFI
+   TriggerNoiseFilter::noiseFilter returns true for T_SECONDARY). A clean two-channel
+   shape with the filter on must decode as without it: synchronized, no errors, no drops. */
+static void nl_two_channel(int type)
+{
+    static ce_trig t;
+    int on_cam, c, i, n, w, lv;
+    float cyc, a;
+    const float usdeg = 60.0e6f / (1000.0f * 360.0f);   /* 1000 rpm */
+
+    for (on_cam = 0; on_cam < 2; on_cam++) {
+        ce_trig_init(&t, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+        if (ce_trig_rusefi(&t, type, on_cam, 0, 0) == 0)
+            break;
+    }
+    CHECK(on_cam < 2);
+    CHECK(t.rf.s.need_second);
+    t.nf.cfg.enabled = P_TRUE;
+    n = ce_tw_size(&t.rf.s);
+    cyc = ce_tw_cycle_duration(&t.rf.s);
+    for (c = 0; c < 30; c++)
+        for (i = 0; i < n; i++) {
+            a = (float)c * cyc + ce_tw_switch_angle(&t.rf.s, i);
+            w = ce_tw_wheel(&t.rf.s, i);
+            lv = (t.rf.s.wave[i] >> w) & 1;
+            (void)ce_trig_edge(&t, w, lv, 1000000UL + (p_u32)(a * usdeg));
+        }
+    EQ(t.nf.drops, 0);
+    EQ(t.errors, 0);
+    EQ(t.rf.d.total_errors, 0);
+    CHECK(t.sync != CE_SYNC_NONE);
+    t_mix_u32(ce_trig_rpm(&t));
+}
+
+/* rusEFI misc.testAngleResolver (ignition_injection/test_fuel_map.cpp): the Ford Aspire
+   shape in cam mode, and configureFordAspireTriggerWaveform's shape and switch-time
+   checks. Not translated: findAngleMatch / findInsertionAngle (no cefi counterpart;
+   ce_tw_find_angle_index is the angle lookup cefi uses) and testPinHelper
+   (getElectricalValue, platform pin code). */
+#define NEARF(got, want, tol) CHECK((got) > (want) - (tol) && (got) < (want) + (tol))
+static void test_angle_resolver(void)
+{
+    static ce_tw s;
+    static ce_tdec d;
+    static ce_tw_angles fa;
+
+    ce_tw_reset(&s);
+    ce_tws_init(&s, CE_TT_FORD_ASPIRE, CE_OM_CAM, 0, 0);
+    memset(&d, 0, sizeof(d));
+    d.ticks_per_s = 100000000UL;
+    d.trigger_type = CE_TT_FORD_ASPIRE;
+    (void)ce_tdec_find_sync(&d, &s);
+    ce_tw_prepare_angles(&s, &fa);
+    NEARF(fa.a[3], 232.76f, 0.0001f);
+    NEARF(s.switch_time[2], 0.3233f, 0.0001f);
+    NEARF(fa.a[6], 412.76f, 0.0001f);
+    NEARF(s.switch_time[5], 0.5733f, 0.0001f);
+    EQ(s.sync_index, 4);
+    EQ(ce_tw_size(&s), 10);
+
+    /* configureFordAspireTriggerWaveform: the same shape built event by event */
+    ce_tw_reset(&s);
+    ce_tw_initialize(&s, CE_OM_CAM, CE_SE_RISE);
+    ce_tw_add720(&s, 53.747f, 1, CE_TW_SECONDARY);
+    ce_tw_add720(&s, 121.90f, 0, CE_TW_SECONDARY);
+    ce_tw_add720(&s, 232.76f, 1, CE_TW_SECONDARY);
+    ce_tw_add720(&s, 300.54f, 0, CE_TW_SECONDARY);
+    ce_tw_add720(&s, 360.0f, 1, CE_TW_PRIMARY);
+    ce_tw_add720(&s, 409.8412f, 1, CE_TW_SECONDARY);
+    ce_tw_add720(&s, 478.6505f, 0, CE_TW_SECONDARY);
+    ce_tw_add720(&s, 588.045f, 1, CE_TW_SECONDARY);
+    ce_tw_add720(&s, 657.03f, 0, CE_TW_SECONDARY);
+    ce_tw_add720(&s, 720.0f, 0, CE_TW_PRIMARY);
+    NEARF(s.switch_time[0], 53.747f / 720.0f, 1.0e-6f);
+    EQ(ce_tw_channel_state(&s, 1, 0), 1);
+    EQ(ce_tw_channel_state(&s, 0, 1), 0);
+    EQ(ce_tw_channel_state(&s, 1, 1), 0);
+    EQ(ce_tw_channel_state(&s, 0, 2), 0);
+    EQ(ce_tw_channel_state(&s, 1, 2), 1);
+    EQ(ce_tw_channel_state(&s, 0, 3), 0);
+    EQ(ce_tw_channel_state(&s, 1, 3), 0);
+    EQ(ce_tw_channel_state(&s, 0, 4), 1);
+    EQ(ce_tw_channel_state(&s, 1, 5), 1);
+    EQ(ce_tw_channel_state(&s, 1, 8), 0);
+    NEARF(s.switch_time[1], 121.90f / 720.0f, 1.0e-6f);
+    NEARF(s.switch_time[8], 657.03f / 720.0f, 1.0e-6f);
+}
+
+/* Kick-start with a full queue: no charge without room for both releases */
+static void test_kick_full(void)
+{
+    static kk x;
+    int i;
+
+    kk_start(&x, P_TRUE);
+    for (i = 0; i < CE_QLEN; i++)
+        CHECK(ce_q_add(&x.q, 5000000UL, 0, 0));
+    kk_rise(&x, 0u, P_TRUE, P_TRUE, 3000u);
+    EQ(x.coil[0], 0);
+    EQ(x.coil[1], 0);
+    EQ(x.q.n, CE_QLEN);
+    EQ(x.q.dropped, 0);
+    CHECK(!x.k.pending);
+    /* one free slot is not enough either */
+    {
+        ce_act dummy;
+
+        CHECK(ce_q_pop_due(&x.q, 5000000UL, &dummy));
+    }
+    kk_rise(&x, 0u, P_TRUE, P_TRUE, 3000u);
+    EQ(x.coil[0], 0);
+    CHECK(!x.k.pending);
+}
+
 void test_engtest(void)
 {
     test_optispark();
     test_spinup();
     test_override_gaps();
     test_kickstart();
-    bmw_cold_start(0, 0);
-    bmw_cold_start(1, 0);
-    bmw_cold_start(0, 1);
-    bmw_cold_start(1, 1);
+    bmw_cold_start(0);
+    bmw_cold_start(1);
     test_noiseless();
     test_noiseless_off();
+    nl_two_channel(CE_TT_FORD_ASPIRE);
+    nl_two_channel(CE_TT_GM_60_2_2_2);
+    test_kick_full();
+    test_angle_resolver();
     test_main_relay();
 }

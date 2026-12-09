@@ -53,13 +53,17 @@ void ce_trigrf_gaps_defaults(ce_trigrf_gaps *g)
    trigger shape in the field) */
 void ce_trigrf_gap_override(ce_tw *s, const ce_trigrf_gaps *g)
 {
-    int i = 0;
+    int i = 0, n;
 
     if (!g->enabled)
         return;
-    s->gap_len = g->len;
+    /* cefi: clamp the tune value to 0..CE_TW_GAPS (rusEFI relies on the INI maximum and
+       a criticalAssert); the decoder loops over gap_len and must not pass the arrays.
+       The tune field's limit is 0..18. */
+    n = g->len < 0 ? 0 : (g->len > CE_TW_GAPS ? CE_TW_GAPS : g->len);
+    s->gap_len = n;
     /* copy however many the user wants */
-    for (; i < g->len && i < CE_TW_GAPS; i++)
+    for (; i < n; i++)
         ce_tw_gap3(s, i, g->from[i], g->to[i]);
     /* fill the remainder with the default gaps: rusEFI NaN, here "not checked" (as
        ce_tcam's cam_gap_override) */
@@ -217,7 +221,10 @@ void ce_trigrf_reset(ce_trig *t)
     ce_tdec_reset(&r->d);
     ce_tcam_reset_phase(&r->cam);
     r->expect = 0;
-    ce_trignf_reset(&t->nf);          /* rusEFI: resetAccumSignalData when the engine stops */
+    /* cefi deviation: rusEFI calls resetAccumSignalData only in the TriggerCentral
+       constructor and on a trigger configuration change. cefi also resets the filter
+       here so periods learned at a different speed before a stall are dropped. */
+    ce_trignf_reset(&t->nf);
 }
 
 /* Channel 1 when the crank shape does not use it: rusEFI's cam input 1
@@ -253,7 +260,9 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
     }
     /* rusEFI: useNoiselessTriggerDecoder: the primary edges, both of them, go through the
        noise filter first (ce_trignf.c); a dropped edge is not an error */
-    if (t->nf.cfg.enabled && !ce_trignf_pass(&t->nf, &r->s, &r->d, lv, now))
+    /* rusEFI: TriggerNoiseFilter::noiseFilter returns true at once for T_SECONDARY
+       ("currently only primary channel is filtered"): only channel 0 is filtered */
+    if (t->nf.cfg.enabled && ch == 0 && !ce_trignf_pass(&t->nf, &r->s, &r->d, lv, now))
         return CE_TRIG_NOTHING;
     /* rusEFI: isUsefulSignal: with useOnlyRisingEdges a fall is not decoded at all.
        trigger_invert has already turned an inverted input's edges round, as rusEFI's

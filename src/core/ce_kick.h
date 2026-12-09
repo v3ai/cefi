@@ -10,7 +10,7 @@
  * plan to ignite in both cylinders", rusEFI issue 4569, Ural bikes). Normal spark
  * scheduling is suppressed meanwhile (ce_kick_suppress_spark).
  *
- * A library: the caller owns the pins and the dwell (ignitionDwellForCrankingMs). The
+ * A library: the caller owns the pins and the dwell (the current dwell, ignitionState.getDwell()). The
  * tune needs (not on a tune page yet): kickStartCranking, one bit, default off.
  *
  * Deviations from rusEFI: the release is two queue actions (one per coil, same time)
@@ -46,7 +46,8 @@ p_bool ce_kick_suppress_spark(const ce_kick_cfg *c, p_u32 rpm);
 
 /* handleKickStart for one primary edge (level after inversion). ign_enabled:
    isIgnitionEnabled; spark_allowed: no ignition cut other than the kick-start one (Lua
-   cut, required phase sync, ...); dwell_us: the cranking dwell, 0 = none valid.
+   cut, required phase sync, ...); dwell_us: the dwell currently in use (rusEFI getDwell(): the cranking dwell while cranking,
+   the dwell table above that), 0 = none valid.
    Queues the release into q and returns the coils to switch on now (bit 0 = coil 0,
    bit 1 = coil 1), 0 if nothing was done. */
 unsigned ce_kick_edge(ce_kick *k, ce_queue *q, int level, p_u32 rpm, p_bool ign_enabled,

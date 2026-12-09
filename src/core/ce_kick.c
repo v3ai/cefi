@@ -39,6 +39,9 @@ unsigned ce_kick_edge(ce_kick *k, ce_queue *q, int level, p_u32 rpm, p_bool ign_
         return 0u;                        /* refuse to charge a coil with no release time */
     /* if the previous release is still pending the scheduler ignores this reschedule */
     if (!k->pending) {
+        /* both releases must fit, else the coils would stay charged: do nothing */
+        if (q->n + 2 > CE_QLEN)
+            return 0u;
         k->fire_t = now + dwell_us;
         k->pending = P_TRUE;
         (void)ce_q_add(q, k->fire_t, CE_OUT_IGN(0), 0);
