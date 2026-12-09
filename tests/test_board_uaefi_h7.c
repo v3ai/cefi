@@ -4,6 +4,7 @@
  * signals, the wiring data of the ETB bridges, and the H723 restrictions (no PIN_KNOCK) */
 #define BOARD_ADC_MAX 19u
 #include "board_check.h"
+#include "ce_math.h"
 #include "../src/boards/uaefi-h7/board.h"
 #include "board_check_post.h"
 #include "board_check_wiring.h"
@@ -50,6 +51,62 @@ void test_board_uaefi_h7(void)
     CHECK(same_pin(outs[10], out_ign1));
     CHECK(same_pin(outs[16], out_ign7));
     CHECK(same_pin(outs[17], out_ign8));
+    /* all 18 outputs against hellen_mm100_meta.h (MM100_INJ1..8, OUT_PWM1..2, IGN1..8) and
+       the connector B pins of uaefi/connectors/B.yaml (B6 B5 B4 B3 B2 B1 B7 B18 | B17 B16 |
+       B15 B14 B12 B11 B13 B10 B9 B8) */
+    {
+        static const pin mm100[18] = {
+            { GPIOD, 3 }, { GPIOA, 9 }, { GPIOD, 11 }, { GPIOD, 10 },    /* INJ1..4 */
+            { GPIOD, 2 }, { GPIOA, 8 }, { GPIOD, 15 }, { GPIOD, 12 },    /* INJ5..8 */
+            { GPIOD, 13 }, { GPIOC, 6 },                                 /* OUT_PWM1, OUT_PWM2 */
+            { GPIOC, 13 }, { GPIOE, 5 }, { GPIOE, 4 }, { GPIOE, 3 },     /* IGN1..4 */
+            { GPIOE, 2 }, { GPIOB, 8 }, { GPIOB, 9 }, { GPIOE, 6 }       /* IGN5..8 */
+        };
+        static const char *const name[18] = {
+            "INJ1", "INJ2", "INJ3", "INJ4", "INJ5", "INJ6", "INJ7", "INJ8", "OUT_PWM1",
+            "OUT_PWM2", "IGN1", "IGN2", "IGN3", "IGN4", "IGN5", "IGN6", "IGN7", "IGN8"
+        };
+        static const unsigned char bpin[18] = {
+            6, 5, 4, 3, 2, 1, 7, 18, 17, 16, 15, 14, 12, 11, 13, 10, 9, 8
+        };
+        for (i = 0; i < 18; i++) {
+            if (!same_pin(outs[i], mm100[i]))
+                printf("  uaefi-h7: output %d (%s, connector B%u) is on the wrong pin\n",
+                       i + 1, name[i], (unsigned)bpin[i]);
+            CHECK(same_pin(outs[i], mm100[i]));
+        }
+        /* every connector B pin is used once */
+        for (i = 0; i < 18; i++)
+            for (j = i + 1; j < 18; j++)
+                CHECK(bpin[i] != bpin[j]);
+    }
+    /* USART2 by silicon function: PD5 TX, PD6 RX (rusEFI's setHellenUart2 has them swapped) */
+    {
+        static const pin u2rx = PIN_UART2_RX, u2tx = PIN_UART2_TX;
+        CHECK(sig_ok("USART2_TX", u2tx));
+        CHECK(sig_ok("USART2_RX", u2rx));
+        CHECK(!sig_ok("USART2_TX", u2rx));
+    }
+    /* sensors: the factory tune's CLT / IAT is rusEFI's setCommonNTCSensor behind a 4.7k
+       pull-up to 5 V (HELLEN_DEFAULT_AT_PULLUP), TPS 0.5 .. 3.25 V (setTPS1Calibration) */
+    {
+        static ce_cfg c;
+        /* rusEFI's calibration points -20 C 18000 ohm, 23.8889 C 2100 ohm, 120 C 100 ohm,
+           mV = 5000 R / (R + 4700) (ResistanceFunc inverted): 3965, 1544, 104; the 16-point
+           table is on a 10 C grid, so between its points the curve is a straight line */
+        ce_cfg_defaults(&c);
+        BOARD_TUNE_DEFAULTS(&c);
+        EQ(c.tps_v0, 500);
+        EQ(c.tps_v1, 3250);
+        EQ(ce_interp1(c.clt_mv, c.clt_t, 16, 3965), -200);        /* -20 C: a grid point */
+        NEAR(ce_interp1(c.clt_mv, c.clt_t, 16, 1544), 239, 5);    /* 23.8889 C */
+        NEAR(ce_interp1(c.iat_mv, c.iat_t, 16, 104), 1200, 10);   /* 120 C */
+        /* 20 C is 2476 ohm in rusEFI's float Steinhart-Hart: 1725 mV, a grid point */
+        EQ(ce_interp1(c.iat_mv, c.iat_t, 16, 1725), 200);
+        EQ(ce_interp1(c.clt_mv, c.clt_t, 16, 2500), ce_interp1(c.iat_mv, c.iat_t, 16, 2500));
+        CHECK(c.clt_mv[0] >= 50 && c.clt_mv[15] <= 4900);         /* inside the sensor's valid window */
+        CHECK(ce_cfg_check(&c) == 0);
+    }
     /* SD card on SPI1, CAN1..3, SPI3 (EGT, no MOSI) and the I2C pins carry their signals */
     CHECK(sig_ok(SIGN(SPI, BOARD_SD_SPI, SCK), sck));
     CHECK(sig_ok(SIGN(SPI, BOARD_SD_SPI, MISO), miso));

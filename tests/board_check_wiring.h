@@ -22,7 +22,7 @@ static int in_table(const wpin *t, int n, pin p)
     return 0;
 }
 
-/* Signal pin tables of the H743 / H723 (the same on both for these peripherals):
+/* Signal pin tables of the H743 / H723 (the same on both, except FDCAN3 which only the H723 has):
    SPIn SCK / MISO / MOSI, FDCANn RX / TX, I2C SCL / SDA */
 static const wpin SPI1_SCK[]  = { WP(GPIOA, 5), WP(GPIOB, 3), WP(GPIOG, 11) };
 static const wpin SPI1_MISO[] = { WP(GPIOA, 6), WP(GPIOB, 4), WP(GPIOG, 9) };
@@ -44,8 +44,12 @@ static const wpin CAN1_RX[] = { WP(GPIOA, 11), WP(GPIOB, 8), WP(GPIOD, 0), WP(GP
 static const wpin CAN1_TX[] = { WP(GPIOA, 12), WP(GPIOB, 9), WP(GPIOD, 1), WP(GPIOH, 13) };
 static const wpin CAN2_RX[] = { WP(GPIOB, 5), WP(GPIOB, 12) };
 static const wpin CAN2_TX[] = { WP(GPIOB, 6), WP(GPIOB, 13) };
+/* FDCAN3: H723 only (the H743 has two FDCAN) */
 static const wpin CAN3_RX[] = { WP(GPIOD, 12), WP(GPIOF, 6), WP(GPIOG, 10) };
 static const wpin CAN3_TX[] = { WP(GPIOD, 13), WP(GPIOF, 7), WP(GPIOG, 9) };
+/* USART2 (AF7): TX PA2 / PD5, RX PA3 / PD6 */
+static const wpin USART2_TX[] = { WP(GPIOA, 2), WP(GPIOD, 5) };
+static const wpin USART2_RX[] = { WP(GPIOA, 3), WP(GPIOD, 6) };
 static const wpin I2C_SCL[] = { WP(GPIOB, 6), WP(GPIOB, 8), WP(GPIOB, 10), WP(GPIOF, 1),
                                 WP(GPIOH, 4), WP(GPIOH, 7), WP(GPIOH, 11), WP(GPIOD, 12) };
 static const wpin I2C_SDA[] = { WP(GPIOB, 7), WP(GPIOB, 9), WP(GPIOB, 11), WP(GPIOF, 0),
@@ -60,7 +64,7 @@ static int sig_ok(const char *sig, pin p)
         SIG(SPI2_MOSI), SIG(SPI3_SCK), SIG(SPI3_MISO), SIG(SPI3_MOSI), SIG(SPI4_SCK),
         SIG(SPI4_MISO), SIG(SPI4_MOSI), SIG(SPI5_SCK), SIG(SPI5_MISO), SIG(SPI5_MOSI),
         SIG(CAN1_RX), SIG(CAN1_TX), SIG(CAN2_RX), SIG(CAN2_TX), SIG(CAN3_RX), SIG(CAN3_TX),
-        SIG(I2C_SCL), SIG(I2C_SDA)
+        SIG(USART2_TX), SIG(USART2_RX), SIG(I2C_SCL), SIG(I2C_SDA)
 #undef SIG
     };
     int i;
@@ -123,16 +127,81 @@ static void board_wiring_check(const char *name, const pin *outs, int nout, cons
                 } \
     } while (0)
 
-/* expands in a function body after board.h and board_check_post.h; the board defines
-   BOARD_WIRING_PINS */
+/* the board's analog inputs (BOARD_ADC_CH -> the ADC1 pin table of adc_pin.h) clash with no
+   output, input, LED, SD, CAN or wiring pin, and its held-at-a-level pins (BOARD_SAFE_HIGH,
+   PIN_PWR_EN) clash with no output, input, LED, SD, CAN or ADC pin and with each other (a
+   held pin that is also listed in BOARD_WIRING_PINS is the same wire: allowed) */
+static void board_adc_safe_check(const char *name, const pin *outs, int nout, const pin *others,
+                                 int nother, const pin *w, int nw, const pin *adcp, int nadc,
+                                 const pin *hold, int nhold)
+{
+    int i, j;
+
+    for (i = 0; i < nadc; i++) {
+        for (j = 0; j < nout; j++)
+            if (same_pin(adcp[i], outs[j])) {
+                printf("  %s: ADC input %d is output %d\n", name, i, j + 1);
+                CHECK(0);
+            }
+        for (j = 0; j < nother; j++)
+            if (same_pin(adcp[i], others[j])) {
+                printf("  %s: ADC input %d is also input/peripheral pin %d\n", name, i, j);
+                CHECK(0);
+            }
+        for (j = 0; j < nw; j++)
+            if (same_pin(adcp[i], w[j])) {
+                printf("  %s: ADC input %d is wiring pin %d\n", name, i, j);
+                CHECK(0);
+            }
+    }
+    for (i = 0; i < nhold; i++) {
+        for (j = 0; j < nout; j++)
+            if (same_pin(hold[i], outs[j])) {
+                printf("  %s: held pin %d is output %d\n", name, i, j + 1);
+                CHECK(0);
+            }
+        for (j = 0; j < nother; j++)
+            if (same_pin(hold[i], others[j])) {
+                printf("  %s: held pin %d is also input/peripheral pin %d\n", name, i, j);
+                CHECK(0);
+            }
+        for (j = 0; j < nadc; j++)
+            if (same_pin(hold[i], adcp[j])) {
+                printf("  %s: held pin %d is ADC input %d\n", name, i, j);
+                CHECK(0);
+            }
+        for (j = i + 1; j < nhold; j++)
+            if (same_pin(hold[i], hold[j])) {
+                printf("  %s: held pins %d and %d are the same\n", name, i, j);
+                CHECK(0);
+            }
+    }
+}
+
+/* expands in a function body after board.h, board_check_post.h and adc_pin.h; the board
+   defines BOARD_WIRING_PINS */
 #define BOARD_WIRING_CHECK() do { \
         static const pin outs_w_[] = BOARD_OUTS; \
         static const pin others_w_[] = { PIN_CRANK, PIN_CAM, PIN_VSS_ PIN_FLEX_ PIN_SW_AC_ \
                                          PIN_SW_CLU_ PIN_N2O_ PIN_KNOCK_ PIN_DRV_EN_ \
                                          PIN_LEDS_ PIN_CAN_ PIN_SD_ PIN_NONE }; \
         static const pin wiring_[] = BOARD_WIRING_PINS; \
+        static const pin adc1_w_[] = H743_ADC1_PINS; \
+        static const unsigned char adcch_w_[] = BOARD_ADC_CH; \
+        static const pin hold_[] = SAFE_HIGH_; \
+        static const pin pwr_ = PWR_EN_; \
+        pin adcp_[N_OF(adcch_w_)], hold2_[N_OF(hold_) + 1]; \
+        int q_; \
+        for (q_ = 0; q_ < N_OF(adcch_w_); q_++) \
+            adcp_[q_] = adc1_w_[adcch_w_[q_]]; \
+        for (q_ = 0; q_ < N_OF(hold_); q_++) \
+            hold2_[q_] = hold_[q_]; \
+        hold2_[N_OF(hold_)] = pwr_; \
         board_wiring_check(BOARD_NAME, outs_w_, N_OF(outs_w_), others_w_, N_OF(others_w_), \
                            wiring_, N_OF(wiring_)); \
+        board_adc_safe_check(BOARD_NAME, outs_w_, N_OF(outs_w_), others_w_, N_OF(others_w_), \
+                             wiring_, N_OF(wiring_), adcp_, N_OF(adcch_w_), hold2_, \
+                             N_OF(hold_) + 1); \
     } while (0)
 
 #endif

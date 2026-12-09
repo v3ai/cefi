@@ -395,6 +395,17 @@ void hw_wdg_start(void)
     wdg_set(3u, 250u);                             /* /32 -> 1 kHz, 250 ms */
 }
 
+/* the long watchdog for a flash erase that stalls the CPU (the H723: one flash bank, as on
+   the F4): on = 8 s (/256, RLR 1000), off = the normal 250 ms. The F4 does the same around
+   its erase (not in rusEFI, which has no such guard) */
+void hw_wdg_long(int on)
+{
+    if (on)
+        wdg_set(6u, 1000u);
+    else
+        wdg_set(3u, 250u);
+}
+
 void hw_wdg_feed(void)
 {
     IWDG_KR = 0xAAAAu;

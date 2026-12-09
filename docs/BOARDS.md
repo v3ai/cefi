@@ -90,11 +90,12 @@ VR conditioners (PE7/PE8), knock 2 (PF5).
 rusEFI's `atlas` (disabled in its CI: `meta-info.env-disabled`) defines almost nothing: the
 H743 target, WiFi on SPI4 (SCK PE2, MISO PE5, MOSI PE6; ATWINC1500 chip select PE4, reset
 PE1, interrupt PE3), no LEDs, no ETB, no software knock. It names no injector, coil, trigger
-or sensor pin. Those, and only those, are what the header takes from rusEFI; the engine
-I/O is the Proteus H7 pin map minus the pins Atlas's wiring uses (PE1..PE6): **an
-assumption, not Atlas's real connector**, there to make the board build until the schematic
-is available. 30 outputs: low sides 1..14, ignition 1..12 (outputs 15..26), high sides 1..4.
-No SD card, CAN or knock. **Not run on a chip.**
+or sensor pin, so cefi's image **declares no engine I/O: it is safe by default**. There is no
+output (`BOARD_OUTS` is one unfitted placeholder, nothing is driven from reset), no trigger or
+switch input, and the factory tune assigns nothing; the image gives comms and analog logging
+only (the ADC scan reads the Proteus H7 analog pins in analog mode, a high-impedance stand-in
+that is not a claim about Atlas's connector). SPI4 and the WiFi pins are kept as data. The real
+engine I/O needs the Atlas schematic. No SD card, CAN or knock. **Not run on a chip.**
 
 ## uaEFI, H723 build (`BOARD=uaefi-h7`)
 
@@ -121,10 +122,16 @@ inputs divide by 2.0 (`an_div`). SD card on SPI1 (PB3/PB4/PB5, CS PB6), CAN1 on 
 enable (PE10) is driven high at start-up and the accelerometer chip select (PB7, shared SPI)
 is held high from reset.
 
+**The default VR2 trigger needs the VR threshold output (PD14, rusEFI vrThreshold[0]), which is
+pending (no VR-threshold library yet): until then PD14 floats and the MAX9924 threshold is
+undefined on a real board.** Use a Hall input as the trigger or drive PD14 externally. The factory
+tune sets CLT / IAT to rusEFI's common NTC (18k at -20 C, 2.1k at 23.9 C, 100 at 120 C) behind
+the 4.7k pull-up (a 16-point table in `board.h`) and TPS to 0.5-3.25 V.
+
 Wiring kept as data: two TLE9201 H-bridges (ETB 1: PWM PC7, DIR PC8, disable PB14; ETB 2: PC9,
 PB15, PA10), the MAX31855 EGT chip on SPI3 (SCK PC10, MISO PC11, CS PA15), CAN2 (PB12/PB13),
 CAN3 (PD12/PD13, shared with INJ8 and OUT_PWM1), the VR threshold output (PD14), HALL2 (PE13),
-the LPS25 I2C (PB10/PB11), UART2 (PD5/PD6), the 5 V diagnostic input (PC12), the knock input
+the LPS25 I2C (PB10/PB11), USART2 (TX PD5, RX PD6 by silicon function; rusEFI's setHellenUart2 has them swapped), the 5 V diagnostic input (PC12), the knock input
 (PA2, ADC2: not usable by cefi's ADC3 knock). **Not run on a chip.**
 
 ## Adding a board

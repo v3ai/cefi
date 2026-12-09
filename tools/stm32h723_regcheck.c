@@ -21,7 +21,7 @@
 /* ST's values, frozen before cefi's macros of the same names replace them */
 enum {
     S_RCC = RCC_BASE, S_PWR = PWR_BASE, S_FLASH = FLASH_R_BASE, S_OTG = USB1_OTG_HS_PERIPH_BASE,
-    S_DBGMCU = DBGMCU_BASE, S_ADC1 = ADC1_BASE, S_ADC12C = ADC12_COMMON_BASE,
+    S_DBGMCU = DBGMCU_BASE, S_ADC1 = ADC1_BASE, S_ADC12C = ADC12_COMMON_BASE, S_IWDG = IWDG1_BASE,
     S_FDCAN1 = FDCAN1_BASE, S_FDCAN2 = FDCAN2_BASE, S_SRAMCAN = SRAMCAN_BASE,
     S_SPI1 = SPI1_BASE, S_SPI2 = SPI2_BASE, S_SPI3 = SPI3_BASE, S_EXTI = EXTI_BASE,
     S_SYSCFG = SYSCFG_BASE, S_TIM2 = TIM2_BASE, S_TIM17 = TIM17_BASE, S_DMA2 = DMA2_BASE,
@@ -61,6 +61,11 @@ enum {
 #undef GPIOJ
 #undef GPIOK
 #undef IWDG_KR
+#undef ADC12_COMMON
+#undef ADC3_BASE
+#undef ADC3_COMMON
+#undef FDCAN_CCU_BASE
+#undef USART3_BASE
 #include "stm32h7.h"
 
 #define A(x) ((uint32_t)(uintptr_t)&(x))
@@ -164,3 +169,10 @@ _Static_assert(SRAMCAN_BASE == S_SRAMCAN, "SRAMCAN");
 _Static_assert(SPI1_BASE == S_SPI1 && SPI2_BASE == S_SPI2 && SPI3_BASE == S_SPI3, "SPI");
 _Static_assert(TIM17_BASE == S_TIM17 && TIM2_BASE == S_TIM2, "TIM");
 _Static_assert(DMA2_BASE == S_DMA2, "DMA2");
+
+/* IWDG1: the flash erase stretches the watchdog on the H723 (one bank, the CPU stalls), so
+   its registers are checked here too */
+CHK(IWDG_PR, S_IWDG, IWDG_TypeDef, PR);
+CHK(IWDG_RLR, S_IWDG, IWDG_TypeDef, RLR);
+CHK(IWDG_SR, S_IWDG, IWDG_TypeDef, SR);
+BIT(0x58004800u, S_IWDG);

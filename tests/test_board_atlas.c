@@ -2,6 +2,9 @@
  * rusEFI's own Atlas wiring (SPI4 and the WiFi module on PE1..PE6) on pins that carry those
  * signals and clash with nothing, and that rusEFI's "no LEDs" is kept */
 #define BOARD_ADC_MAX 19u
+/* a safe-by-default board: board_check.h expects only the unfitted placeholder output (the
+   header defines the same macro; it must be known before board_check.h's functions) */
+#define BOARD_NO_ENGINE_IO 1
 #include "board_check.h"
 #include "../src/boards/atlas/board.h"
 #include "board_check_post.h"
@@ -51,12 +54,26 @@ void test_board_atlas(void)
 #endif
     {
         static ce_cfg c;
+        p_u8 aux[CE_NAUX_PINS];
+        int k;
+
         ce_cfg_defaults(&c);
         BOARD_TUNE_DEFAULTS(&c);
-        EQ(c.inj_pin[0], 1);
-        EQ(c.ign_pin[0], 15);
-        EQ(c.ign_pin[11], 26);
-        EQ(c.pin_mainrly, 12);
-        EQ(N_OF(outs), 30);
+        /* safe by default: one unfitted placeholder output, nothing assigned by the factory
+           tune, no trigger input (rusEFI leaves all of them Unassigned for Atlas) */
+        EQ(N_OF(outs), 1);
+        CHECK(outs[0].port == 0UL);
+        for (k = 0; k < CE_MAXCYL; k++) {
+            EQ(c.inj_pin[k], 0);
+            EQ(c.ign_pin[k], 0);
+        }
+        ce_cfg_aux_pins(&c, aux);
+        for (k = 0; k < CE_NAUX_PINS; k++)
+            EQ(aux[k], 0);
+        EQ(c.pin_tach, 0);
+        {
+            static const pin crank = PIN_CRANK, cam = PIN_CAM;
+            CHECK(crank.port == 0UL && cam.port == 0UL);
+        }
     }
 }

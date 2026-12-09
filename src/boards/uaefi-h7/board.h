@@ -42,9 +42,25 @@
    main relay on IGN7, fan on IGN8, fuel pump on OUT_PWM2. The aux slots (idle, VVT, boost,
    alternator, A/C, CEL, tach, spare) have no default in rusEFI: none here. The sensor
    inputs divide by 2.0 (4.7k/4.7k, setHellenAnalogDividers) and the battery by
-   (33k + 6.8k) / 6.8k = 5.853. */
+   (33k + 6.8k) / 6.8k = 5.853.
+   Sensors: setCommonNTCSensor(clt / iat, HELLEN_DEFAULT_AT_PULLUP = 4700) is rusEFI's
+   -20 C 18000 ohm, 23.8889 C 2100 ohm, 120 C 100 ohm Steinhart-Hart sensor behind a 4.7k
+   pull-up to 5 V; cefi's curve is a 16-point table (voltage at the pin in mV, at the
+   temperatures of cefi's default table, 150 .. -40 C), computed with rusEFI's
+   ThermistorFunc::configure / convert float math (the three calibration points come out
+   at -19.99998, 23.88889 and 120.00003 C) and V = 5000 * R / (R + 4700) (ResistanceFunc).
+   setTPS1Calibration(100, 650) is 0.5 .. 3.25 V (rusEFI's units are the 10-bit ADC value
+   scaled to 5 V: 100 / 1023 * 5 = 0.49 V; cefi keeps the round 500 / 3250 mV). */
+#define UAEFI_NTC_MV { 54, 83, 117, 170, 221, 291, 387, 520, 703, 954, 1290, 1725, 2255, \
+                       2847, 3965, 4649 }
 #define BOARD_TUNE_DEFAULTS(c) do { \
+        static const p_s16 ntc_[16] = UAEFI_NTC_MV; \
         int k_; \
+        for (k_ = 0; k_ < 16; k_++) { \
+            (c)->clt_mv[k_] = ntc_[k_]; \
+            (c)->iat_mv[k_] = ntc_[k_]; \
+        } \
+        (c)->tps_v0 = 500; (c)->tps_v1 = 3250; \
         for (k_ = 0; k_ < 12; k_++) { \
             (c)->inj_pin[k_] = (p_u8)(k_ < 6 ? 1 + k_ : 0); \
             (c)->ign_pin[k_] = (p_u8)(k_ < 6 ? 11 + k_ : 0); \
@@ -59,7 +75,13 @@
    UART8_TX pad PE1, "the safer default"), cam on HALL1 (MM100_IN_D1, PE12), vehicle speed
    on HALL3 (MM100_IN_D3, PE14). cefi's choices, where rusEFI sets none: flex fuel on
    MM100_IN_VSS (PE11, the mega-uaefi's flex pin MEGA_UAEFI_IN_FLEX), clutch switch on
-   MM100_IN_D4 (PE15). HALL2 (PE13) is rusEFI's second cam input: wiring below. */
+   MM100_IN_D4 (PE15). HALL2 (PE13) is rusEFI's second cam input: wiring below.
+   NOTE: the VR2 trigger needs the VR threshold output: rusEFI sets the MAX9924's threshold
+   with a PWM / DAC pin, vrThreshold[0].pin = MM100_OUT_PWM6 (PD14, PIN_VR_THRESH below).
+   That output is PENDING (no VR-threshold library yet): until it exists PD14 is only a
+   reset-state (floating) pin, so the default VR2 trigger runs with an undefined threshold
+   on a real board. Use a Hall input (cam on HALL1 as the trigger) or drive PD14 externally
+   until then. */
 #define PIN_CRANK   { GPIOE, 1 }    /* VR2, EXTI1 */
 #define PIN_CAM     { GPIOE, 12 }   /* HALL1, EXTI12 */
 #define PIN_VSS     { GPIOE, 14 }   /* HALL3, EXTI14 */
@@ -124,8 +146,13 @@
 #define PIN_CAM2      { GPIOE, 13 }
 #define PIN_I2C_SCL   { GPIOB, 10 }
 #define PIN_I2C_SDA   { GPIOB, 11 }
-#define PIN_UART2_RX  { GPIOD, 5 }
-#define PIN_UART2_TX  { GPIOD, 6 }
+/* USART2 by its silicon function (AF7: PD5 = USART2_TX, PD6 = USART2_RX), as
+   hellen_mm100_meta.h names them (MM100_UART2_RX D6, MM100_UART2_TX D5). Deviation: rusEFI's
+   setHellenUart2 (hellen_common.cpp) assigns binarySerialRxPin = D5 and binarySerialTxPin =
+   D6, the opposite of its own meta header and of the STM32H7 alternate-function table (it
+   looks like a rusEFI bug); cefi stores the pins by function so a driver cannot swap them */
+#define PIN_UART2_TX  { GPIOD, 5 }
+#define PIN_UART2_RX  { GPIOD, 6 }
 #define PIN_DIAG_5VP  { GPIOC, 12 }
 /* the knock input: PA2, ADC2_INP14 (knock_config.h). Not a cefi input on the H723 (see the
    top), so it is not PIN_KNOCK */

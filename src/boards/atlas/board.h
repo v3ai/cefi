@@ -10,12 +10,16 @@
  *  - no electronic throttle (ts_show_etb_pins false), no software knock ("doesn't work on
  *    H7 yet" in board.mk), crystal measured at boot as on the Proteus (no STM32_HSECLK);
  *  - 8 ignition RPM bins, 4 GPPWM and 4 boost RPM bins in the tune (prepend.txt).
- * That is all of it, so the engine I/O below is NOT from rusEFI: cefi's outputs are a board
- * table, so something has to fill it. It is the Proteus H7 pin map (../proteus-h7/board.h)
- * without the pins Atlas's own wiring takes (PE1..PE6: Proteus low sides 15 and 16 and its
- * LEDs), so the clash check holds. Replace it with the real connector map when the Atlas
- * schematic is available. SD card, CAN and knock are left out: rusEFI configures none of
- * them for Atlas. Included through board_cfg.h. */
+ * That is all of it, so this image is SAFE BY DEFAULT: it declares no engine output and no
+ * trigger or switch input. BOARD_OUTS is one unfitted placeholder (port 0, which every pin
+ * helper of the platform ignores) and the factory tune assigns no injector, coil or
+ * auxiliary output, so on a real Atlas no engine pin is driven from reset. The image gives
+ * comms (USB, TunerStudio) and analog logging only; the engine I/O needs the Atlas
+ * schematic, and nothing is invented until then. The ADC channels below only give the
+ * analog scan pins to read (analog mode is high impedance and cannot fight another chip's
+ * output); they are the Proteus H7 analog pins and are NOT a claim about Atlas's connector.
+ * SD card, CAN and knock are left out: rusEFI configures none of them for Atlas.
+ * Included through board_cfg.h. */
 #ifndef BOARD_H
 #define BOARD_H
 
@@ -24,40 +28,26 @@
    only used if the measurement fails (assumed: the Proteus's 8 MHz) */
 #define BOARD_HSE_HZ 8000000u
 
-/* outputs as the tune numbers them (all active high; the Proteus H7 pins, see above):
-    1..14  low side 1..14 (Proteus LS1..LS14)
-   15..26  ignition 1..12 (Proteus IGN1..IGN12)
-   27..30  high side 1..4 */
-#define BOARD_OUTS { \
-    { GPIOD, 7 }, { GPIOG, 9 }, { GPIOG, 10 }, { GPIOG, 11 }, \
-    { GPIOG, 12 }, { GPIOG, 13 }, { GPIOG, 14 }, { GPIOB, 4 }, \
-    { GPIOB, 5 }, { GPIOB, 6 }, { GPIOB, 7 }, { GPIOB, 8 }, \
-    { GPIOB, 9 }, { GPIOE, 0 }, \
-    { GPIOD, 4 }, { GPIOD, 3 }, { GPIOC, 9 }, { GPIOC, 8 }, \
-    { GPIOC, 7 }, { GPIOG, 8 }, { GPIOG, 7 }, { GPIOG, 6 }, \
-    { GPIOG, 5 }, { GPIOG, 4 }, { GPIOG, 3 }, { GPIOG, 2 }, \
-    { GPIOA, 9 }, { GPIOA, 8 }, { GPIOD, 15 }, { GPIOD, 14 } }
+/* no engine outputs: one unfitted placeholder, so the table is not empty (the host test
+   board_check.h accepts it because of BOARD_NO_ENGINE_IO) */
+#define BOARD_NO_ENGINE_IO 1
+#define BOARD_OUTS { PIN_NONE }
 
-/* Factory tune: injector n on low side n, coil n on output 14 + n; fuel pump 10, fan 11,
-   main relay 12 (the Proteus defaults), idle 13, VVT 14. */
+/* Factory tune: nothing assigned, so a tune that is loaded cannot fire anything either */
 #define BOARD_TUNE_DEFAULTS(c) do { \
         int k_; \
         for (k_ = 0; k_ < 12; k_++) { \
-            (c)->inj_pin[k_] = (p_u8)(1 + k_); \
-            (c)->ign_pin[k_] = (p_u8)(15 + k_); \
+            (c)->inj_pin[k_] = 0; \
+            (c)->ign_pin[k_] = 0; \
         } \
-        (c)->pin_fp = 10; (c)->pin_fan = 11; (c)->pin_mainrly = 12; \
-        (c)->pin_iacv = 13; (c)->pin_vvt = 14; (c)->pin_boost = 0; (c)->pin_alt = 0; \
+        (c)->pin_fp = 0; (c)->pin_fan = 0; (c)->pin_mainrly = 0; \
+        (c)->pin_iacv = 0; (c)->pin_vvt = 0; (c)->pin_boost = 0; (c)->pin_alt = 0; \
         (c)->pin_ac = 0; (c)->pin_cel = 0; (c)->pin_tach = 0; (c)->pin_ls7 = 0; \
     } while (0)
 
-/* inputs, as on the Proteus H7 (Digital 1..6 on PC6, PE11, PE12, PE14, PE13, PE15) */
-#define PIN_CRANK   { GPIOC, 6 }    /* EXTI6 */
-#define PIN_CAM     { GPIOE, 11 }   /* EXTI11 */
-#define PIN_VSS     { GPIOE, 12 }   /* EXTI12 */
-#define PIN_FLEX    { GPIOE, 13 }   /* EXTI13 */
-#define PIN_SW_CLU  { GPIOE, 14 }   /* EXTI14 */
-#define PIN_SW_AC   { GPIOE, 15 }   /* EXTI15 */
+/* inputs: none (rusEFI leaves the trigger and cam Unassigned) */
+#define PIN_CRANK   PIN_NONE
+#define PIN_CAM     PIN_NONE
 
 /* Atlas's own wiring (board_configuration.cpp): SPI4 and the WiFi module on it. No cefi
    driver yet (ATWINC1500 is PARITY "WiFi"); listed for the pin-conflict test. SPI4 is AF5
@@ -71,8 +61,9 @@
 #define BOARD_WIRING_PINS { PIN_SPI4_SCK, PIN_SPI4_MISO, PIN_SPI4_MOSI, \
                             PIN_WIFI_CS, PIN_WIFI_RST, PIN_WIFI_ISR }
 
-/* ADC1 channels in the core's CE_AN_* order (the H743's ADC1_INPn numbers): the Proteus H7
-   analog map (PA7 battery, PC1 TPS, PC0 MAP, PB0 CLT, PC5 IAT, PA5 AFR, PC2, PC3, PA0 aux). */
+/* ADC1 channels in the core's CE_AN_* order (the H743's ADC1_INPn numbers): stand-ins, the
+   Proteus H7 analog pins (PA7 battery, PC1 TPS, PC0 MAP, PB0 CLT, PC5 IAT, PA5 AFR, PC2,
+   PC3, PA0 aux), analog mode only. */
 #define BOARD_ADC_CH { 7, 7, 11, 10, 9, 8, 19, 12, 13, 16 }
 
 #endif
