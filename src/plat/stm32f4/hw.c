@@ -261,8 +261,10 @@ static void exti_dispatch(void)
     uint32_t pr = EXTI_PR & (m_crank | m_cam | m_vss | m_flex);
 
     EXTI_PR = pr;
-    if (pr & m_vss)                                /* vehicle speed (rising edges) */
+    if (pr & m_vss) {                              /* vehicle speed (rising edges) */
         ce_freq_edge(&eng.vss, now);
+        ce_p2_sens_vss_edge(&eng, now);
+    }
     if (pr & m_flex)                               /* flex fuel sensor */
         ce_freq_edge(&eng.flex, now);
     if (pr & m_cam)                                /* cam first: its level qualifies crank edges */

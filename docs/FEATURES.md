@@ -36,7 +36,7 @@ a gap someone could fill.
 | Overrun fuel cut (DFCO) | Done | Delay, rpm hysteresis, TPS/MAP/coolant conditions |
 | Flex fuel | Done | Stoichiometry blend, extra timing, cranking fuel vs. ethanol |
 | Returnless-rail compensation | Done | Assumes a fixed regulator pressure, since there is no fuel-pressure sensor input |
-| Fuel pressure sensor | Not done | An AUX input can read one, but no logic uses it |
+| Fuel pressure sensor | Done (reading) | rusEFI's low / high pressure sensors (`lowPressureFuel_*`, `highPressureFuel_*`) read on any of the ten analog inputs with `sens_en`; logged (`sens_fuel_low`, `sens_fuel_high`); no fuel logic uses them yet |
 | MAP sensor failure fallback | Done | MAP estimated from TPS and rpm (8×8 table) |
 | Barometric correction | Done | Barometer from the MAP sensor with the engine stopped; rusEFI's baro × rpm correction table too (`baro_corr_*`, off by default) |
 | Staged / secondary injectors | Not applicable | Four injector drivers only |
@@ -118,6 +118,7 @@ any function, as rusEFI's pin assignments do.
 | A/C switch, clutch switch, nitrous arming | Done | Configurable polarity |
 | NB cam phase | Done | Measured for VVT. With a rusEFI trigger, every rusEFI cam type (`vvt_cam_*`, ce_tcam.c) on the one cam input: engine phase and VVT position |
 | Three AUX linear inputs | Done | Logged and shown; no logic uses them |
+| rusEFI sensor layer (`sens_en`) | Done | rusEFI's sensor framework (registry with timeouts, converters, SensorChecker) and presets run in the 1 kHz loop from the engine's ADC counts, off by default. Per input: MAP (all 16 `map_sensor_type` presets, custom), dedicated barometer, eight thermistors (`clt`, `iat`, oil, fuel, ambient, compressor discharge, two aux) with three-point Steinhart-Hart, oil / fuel / A-C pressure, four aux linear, eight aux analog, fuel level (table), analog wideband with the BPSX / Innovate / 14Point7 / PLX / AEM presets and two channels, TPS 1/2 with primary / secondary redundancy, Ford redundant TPS and smoothing, accelerator pedal (primary / secondary), wastegate and idle position, vehicle speed. Field names are rusEFI's; channel `n` is the engine's analog input `n` (1 VBAT ... 10 AUX3, 0 = not used). `sens_use_map/clt/iat/tps/lambda/vss` let the library replace the engine's own reading while it is valid. Readings in the `sens_*` output channels. Not wired: fast (per-cylinder) MAP, turbo / input / output shaft speed (no input pins), flex (needs both edges), SENT TPS |
 
 ## Communication and tools
 

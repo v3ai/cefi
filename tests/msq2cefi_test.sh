@@ -344,7 +344,7 @@ eq "msq nPages" "$(sed -n 's/.*nPages="\([0-9]*\)".*/\1/p' $M)" 3
 eq "msq page sizes" "$(sed -n 's/.*<page number="\([0-9]*\)" size="\([0-9]*\)".*/\1:\2/p' $M | tr '\n' ' ')" "0:4096 1:20480 2:8192 "
 eq "ini nPages" "$(sed -n 's/^   nPages *= *//p' ini/cefi.ini)" 3
 eq "ini pageSize" "$(sed -n 's/^   pageSize *= *//p' ini/cefi.ini)" "4096, 20480, 8192"
-sed -n '/^page = 2/,/^page = 3/p' ini/cefi.ini | sed -n 's/^   \([a-z0-9_]*\) *= *\(scalar\|array\|bits\).*/\1/p' | sort > $T/ini2.names
+sed -n '/^page = 2/,/^page = 3/p' ini/cefi.ini | sed -n 's/^   \([A-Za-z0-9_]*\) *= *\(scalar\|array\|bits\).*/\1/p' | sort > $T/ini2.names
 sed -n '/<page number="1"/,/<\/page>/p' $M | sed -n 's/.*<constant [^>]*name="\([^"]*\)".*/\1/p' | sort > $T/out2.names
 [ -s $T/ini2.names ] && ok || bad "no page 2 constants in ini/cefi.ini"
 if cmp -s $T/ini2.names $T/out2.names; then ok; else bad "the .msq page 1 constants differ from the ini's page = 2"; fi
@@ -409,6 +409,35 @@ report_has p2 "$T/p2.rep" 'demo_gain'
 report_has p2 "$T/p2.rep" 'demo_tab'
 # page 1 is untouched by it
 eq p2_p1 "$(val $T/p2.out displacement_cc)" 1597
+
+# the sensor fields carry rusEFI's names: numbers are carried as they are (a thermistor point in F
+# is converted), lists by their option name
+cat > $T/sens.msq <<'EOF'
+<msq><page><constant name="oilPressure_v1" units="volts">0.6</constant>
+<constant name="oilPressure_value2" units="kPa">500.25</constant>
+<constant name="oilTempSensor_tempC_1" units="deg F">32</constant>
+<constant name="oilTempSensor_resistance_1">9500</constant>
+<constant name="oilTempSensor_bias_resistor">2700</constant>
+<constant name="baroSensor_type">"MPX4100"</constant>
+<constant name="afr_type">"AEM"</constant>
+<constant name="tpsMax">930</constant>
+<constant name="fuelLevelValues" rows="8" cols="1">
+ 0 10 20 30 40 50 60 70
+</constant></page></msq>
+EOF
+run $T/sens.msq $T/sens.out $T/sens.rep
+eq "sens status" "$rc" 0
+eq sens_oil_v1 "$(val $T/sens.out oilPressure_v1)" 0.600
+eq sens_oil_v2 "$(val $T/sens.out oilPressure_value2)" 500.3
+eq sens_t1 "$(val $T/sens.out oilTempSensor_tempC_1)" 0.00
+eq sens_res "$(val $T/sens.out oilTempSensor_resistance_1)" 9500
+eq sens_bias "$(val $T/sens.out oilTempSensor_bias_resistor)" 2700
+eq sens_baro "$(val $T/sens.out baroSensor_type)" MPX4100
+eq sens_afr "$(val $T/sens.out afr_type)" AEM
+eq sens_tps "$(val $T/sens.out tpsMax)" 930
+eq sens_fl "$(arr $T/sens.out fuelLevelValues)" "0 10 20 30 40 50 60 70"
+eq sens_off "$(val $T/sens.out sens_en)" off
+report_has sens "$T/sens.rep" 'oilPressure_v1'
 
 # the Lua script text goes to page 3 (rusEFI's luaScript, on a TunerStudio page of its own)
 cat > $T/lua.msq <<'EOF'

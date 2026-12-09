@@ -63,11 +63,12 @@ curves about 2 KB, the Lua script 8000 bytes.
   | port-lua: bss | +6880 | | miata-ecus-lua 53316 against 46436 |
   | port-lua: heap `LUA_HEAP` | | 18432 | **cut from its planned 32-48 KB**, see below |
   | port-lua: stack reserve (`ce_stack_min`) | 36864 | | src/lua/README.md: 30-40 KB estimated on the M4, 48 KB asked for before |
-  | port-tslog a02bbfa: bss 68736 against 46436 = +22300 (`tlog` 0x3f70 = 16240, `chk_s` 0x0d30 = 3376, rest 2684) | +6060 | +16240 | `tlog` moves to the CCM (interrupts fill it, nothing DMAs it) |
+  | port-tslog a02bbfa: bss 68736 against 46436 = +22300 (`tlog` 0x3f70 = 16240, `chk_s` 0x0d30 = 3376, rest 2684) | +6060 | +8120 | `tlog` moves to the CCM (interrupts fill it, nothing DMAs it), **halved from 16240 to 8120** to make room for the sensor layer (next row) |
+  | sensor layer (`sens_rt`, `ce_sensrt`: registry, ~75 sensors, converters, 24 ADC subscriptions, a settings copy; port-sensors integrated) | | +8136 | measured on the F4 build: `eng` is unchanged in size because `eng.sr` is a pointer; `sens_rt` is a separate object in the CCM (`main.c`, cleared at start-up; interrupts use it for the vehicle speed edge) |
   | port-diag: bss 51436 against 46436 (`eng` 0x6614 against 0x528c) | +5000 | | measured |
   | etb + can + candash + chips run-time state (none is in a firmware yet) | +8192 | | estimate: 2 KB + 3 KB + 1 KB + 2 KB; replace by the measured number at each merge |
   | `cfg` + `cand` grown from 3932 to `CE_CFG_MAX_BYTES` 11264 each | +14664 | | `ce_cfg2.h` |
-  | **Total** | **126656** of 131072 (stack included), 4416 spare | **63344** of 65536, 2192 spare | |
+  | **Total** | **126656** of 131072 (stack included), 4416 spare | **63360** of 65536, 2176 spare (measured on the integrated tree: `.ccm` 63360) | |
 
   - **Where the space comes from.** The whole machine is 192 KB and these items do not all fit
     at their first-planned sizes (with the old 48 KB stack, 49152 + 48996 + 22300 + 5000 + 6880 =
@@ -77,7 +78,7 @@ curves about 2 KB, the Lua script 8000 bytes.
     reserved range that is not a `ce_cfg` member); the Lua heap from 32 to 18 KB, because the
     CCM holds pages 2 and 3, `tlog` and the heap and nothing else. 18 KB runs small scripts
     (rusEFI's own examples are 1-3 KB of text). If a script needs more heap, the levers are:
-    halve the tooth log (8 KB), or `cand` into the CCM (needs 11 KB of CCM: only when `tlog`
+    halve the tooth log again (4 KB), or `cand` into the CCM (needs 11 KB of CCM: only when `tlog`
     is halved), or the stack reserve down toward 30 KB once the real depth is measured on
     the M4. The software-knock FFT and window buffers (port-diag: 8 KB + 4 KB, not wired)
     are **not budgeted**: the ADC sample window is DMA and needs SRAM; it will have to take
@@ -196,6 +197,8 @@ test fails otherwise); ask before borrowing from a neighbour.
 | More idle tables (extends Idle) | `ce_p2_idle2` | 17920 - 18431 | 512 | none | 0 |
 | More boost tables (extends Boost) | `ce_p2_boost2` | 18432 - 19455 | 1024 | none | 0 |
 | Spare (headroom, unassigned) | `ce_p2_spare` | 19456 - 20479 | 1024 | none | 0 |
+
+The Sensors area uses page-2 bytes 4352 - 4782 (190 fields; the rest of its 1024 is free) and output channels 336 - 380. Its fields carry rusEFI's names (`clt_tempC_1`, `oilPressure_v1`, `tpsMax`, ...), scaled integers where rusEFI has floats; `sens_en` (offset 4352) switches the whole layer on, `sens_use_*` let it replace the engine's own readings.
 
 Output channel bytes 992 - 1023 are unassigned. The areas for which the sizes were estimated
 (each from its branch's tune-field report and rusEFI's `rusefi_config.txt`):

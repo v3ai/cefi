@@ -269,6 +269,10 @@ typedef struct ce_engine {
     p_s32 knock_coeff;   /* Goertzel coefficient, Q14, for knock_coeff_hz / knock_coeff_fs */
     p_u32 knock_coeff_hz, knock_coeff_fs;
 
+    /* the rusEFI sensor layer (ce_p2_sens.c; idle unless sens_en). Its state is about 8 KB, so
+       it is a separate object the platform places (the F4 firmware: in the CCM) */
+    ce_sensrt *sr;       /* set by the platform after ce_engine_init (0: no sensor layer) */
+
     /* CAN wideband */
     p_s32 wbo_lam, wbo_temp;
     int wbo_valid, wbo_status;

@@ -27,6 +27,7 @@ static unsigned char page[CE_PAGE_SIZE];     /* tune page 1 */
 #define CCM __attribute__((section(".ccm")))
 static unsigned char page2[CE_PAGE2_SIZE] CCM;   /* tune page 2 */
 static unsigned char page3[CE_PAGE3_SIZE] CCM;   /* tune page 3: the Lua script text */
+static ce_sensrt sens_rt CCM;                    /* the rusEFI sensor layer (sens_en): about 8 KB, no DMA */
 static ce_ts ts;
 static ce_can can;
 static ce_log logger;
@@ -103,6 +104,7 @@ static void restart_engine(void)
     hw_engine_outs_off();
     hw_map_outputs(&cfg);
     ce_engine_init(&eng, &cfg);
+    eng.sr = &sens_rt;
     eng.ext_status = ext;
     ce_trig_level(&eng.trig, 0, hw_in(0));
     ce_trig_level(&eng.trig, 1, hw_in(1));
@@ -443,6 +445,7 @@ int main(void)
     memset(page, 0, sizeof(page));
     memset(page2, 0, sizeof(page2));    /* .ccm is not cleared by the start-up code */
     memset(page3, 0, sizeof(page3));
+    memset(&sens_rt, 0, sizeof(sens_rt));
     /* the stored tune, or the factory tune for this board (and the refused tune's car) */
     if (hw_tune_load(0, page, sizeof(page)))
         have |= CE_HAVE_P1;

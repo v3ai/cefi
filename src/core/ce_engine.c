@@ -243,6 +243,9 @@ static void sensors(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc, int 
     }
     if (e->lam_ok)
         e->status |= CE_ST_LAMBDA_OK;
+
+    /* the rusEFI sensor library, when the tune turns it on (it may replace the readings above) */
+    ce_p2_sens_slow(e, ms, now_us, adc);
 }
 
 /* ---------------------------------------------------------------- closed-loop fuel */

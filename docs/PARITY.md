@@ -387,7 +387,7 @@ One row per `engine_type_e` value (controllers/algo/engine_type_e.h, 106 values)
 | 5 | ETB PID autotune, TPS/pedal auto-calibration, bench test | `controllers/actuators/electronic_throttle.cpp` (1179)<br>`console/binary/tunerstudio_calibration_channel.cpp` (45) | Missing |  |
 | 6 | Jam detection, limp states, error blink codes | `controllers/actuators/electronic_throttle.cpp` (1179)<br>`controllers/limp_manager.h` (180) | Missing |  |
 | 7 | ETB idle range, ETB rev limit, traction ETB drop, antilag ETB add, Lua adjustment | `controllers/actuators/electronic_throttle.cpp` (1179) | Missing |  |
-| 8 | Redundant TPS / pedal sensors and Ford-style redundant TPS | `controllers/sensors/redundant_sensor.cpp` (41)<br>`controllers/sensors/redundant_sensor.h` (35)<br>`controllers/sensors/redundant_ford_tps.cpp` (53)<br>`controllers/sensors/redundant_ford_tps.h` (34)<br>`init/sensor/init_tps.cpp` (405) | Missing |  |
+| 8 | Redundant TPS / pedal sensors and Ford-style redundant TPS | `controllers/sensors/redundant_sensor.cpp` (41)<br>`controllers/sensors/redundant_sensor.h` (35)<br>`controllers/sensors/redundant_ford_tps.cpp` (53)<br>`controllers/sensors/redundant_ford_tps.h` (34)<br>`init/sensor/init_tps.cpp` (405) | Partial | redundant TPS / pedal and Ford TPS run in the sensor layer (`sens_en`, tests/test_sens.c); no ETB controller uses them |
 | 9 | Throttle airflow model | `controllers/math/throttle_model.cpp` (159)<br>`controllers/math/throttle_model.h` (36)<br>`controllers/math/throttle_model.txt` (9) | Missing |  |
 | 10 | SENT throttle position input (SentEtbType GM/Ford/custom) | `hw_layer/drivers/sent` (386) | Missing |  |
 
@@ -427,21 +427,21 @@ One row per `engine_type_e` value (controllers/algo/engine_type_e.h, 106 values)
 
 | # | Feature | rusEFI source (lines) | cefi | Note |
 |---|---|---|---|---|
-| 1 | Sensor framework: SensorType registry (100+ types), functional/stored/proxy/redundant sensors, timeouts, sensor checker | `controllers/sensors/core` (938)<br>`controllers/sensors/sensor_type.h` (180)<br>`controllers/sensors/sensor_checker.cpp` (279)<br>`controllers/sensors/sensor_checker.h` (20)<br>`controllers/sensors/sensor_reader.h` (63)<br>`init/sensor/init_sensors.cpp` (208) | Partial | cefi: fixed sensor set in ce_engine.c with CLT/IAT/TPS/MAP/flex fail flags |
-| 2 | Converters: linear, resistance, thermistor (Steinhart-Hart), table, chain | `controllers/sensors/converters` (611) | Partial | cefi: linear and 16-point tables only |
+| 1 | Sensor framework: SensorType registry (100+ types), functional/stored/proxy/redundant sensors, timeouts, sensor checker | `controllers/sensors/core` (938)<br>`controllers/sensors/sensor_type.h` (180)<br>`controllers/sensors/sensor_checker.cpp` (279)<br>`controllers/sensors/sensor_checker.h` (20)<br>`controllers/sensors/sensor_reader.h` (63)<br>`init/sensor/init_sensors.cpp` (208) | Partial | cefi: the rusEFI registry, converters, SensorChecker and presets run in the 1 kHz loop (`sens_en`, page 2 sensor area) beside the engine's own fixed sensors; `sens_use_*` swaps the engine's MAP/CLT/IAT/TPS/lambda/speed for the library's. Not yet the only path: the engine still reads its own readings by default, fast MAP and the digital shaft/turbo inputs are not wired |
+| 2 | Converters: linear, resistance, thermistor (Steinhart-Hart), table, chain | `controllers/sensors/converters` (611) | Done | linear, resistance, thermistor (Steinhart-Hart, rusEFI's self test), table and chain converters run through the library on the firmware; checked against rusEFI's unit-test numbers |
 | 3 | CLT thermistor | `init/sensor/init_thermistors.cpp` (163)<br>`controllers/sensors/thermistors.cpp` (63)<br>`controllers/sensors/thermistors.h` (27) | Done | cefi 16-point V->C curve; msq2cefi converts rusEFI 3-point data |
 | 4 | IAT thermistor | `init/sensor/init_thermistors.cpp` (163) | Done | as CLT |
-| 5 | Aux temperature 1/2, oil temperature, fuel temperature thermistors | `init/sensor/init_thermistors.cpp` (163) | Missing |  |
-| 6 | MAP analog with 16 preset sensor types (air_pressure_sensor_type_e) | `init/sensor/init_map.cpp` (151)<br>`controllers/sensors/impl/map.cpp` (137)<br>`controllers/sensors/impl/map.h` (30) | Partial | cefi 2-point linear; msq2cefi knows MPX4250/MPX4100 only |
+| 5 | Aux temperature 1/2, oil temperature, fuel temperature thermistors | `init/sensor/init_thermistors.cpp` (163) | Done | aux temperature 1/2, oil, fuel, ambient and compressor-discharge thermistors (`auxTempSensor1_*`, `oilTempSensor_*`, ...): three-point fields, any analog input, logged as `sens_*` channels |
+| 6 | MAP analog with 16 preset sensor types (air_pressure_sensor_type_e) | `init/sensor/init_map.cpp` (151)<br>`controllers/sensors/impl/map.cpp` (137)<br>`controllers/sensors/impl/map.h` (30) | Done | all 16 `map_sensor_type` presets and custom (`map_sensor_*`, `mapLow/HighValueVoltage`), error detection limits; msq2cefi carries the fields |
 | 7 | MAP sampling window per cylinder (map averaging), MapFast/MapSlow | `controllers/modules/map_averaging` (351) | Missing | cefi EMA of the 1 kHz reading |
 | 8 | MAP 2 (second bank) | `init/sensor/init_map.cpp` (151) | Missing |  |
-| 9 | Baro: dedicated analog sensor | `init/sensor/init_baro.cpp` (27) | Partial | cefi: baro from MAP at standstill |
+| 9 | Baro: dedicated analog sensor | `init/sensor/init_baro.cpp` (27) | Done | `baroSensor_*` dedicated analog barometer plus `useFixedBaroCorrFromMap`; logged as `sens_baro` |
 | 10 | Baro: LPS25 I2C pressure sensor | `hw_layer/sensors/lps25.cpp` (218)<br>`hw_layer/sensors/lps25.h` (91) | Missing |  |
-| 11 | TPS 1/2 with primary/secondary redundancy, smoothing | `init/sensor/init_tps.cpp` (405)<br>`controllers/sensors/tps.cpp` (87)<br>`controllers/sensors/tps.h` (51)<br>`controllers/sensors/tps_smoothing.h` (39) | Partial | cefi one TPS |
-| 12 | Accelerator pedal (primary/secondary) | `init/sensor/init_tps.cpp` (405) | Missing | ETB |
+| 11 | TPS 1/2 with primary/secondary redundancy, smoothing | `init/sensor/init_tps.cpp` (405)<br>`controllers/sensors/tps.cpp` (87)<br>`controllers/sensors/tps.h` (51)<br>`controllers/sensors/tps_smoothing.h` (39) | Done | TPS 1/2 primary and secondary, Ford redundant TPS, `tpsExpAverage*` smoothing and error limits (`tps1_1AdcChannel` ...); `sens_use_tps` feeds the engine |
+| 12 | Accelerator pedal (primary/secondary) | `init/sensor/init_tps.cpp` (405) | Partial | pedal primary/secondary (`throttlePedal*`) read, redundancy checked and logged (`sens_pedal`, `sens_intent`); nothing consumes it until the ETB controller exists |
 | 13 | Battery voltage, ignition key voltage | `init/sensor/init_vbatt.cpp` (44) | Done | vbat, vign |
 | 14 | MAF sensor (voltage table) 1 and 2 | `init/sensor/init_maf.cpp` (99)<br>`controllers/sensors/impl/maf.cpp` (72) | Partial | one MAF |
-| 15 | Analog wideband with preset types (BPSX, Innovate, 14Point7, PLX, AEM, custom), 2 channels, smoothing | `controllers/sensors/impl/ego.cpp` (103)<br>`controllers/sensors/impl/ego.h` (24)<br>`init/sensor/init_lambda.cpp` (77) | Partial | cefi one linear channel |
+| 15 | Analog wideband with preset types (BPSX, Innovate, 14Point7, PLX, AEM, custom), 2 channels, smoothing | `controllers/sensors/impl/ego.cpp` (103)<br>`controllers/sensors/impl/ego.h` (24)<br>`init/sensor/init_lambda.cpp` (77) | Done | BPSX, Innovate, 14Point7, PLX, AEM and custom presets, two channels, `egoValueShift`, smoothing (`afr_*`); `sens_use_lambda` feeds the engine's closed loops |
 | 16 | rusEFI CAN wideband (lambda 1/2, heater, diag) | `controllers/can/rusefi_wideband.cpp` (448)<br>`controllers/can/rusefi_wideband.h` (47)<br>`controllers/sensors/wideband_state.txt` (18) | Partial | cefi one controller (wbo_idx 0..7), lambda/temp/status, ECU status frame |
 | 17 | AEM X-series CAN lambda and EGT | `controllers/sensors/impl/AemXSeriesLambda.cpp` (295)<br>`controllers/sensors/impl/AemXSeriesLambda.h` (55)<br>`controllers/sensors/impl/AemXSeriesEgt.cpp` (26)<br>`controllers/sensors/impl/AemXSeriesEgt.h` (11) | Missing |  |
 | 18 | Narrowband O2 closed loop | `controllers/sensors/impl/ego.cpp` (103) | N/A | not a rusEFI feature: ego.cpp is linear AFR only (cefi FEATURES.md lists it as a rusEFI feature "Not done"; docs vs source mismatch) |
@@ -449,11 +449,11 @@ One row per `engine_type_e` value (controllers/algo/engine_type_e.h, 106 values)
 | 20 | Frequency sensor base / vehicle speed (digital) | `controllers/sensors/frequency_sensor.cpp` (73)<br>`controllers/sensors/frequency_sensor.h` (38)<br>`init/sensor/init_vehicle_speed_sensor.cpp` (26)<br>`controllers/sensors/converters/vehicle_speed_converter.h` (23) | Done | vss_ppkm |
 | 21 | Vehicle speed / rpm from CAN (BMW e46/e90, W202, Nissan 350, Hyundai PB, Honda Civic 9) | `controllers/can/can_vss.cpp` (230)<br>`controllers/can/can_vss.h` (15) | Missing |  |
 | 22 | Wheel speeds / aux speed 1-2, wheel slip ratio | `init/sensor/init_aux_speed_sensor.cpp` (59) | Missing |  |
-| 23 | Fluid pressures: oil, fuel low/high/injector, A/C, compressor discharge, throttle inlet (absolute/gauge/differential) | `init/sensor/init_fluid_pressure.cpp` (152) | Missing | cefi AUX linear inputs can read one, no logic uses it |
-| 24 | Fuel level (table) | `init/sensor/init_fuel_level.cpp` (22)<br>`controllers/sensors/converters/fuel_level_func.cpp` (68)<br>`controllers/sensors/converters/fuel_level_func.h` (24)<br>`controllers/sensors/core/fuel_level_sensor.cpp` (11)<br>`controllers/sensors/core/fuel_level_sensor.h` (16) | Missing |  |
+| 23 | Fluid pressures: oil, fuel low/high/injector, A/C, compressor discharge, throttle inlet (absolute/gauge/differential) | `init/sensor/init_fluid_pressure.cpp` (152) | Partial | oil, fuel low/high, A/C pressure and injector pressure read and logged; compressor-discharge and throttle-inlet pressure channels register but are not logged; no logic uses them |
+| 24 | Fuel level (table) | `init/sensor/init_fuel_level.cpp` (22)<br>`controllers/sensors/converters/fuel_level_func.cpp` (68)<br>`controllers/sensors/converters/fuel_level_func.h` (24)<br>`controllers/sensors/core/fuel_level_sensor.cpp` (11)<br>`controllers/sensors/core/fuel_level_sensor.h` (16) | Done | `fuelLevel*` filter and 8-point table, any analog input, `sens_fuel_level` and a TunerStudio curve |
 | 25 | EGT 1-8 (MAX31855/MAX31856 over SPI) | `init/sensor/init_egt.cpp` (54)<br>`hw_layer/sensors/max3185x.cpp` (577)<br>`hw_layer/sensors/max3185x.h` (17) | Missing |  |
-| 26 | Aux linear 1-4, aux analog 1-8 | `init/sensor/init_aux.cpp` (62) | Partial | cefi 3 aux linear inputs |
-| 27 | Input / output shaft speed, turbo speed | `init/sensor/init_input_shaft_speed_sensor.cpp` (29)<br>`init/sensor/init_output_shaft_speed_sensor.cpp` (26)<br>`init/sensor/init_turbocharger_speed_sensor.cpp` (24)<br>`controllers/sensors/converters/input_shaft_speed_converter.h` (9)<br>`controllers/sensors/converters/output_shaft_speed_converter.h` (14)<br>`controllers/sensors/converters/turbocharger_speed_converter.h` (17) | Missing |  |
+| 26 | Aux linear 1-4, aux analog 1-8 | `init/sensor/init_aux.cpp` (62) | Partial | aux linear 1-4 and aux analog 1-8 configured (`auxLinear*`, `auxAnalogInputs`); only aux analog 1-2 are in the channel block |
+| 27 | Input / output shaft speed, turbo speed | `init/sensor/init_input_shaft_speed_sensor.cpp` (29)<br>`init/sensor/init_output_shaft_speed_sensor.cpp` (26)<br>`init/sensor/init_turbocharger_speed_sensor.cpp` (24)<br>`controllers/sensors/converters/input_shaft_speed_converter.h` (9)<br>`controllers/sensors/converters/output_shaft_speed_converter.h` (14)<br>`controllers/sensors/converters/turbocharger_speed_converter.h` (17) | Partial | library translated and tested (ce_sensp); no input pins on the boards, so not wired |
 | 28 | Range inputs 1-6 (gear selector) | `init/sensor/init_range.cpp` (45) | Missing | TCU |
 | 29 | Gear detection from rpm/speed ratio | `controllers/modules/gear_detector` (307) | Missing |  |
 | 30 | CAN-received sensors (CanSensor) | `controllers/sensors/can_sensor.h` (102)<br>`init/sensor/init_can_sensors.cpp` (37) | Missing |  |
@@ -753,10 +753,10 @@ rusEFI lines = unique files cited in the area (a file shared by several rows cou
 | Idle | 9 | 3 | 1 | 4 | 1 | 3089 |
 | VVT / VVL | 5 | 0 | 2 | 3 | 0 | 2126 |
 | Boost | 5 | 1 | 1 | 3 | 0 | 2162 |
-| Electronic throttle (ETB) | 10 | 0 | 0 | 10 | 0 | 3548 |
+| Electronic throttle (ETB) | 10 | 0 | 1 | 9 | 0 | 3548 |
 | GDI | 4 | 0 | 0 | 0 | 4 | 1487 |
 | Launch, traction, limits and protections | 18 | 4 | 8 | 5 | 1 | 3652 |
-| Sensors (each type / driver) | 37 | 5 | 10 | 21 | 1 | 9357 |
+| Sensors (each type / driver) | 37 | 12 | 8 | 16 | 1 | 9357 |
 | Actuators and outputs | 18 | 5 | 9 | 4 | 0 | 9365 |
 | Knock | 6 | 0 | 2 | 4 | 0 | 4941 |
 | CAN (controllers/can) | 23 | 1 | 3 | 18 | 1 | 9012 |
@@ -768,7 +768,7 @@ rusEFI lines = unique files cited in the area (a file shared by several rows cou
 | MCU platforms (hw_layer/ports) | 9 | 1 | 3 | 3 | 2 | 40933 |
 | Boards (firmware/config/boards) | 58 | 0 | 2 | 34 | 22 | 58442 |
 | Anything else significant | 8 | 2 | 4 | 0 | 2 | 20993 |
-| **All areas** | 588 | 149 | 95 | 256 | 88 | 291584 (unique files overall) |
+| **All areas** | 588 | 156 | 94 | 250 | 88 | 291584 (unique files overall) |
 
 ## 2. Suggested porting order (with rough size)
 

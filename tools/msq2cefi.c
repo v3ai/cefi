@@ -2220,6 +2220,10 @@ static void map_page2(void)
                     }
                 }
         } else if (get_num(f->name, &v)) {
+            const kv *k = find(f->name);
+            /* a rusEFI thermistor point in the file's temperature unit (tempC_1..3 shown in F) */
+            if (strstr(f->name, "_tempC_") != NULL && k != NULL && units_end_f(k->units))
+                v = (v - 32.0) / 1.8;
             store(f->name, 0, v);
             mapped(f->name, f->name, "page 2");
         }

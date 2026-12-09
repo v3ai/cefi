@@ -191,7 +191,7 @@ void test_cfg(void)
     }
     CHECK(ok);
     EQ(ce_cfg_nfields1, 356);
-    EQ(ce_cfg_nfields, 356 + 5);                   /* + the page-2 demonstration fields (ce_p2_sys.h) */
+    EQ(ce_cfg_nfields, 356 + 5 + 190);             /* + the page-2 demonstration fields (ce_p2_sys.h) + the sensor area (ce_p2_sens.h) */
     /* 274 + tune_layout, year_preset + 25 cam inputs (ce_tcam) + 51 fuel-model fields + 4 rusEFI trigger (ce_trigrf) */
 
     ce_cfg_defaults(&c);

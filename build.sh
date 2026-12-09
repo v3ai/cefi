@@ -184,8 +184,9 @@ unsigned char sa_lua_heap[18432] __attribute__((section(".ccm"), aligned(8)));  
 EOF
     fi
     cat >> "$FW/budget/standin.c" <<'EOF'
-unsigned char sa_tslog_sram[6060];   /* port-tslog: +22300 bss; the tooth log (16240) goes to the CCM */
-unsigned char sa_tslog_tlog[16240] __attribute__((section(".ccm"), aligned(8)));
+unsigned char sa_tslog_sram[6060];   /* port-tslog: +22300 bss; the tooth log goes to the CCM, halved to 8120
+                                        (the sensor layer's real 8.1 KB, sens_rt in main.c, took the rest) */
+unsigned char sa_tslog_tlog[8120] __attribute__((section(".ccm"), aligned(8)));
 unsigned char sa_diag_sram[5000];    /* port-diag: ce_trig grows by 5000 */
 unsigned char sa_plan_sram[8192];    /* etb + can + candash + chips run-time state (estimate) */
 #include "ce_cfg.h"
