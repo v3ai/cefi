@@ -8,6 +8,7 @@
 #include <string.h>
 #include "t.h"
 #include "ce_cfg.h"
+#include "ce_engine.h"
 #include "ce_trig.h"
 #include "ce_trigrf.h"
 #include "ce_tt.h"
@@ -172,8 +173,74 @@ static void test_noiseless_off(void)
     NEAR(ce_trig_rpm(&n->t), 1000, 1);
 }
 
+/* ------------------------------------------------ actuators/test_main_relay.cpp */
+
+static p_u16 vcounts(p_s32 mv, p_s32 div)
+{
+    return (p_u16)ce_udiv_round((p_u64)mv * 4095000UL, (p_u64)3300UL * (p_u64)div);
+}
+
+static ce_cfg MC;
+static ce_engine ME;
+
+/* rusEFI Actuators.MainRelay: with the ignition off the main relay is off; with the
+   battery (ignition voltage) above the threshold it is on. cefi: the relay follows the
+   key sense on VIGN (ign_sense; VIGN above 6 V) and is held for main_off_delay after
+   the key is turned off, rusEFI's mainRelayDisableTime / needsDelayedShutoff. */
+static void test_main_relay(void)
+{
+    ce_cfg *c = &MC;
+    ce_engine *e = &ME;
+    p_u16 adc[CE_NAN];
+    p_u32 ms = 5000u;
+    int i;
+
+    ce_cfg_defaults(c);
+    c->ign_sense = 1;
+    c->out_mainrly = CE_FN_MAIN;
+    c->main_off_delay = 2000;
+    ce_engine_init(e, c);
+    memset(adc, 0, sizeof(adc));
+    adc[CE_AN_VBAT] = vcounts(14000, 5853);
+    adc[CE_AN_MAP] = vcounts(457, 1560);
+    adc[CE_AN_CLT] = vcounts(523, 1560);
+    adc[CE_AN_IAT] = vcounts(2198, 1560);
+    adc[CE_AN_TPS] = vcounts(500, 1560);
+
+    /* ignition is off: the relay is off. Deviation: cefi's engine starts with the key
+       taken as on (the board holds its own relay through a restart), so it holds the
+       relay for main_off_delay first; rusEFI's fresh controller has no ignition time to
+       hold for. */
+    for (i = 0; i < 5; i++, ms++)
+        ce_engine_slow(e, ms, ms * 1000u, adc);
+    EQ(e->main_on, 1);
+    for (i = 0; i < 2100; i++, ms++)
+        ce_engine_slow(e, ms, ms * 1000u, adc);
+    EQ(e->main_on, 0);
+    EQ(e->aux_duty[CE_AUX_MAINRLY], 0);
+
+    /* ignition voltage 13 V: the relay is on */
+    adc[CE_AN_VIGN] = vcounts(13000, 5853);
+    for (i = 0; i < 20; i++, ms++)
+        ce_engine_slow(e, ms, ms * 1000u, adc);
+    EQ(e->main_on, 1);
+    EQ(e->aux_duty[CE_AUX_MAINRLY], 1000);
+
+    /* ignition off again: held for the delay (rusEFI mainRelayDisableTime), then off */
+    adc[CE_AN_VIGN] = 0;
+    for (i = 0; i < 60; i++, ms++)
+        ce_engine_slow(e, ms, ms * 1000u, adc);
+    EQ(e->main_on, 1);
+    for (i = 0; i < 2100; i++, ms++)
+        ce_engine_slow(e, ms, ms * 1000u, adc);
+    EQ(e->main_on, 0);
+    EQ(e->aux_duty[CE_AUX_MAINRLY], 0);
+    t_mix_u32((p_u32)e->main_on);
+}
+
 void test_engtest(void)
 {
     test_noiseless();
     test_noiseless_off();
+    test_main_relay();
 }
