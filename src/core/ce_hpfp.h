@@ -130,10 +130,7 @@ typedef struct ce_hpfp {
 float ce_hpfp_interp3(const float *table, const float *ybins, int ny, float y, const float *xbins,
                       int nx, float x);
 
-/* engine_controller.cpp's isGdiEngine() axis check: the HPFP target and compensation axes
-   (and, for ce_gdi_flow_cfg, the mass compensation axes via ce_gdi_flow_validate) must be
-   strictly increasing. P_TRUE when they are. */
-struct ce_hpfp_cfg;
+/* ensureArrayIsAscending: every value finite and strictly increasing. P_TRUE when so. */
 p_bool ce_hpfp_axes_ok(const float *axis, int n);
 
 /* The same with an explicit row stride (table[row * stride + col]); ny, nx >= 2. */
@@ -146,6 +143,13 @@ float ce_hpfp_interp3s(const float *table, int stride, const float *ybins, int n
    (cam_lobes 0) instead; tests/test_hpfp.c does the same. */
 void ce_hpfp_defaults(ce_hpfp_cfg *c);
 void ce_hpfp_init(ce_hpfp *h);
+/* engine_controller.cpp validateGdi() plus the HPFP axis checks of validateConfig: with
+   lobes set, the last hpfpLobeProfileAngle must equal 360 / lobes (integer division) and
+   hpfpCompensationRpmBins, hpfpDeadtimeVoltsBins, hpfpLobeProfileQuantityBins,
+   hpfpTargetRpmBins and hpfpTargetLoadBins must ascend. P_FALSE = rusEFI's criticalError /
+   rejected tune. No lobes: always P_TRUE (as validateGdi; rusEFI checks the axes only for
+   a GDI engine). */
+p_bool ce_hpfp_validate(const ce_hpfp_cfg *c);
 
 /* isGdiEngine(): lobes set, and (on the real controller) the valve pin exists */
 p_bool ce_hpfp_is_gdi(const ce_hpfp_cfg *c, p_bool valve_ok);

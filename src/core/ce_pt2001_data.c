@@ -1,14 +1,17 @@
 /* ce_pt2001_data.c - the microcode, data and register images loaded into the NXP
  * MC33816 / PT2001 gate driver at start-up (universal C data).
  *
- * Copied from rusEFI at 4185dc5 (libfirmware 'b460157'), (C) rusEFI contributors, GPL v3:
+ * The arrays are (C) NXP Semiconductors, under the NXP notice below (use, copy, modify and
+ * distribute only in conjunction with NXP devices): that notice is NOT the GPL v3 of the
+ * rest of cefi, and it must stay with these arrays. They are copied from rusEFI at
+ * 4185dc5 (libfirmware 'b460157'), where they are checked in as
  *   firmware/libfirmware/pt2001/project/rusefi/sample_code/PT2001_LoadData.c
  * which "PT2001 Developer Studio" generated from rusEFI's microcode project
  * (firmware/libfirmware/pt2001/project/rusefi, kept in src/core/pt2001/ here: ch1.psc
- * is the injector channel, ch2.psc the DC-DC converter and the pump valve). Only the
- * array declarations changed (const p_u16, the names prefixed ce_, C comments); every
- * word is the same. The NXP notice below is the one the generated file carries and
- * must stay with these arrays.
+ * is the injector channel, ch2.psc the DC-DC converter and the pump valve). Only those
+ * microcode sources (src/core/pt2001/) are rusEFI contributors' work (GPL v3). Only the
+ * array declarations changed here (const p_u16, the names prefixed ce_, C comments);
+ * every word is the same. See docs/PORTING.md, "Third party data".
  *
  *******************************************************************************
  * Example Code

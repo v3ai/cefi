@@ -515,6 +515,53 @@ static void test_defaults(void)
     FNEAR(d.comp_load[9], 0.120f, 1e-6f);
 }
 
+/* validateGdi + the axis checks of validateConfig */
+static void test_validate(void)
+{
+    ce_hpfp_cfg d;
+    float inf = 0.0f;
+    p_u32 inf_bits = 0x7F800000UL;
+
+    if (sizeof inf == 4 && sizeof inf_bits == 4)
+        memcpy(&inf, &inf_bits, 4);
+    ce_hpfp_defaults(&d);
+    CHECK(ce_hpfp_validate(&d));                /* 360 / 3 = 120 = the last angle */
+    d.lobe_angle[15] = 119.0f;
+    CHECK(!ce_hpfp_validate(&d));
+    d.lobe_angle[15] = 120.5f;
+    CHECK(!ce_hpfp_validate(&d));
+    ce_hpfp_defaults(&d);
+    d.cam_lobes = 4;                            /* 90 expected */
+    CHECK(!ce_hpfp_validate(&d));
+    d.lobe_angle[15] = 90.0f;
+    CHECK(ce_hpfp_validate(&d));
+    d.cam_lobes = 0;                            /* no pump: nothing is checked */
+    d.lobe_angle[15] = 7.0f;
+    d.target_rpm[3] = 0.0f;
+    CHECK(ce_hpfp_validate(&d));
+
+    ce_hpfp_defaults(&d);
+    d.target_rpm[4] = d.target_rpm[3];
+    CHECK(!ce_hpfp_validate(&d));
+    ce_hpfp_defaults(&d);
+    d.target_load[2] = d.target_load[1] - 1.0f;
+    CHECK(!ce_hpfp_validate(&d));
+    ce_hpfp_defaults(&d);
+    d.dead_volts[5] = d.dead_volts[4];
+    CHECK(!ce_hpfp_validate(&d));
+    ce_hpfp_defaults(&d);
+    d.lobe_qty[9] = d.lobe_qty[8];
+    CHECK(!ce_hpfp_validate(&d));
+    ce_hpfp_defaults(&d);
+    d.comp_rpm[1] = d.comp_rpm[0] - 1.0f;
+    CHECK(!ce_hpfp_validate(&d));
+    /* ensureArrayIsAscending refuses a non-finite value (the last one too) */
+    ce_hpfp_defaults(&d);
+    d.target_rpm[CE_HPFP_TARGET_SIZE - 1] = inf;
+    CHECK(!ce_hpfp_validate(&d));
+    CHECK(!ce_hpfp_axes_ok(d.target_rpm, CE_HPFP_TARGET_SIZE));
+}
+
 void test_hpfp(void)
 {
     test_zero_lobes();
@@ -527,4 +574,5 @@ void test_hpfp(void)
     test_deadtime_and_stop();
     test_cycle_run();
     test_defaults();
+    test_validate();
 }

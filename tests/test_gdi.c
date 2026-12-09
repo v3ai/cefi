@@ -8,13 +8,29 @@
  * limp.gdiFuelCut is rusEFI's unit_tests/tests/test_limp.cpp case; the injector model
  * cases are from unit_tests/tests/ignition_injection/test_injector_model.cpp
  * (InvalidFuelPressureUsesReferenceLinearizationDuration,
- * InvalidFuelPressureSkipsHPFPMassCorrection, RailPressureFixed, RailPressureSensed*). */
+ * InvalidFuelPressureSkipsHPFPMassCorrection, RailPressureFixed, RailPressureSensed*,
+ * InvalidFuelPressureUsesReferenceDeadtime, UnavailablePressureInterpolatesDeadtime-
+ * AfterRepeatedUpdates, UnavailablePressureUsesReferenceBeforeStateUpdate; their numbers
+ * were checked by running rusEFI's own test binary).
+ * Not translated (they need the platform's scheduler and the whole injector model):
+ * HPFP.IntegratedSchedule and InjectorModel.getInjectionDurationWithHPFPManualCompensation. */
 #include <string.h>
 #include "t.h"
 #include "ce_gdi.h"
 #include "ce_hpfp.h"
 #include "ce_hpsens.h"
 #include "ce_fmath.h"
+
+/* a quiet NaN from its bits (no division by zero in the tests) */
+static float nan_(void)
+{
+    float f = 0.0f;
+    p_u32 u = 0x7FC00000UL;
+
+    if (sizeof f == 4 && sizeof u == 4)
+        memcpy(&f, &u, 4);
+    return f;
+}
 
 static float fabsf_(float x)
 {
@@ -247,7 +263,7 @@ static void test_flow(void)
     FEQ(ce_gdi_flow_lin_ms(&f, 0, 0.0f, 10000.0f, 0.01f), 3.0f);   /* the reference pressure */
     FEQ(ce_gdi_flow_lin_ms(&f, 1, 1000.0f, 10000.0f, 0.01f), 0.5f);
     mixf(ce_gdi_flow_lin_ms(&f, 1, 5500.0f, 10000.0f, 0.015f));
-    /* cefi: unusable table sizes and a NaN pressure are safe */
+    /* cefi: unusable table sizes are safe (no read outside the arrays) */
     f.lin_rows = 1;
     FEQ(ce_gdi_flow_lin_ms(&f, 1, 5500.0f, 10000.0f, 0.015f), 0.0f);
     f.lin_rows = 0;
@@ -262,6 +278,10 @@ static void test_flow(void)
     f.lin_cols = CE_GDI_LIN_MAX + 1;
     FEQ(ce_gdi_flow_lin_ms(&f, 1, 5500.0f, 10000.0f, 0.015f), 0.0f);
     f.lin_cols = 2;
+    /* getInjectionDuration: no mass (or NaN), no injection, whatever the table says */
+    FEQ(ce_gdi_flow_lin_ms(&f, 1, 10000.0f, 10000.0f, 0.0f), 0.0f);
+    FEQ(ce_gdi_flow_lin_ms(&f, 1, 10000.0f, 10000.0f, -0.01f), 0.0f);
+    FEQ(ce_gdi_flow_lin_ms(&f, 1, 10000.0f, 10000.0f, nan_()), 0.0f);
     CHECK(ce_gdi_flow_validate(&f));
     f.mc_bar[3] = f.mc_bar[2];
     CHECK(!ce_gdi_flow_validate(&f));
@@ -298,11 +318,120 @@ static void test_flow(void)
     CHECK(fabsf_(out - 2.0f) < 1e-5f);
     mixf(out);
     FEQ(ce_gdi_flow_ratio(1, 1400.0f, 10.0f), 1.0f);        /* an impossible reference */
+    /* cefi: NaN inputs give 1 (no correction), not a zero flow */
+    FEQ(ce_gdi_flow_ratio(1, nan_(), 350.0f), 1.0f);
+    FEQ(ce_gdi_flow_ratio(1, 350.0f, nan_()), 1.0f);
 
     /* the injector pressure proxy sensor */
     CHECK(ce_gdi_injector_pressure(1, 1, 7000.0f, 1, 300.0f, &out) && out > 6999.0f);
     CHECK(ce_gdi_injector_pressure(0, 1, 7000.0f, 1, 300.0f, &out) && out < 301.0f);
     CHECK(!ce_gdi_injector_pressure(1, 0, 0.0f, 1, 300.0f, &out));
+}
+
+static void lag_curve(float *a, int n, float from, float to)
+{
+    int i;
+
+    for (i = 0; i < n; i++)
+        a[i] = from + (to - from) * (float)i / (float)(n - 1);
+}
+
+/* the table of rusEFI's InjectorModel deadtime tests: every row i (pressure bin) is `base`
+   + i, so the pressure row selects the value */
+static void lag_rows(ce_gdi_lag_cfg *c, float base)
+{
+    int i, j;
+
+    for (i = 0; i < CE_GDI_LAG_PRESS; i++)
+        for (j = 0; j < CE_GDI_LAG_BATT; j++)
+            c->ms[i][j] = base + (float)i;
+}
+
+static void test_deadtime(void)
+{
+    ce_gdi_lag_cfg c;
+    ce_gdi_lag l;
+    int i;
+
+    /* the defaults: 12 V (bin 4) on the 206.843 kPa row, and the fallback voltage is 12 */
+    ce_gdi_lag_defaults(&c);
+    CHECK(ce_gdi_lag_validate(&c));
+    ce_gdi_lag_init(&l);
+    ce_gdi_lag_update(&l, 1, 206.843f, 0.0f, 0, 0, 0.0f);
+    FEQ(ce_gdi_deadtime_ms(&c, &l, 0.0f, 0, 0.0f, 1, 12.0f), 1.308f);
+    FEQ(ce_gdi_deadtime_ms(&c, &l, 0.0f, 0, 0.0f, 0, 0.0f), 1.308f);
+    mixf(ce_gdi_deadtime_ms(&c, &l, 0.0f, 0, 0.0f, 1, 12.5f));
+    ce_gdi_lag_update(&l, 1, 600.0f, 0.0f, 0, 0, 0.0f);         /* clamped to the top row */
+    FEQ(ce_gdi_deadtime_ms(&c, &l, 0.0f, 0, 0.0f, 1, 12.0f), 0.992f);
+    c.press_kpa[1] = c.press_kpa[0];
+    CHECK(!ce_gdi_lag_validate(&c));
+    c.press_kpa[1] = nan_();
+    CHECK(!ce_gdi_lag_validate(&c));
+
+    /* InvalidFuelPressureUsesReferenceDeadtime: reference 400 kPa, pressure bins 200 .. 400,
+       table 1 ms with the 400 kPa row 2 ms, no battery reading (12 V) */
+    ce_gdi_lag_defaults(&c);
+    lag_curve(c.press_kpa, CE_GDI_LAG_PRESS, 200.0f, 400.0f);
+    lag_rows(&c, 1.0f);
+    for (i = 0; i < CE_GDI_LAG_BATT; i++)
+        c.ms[0][i] = 1.0f;
+    for (i = 0; i < CE_GDI_LAG_BATT; i++)
+        c.ms[1][i] = 2.0f;
+    ce_gdi_lag_init(&l);
+    ce_gdi_lag_update(&l, 1, 200.0f, 400.0f, 0, 0, 0.0f);
+    FEQ(ce_gdi_deadtime_ms(&c, &l, 400.0f, 0, 0.0f, 0, 0.0f), 1.0f);
+    ce_gdi_lag_update(&l, 0, 0.0f, 400.0f, 0, 0, 0.0f);         /* the sensor failed */
+    FEQ(ce_gdi_deadtime_ms(&c, &l, 400.0f, 0, 0.0f, 0, 0.0f), 2.0f);
+    /* the legacy absolute lookup: the same plus MAP (100 kPa), bins 300 .. 500 */
+    c.abs_for_lag = 1;
+    lag_curve(c.press_kpa, CE_GDI_LAG_PRESS, 300.0f, 500.0f);
+    ce_gdi_lag_update(&l, 1, 200.0f, 400.0f, 1, 1, 100.0f);
+    FEQ(l.ref_kpa, 300.0f);
+    FEQ(ce_gdi_deadtime_ms(&c, &l, 400.0f, 1, 100.0f, 0, 0.0f), 1.0f);
+    ce_gdi_lag_update(&l, 0, 0.0f, 400.0f, 1, 1, 100.0f);
+    FEQ(l.ref_kpa, 500.0f);
+    FEQ(ce_gdi_deadtime_ms(&c, &l, 400.0f, 1, 100.0f, 0, 0.0f), 2.0f);
+    /* no MAP: standard atmosphere */
+    FEQ(ce_gdi_lag_ref(0, 0.0f, 400.0f, 1, 0, 0.0f), 400.0f + 101.325f);
+
+    /* UnavailablePressureInterpolatesDeadtimeAfterRepeatedUpdates: reference 300, 14 V,
+       battery bins 6 .. 16, pressure bins 200 / 400 with rows 1 / 2 ms */
+    ce_gdi_lag_defaults(&c);
+    lag_curve(c.batt_v, CE_GDI_LAG_BATT, 6.0f, 16.0f);
+    lag_curve(c.press_kpa, CE_GDI_LAG_PRESS, 200.0f, 400.0f);
+    lag_rows(&c, 1.0f);
+    ce_gdi_lag_init(&l);
+    ce_gdi_lag_update(&l, 1, 200.0f, 300.0f, 0, 0, 0.0f);
+    FEQ(l.ref_kpa, 200.0f);
+    FEQ(ce_gdi_deadtime_ms(&c, &l, 300.0f, 0, 0.0f, 1, 14.0f), 1.0f);
+    for (i = 0; i < 3; i++) {
+        /* ICM_None, no sensor, and an invalid sensor all arrive as diff_ok false */
+        ce_gdi_lag_update(&l, 0, 0.0f, 300.0f, 0, 0, 0.0f);
+        FEQ(l.ref_kpa, 300.0f);
+        FEQ(ce_gdi_deadtime_ms(&c, &l, 300.0f, 0, 0.0f, 1, 14.0f), 1.5f);
+    }
+
+    /* UnavailablePressureUsesReferenceBeforeStateUpdate: before the first update the
+       state is zero but the deadtime uses the reference (400, then 500 with MAP 100) */
+    ce_gdi_lag_defaults(&c);
+    lag_curve(c.press_kpa, CE_GDI_LAG_PRESS, 200.0f, 400.0f);
+    lag_rows(&c, 1.0f);
+    for (i = 0; i < CE_GDI_LAG_BATT; i++)
+        c.ms[0][i] = 1.0f;
+    for (i = 0; i < CE_GDI_LAG_BATT; i++)
+        c.ms[1][i] = 2.0f;
+    ce_gdi_lag_init(&l);
+    FEQ(l.ref_kpa, 0.0f);
+    FEQ(ce_gdi_deadtime_ms(&c, &l, 400.0f, 0, 0.0f, 0, 0.0f), 2.0f);
+    ce_gdi_lag_update(&l, 0, 0.0f, 400.0f, 0, 0, 0.0f);
+    FEQ(l.ref_kpa, 400.0f);
+    FEQ(ce_gdi_deadtime_ms(&c, &l, 400.0f, 0, 0.0f, 0, 0.0f), 2.0f);
+    c.abs_for_lag = 1;
+    lag_curve(c.press_kpa, CE_GDI_LAG_PRESS, 300.0f, 500.0f);
+    ce_gdi_lag_init(&l);
+    FEQ(ce_gdi_deadtime_ms(&c, &l, 400.0f, 1, 100.0f, 0, 0.0f), 2.0f);
+    ce_gdi_lag_update(&l, 0, 0.0f, 400.0f, 1, 1, 100.0f);
+    FEQ(l.ref_kpa, 500.0f);
 }
 
 static void test_hpsens(void)
@@ -332,7 +461,7 @@ static void test_hpsens(void)
     EQ(ce_hpsens_get(&s, 200, &kpa), CE_HPS_LOW);
     ce_hpsens_post(&s, 0.49f, 210);                        /* -50 kPa: still below */
     EQ(ce_hpsens_get(&s, 210, &kpa), CE_HPS_LOW);
-    ce_hpsens_post(&s, 0.5001f, 220);                      /* about 5 kPa */
+    ce_hpsens_post(&s, 0.5001f, 220);                      /* about 0.5 kPa */
     EQ(ce_hpsens_get(&s, 220, &kpa), CE_HPS_OK);
     ce_hpsens_post(&s, 4.6f, 230);
     EQ(ce_hpsens_get(&s, 230, &kpa), CE_HPS_HIGH);
@@ -402,5 +531,6 @@ void test_gdi(void)
     test_rx();
     test_limp();
     test_flow();
+    test_deadtime();
     test_hpsens();
 }

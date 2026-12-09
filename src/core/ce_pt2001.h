@@ -6,10 +6,16 @@
  * are in ce_pt2001_data.c), the currents and timings are written, the boost converter
  * is enabled, and the status is checked at each step. rusEFI's restart() sleeps in
  * five places (1, 1, 10, 5, 10 ms); here ce_pt2001_poll() is called every millisecond
- * and each sleep is a wait state, so nothing blocks the 1 kHz loop.
+ * and each sleep is a wait state. The download (about 570 SPI words) is cut into chunks,
+ * one per call, with no wait between them: the largest call is a code RAM image (the
+ * bound is asserted in tests/test_pt2001.c). At rusEFI's SPI clock (fPCLK/256, about
+ * 164 kHz on SPI3; its 5 MHz setting is commented out) a 16-bit word takes ~100 us, so
+ * one chunk can still take several ms: call poll from a low priority task rather than
+ * the 1 kHz control loop unless the SPI is fast. After failed starts the retry interval
+ * doubles (100 ms up to 6.4 s).
  *
  * The SPI bus and the pins are reached through a ce_pt2001_bus the platform fills in
- * (16-bit words, mode 1, MSB first, ~5 MHz in rusEFI); tests give it an emulated chip.
+ * (16-bit words, mode 1, MSB first; rusEFI runs it at fPCLK/256, about 164 kHz); tests give it an emulated chip.
  *
  * Words on the wire, for reference (all 16 bit):
  *   select channel     0x7FE1, then the page: 0x0004 common, 1/2 code RAM 1/2
@@ -113,6 +119,7 @@ typedef struct ce_pt2001 {
     p_u32 wait_start, wait_ms;
     p_u32 retry_at;
     int   retry_set;
+    int   fails;                /* consecutive failed starts (capped), for the retry back-off */
 } ce_pt2001;
 
 /* rusEFI's Bosch HDEV 5 defaults (custom_engine.cpp setBoschHDEV_5_injectors), in A */

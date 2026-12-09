@@ -433,6 +433,7 @@ void ce_pt2001_init(ce_pt2001 *p, const ce_pt2001_bus *bus, const ce_pt2001_cfg 
     p->wait_ms = 0;
     p->retry_at = 0;
     p->retry_set = 0;
+    p->fails = 0;
 }
 
 static void wait_ms(ce_pt2001 *p, p_u32 now, p_u32 ms, int next)
@@ -446,6 +447,8 @@ static void wait_ms(ce_pt2001 *p, p_u32 now, p_u32 ms, int next)
 static int fail(ce_pt2001 *p, int fault, int release)
 {
     p->fault = fault;
+    if (p->fails < 6)
+        p->fails++;                         /* cefi: retry back-off, see ce_pt2001_poll */
     ce_pt2001_shutdown(p);
     if (release)
         release_bus(p);
@@ -487,7 +490,6 @@ int ce_pt2001_step(ce_pt2001 *p, p_u32 now_ms)
     }
     case 2: {
         p_u16 chip_id;
-        int flag0_after;
 
         /* FLAG0 should be floating: a pulldown means it reads low */
         p->flag0_before = p->bus.read_flag0 ? p->bus.read_flag0(p->bus.ctx) != 0 : 0;
@@ -504,9 +506,27 @@ int ce_pt2001_step(ce_pt2001 *p, p_u32 now_ms)
         if (!validate_chip_id(chip_id))
             return fail(p, CE_MC_NOCOMM, 1);
 
+        /* cefi: the download is split into one chunk per call (steps 20..29, no wait
+           between them) so a call is a few hundred SPI words at most; the words on the
+           wire are in rusEFI's order */
+        p->step = 20;
+        return CE_PT2001_BUSY;
+    }
+    case 20:
         download_ram(p, CODE_RAM1);         /* code RAM 1 */
+        p->step = 21;
+        return CE_PT2001_BUSY;
+    case 21:
         download_ram(p, CODE_RAM2);         /* code RAM 2 */
+        p->step = 22;
+        return CE_PT2001_BUSY;
+    case 22:
         download_ram(p, DATA_RAM);          /* data RAM */
+        p->step = 23;
+        return CE_PT2001_BUSY;
+    case 23: {
+        int flag0_after;
+
         download_register(p, REG_MAIN);     /* the main register configuration */
 
         /* the REG_MAIN configuration toggles FLAG0 from LOW to HIGH */
@@ -516,21 +536,36 @@ int ce_pt2001_step(ce_pt2001 *p, p_u32 now_ms)
                 return fail(p, CE_MC_FLAG0, 1);
             logmsg(p, "****** unexpected mc33 flag state ******");
         }
-
+        p->step = 24;
+        return CE_PT2001_BUSY;
+    }
+    case 24:
         download_register(p, REG_CH1);
+        p->step = 25;
+        return CE_PT2001_BUSY;
+    case 25:
         download_register(p, REG_CH2);
+        p->step = 26;
+        return CE_PT2001_BUSY;
+    case 26:
         download_register(p, REG_IO);
+        p->step = 27;
+        return CE_PT2001_BUSY;
+    case 27:
         download_register(p, REG_DIAG);
-
+        p->step = 28;
+        return CE_PT2001_BUSY;
+    case 28:
         set_timings_locked(p);
-
+        p->step = 29;
+        return CE_PT2001_BUSY;
+    case 29:
         /* finished downloading, let's run the code */
         enable_flash(p);
 
         /* give it a moment to take effect */
         wait_ms(p, now_ms, 10, 3);
         return CE_PT2001_BUSY;
-    }
     case 3:
         if (!check_flash(p))
             return fail(p, CE_MC_NOFLASH, 1);
@@ -554,6 +589,7 @@ int ce_pt2001_step(ce_pt2001 *p, p_u32 now_ms)
         if (check_undervolt_vccp(p->status))
             return fail(p, CE_MC_UNDERVOLTAGE_AFTER, 1);   /* likely DC-DC LS7 is dead */
         p->fault = CE_MC_NONE;
+        p->fails = 0;
         release_bus(p);
         p->state = CE_PT2001_READY;
         return CE_PT2001_READY;
@@ -579,8 +615,11 @@ int ce_pt2001_poll(ce_pt2001 *p, p_u32 now_ms, int ign_voltage)
     if (p->state == CE_PT2001_READY)
         return CE_PT2001_READY;
 
-    /* IDLE with voltage: try, then again every 100 ms (the rusEFI thread's period) */
-    if (p->retry_set && (p_u32)(now_ms - p->retry_at) < BUS_MS_RETRY)
+    /* IDLE with voltage: try, then again every 100 ms (the rusEFI thread's period).
+       cefi: after failed starts the interval doubles per failure (100 ms .. 6.4 s), so a
+       chip that keeps faulting late does not get the whole download over and over; rusEFI
+       retries every 100 ms in its own thread. */
+    if (p->retry_set && (p_u32)(now_ms - p->retry_at) < (BUS_MS_RETRY << p->fails))
         return CE_PT2001_IDLE;
     p->retry_at = now_ms;
     p->retry_set = 1;

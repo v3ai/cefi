@@ -30,6 +30,7 @@ typedef struct fake {
     int acquired, selected;
     int cs_errors;              /* a transfer outside select/deselect */
     int logs;
+    unsigned long words;        /* 16-bit words clocked out so far */
 } fake;
 
 static void ln(fake *f, const char *s)
@@ -105,6 +106,7 @@ static p_u16 f_xfer(void *c, p_u16 tx)
 
     if (!f->selected)
         f->cs_errors++;
+    f->words++;
     if (f->last == 0xBAA1u) {
         rx = f->s.bad_id ? 0x1234u : 0x9D12u;
     } else if (f->last == 0xBA41u) {            /* read of 0x1D2, 1 word */
@@ -139,6 +141,7 @@ static void f_block(void *c, const p_u16 *data, size_t count)
 
     if (!f->selected)
         f->cs_errors++;
+    f->words += (unsigned long)count;
     for (i = 0; i < count; i++) {
         h ^= (p_u32)data[i];
         h = (h * 16777619UL) & 0xFFFFFFFFUL;
@@ -244,15 +247,14 @@ static char TBUF[16384];
 
 /* run one scenario to its end, stepping once a millisecond; builds the transcript in the
    rusEFI harness's format (with its SLEEP lines where cefi starts a wait) */
-int pt_transcript(int id, char *buf, size_t cap, int *sleeps, int *ok_out);
-int pt_transcript(int id, char *buf, size_t cap, int *sleeps, int *ok_out)
+static int pt_transcript(int id, char *buf, size_t cap, int *sleeps, int *ok_out)
 {
     fake f;
     ce_pt2001 p;
     ce_pt2001_bus bus;
     ce_pt2001_cfg cfg;
     p_u32 now = 0, wait_at = 0;
-    int ns = 0, last_step, st;
+    int ns = 0, last_step, st, chunks = 0;
     char tail[64];
 
     memset(&f, 0, sizeof f);
@@ -278,13 +280,21 @@ int pt_transcript(int id, char *buf, size_t cap, int *sleeps, int *ok_out)
         now++;
         st = ce_pt2001_step(&p, now);
         if (p.step != last_step && st == CE_PT2001_BUSY) {
-            /* the previous wait lasted exactly as asked: we step once a ms */
-            sleeps[ns] = (int)p.wait_ms;
-            ln_dec(&f, "SLEEP ", (unsigned long)p.wait_ms);
-            if ((now - wait_at) != (p_u32)sleeps[ns > 0 ? ns - 1 : 0])
-                f.cs_errors += 100;
-            ns++;
-            wait_at = now;
+            if (p.wait_start != now) {
+                /* cefi: a download sub-step: the step changes, no wait starts, and the
+                   call took one more millisecond of the harness's clock */
+                chunks++;
+            } else {
+                /* the previous wait lasted exactly as asked (plus the sub-steps): we step
+                   once a ms */
+                sleeps[ns] = (int)p.wait_ms;
+                ln_dec(&f, "SLEEP ", (unsigned long)p.wait_ms);
+                if ((now - wait_at) != (p_u32)sleeps[ns > 0 ? ns - 1 : 0] + (p_u32)chunks)
+                    f.cs_errors += 100;
+                chunks = 0;
+                ns++;
+                wait_at = now;
+            }
             last_step = p.step;
         }
     }
@@ -371,6 +381,47 @@ static void test_images(void)
     EQ(ce_pt2001_diag_config[43], 0x0001);
 }
 
+/* One ce_pt2001_step call must not clock out the whole download: count the SPI words per
+   call over a full start and bound the largest (rusEFI's download is ~570 words;
+   the largest chunk is the 128 word data RAM image plus its command words). */
+static void test_chunks(void)
+{
+    fake f;
+    ce_pt2001 p;
+    ce_pt2001_bus bus;
+    ce_pt2001_cfg cfg;
+    p_u32 now = 1000;
+    unsigned long worst = 0, before;
+    int st = CE_PT2001_BUSY, i, big = 0;
+
+    memset(&f, 0, sizeof f);
+    f.s = SCN[0];
+    f.t = TBUF;
+    f.cap = sizeof TBUF;
+    TBUF[0] = 0;
+    bus_of(&f, &bus);
+    ce_pt2001_cfg_defaults(&cfg);
+    ce_pt2001_init(&p, &bus, &cfg);
+    p.vbatt = 12.0f;
+    ce_pt2001_begin(&p, now);
+    for (i = 0; i < 100; i++) {
+        now++;
+        before = f.words;
+        st = ce_pt2001_step(&p, now);
+        if (f.words - before > worst)
+            worst = f.words - before;
+        if (f.words - before > 140)      /* the data RAM image is 128 words + its command */
+            big++;
+        if (st != CE_PT2001_BUSY)
+            break;
+    }
+    EQ(st, CE_PT2001_READY);
+    CHECK(f.words > 500);
+    t_mix_u32((p_u32)f.words);
+    t_mix_u32((p_u32)worst);
+    EQ(big, 0);
+}
+
 static void test_supervisor(void)
 {
     fake f;
@@ -441,5 +492,6 @@ void test_pt2001(void)
     test_sequences();
     test_dac();
     test_images();
+    test_chunks();
     test_supervisor();
 }

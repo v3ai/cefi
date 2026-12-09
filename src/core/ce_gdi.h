@@ -130,10 +130,12 @@ void ce_gdi_flow_defaults(ce_gdi_flow_cfg *c);
    applied to the fuel mass before the base duration is computed. 1 when there is no
    high pressure sensor reading (the caller then uses the plain duration). */
 float ce_gdi_mass_comp(const ce_gdi_flow_cfg *c, p_bool fp_ok, float fp_kpa, float mass_g);
-/* the linearization table: the pulse width in ms straight from pressure and mass.
-   fp_ok false: the reference pressure is used (fuelReferencePressure). */
-/* the mass compensation axes strictly increasing (engine_controller.cpp, isGdiEngine) */
+/* the mass compensation axes strictly increasing and finite (engine_controller.cpp) */
 p_bool ce_gdi_flow_validate(const ce_gdi_flow_cfg *c);
+/* the linearization table: the pulse width in ms straight from pressure and mass.
+   fp_ok false: the reference pressure is used (fuelReferencePressure). Like rusEFI's
+   getInjectionDuration, 0 (no injection) when mass_g is not positive (or NaN): the table
+   is not looked at, so the caller need not guard it. */
 float ce_gdi_flow_lin_ms(const ce_gdi_flow_cfg *c, p_bool fp_ok, float fp_kpa, float ref_kpa,
                          float mass_g);
 
@@ -152,6 +154,45 @@ p_bool ce_gdi_diff_pressure(int mode, p_bool fps_ok, float fps_kpa, p_bool map_o
 /* getInjectorFlowRatio for the sensed-rail mode: sqrt(deltaP / reference); 1 when the
    delta-P is unknown or not positive, or the reference below 50 kPa */
 float ce_gdi_flow_ratio(p_bool diff_ok, float diff_kpa, float ref_kpa);
+
+/* ---- injector deadtime against battery voltage and fuel pressure
+   (InjectorModelWithConfig::updateState / getDeadtime) */
+#define CE_GDI_LAG_PRESS 2          /* VBAT_INJECTOR_CURVE_PRESSURE_SIZE */
+#define CE_GDI_LAG_BATT  8          /* VBAT_INJECTOR_CURVE_SIZE */
+#define CE_GDI_VBAT_FALLBACK 12.0f  /* VBAT_FALLBACK_VALUE */
+
+typedef struct ce_gdi_lag_cfg {
+    float press_kpa[CE_GDI_LAG_PRESS];              /* battLagCorrPressBins (tune: 0.1 kPa steps) */
+    float batt_v[CE_GDI_LAG_BATT];                  /* battLagCorrBattBins */
+    float ms[CE_GDI_LAG_PRESS][CE_GDI_LAG_BATT];    /* battLagCorrTable [pressure][vbatt] (0.01 ms) */
+    int   abs_for_lag;                              /* useAbsolutePressureForLagTime */
+} ce_gdi_lag_cfg;
+
+/* the slow-update state: pressureCorrectionReference and m_pressureStateUpdated */
+typedef struct ce_gdi_lag {
+    float ref_kpa;
+    int   updated;
+} ce_gdi_lag;
+
+/* rusEFI's defaults (injector_default / INJECTOR_BATT_LAG_CURR, the 2 x 8 table) */
+void ce_gdi_lag_defaults(ce_gdi_lag_cfg *c);
+/* strictly increasing, finite axes (the injector tables are not axis-checked by rusEFI's
+   validateConfig; cefi checks them as the interpolation needs it) */
+p_bool ce_gdi_lag_validate(const ce_gdi_lag_cfg *c);
+void ce_gdi_lag_init(ce_gdi_lag *l);
+/* The deadtime lookup pressure: the injector differential pressure, else the configured
+   fuelReferencePressure (also in ICM_None / no sensor: pass diff_ok false); plus MAP (or
+   101.325 kPa without) when useAbsolutePressureForLagTime. */
+float ce_gdi_lag_ref(p_bool diff_ok, float diff_kpa, float ref_kpa, int abs_for_lag,
+                     p_bool map_ok, float map_kpa);
+/* updateState: store the reference (the slow sensor update, same arguments as above) */
+void ce_gdi_lag_update(ce_gdi_lag *l, p_bool diff_ok, float diff_kpa, float ref_kpa,
+                       int abs_for_lag, p_bool map_ok, float map_kpa);
+/* getDeadtime in ms. Before the first ce_gdi_lag_update the lookup uses the pressure
+   built from the configured reference (and MAP) alone, as rusEFI does, instead of the
+   zero-initialized state. vbatt_ok false: 12 V. */
+float ce_gdi_deadtime_ms(const ce_gdi_lag_cfg *c, const ce_gdi_lag *l, float ref_kpa,
+                         p_bool map_ok, float map_kpa, p_bool vbatt_ok, float vbatt);
 
 /* the proxy sensor FuelPressureInjector: injectorPressureType 0 = low, 1 = high */
 p_bool ce_gdi_injector_pressure(int type, p_bool high_ok, float high_kpa, p_bool low_ok,

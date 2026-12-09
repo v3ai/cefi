@@ -93,10 +93,36 @@ p_bool ce_hpfp_axes_ok(const float *axis, int n)
 {
     int i;
 
+    /* cefi: rusEFI's ensureArrayIsAscending also refuses NaN and infinities */
+    for (i = 0; i < n; i++)
+        if (!ce_fisfinite(axis[i]))
+            return P_FALSE;
     for (i = 1; i < n; i++)
-        if (!(axis[i] > axis[i - 1]))           /* also false for NaN */
+        if (!(axis[i] > axis[i - 1]))
             return P_FALSE;
     return P_TRUE;
+}
+
+p_bool ce_hpfp_validate(const ce_hpfp_cfg *c)
+{
+    int expect;
+
+    if (c->cam_lobes <= 0)
+        return P_TRUE;
+    expect = 360 / c->cam_lobes;
+    /* rusEFI compares the int with the float angle: exact equality, written as two
+       comparisons (-Wfloat-equal); NaN fails both */
+    {
+        float last = c->lobe_angle[CE_HPFP_LOBE_PROFILE_SIZE - 1];
+
+        if (!(last >= (float)expect && last <= (float)expect))
+            return P_FALSE;
+    }
+    return (p_bool)(ce_hpfp_axes_ok(c->comp_rpm, CE_HPFP_COMP_RPM_SIZE) &&
+                    ce_hpfp_axes_ok(c->dead_volts, CE_HPFP_DEADTIME_SIZE) &&
+                    ce_hpfp_axes_ok(c->lobe_qty, CE_HPFP_LOBE_PROFILE_SIZE) &&
+                    ce_hpfp_axes_ok(c->target_rpm, CE_HPFP_TARGET_SIZE) &&
+                    ce_hpfp_axes_ok(c->target_load, CE_HPFP_TARGET_SIZE));
 }
 
 /* wrapAngle: into [0, cycle). cefi: a NaN or an absurd angle (rusEFI raises a firmware

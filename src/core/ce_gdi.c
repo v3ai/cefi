@@ -308,6 +308,9 @@ float ce_gdi_flow_lin_ms(const ce_gdi_flow_cfg *c, p_bool fp_ok, float fp_kpa, f
 {
     float kpa = fp_ok ? fp_kpa : ref_kpa;
 
+    /* rusEFI: no mass, no injection (the table is not looked at); NaN too */
+    if (!(mass_g > 0.0f))
+        return 0.0f;
     /* cefi: rusEFI's table is a fixed 2x2; the size here is a config value, so an unusable one
        gives 0 (no linearization) instead of reading outside the arrays */
     if (c->lin_rows < 2 || c->lin_cols < 2 || c->lin_rows > CE_GDI_LIN_MAX ||
@@ -347,11 +350,13 @@ p_bool ce_gdi_diff_pressure(int mode, p_bool fps_ok, float fps_kpa, p_bool map_o
 
 float ce_gdi_flow_ratio(p_bool diff_ok, float diff_kpa, float ref_kpa)
 {
-    if (ref_kpa < 50.0f)
+    /* cefi: written as negated >= / > so a NaN takes the no-correction branch (rusEFI's
+       `<` / `<=` let it through and sqrt(NaN) would give a zero flow here) */
+    if (!(ref_kpa >= 50.0f))
         return 1.0f;            /* impossibly low reference (rusEFI: criticalError) */
     if (!diff_ok)
         return 1.0f;            /* the sensor failed: the best is no correction */
-    if (diff_kpa <= 0.0f)
+    if (!(diff_kpa > 0.0f))
         return 1.0f;            /* assume a failed sensor */
     /* cefi: ce_fsqrt for sqrtf (a few ulp from the correctly rounded one) */
     return ce_fsqrt(diff_kpa / ref_kpa);
@@ -370,4 +375,65 @@ p_bool ce_gdi_injector_pressure(int type, p_bool high_ok, float high_kpa, p_bool
         return P_FALSE;
     *out = low_kpa;
     return P_TRUE;
+}
+
+/* ---- injector deadtime */
+
+void ce_gdi_lag_defaults(ce_gdi_lag_cfg *c)
+{
+    static const float batt[CE_GDI_LAG_BATT] = { 6.0f, 8.0f, 10.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f };
+    static const float lag[CE_GDI_LAG_PRESS][CE_GDI_LAG_BATT] = {
+        { 4.240f, 2.483f, 1.739f, 1.501f, 1.308f, 1.149f, 0.964f, 0.913f },
+        { 3.084f, 1.641f, 1.149f, 1.194f, 0.992f, 0.759f, 0.637f, 0.603f }
+    };
+    int i, j;
+
+    c->press_kpa[0] = 206.843f;                 /* default_fuel.cpp pressureBins */
+    c->press_kpa[1] = 413.685f;
+    for (i = 0; i < CE_GDI_LAG_BATT; i++)
+        c->batt_v[i] = batt[i];
+    for (i = 0; i < CE_GDI_LAG_PRESS; i++)
+        for (j = 0; j < CE_GDI_LAG_BATT; j++)
+            c->ms[i][j] = lag[i][j];
+    c->abs_for_lag = 0;
+}
+
+p_bool ce_gdi_lag_validate(const ce_gdi_lag_cfg *c)
+{
+    return (p_bool)(ce_hpfp_axes_ok(c->press_kpa, CE_GDI_LAG_PRESS) &&
+                    ce_hpfp_axes_ok(c->batt_v, CE_GDI_LAG_BATT));
+}
+
+void ce_gdi_lag_init(ce_gdi_lag *l)
+{
+    l->ref_kpa = 0.0f;                          /* the live-data field starts at zero */
+    l->updated = 0;
+}
+
+float ce_gdi_lag_ref(p_bool diff_ok, float diff_kpa, float ref_kpa, int abs_for_lag,
+                     p_bool map_ok, float map_kpa)
+{
+    float p = diff_ok ? diff_kpa : ref_kpa;
+
+    if (abs_for_lag)
+        p += map_ok ? map_kpa : STD_ATMOSPHERE;
+    return p;
+}
+
+void ce_gdi_lag_update(ce_gdi_lag *l, p_bool diff_ok, float diff_kpa, float ref_kpa,
+                       int abs_for_lag, p_bool map_ok, float map_kpa)
+{
+    l->ref_kpa = ce_gdi_lag_ref(diff_ok, diff_kpa, ref_kpa, abs_for_lag, map_ok, map_kpa);
+    l->updated = 1;
+}
+
+float ce_gdi_deadtime_ms(const ce_gdi_lag_cfg *c, const ce_gdi_lag *l, float ref_kpa,
+                         p_bool map_ok, float map_kpa, p_bool vbatt_ok, float vbatt)
+{
+    float p = l->ref_kpa;
+
+    if (!l->updated)
+        p = ce_gdi_lag_ref(P_FALSE, 0.0f, ref_kpa, c->abs_for_lag, map_ok, map_kpa);
+    return ce_hpfp_interp3(&c->ms[0][0], c->press_kpa, CE_GDI_LAG_PRESS, p, c->batt_v,
+                           CE_GDI_LAG_BATT, vbatt_ok ? vbatt : CE_GDI_VBAT_FALLBACK);
 }
