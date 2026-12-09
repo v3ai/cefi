@@ -72,6 +72,8 @@ int main(void)
     test_board_miata();
     test_board_proteus();
     test_board_proteus_h7();
+    test_board_atlas();
+    test_board_uaefi_h7();
     test_h7();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);

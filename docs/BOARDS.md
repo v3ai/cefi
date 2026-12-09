@@ -3,7 +3,7 @@
 A board is one header, `src/boards/<name>/board.h`. Build it with
 `BOARD=<name> ./build.sh fw`. The output goes to `build/fw/<name>/`. All boards share the
 STM32F4 platform code in `src/plat/stm32f4/`, except boards with a `plat` file naming
-another platform (`proteus-h7`: `src/plat/stm32h7/`, docs/STM32H7.md). `board_cfg.h` lists what a header must
+another platform (`proteus-h7`, `atlas`, `uaefi-h7`: `src/plat/stm32h7/`, docs/STM32H7.md). `board_cfg.h` lists what a header must
 define and what it may leave out.
 
 As in rusEFI, outputs are assigned in the tune, not in the firmware. The board lists its
@@ -71,24 +71,76 @@ Peripherals: CAN1 (PD0/PD1) and SD on SPI3. The VR conditioners (PE7/PE8) are no
 yet. Sensor inputs follow rusEFI's defaults: MAP AV1, TPS AV2, CLT AT3, IAT AT2, AFR
 AV10, battery on its own divider (9.2).
 
-## Proteus pinout on an STM32H743 (`BOARD=proteus-h7`)
+## Proteus on an STM32H743 (`BOARD=proteus-h7`)
 
-rusEFI has no Proteus H7 (its H7 boards are the uaEFI H723 build and Atlas), so this is not
-hardware that exists: the Proteus F4 pin map with every function moved to the H743's
-channel numbers (ADC INPn instead of the F4's INn; knock on PF4 is ADC3 INP9). It is the
-reference board of the H7 platform (docs/STM32H7.md) and what a real Proteus H7 would
-need. The output table is the F4 Proteus's. **Not run on a chip.**
+rusEFI's `proteus/board.mk` has an `ARCH_STM32H7` branch (`STATIC_BOARD_ID_PROTEUS_H7`,
+`prepend_proteus_h7.txt`; no meta-info env, so rusEFI's CI does not build it). The pin map is
+the Proteus F4 one with every function moved to the H743's channel numbers (ADC INPn instead
+of the F4's INn; knock 1 on PF4 is ADC3 INP9, knock 2 on PF5 is INP4, as rusEFI's
+`knock_config.h` has them for H7). It is the reference board of the H7 platform
+(docs/STM32H7.md). The output table is the F4 Proteus's. **Not run on a chip.**
+
+Wiring kept as data in the header, for the drivers that do not exist yet (`BOARD_WIRING_PINS`):
+two TLE9201 H-bridges (ETB 1: PWM PD12, DIR PD10, disable PD11; ETB 2: PD13, PD9, PD8), the
+second CAN bus (PB12/PB13), SPI5 (PF7/PF8/PF9), the LPS25 barometer's I2C (PB10/PB11), the
+VR conditioners (PE7/PE8), knock 2 (PF5).
+
+## Atlas (`BOARD=atlas`, STM32H743)
+
+rusEFI's `atlas` (disabled in its CI: `meta-info.env-disabled`) defines almost nothing: the
+H743 target, WiFi on SPI4 (SCK PE2, MISO PE5, MOSI PE6; ATWINC1500 chip select PE4, reset
+PE1, interrupt PE3), no LEDs, no ETB, no software knock. It names no injector, coil, trigger
+or sensor pin. Those, and only those, are what the header takes from rusEFI; the engine
+I/O is the Proteus H7 pin map minus the pins Atlas's wiring uses (PE1..PE6): **an
+assumption, not Atlas's real connector**, there to make the board build until the schematic
+is available. 30 outputs: low sides 1..14, ignition 1..12 (outputs 15..26), high sides 1..4.
+No SD card, CAN or knock. **Not run on a chip.**
+
+## uaEFI, H723 build (`BOARD=uaefi-h7`)
+
+rusEFI's `hellen/uaefi/board.mk` has an H7 branch: STM32H723, a 20 MHz crystal that is not
+measured, no software knock (the H723's ADC3 is another peripheral). Pins are the Hellen MM100
+module's (`hellen_mm100_meta.h`) with uaEFI's connectors and defaults
+(`board_configuration.cpp`, `mega-uaefi.cpp`). Built with `-DSTM32H723xx` (the board's `plat`
+file has the line `h723`): 896 KB of code below the tune sector (0x080E0000), the OTG_HS1
+USB core, SRAM1/2 only; docs/STM32H7.md.
+
+| Output | MM100 pin | Default job |
+|---|---|---|
+| 1–6 | INJ1–6 | injectors 1–6 |
+| 7, 8 | INJ7, INJ8 | free low sides |
+| 9, 10 | OUT_PWM1, OUT_PWM2 | free; fuel pump (rusEFI default) |
+| 11–16 | IGN1–6 | coils 1–6 |
+| 17, 18 | IGN7, IGN8 | main relay, fan (rusEFI defaults) |
+
+Inputs: trigger on VR2 (PE1, rusEFI's "safer default"), cam on HALL1 (PE12), vehicle speed on
+HALL3 (PE14); cefi's choices: flex on PE11, clutch on PE15. Analog: TPS PA4, MAP PC0, CLT PC2,
+IAT PC3, battery PA5 (divider 5.853), AFR on the O2S pin PA0, AUX1..3 PB0, PC4, PA7; the sensor
+inputs divide by 2.0 (`an_div`). SD card on SPI1 (PB3/PB4/PB5, CS PB6), CAN1 on PD0/PD1, LEDs
+(inverted, as the Hellen boards) green PD7, blue PE7, yellow PE8, red PD4. The board power
+enable (PE10) is driven high at start-up and the accelerometer chip select (PB7, shared SPI)
+is held high from reset.
+
+Wiring kept as data: two TLE9201 H-bridges (ETB 1: PWM PC7, DIR PC8, disable PB14; ETB 2: PC9,
+PB15, PA10), the MAX31855 EGT chip on SPI3 (SCK PC10, MISO PC11, CS PA15), CAN2 (PB12/PB13),
+CAN3 (PD12/PD13, shared with INJ8 and OUT_PWM1), the VR threshold output (PD14), HALL2 (PE13),
+the LPS25 I2C (PB10/PB11), UART2 (PD5/PD6), the 5 V diagnostic input (PC12), the knock input
+(PA2, ADC2: not usable by cefi's ADC3 knock). **Not run on a chip.**
 
 ## Adding a board
 
 1. Copy a header to `src/boards/<name>/board.h` and fill it in from the board's own
    source: schematic, pin map, or its rusEFI `board_configuration.cpp` and connector
    `.yaml` files. Say where each fact came from.
-2. Add `tests/test_board_<name>.c`, like the existing two, and register it in
+2. Add `tests/test_board_<name>.c`, like the existing ones, and register it in
    `tests/main.c` and `tests/t.h`. It checks the board's factory tune and that no pin is
-   listed twice.
+   listed twice. An H7 board also lists the wiring of chips cefi has no driver for as
+   `BOARD_WIRING_PINS`, and the test (`tests/board_check_wiring.h`) checks those pins clash
+   with nothing, that each EXTI line is taken once, and that SD, CAN, SPI and I2C pins are pins
+   that carry that signal.
 3. Run `./build.sh test` and `./build.sh boards`.
 
 Boards on other MCU families (STM32F7) need their own `src/plat/` directory and a `plat` file
-in the board directory (see `src/boards/proteus-h7/plat`; the H743 is `src/plat/stm32h7`). See
+in the board directory (see `src/boards/proteus-h7/plat`; the H743 is `src/plat/stm32h7`, a
+second line `h723` there selects the STM32H723, see `src/boards/uaefi-h7/plat`). See
 docs/ROADMAP.md.

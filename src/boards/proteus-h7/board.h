@@ -1,13 +1,13 @@
-/* board.h - the rusEFI Proteus pinout on an STM32H743 (LQFP176 or BGA with the same pin
- * names). rusEFI has no Proteus H7 board: its H7 boards are the uaEFI H723 build and
- * Atlas (H743, meta-info disabled), and the Proteus is built for the F4 (F429) and F7
- * only. So this is not hardware that exists: it is the Proteus F4 pin map (rusEFI's
+/* board.h - rusEFI Proteus on an STM32H743 (LQFP176 or BGA with the same pin names).
+ * rusEFI builds the Proteus for the H7 too: firmware/config/boards/proteus/board.mk has an
+ * ARCH_STM32H7 branch (STATIC_BOARD_ID_PROTEUS_H7, prepend_proteus_h7.txt, ADC3 knock and
+ * software knock off "doesn't work on H7 yet"), though it has no meta-info env, so rusEFI's
+ * CI does not build it. The pin map is the Proteus F4 one (rusEFI's
  * firmware/config/boards/proteus_meta.h, proteus/connectors/{black35,black23,white35}.yaml,
  * proteus/board_configuration.cpp, knock_config.h; see ../proteus-f4/board.h) with every
- * function moved to the H7's pins and channel numbers, as a reference board for the H7
- * platform port (src/plat/stm32h7) and for what a real H7 Proteus would be. The F4's
- * pins keep their names on the H743: GPIO ports, EXTI lines, CAN1 on PD0/PD1 (AF9),
- * SPI3 on PC10..12 (AF6) are the same; the ADC input numbers are not (below).
+ * function moved to the H7's channel numbers: GPIO ports, EXTI lines, CAN1 on PD0/PD1 (AF9),
+ * SPI3 on PC10..12 (AF6) are the F4's, the ADC input numbers are not (below); this is the
+ * reference board of the H7 platform port (src/plat/stm32h7).
  * Included through board_cfg.h. */
 #ifndef BOARD_H
 #define BOARD_H
@@ -57,8 +57,10 @@
 #define PIN_FLEX    { GPIOE, 13 }   /* Digital 5, black23-9,  EXTI13 (cefi's choice) */
 #define PIN_SW_CLU  { GPIOE, 14 }   /* Digital 4, black23-3 (cefi's choice) */
 #define PIN_SW_AC   { GPIOE, 15 }   /* Digital 6, black23-11 (cefi's choice) */
-#define PIN_KNOCK   { GPIOF, 4 }    /* knock 1: ADC3_INP9 */
+#define PIN_KNOCK   { GPIOF, 4 }    /* knock 1: ADC3_INP9 (rusEFI knock_config.h: KNOCK_ADC_CH1 9 on H7) */
 #define BOARD_KNOCK_CH 9u
+#define PIN_KNOCK2  { GPIOF, 5 }    /* knock 2: ADC3_INP4 (KNOCK_ADC_CH2 4); cefi has one knock input */
+#define BOARD_KNOCK2_CH 4u
 
 /* SD card on SPI3 (C10/C11/C12, CS D2); CAN1 on D0 (RX) / D1 (TX) */
 #define BOARD_SD_SPI 3
@@ -70,7 +72,36 @@
 #define PIN_CAN_RX  { GPIOD, 0 }
 #define PIN_CAN_TX  { GPIOD, 1 }
 
-/* LEDs (rusEFI: error PE3, comms PE4, running PE5, warning PE6); assumed active high */
+/* Wiring that cefi has no driver for yet, as data (board_configuration.cpp, white35.yaml,
+   black23.yaml); BOARD_WIRING_PINS lists them for the host pin-conflict test. */
+/* two TLE9201 H-bridges, setupTLE9201IncludingStepper(PWM, DIR, DISABLE): ETB 1 (D12, D10,
+   D11, white35), ETB 2 (D13, D9, D8); the second also drives the SBC-style stepper IAC */
+#define PIN_ETB1_PWM { GPIOD, 12 }
+#define PIN_ETB1_DIR { GPIOD, 10 }
+#define PIN_ETB1_DIS { GPIOD, 11 }
+#define PIN_ETB2_PWM { GPIOD, 13 }
+#define PIN_ETB2_DIR { GPIOD, 9 }
+#define PIN_ETB2_DIS { GPIOD, 8 }
+/* the second CAN bus (FDCAN2 AF9: PB12 RX, PB13 TX) */
+#define PIN_CAN2_RX { GPIOB, 12 }
+#define PIN_CAN2_TX { GPIOB, 13 }
+/* SPI5, enabled by rusEFI on every build except the F4 (MAX31855 EGT on the F7 build) */
+#define PIN_SPI5_SCK  { GPIOF, 7 }
+#define PIN_SPI5_MISO { GPIOF, 8 }
+#define PIN_SPI5_MOSI { GPIOF, 9 }
+/* LPS25 barometer on I2C: lps25BaroSensorScl PB10, lps25BaroSensorSda PB11 (I2C2 AF4) */
+#define PIN_I2C_SCL { GPIOB, 10 }
+#define PIN_I2C_SDA { GPIOB, 11 }
+/* the two VR conditioners' outputs (MAX9926, PROTEUS_VR_1/2); trigger or cam from the tune */
+#define PIN_VR1 { GPIOE, 7 }
+#define PIN_VR2 { GPIOE, 8 }
+#define BOARD_WIRING_PINS { \
+    PIN_ETB1_PWM, PIN_ETB1_DIR, PIN_ETB1_DIS, PIN_ETB2_PWM, PIN_ETB2_DIR, PIN_ETB2_DIS, \
+    PIN_CAN2_RX, PIN_CAN2_TX, PIN_SPI5_SCK, PIN_SPI5_MISO, PIN_SPI5_MOSI, \
+    PIN_I2C_SCL, PIN_I2C_SDA, PIN_VR1, PIN_VR2, PIN_KNOCK2 }
+
+/* LEDs (rusEFI: error PE3, comms PE4, running PE5, warning PE6); active high (board.mk sets
+   no LED_PIN_MODE, so rusEFI's default OM_DEFAULT) */
 #define PIN_LED_RUN  { GPIOE, 5 }
 #define PIN_LED_COMM { GPIOE, 4 }
 #define PIN_LED_WARN { GPIOE, 6 }

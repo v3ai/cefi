@@ -36,6 +36,8 @@ void test_stim(void);
 void test_board_miata(void);
 void test_board_proteus(void);
 void test_board_proteus_h7(void);
+void test_board_atlas(void);
+void test_board_uaefi_h7(void);
 void test_h7(void);
 
 #endif
