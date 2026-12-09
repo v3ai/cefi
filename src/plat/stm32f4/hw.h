@@ -56,9 +56,9 @@ void     hw_reboot(int dfu);
 void     hw_dfu_check(void);
 /* tune storage: load returns 1 if a valid tune was found */
 /* the stored tune pages (0: page 1, 1: page 2, 2: page 3); load returns 1 if a valid record was
-   found. save writes page `id`. pages[] and sizes[] must have CE_STORE_NPAGES (3) entries,
-   one per page, because a sector erase rewrites the other pages from them (fewer entries
-   are read past their end). */
+   found. save writes page `id` from `src` (a ce_store_src: the length and the bytes of each of
+   the three pages, encoded from the tune as they are read; a sector erase rewrites the other
+   pages from it too, so it must answer for all of CE_STORE_NPAGES pages). */
 int      hw_tune_load(int id, uint8_t *page, size_t n);
 const uint8_t *hw_tune_find(int id, size_t *len);
 struct ce_store_src;

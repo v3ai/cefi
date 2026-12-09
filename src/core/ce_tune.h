@@ -55,7 +55,7 @@ typedef struct ce_tune {
     p_u32 act_ver;                /* +1 at each restart apply (rusEFI globalConfigurationVersion) */
     p_u32 holds_full;             /* writes answered busy because the hold was full */
     p_u32 dirty_ms;
-    p_u8 dirty, bad, rs_try;
+    p_u8 dirty, bad, rs_try, rs_bad;   /* rs_try: try the restart hold; rs_bad: its last swap-in failed */
 } ce_tune;
 
 /* ce_tune_set results */
@@ -87,7 +87,8 @@ int ce_tune_find(const char *name);
 
 /* Called by the platform every main-loop pass (1 ms). Two ms after the last change it runs
    ce_cfg_check on the whole tune (ok_ver++ on a pass, tune.bad otherwise); with the engine
-   stopped it applies held restart fields (swap in, check, keep or swap back). */
+   stopped it applies held restart fields (swap in, check, keep or swap back), and tries again
+   after every later settled edit; while that check fails tune.bad stays 1. */
 int ce_tune_tick(ce_tune *t, p_u32 ms, int engine_stopped);
 
 /* NULL if the tune may be burned, else why not (something is held, or the check fails) */
@@ -111,7 +112,8 @@ int ce_tune_load(ce_cfg *c, const unsigned char *r1, size_t n1, const unsigned c
                  void (*board)(ce_cfg *));
 
 /* The flash source for ce_store_save: the tune's two pages as they are now (encoded on the
-   way; held bytes are not included, so burn only when ce_tune_burn_check says so), and the
+   way, with the held bytes laid over as ce_tune_read does, so burn only when
+   ce_tune_burn_check says so), and the
    third page from `p3` (CE_PAGE3_SIZE bytes of RAM; 0: no page 3). Pages 2 and 3 are trimmed
    of trailing zero words (ce_store_trim_src), page 1 is whole. Pass &s->src to ce_store_save. */
 typedef struct ce_tune_src {

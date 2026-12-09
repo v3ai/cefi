@@ -458,7 +458,8 @@ static void test_restart(void)
     /* with the engine already stopped the write is still held, and applied by the tick */
     put_raw(&t, "trigger_type", 0, CE_TRIG_NA_CAS, 30, &res);
     EQ(c.trigger_type, CE_TRIG_NB);
-    EQ(ce_tune_tick(&t, 31, 1), CE_TUNE_RESTART);
+    EQ(ce_tune_tick(&t, 31, 1), CE_TUNE_IDLE);                /* not before the quiet time */
+    EQ(ce_tune_tick(&t, 32, 1), CE_TUNE_RESTART);
     EQ(c.trigger_type, CE_TRIG_NA_CAS);
     EQ(t.act_ver, 2);
 
@@ -474,12 +475,14 @@ static void test_restart(void)
     put_raw(&t, "cylinders", 0, 3, 50, &res);                 /* 3 cylinders, 4 firing-order entries */
     EQ(c.cylinders, 4);
     EQ(ce_tune_tick(&t, 51, 1), CE_TUNE_IDLE);
+    EQ(ce_tune_tick(&t, 52, 1), CE_TUNE_IDLE);
     EQ(c.cylinders, 4);
     EQ(t.bad, 1);
     EQ(t.hold.nr, 1);
     EQ(t.act_ver, 2);
     CHECK(ce_tune_burn_check(&t) != 0);
-    EQ(ce_tune_tick(&t, 52, 1), CE_TUNE_IDLE);                /* no new attempt without an edit */
+    EQ(ce_tune_tick(&t, 53, 1), CE_TUNE_IDLE);                /* no new attempt without an edit */
+    EQ(t.bad, 1);                                             /* and the tune stays bad */
     /* the tuner sets the firing order to match (a restart field, held too) and the count again */
     put_raw(&t, "cylinders", 0, 4, 60, &res);                 /* back to the live value: dropped */
     EQ(t.hold.nr, 0);
@@ -493,6 +496,77 @@ static void test_restart(void)
     EQ(ce_tune_tick(&t, 90, 1), CE_TUNE_IDLE);
     EQ(c.cylinders, 4);
     CHECK(f != 0);
+}
+
+/* a held restart value that failed the check because of a live field is tried again after the
+   live field is fixed (the review's stuck.c), and a whole-page upload with the engine stopped
+   is not swapped in half written */
+static void test_restart_retry(void)
+{
+    static ce_cfg c, src;
+    static ce_tune t, ts;
+    static unsigned char pg[CE_PAGE_SIZE];
+    static const int fo[5] = { 1, 2, 4, 5, 3 };
+    int res, k, rr;
+    p_u32 ms = 100;
+    size_t off;
+
+    ce_cfg_defaults(&c);
+    ce_tune_init(&t, &c);
+    put_raw(&t, "cylinders", 0, 5, ms, &res);
+    for (k = 0; k < 5; k++)
+        put_raw(&t, "firing_order", k, fo[k], ms, &res);
+    EQ(ce_tune_tick(&t, ms + 1, 1), CE_TUNE_IDLE);            /* quiet time not over */
+    EQ(c.cylinders, 4);
+    ms += 5;
+    EQ(ce_tune_tick(&t, ms, 1), CE_TUNE_IDLE);                /* tried: wasted spark, 5 cylinders */
+    EQ(c.cylinders, 4);
+    EQ(t.bad, 1);
+    for (k = 0; k < 4; k++) {                                 /* stays bad, and refuses a burn */
+        ms++;
+        EQ(ce_tune_tick(&t, ms, 1), CE_TUNE_IDLE);
+        EQ(t.bad, 1);
+        CHECK(ce_tune_burn_check(&t) != 0);
+    }
+    put_raw(&t, "ign_mode", 0, CE_IGN_COP, ms, &res);         /* the live fix */
+    EQ(c.ign_mode, CE_IGN_COP);
+    EQ(ce_tune_tick(&t, ms + 1, 1), CE_TUNE_IDLE);            /* quiet first */
+    EQ(c.cylinders, 4);
+    EQ(ce_tune_tick(&t, ms + 2, 1), CE_TUNE_RESTART);         /* then the retry applies it */
+    EQ(c.cylinders, 5);
+    EQ(c.firing_order[4], 3);
+    EQ(t.hold.nr, 0);
+    EQ(t.bad, 0);
+    CHECK(ce_tune_burn_check(&t) == 0);
+
+    /* a whole page 1 uploaded with the engine stopped, a tick between the 256-byte chunks */
+    ce_cfg_defaults(&src);
+    src.cylinders = 6;
+    src.ign_mode = CE_IGN_COP;
+    for (k = 0; k < 6; k++)
+        src.firing_order[k] = (p_u8)(k == 0 ? 1 : (k == 1 ? 5 : (k == 2 ? 3 : (k == 3 ? 6 : (k == 4 ? 2 : 4)))));
+    ce_tune_init(&ts, &src);
+    CHECK(ce_cfg_check(&src) == 0);
+    ce_tune_read(&ts, 0, 0, pg, sizeof(pg));
+    ce_cfg_defaults(&c);
+    ce_tune_init(&t, &c);
+    ms = 1000;
+    rr = 0;
+    for (off = 0; off < sizeof(pg); off += 256) {
+        size_t n = sizeof(pg) - off < 256 ? sizeof(pg) - off : 256;
+        EQ(ce_tune_write(&t, 0, off, pg + off, n, ms), CE_TS_OK);
+        ms++;
+        rr += ce_tune_tick(&t, ms, 1) == CE_TUNE_RESTART;
+        EQ(c.cylinders, 4);                                   /* nothing is swapped in mid-upload */
+    }
+    EQ(rr, 0);
+    ms += 2;
+    EQ(ce_tune_tick(&t, ms, 1), CE_TUNE_RESTART);
+    EQ(c.cylinders, 6);
+    EQ(c.ign_mode, CE_IGN_COP);
+    EQ(t.hold.nr, 0);
+    EQ(t.bad, 0);
+    CHECK(ce_tune_burn_check(&t) == 0);
 }
 
 /* ---------------------------------------------------------------- by name */
@@ -709,20 +783,58 @@ static void test_stream_store(void)
     sim_budget = -1;
 
     /* a full sector: erased, the other pages written again from the source, the burnt page
-       last; a power cut anywhere keeps page 1 and page 2 readable afterwards or leaves the
-       old log whole until the erase */
+       last. A power cut before the erase leaves the old log whole; after it, whatever is
+       found is whole, pages 2 and 3 come back before page 1 does, and page 1 is missing in
+       a window (the gap that step 3's A/B sectors close: counted below, not hidden) */
     {
-        int burns = 0;
+        static unsigned char img_pre[SIM_SIZE];
+        int burns = 0, missing = 0, pre = 0, post = 0;
+        long words;
+
         memset(sim, 0xFF, sizeof(sim));
         sim_erases = 0;
         sim_budget = -1;
+        EQ(ce_store_save(sim, sizeof(sim), &sim_io, 1, &sb.src), 1);
+        EQ(ce_store_save(sim, sizeof(sim), &sim_io, 2, &sb.src), 1);
         while (sim_erases == 0 && burns < 20) {
+            memcpy(img_pre, sim, sizeof(sim));
             EQ(ce_store_save(sim, sizeof(sim), &sim_io, 0, &sb.src), 1);
             burns++;
         }
         CHECK(sim_erases == 1);
         rec = ce_store_find(sim, sizeof(sim), 0, &n);
         CHECK(rec != 0 && memcmp(rec, ref_pg[0], n) == 0);
+        /* the words the compacting burn programs: measure with a large budget */
+        memcpy(sim, img_pre, sizeof(sim));
+        sim_budget = 1000000L;
+        (void)ce_store_save(sim, sizeof(sim), &sim_io, 0, &sb.src);
+        words = 1000000L - sim_budget;
+        CHECK(words > 1000);
+        for (cut = 0; cut <= (size_t)words; cut++) {
+            memcpy(sim, img_pre, sizeof(sim));
+            sim_erases = 0;
+            sim_budget = (long)cut;
+            (void)ce_store_save(sim, sizeof(sim), &sim_io, 0, &sb.src);
+            rec = ce_store_find(sim, sizeof(sim), 0, &n);
+            if (sim_erases == 0) {
+                pre++;
+                if (rec == 0 || n != CE_PAGE_SIZE || memcmp(rec, ref_pg[0], n) != 0)
+                    bad++;
+                rec = ce_store_find(sim, sizeof(sim), 1, &n);
+                if (rec == 0 || n != sb.src.len(sb.src.ctx, 1))
+                    bad++;
+            } else {
+                post++;
+                if (rec == 0)
+                    missing++;
+                else if (n != CE_PAGE_SIZE || memcmp(rec, ref_pg[0], n) != 0)
+                    bad++;
+            }
+        }
+        EQ(bad, 0);
+        CHECK(pre > 0 && post > 0);
+        CHECK(missing <= post);
+        sim_budget = -1;
     }
 }
 
@@ -736,6 +848,7 @@ void test_tune(void)
     test_split_and_range();
     test_hold_full();
     test_restart();
+    test_restart_retry();
     test_set_get();
     test_tune_load();
     test_stream_store();

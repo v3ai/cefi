@@ -5,6 +5,7 @@
 #include "ce_trigtab.h"
 #include "ce_tcam.h"
 #include "ce_trigrf.h"
+#include "ce_tt.h"
 #include "p_util.h"
 
 #define CE_X_SFIELD(name, type, off, u, sc, lo, hi, dg, opts) \
@@ -247,8 +248,33 @@ static p_s64 pow10i(int n)
 }
 
 /* the limits of one field, as raw values compare: raw * sm / 10^sd in [lo, hi] */
+/* number of quoted options in a list field's opts (the trigger types: rusEFI's count) */
+static int opt_count(const char *s)
+{
+    int n = 0, inq = 0;
+
+    if (strcmp(s, CE_OPTS_TT) == 0)
+        return CE_TT_COUNT;
+    for (; *s != '\0'; s++)
+        if (*s == '"') {
+            if (!inq)
+                n++;
+            inq = !inq;
+        }
+    return n;
+}
+
 void ce_field_range(const ce_field *f, ce_range *r)
 {
+    if (f->opts[0] != '\0') {
+        /* a list field: its index is 0 .. options-1 (I1 holds for it like for a number) */
+        r->on = 1;
+        r->sd = r->ld = r->hd = r->dd = 0;
+        r->sm = 1;
+        r->lm = 0;
+        r->hm = opt_count(f->opts) - 1;
+        return;
+    }
     r->on = dec(f->scale, &r->sm, &r->sd) && dec(f->lo, &r->lm, &r->ld) && dec(f->hi, &r->hm, &r->hd);
     if (r->on) {
         r->dd = r->sd;

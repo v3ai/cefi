@@ -299,7 +299,6 @@ static int apply_elem(ce_tune *t, int pg, const ce_field *f, int k, const unsign
             t->holds_full++;
             return ELEM_REFUSED;
         }
-        t->rs_try = 1;
         t->dirty = 1;
         t->dirty_ms = ms;
         return CE_TUNE_HELD;
@@ -375,6 +374,8 @@ int ce_tune_write(ce_tune *t, int pg, size_t off, const unsigned char *in, size_
     w.ms = ms;
     w.busy = 0;
     scan_fields(pg, off, n, write_cb, &w);
+    if (t->dirty)
+        t->dirty_ms = ms;              /* an upload in progress: quiet is measured from its last write */
     return w.busy ? CE_TS_BUSY : CE_TS_OK;
 }
 
@@ -508,13 +509,20 @@ int ce_tune_tick(ce_tune *t, p_u32 ms, int engine_stopped)
         } else {
             t->bad = 1;
         }
+        /* after any edit that has settled, a restart hold gets another try */
+        if (hold_any(&t->hold, CE_HOLD_RESTART))
+            t->rs_try = 1;
+        else
+            t->rs_bad = t->rs_try = 0;
     }
-    if (engine_stopped && t->rs_try) {
+    /* never in the middle of an upload (the quiet time above), and only with the engine stopped */
+    if (engine_stopped && t->rs_try && !t->dirty) {
         t->rs_try = 0;
         if (hold_any(&t->hold, CE_HOLD_RESTART)) {
             swap_restart(t);
             if (ce_cfg_check(t->c) == 0) {
                 drop_holds(&t->hold, CE_HOLD_RESTART);
+                t->rs_bad = 0;
                 t->bad = hold_any(&t->hold, CE_HOLD_RANGE) ? 1 : 0;
                 t->act_ver++;
                 t->ok_ver++;
@@ -522,10 +530,12 @@ int ce_tune_tick(ce_tune *t, p_u32 ms, int engine_stopped)
                 ret = CE_TUNE_RESTART;
             } else {
                 swap_restart(t);           /* back: the held values stay, the tune is bad */
-                t->bad = 1;
+                t->rs_bad = 1;
             }
         }
     }
+    if (t->rs_bad)
+        t->bad = 1;                        /* a held restart value that does not fit */
     return ret;
 }
 
@@ -544,7 +554,7 @@ void ce_tune_replaced(ce_tune *t)
     t->hold.nr = 0;
     t->live_ver++;
     t->act_ver++;
-    t->rs_try = 0;
+    t->rs_try = t->rs_bad = 0;
     t->dirty = 1;
     t->dirty_ms = 0;
 }

@@ -297,7 +297,6 @@ static void test_load(void)
     c.demo_gain = 55;
     CHECK(ce_cfg_preset(&c, CE_PRESET_NB1));
     EQ(c.trigger_type, CE_TRIG_NB);
-    memset(pg2, 0xA5, sizeof(pg2));
     memset(pg2, 0, sizeof(pg2));
     ce_cfg2_encode(&c, pg2);
     EQ(pg2[8064], 1000 & 0xFF);                     /* the preset's page 2, not the stale value */

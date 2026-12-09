@@ -169,6 +169,10 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
             return CE_TS_RANGE;           /* the tune, in RAM; "burn" keeps it */
         ce_tune_replaced(&tune);
         restart_engine();
+        if (ce_cfg_check(&cfg) != 0) {
+            eng.ext_status |= CE_ST_TUNE_BAD;   /* the preset does not fit the other settings */
+            return CE_TS_RANGE;
+        }
         return CE_TS_OK;
     }
     if (sub == CE_CMD_SYS) {
