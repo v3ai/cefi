@@ -1925,37 +1925,66 @@ static void test_slice_timer(void)
     }
 }
 
-static void test_can_starve(void)
+/* 80 ms of CAN frames (fpm per ms) whose callback calls getSensor() ngs times at 100 us
+   (below, at and well above one 400 us slice); the 10 ms onTick must still run about every
+   10 ms. timer = the firmware configuration (count hook only armed by the interrupt, the
+   one-shot alarm, a 1 ms periodic interrupt). Returns the onTick count. */
+static unsigned starve_run(int timer, int ngs, int fpm)
 {
     ce_lua_frame f;
+    static char script[256];
     p_u32 now = 1000000UL;
     int i, k;
+    unsigned n;
 
-    /* a callback longer than a slice, frames arriving faster than they are worked off: the
-       tick (10 ms) still runs */
     setup();
+    if (timer) {
+        ce_lua_use_timer(&RT, 1);
+        M.isr = timer_model;
+        PT_period = 1000u;
+        PT_next = now + 300u;
+    }
     M.cost = 100;
-    CFG.script = "n = 0 canRxAdd(0x100, function() for j = 1, 6 do getSensor('Rpm') end n = n + 1 end) "
-                 "setTickRate(100) function onTick() end";
+    sprintf(script, "n = 0 canRxAdd(0x100, function() for j = 1, %d do getSensor('Rpm') end n = n + 1 end) "
+                    "setTickRate(100) function onTick() end", ngs);
+    CFG.script = script;
     M.now = now;
     ce_lua_poll(&RT, now);
     EQ(RT.env.invocations, 1);
     for (i = 0; i < 80; i++) {
-        for (k = 0; k < 2; k++) {
+        for (k = 0; k < fpm; k++) {
             memset(&f, 0, sizeof f);
             f.id = 0x100u;
             f.len = 1;
             ce_lua_can_rx(&RT, 0, &f);
         }
         M.now += 1000;
+        if (timer)
+            timer_model();
         now = M.now;
         ce_lua_poll(&RT, now);
     }
-    CHECK(RT.env.invocations >= 4);                 /* 80 ms: one tick per 10 ms, late at most a little */
-    CHECK(RT.rx_count > 0);                         /* the burst was still going */
+    n = (unsigned)RT.env.invocations;
     EQ(M.nwarn, 0);
-    t_mix_u32(RT.env.invocations);
+    M.isr = NULL;
+    PT_period = 0u;
     ce_lua_stop(&RT);
+    return n;
+}
+
+static void test_can_starve(void)
+{
+    static const int ngs[3] = { 2, 4, 12 };
+    int t, g, r;
+    unsigned n;
+
+    for (t = 0; t < 2; t++)
+        for (g = 0; g < 3; g++)
+            for (r = 1; r <= 2; r++) {
+                n = starve_run(t, ngs[g], r);
+                CHECK(n >= 7u);                     /* 80 ms: one tick per 10 ms, at most one period late */
+                t_mix_u32(n);
+            }
 }
 
 void test_lua(void)

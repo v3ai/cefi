@@ -550,16 +550,20 @@ static int h_start_cranking(lua_State *L)
 {
     ENV(L)->start_cranking = 1;
     /* rusEFI startCrankingEngine -> doStartCranking -> cancelStop(): the starter engaging
-       ends a stopEngine() window (the only place rusEFI cancels it) */
+       ends a stopEngine() window (the only place rusEFI cancels it). Deviation: rusEFI calls
+       cancelStop() only when the starter was not already engaged (!wasStarterEngaged); cefi
+       has no starter output, so every call counts as a new engagement. */
     ce_lua_stop_cancel(ce_lua_of(L));
     return 0;
 }
 
 static int h_stop_engine(lua_State *L)
 {
+    ce_lua *rt = ce_lua_of(L);
+
     /* rusEFI ShutdownController::stopEngine(): (re)starts the window */
-    (ce_lua_of(L)->stop_requested) = 1;
-    (ce_lua_of(L)->stop_t_us) = ce_lua_now(ce_lua_of(L));
+    rt->stop_requested = 1;
+    rt->stop_t_us = ce_lua_now(rt);
     return 0;
 }
 

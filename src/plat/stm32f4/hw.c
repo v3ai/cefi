@@ -235,24 +235,42 @@ void hw_timer_arm(void)
         TIM2_EGR = 1u << 1;
 }
 
-/* One-shot compare on TIM2 CC3 for the Lua time slice: hw_alarm(t) calls the callback from
-   the TIM2 interrupt when hw_us() reaches t, so a poll ends at its limit and not at the
-   next SysTick (which can be up to a tick late, ~10 ms on the HSI). */
-static void (*alarm_cb)(void);
+/* One-shot compare on TIM2 CC3 for the Lua time slice: hw_alarm(t) makes SysTick (priority
+   15, the callback of hw_systick_start) run when hw_us() reaches t, so a poll ends at its
+   limit and not at the next periodic SysTick (up to a tick late, ~10 ms on the HSI). The
+   TIM2 interrupt only clears its flag and pends SysTick, so Lua work never delays the
+   trigger or the output queue. */
+#define SCB_ICSR REG(0xE000ED04u)
 
-void hw_alarm_cb(void (*cb)(void))
+static uint32_t irq_save(void)
 {
-    alarm_cb = cb;
+    uint32_t pm;
+
+    __asm__ volatile ("mrs %0, primask\n\tcpsid i" : "=r" (pm) :: "memory");
+    return pm;
+}
+
+static void irq_restore(uint32_t pm)
+{
+    __asm__ volatile ("msr primask, %0" :: "r" (pm) : "memory");
 }
 
 void hw_alarm(uint32_t at)
 {
+    /* TIM2_DIER is also read-modify-written by the priority-2 interrupts (hw_timer_arm sets
+       and clears CC1IE, pwm_apply CC2IE): this thread-mode update must not be interrupted
+       between its load and store, or a CC1IE set by a crank edge in between would be
+       written back as 0 and the output-queue compare lost. PRIMASK is saved and restored
+       (not a plain cpsie), so a caller that already has interrupts off stays safe. */
+    uint32_t pm = irq_save();
+
     TIM2_DIER &= ~(1u << 3);
     TIM2_CCR3 = at;
     TIM2_SR = ~(1u << 3);
     TIM2_DIER |= 1u << 3;                          /* CC3IE */
     if (!ce_time_before(TIM2_CNT, at))             /* already due: fire now */
         TIM2_EGR = 1u << 3;
+    irq_restore(pm);
 }
 
 void TIM2_IRQHandler(void);
@@ -268,8 +286,7 @@ void TIM2_IRQHandler(void)
     if (sr & (1u << 3)) {                          /* CC3: the Lua slice alarm (one shot) */
         TIM2_SR = ~(1u << 3);
         TIM2_DIER &= ~(1u << 3);
-        if (alarm_cb != NULL)
-            alarm_cb();
+        SCB_ICSR = 1u << 26;                       /* PENDSTSET: ce_lua_timer_isr runs at priority 15 */
     }
     if (sr & (1u << 1)) {                          /* CC1: the engine output queue */
         TIM2_SR = ~(1u << 1);

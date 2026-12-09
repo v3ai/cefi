@@ -493,7 +493,6 @@ int main(void)
     lua.lcfg.script = ce_lua_script;
     ce_lua_use_timer(&lua.rt, 1);          /* the count hook costs +66% run time: arm it only when due */
     lua.rt.host.alarm = lua_alarm;         /* the slice ends at its limit: a one-shot TIM2 compare */
-    hw_alarm_cb(lua_tick_isr);
     hw_systick_start(lua_tick_isr);
 #endif
     ce_wbf_init(&wbf);

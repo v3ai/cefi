@@ -743,6 +743,7 @@ static void tick_done(ce_lua *rt, p_u32 now_us)
     if (rt->env.last_cycle_us > rt->env.max_cycle_us)
         rt->env.max_cycle_us = rt->env.last_cycle_us;
     rt->env.invocations++;
+    rt->tick_starved = 0;
     rt->next_tick_us = now_us + (p_u32)rt->env.tick_period_us;
 }
 
@@ -761,16 +762,23 @@ static void poll_inner(ce_lua *rt, p_u32 now_us)
     rt->t_start = ce_lua_now(rt);       /* the slice of this poll */
     rt->limit_us = rt->host.now_us != NULL ? rt->cfg->poll_limit_us : 0u;
 
-    /* a job (tick or CAN callback) the last slice left suspended goes on first */
-    if (rt->job != 0) {
-        if (job_run(rt))
-            return;
-        if (rt->job == 2)
-            tick_done(rt, now_us);
-        rt->job = 0;
-    }
     /* not yet due: now before next_tick_us, compared modulo 2^32 without a signed cast */
     due = (p_u32)(now_us - rt->next_tick_us) <= 0x7FFFFFFFUL;
+    /* a job (tick or CAN callback) the last slice left suspended goes on first; a poll that
+       ends here while the tick is due counts as starving it (a CAN callback longer than a
+       slice yields at every slice end and would otherwise never let the tick start) */
+    if (rt->job != 0) {
+        if (job_run(rt)) {
+            if (due)
+                rt->tick_starved++;
+            return;
+        }
+        if (rt->job == 2) {
+            tick_done(rt, now_us);
+            due = 0;                    /* the tick just ended: the next one is a period away */
+        }
+        rt->job = 0;
+    }
     /* "First, process any pending can RX messages": frames wait in the ring while the slice
        is used up. Deviation: a steady burst that fills every slice would starve the tick
        for good (rusEFI drains the queue, then runs the tick, late); so a poll that ended
@@ -779,8 +787,11 @@ static void poll_inner(ce_lua *rt, p_u32 now_us)
     if (!(due && rt->tick_starved > 0)) {
         while (rt->rx_count > 0 && slice_left(rt)) {
             job_new(rt, 1);
-            if (ce_lua_can_begin(rt) && job_run(rt))
+            if (ce_lua_can_begin(rt) && job_run(rt)) {
+                if (due)
+                    rt->tick_starved++;
                 return;
+            }
             rt->job = 0;
         }
         if (rt->rx_count > 0 || !slice_left(rt)) {
