@@ -56,6 +56,9 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #ifndef BOARD_NTC_VSUP_MV
 #define BOARD_NTC_VSUP_MV 5000
 #endif
+#if BOARD_NTC_VSUP_MV > 5000 || BOARD_NTC_PULLUP > 80000
+#error "BOARD_NTC_VSUP_MV must be <= 5000 and BOARD_NTC_PULLUP <= 80000"
+#endif
 #ifndef BOARD_LEDS_INVERTED
 #define BOARD_LEDS_INVERTED 0
 #endif

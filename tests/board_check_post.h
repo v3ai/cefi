@@ -65,3 +65,6 @@
 #ifndef BOARD_NTC_VSUP_MV
 #define BOARD_NTC_VSUP_MV 5000
 #endif
+#if BOARD_NTC_VSUP_MV > 5000 || BOARD_NTC_PULLUP > 80000
+#error "BOARD_NTC_VSUP_MV must be <= 5000 and BOARD_NTC_PULLUP <= 80000"
+#endif

@@ -430,6 +430,19 @@ static void check_curve(const curve *k, long pu)
     }
 }
 
+/* the loaded front end of miata-ecus (2302 ohm behind 4262 mV): vth * R / (R + pu) */
+static void test_etype_thevenin(void)
+{
+    ce_cfg_defaults(&c);
+    CHECK(ce_etype_apply(&c, 10, board_none, 2302, 4262));
+    EQ(c.clt_mv[14], 3730);   /* -20 C, 16150 ohm */
+    EQ(c.clt_mv[9], 1420);    /* 40 C, 1150 ohm */
+    EQ(c.clt_mv[5], 534);     /* 80 C, 330 ohm */
+    /* out-of-range sources are clamped, not wrapped */
+    CHECK(ce_etype_apply(&c, 10, board_none, 4000000000u, 60000u));
+    CHECK(c.clt_mv[9] >= 0 && c.clt_mv[9] <= 5000);
+}
+
 static void test_etype_ntc(void)
 {
     static const curve cv[] = {
@@ -1072,6 +1085,7 @@ void test_etype(void)
 
     /* thermistor curves (rusEFI source lines in ce_etype.c) */
     test_etype_ntc();
+    test_etype_thevenin();
     test_etype_set();
     test_etype_explicit();
     test_etype_coverage();

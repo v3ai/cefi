@@ -820,8 +820,12 @@ static void front_end(const row *r, unsigned board_pullup, unsigned board_vsup_m
                       p_u32 *pu, p_u32 *vth)
 {
     if (board_pullup) {
-        *pu = board_pullup;
+        /* the documented range (ce_etype.h) is enforced: ntc_mv's 32-bit arithmetic and the
+           p_s16 result need vth <= 5000 and pu <= 80000 */
+        *pu = board_pullup > 80000u ? 80000u : board_pullup;
         *vth = board_vsup_mv ? board_vsup_mv : 5000u;
+        if (*vth > 5000u)
+            *vth = 5000u;
     } else {
         *pu = r->pu ? r->pu : 2700u;
         *vth = 5000u;
@@ -917,13 +921,11 @@ int ce_etype_preset(ce_cfg *c, int engine_type, unsigned board_pullup, unsigned 
         c->tps_v0 = r->tps0;
         c->tps_v1 = r->tps1;
     }
-    if ((s & S_CLT) && r->clt_c)
-        {
+    if ((s & S_CLT) && r->clt_c) {
         front_end(r, board_pullup, board_vsup_mv, &pu, &vth);
         apply_curve(c->clt_mv, c->clt_t, r->clt_c, pu, vth);
     }
-    if ((s & S_IAT) && r->iat_c)
-        {
+    if ((s & S_IAT) && r->iat_c) {
         front_end(r, board_pullup, board_vsup_mv, &pu, &vth);
         apply_curve(c->iat_mv, c->iat_t, r->iat_c, pu, vth);
     }
