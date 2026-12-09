@@ -13,8 +13,11 @@
  *  - The "ignition switch off" cut is applied when ignition_on is false, as in rusEFI's
  *    production build (rusEFI skips it in unit tests, where nothing sets the switch):
  *    callers without a switch pass ignition_on = 1.
- *  - Settings are floats (rusEFI: scaled integers); setRpmTableBin defaults are computed
- *    in float and not quantised to the byte scale of the oil pressure bins.
+ *  - Settings are floats (rusEFI: scaled integers); the oil pressure bins default to
+ *    setRpmTableBin (default_base_engine.cpp:612) via ce_pr_rpm_bin, not quantised to the
+ *    byte scale of the stored bins. Defaults follow rusEFI at 4185dc5, including the
+ *    300 kPa / 20 kPa boost cut (BoostController::setDefaultConfiguration) and
+ *    isCylinderCleanupEnabled = true.
  *  - Level-triggered cuts and the latched ones (fatal error, ETB jam) are kept exactly:
  *    ce_limp_fatal_error() and ce_limp_report_etb_jammed() latch until reboot. */
 #include "ce_limp.h"
@@ -38,25 +41,6 @@ static void clr_clear(ce_clearable *c, int reason)
     }
 }
 
-/* efiRound(x, 50): round to the nearest multiple of 50 */
-static float round_to(float v, float step)
-{
-    float k = v / step;
-    return (float)ce_f2i_round(k) * step;
-}
-
-static void set_rpm_bin(float *a, int size, float idle, float top)
-{
-    int i;
-    float step;
-    a[0] = idle - 150.0f;
-    step = round_to((top - idle) / (float)(size - 2), 50.0f) - 150.0f;
-    for (i = 1; i < size - 1; i++) {
-        a[i] = idle + step * (float)(i - 1);
-    }
-    a[size - 1] = top;
-}
-
 void ce_limp_cfg_defaults(ce_limp_cfg *c)
 {
     int i;
@@ -76,14 +60,14 @@ void ce_limp_cfg_defaults(ce_limp_cfg *c)
     for (i = 0; i < CE_LIMP_CLT_N; i++) {
         c->clt_limit_rpm[i] = 0.0f;
     }
-    c->boost_cut_pressure = 0.0f;
-    c->boost_cut_hyst = 0.0f;
+    c->boost_cut_pressure = 300.0f;   /* BoostController::setDefaultConfiguration */
+    c->boost_cut_hyst = 20.0f;
     c->min_oil_after_start = 0.0f;
     c->enable_oil_protect = 0;
-    c->min_oil_timeout = 0.5f;
+    c->min_oil_timeout = 0.5f;      /* default_base_engine.cpp:611 */
     c->max_oil_timeout = 0.0f;
-    set_rpm_bin(c->min_oil_bins, CE_LIMP_OILMIN_N, 800.0f, 7000.0f);
-    set_rpm_bin(c->max_oil_bins, CE_LIMP_OILMAX_N, 800.0f, 7000.0f);
+    ce_pr_rpm_bin(c->min_oil_bins, CE_LIMP_OILMIN_N);    /* setRpmTableBin */
+    ce_pr_rpm_bin(c->max_oil_bins, CE_LIMP_OILMAX_N);
     for (i = 0; i < CE_LIMP_OILMIN_N; i++) {
         c->min_oil_values[i] = 0.0f;
     }
@@ -93,7 +77,7 @@ void ce_limp_cfg_defaults(ce_limp_cfg *c)
     c->inj_duty_instant = 110.0f;
     c->inj_duty_sustained = 96.0f;
     c->inj_duty_sustained_timeout = 0.5f;
-    c->cylinder_cleanup = 0;
+    c->cylinder_cleanup = 1;        /* engine_configuration.cpp: isCylinderCleanupEnabled */
     c->kick_start_cranking = 0;
     c->gdi_t_hold_tot = 0.0f;
 }

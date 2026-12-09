@@ -11,6 +11,12 @@
  *    the gppwm channel reads), time is p_u32 microseconds (ce_prot.h).
  *  - Tables are float arrays (rusEFI: scaled integer storage), table axes are passed
  *    as float bins; gear numbers are ints.
+ *  - Traction control: rusEFI stores tractionControlSlipBins as uint16 (autoscale 0.01)
+ *    and Map3D multiplies the slip by 100 before the bin search; here the bins are floats
+ *    (0.95f, ...) and the slip is compared as is, so at a bin edge the fraction can differ
+ *    from rusEFI by one float ULP, and the defaults are not quantised to 0.01.
+ *  - Launch: the shift torque reduction settings are read through cfg->trq (the real
+ *    ce_trq_cfg), not copied.
  *  - Launch: the isSwitchActivated / isClutchActivated / isBrakePedalActivated /
  *    isValidInputPin telemetry bits are not kept.
  *  - Antilag: an invalid activation mode sets invalid_mode instead of criticalError();
@@ -41,9 +47,7 @@ void ce_launch_cfg_defaults(ce_launch_cfg *c)
     c->enable_retard = 0;
     c->timing_retard = 0.0f;
     c->smooth_retard = 0;
-    c->tr_enabled = 0;
-    c->tr_mode = CE_TRQ_BUTTON;
-    c->tr_arming_rpm = 0.0f;
+    c->trq = 0;
 }
 
 void ce_launch_init(ce_launch *l)
@@ -99,8 +103,8 @@ p_bool ce_launch_inside_tps(const ce_launch_cfg *c, const ce_launch_in *in)
 int ce_launch_rpm_condition(const ce_launch_cfg *c, float rpm)
 {
     int pre_launch_rpm;
-    if (c->activation_mode == CE_LAUNCH_SWITCH && c->tr_mode == CE_TRQ_LAUNCH &&
-        c->tr_enabled && c->tr_arming_rpm <= rpm) {
+    if (c->activation_mode == CE_LAUNCH_SWITCH && c->trq != 0 &&
+        c->trq->mode == CE_TRQ_LAUNCH && c->trq->enabled && c->trq->arming_rpm <= rpm) {
         /* Shift Torque Reduction shares the launch button (rusEFI #5608) */
         return CE_LC_NOT_MET;
     }
@@ -144,7 +148,8 @@ int ce_launch_condition(ce_launch *l, const ce_launch_cfg *c, const ce_launch_in
 p_bool ce_launch_owns_shared_trigger(const ce_launch *l, const ce_launch_cfg *c)
 {
     /* SWITCH_INPUT_LAUNCH + LAUNCH_BUTTON has its own rpm guard and is excluded */
-    p_bool same = c->activation_mode == CE_LAUNCH_CLUTCH && c->tr_mode == CE_TRQ_CLUTCH_DOWN;
+    p_bool same = c->activation_mode == CE_LAUNCH_CLUTCH && c->trq != 0 &&
+                c->trq->mode == CE_TRQ_CLUTCH_DOWN;
     return same && c->enabled && c->rpm_threshold > 0.0f && l->is_launch_latched;
 }
 

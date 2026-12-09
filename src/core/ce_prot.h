@@ -71,9 +71,9 @@ float ce_pr_interp3d(const float *table, const float *row_bins, int nrows, float
 float ce_pr_clampf(float lo, float v, float hi);
 
 /* ---- default axis helpers (table_helper.h, efilib.cpp) */
-/* efiRound: round to a multiple of precision (halves away from zero, no -0) */
+/* efiRound: precision 0 returns the value unchanged (rusEFI asserts); round to a multiple of precision (halves away from zero, no -0) */
 float ce_pr_efi_round(float value, float precision);
-/* setLinearCurve(array, from, to, precision): n points from..to, each efiRounded */
+/* setLinearCurve(array, from, to, precision): n >= 2 (n == 1 writes only from); n points from..to, each efiRounded */
 void  ce_pr_linear_curve(float *a, int n, float from, float to, float precision);
 /* setRpmTableBin: 800..7000 rpm axis, first cell 650 (setRpmBin special case) */
 void  ce_pr_rpm_bin(float *a, int n);

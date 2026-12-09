@@ -738,8 +738,6 @@ static void limp_misc(void)
     for (i = 0; i < CE_LIMP_OILMIN_N; i++) {
         mix_f(m.c.min_oil_bins[i]);
     }
-    FEQ(m.c.rpm_hard_limit, 7000.0f);
-    FEQ(m.c.inj_duty_sustained, 96.0f);
 }
 
 /* ================================================================================ launch */
@@ -975,9 +973,9 @@ static void launch_tests(void)
             a.c.enabled = 1; a.c.activation_mode = CE_LAUNCH_CLUTCH; a.c.rpm = 4000;
             a.c.rpm_window = 0; a.c.speed_threshold = 0.0f; a.c.tps_threshold = 0.0f;
             a.c.rpm_threshold = 2000.0f;
-            a.c.tr_enabled = 1; a.c.tr_mode = CE_TRQ_CLUTCH_DOWN; a.c.tr_arming_rpm = 3800.0f;
             tc.enabled = 1; tc.mode = CE_TRQ_CLUTCH_DOWN; tc.arming_rpm = 3800.0f;
             tc.arming_app = 0.0f; tc.limit_time = 0; tc.activation_temp = 60.0f;
+            a.c.trq = &tc;
             a.in.tps_valid = 1; a.in.tps = 5.0f;
             ti.app_valid = 1; ti.app = 5.0f; ti.clt = 90.0f;
             if (pass == 0) {
@@ -2264,8 +2262,85 @@ static void defaults_tests(void)
         FEQ(qc.retard_x_bins[i], 0.0f);
     }
     ce_ltft_cfg_defaults(&lc);
+    /* default_base_engine.cpp:354 then default_fuel.cpp setDefaultLtftSettings */
     TRUE_(lc.enabled);
-    TRUE_(lc.correction_enabled);
+    FALSE_(lc.correction_enabled);
+    FEQ(lc.deadband, 0.5f);
+    FEQ(lc.max_add, 12.5f); FEQ(lc.max_remove, 12.5f);
+    FEQ(lc.time_constant[CE_FT_IDLE], 3000.0f);
+    FEQ(lc.time_constant[CE_FT_OVERRUN], 1500.0f);
+    FEQ(lc.time_constant[CE_FT_POWER], 30.0f);
+    FEQ(lc.time_constant[CE_FT_CRUISE], 300.0f);
+    /* limp: default_base_engine.cpp, default_fuel.cpp, engine_configuration.cpp,
+       boost_control.cpp */
+    {
+        ce_limp_cfg lmc;
+        static const float clt_bins[4] = { -20.0f, 0.0f, 40.0f, 80.0f };
+        ce_limp_cfg_defaults(&lmc);
+        TRUE_(lmc.is_injection_enabled); TRUE_(lmc.is_ignition_enabled);
+        FALSE_(lmc.use_clt_rpm_limit);
+        FEQ(lmc.rpm_hard_limit, 7000.0f); FEQ(lmc.rpm_hard_limit_hyst, 50.0f);
+        TRUE_(lmc.cut_fuel_on_hard_limit); TRUE_(lmc.cut_spark_on_hard_limit);
+        FEQ(lmc.soft_limit_retard, 4.0f); FEQ(lmc.soft_limit_fuel_added, 0.0f);
+        for (i = 0; i < CE_LIMP_CLT_N; i++) {
+            FEQ(lmc.clt_limit_bins[i], clt_bins[i]); FEQ(lmc.clt_limit_rpm[i], 0.0f);
+        }
+        FEQ(lmc.boost_cut_pressure, 300.0f); FEQ(lmc.boost_cut_hyst, 20.0f);
+        FEQ(lmc.min_oil_after_start, 0.0f); FALSE_(lmc.enable_oil_protect);
+        FEQ(lmc.min_oil_timeout, 0.5f); FEQ(lmc.max_oil_timeout, 0.0f);
+        {
+            float b[CE_LIMP_OILMIN_N];
+            ce_pr_rpm_bin(b, CE_LIMP_OILMIN_N);
+            for (i = 0; i < CE_LIMP_OILMIN_N; i++) {
+                FEQ(lmc.min_oil_bins[i], b[i]); FEQ(lmc.min_oil_values[i], 0.0f);
+            }
+            ce_pr_rpm_bin(b, CE_LIMP_OILMAX_N);
+            for (i = 0; i < CE_LIMP_OILMAX_N; i++) {
+                FEQ(lmc.max_oil_bins[i], b[i]); FEQ(lmc.max_oil_values[i], 0.0f);
+            }
+        }
+        FEQ(lmc.inj_duty_instant, 110.0f); FEQ(lmc.inj_duty_sustained, 96.0f);
+        FEQ(lmc.inj_duty_sustained_timeout, 0.5f);
+        TRUE_(lmc.cylinder_cleanup); FALSE_(lmc.kick_start_cranking);
+        FEQ(lmc.gdi_t_hold_tot, 0.0f);
+    }
+    /* launch: engine_configuration.cpp:505-511, MIN_launchTpsThreshold = 3 */
+    {
+        ce_launch_cfg lc2;
+        ce_launch_cfg_defaults(&lc2);
+        FALSE_(lc2.enabled); EQ(lc2.activation_mode, CE_LAUNCH_SWITCH);
+        FEQ(lc2.speed_threshold, 30.0f); FEQ(lc2.tps_threshold, 3.0f);
+        EQ(lc2.rpm, 3000); EQ(lc2.rpm_window, 500);
+        FEQ(lc2.rpm_threshold, 0.0f); EQ(lc2.corrections_end_rpm, 0);
+        FEQ(lc2.initial_cut_pct, 0.0f); FEQ(lc2.final_cut_pct, 0.0f);
+        FALSE_(lc2.spark_cut_enable); FALSE_(lc2.fuel_cut_enable);
+        FEQ(lc2.fuel_adder_pct, 0.0f); FALSE_(lc2.enable_retard);
+        FEQ(lc2.timing_retard, 0.0f); FALSE_(lc2.smooth_retard);
+        TRUE_(lc2.trq == 0);
+    }
+    /* nitrous: engine_configuration_defaults.h NITROUS_* */
+    {
+        ce_nos_cfg nc;
+        ce_nos_cfg_defaults(&nc);
+        FALSE_(nc.enabled); EQ(nc.arming_method, CE_NOS_SWITCH);
+        EQ(nc.lua_gauge_meaning, CE_NOS_LOWER); FEQ(nc.lua_gauge_arming_value, 0.0f);
+        FEQ(nc.min_speed, 0.0f); FEQ(nc.min_tps, 80.0f); FEQ(nc.min_clt, 60.0f);
+        FEQ(nc.max_map, 0.0f); FEQ(nc.max_afr, 14.0f);
+        FEQ(nc.activation_rpm, 4000.0f); FEQ(nc.deactivation_rpm, 7000.0f);
+        FEQ(nc.deactivation_rpm_window, 500.0f);
+        FEQ(nc.fuel_adder_pct, 0.0f); FEQ(nc.ignition_retard, 0.0f);
+    }
+    /* DFCO: default_fuel.cpp setDefaultFuelCutParameters; the rest is not set (zero) */
+    {
+        ce_dfco_cfg dc;
+        ce_dfco_cfg_defaults(&dc);
+        FALSE_(dc.enabled); FALSE_(dc.requires_gear);
+        FEQ(dc.clt, 60.0f); FEQ(dc.map, 30.0f); FEQ(dc.tps, 2.0f);
+        FEQ(dc.rpm_high, 1500.0f); FEQ(dc.rpm_low, 1300.0f);
+        FEQ(dc.vss_high, 0.0f); FEQ(dc.vss_low, 0.0f); FEQ(dc.delay, 0.0f);
+        FEQ(dc.retard_deg, 0.0f); FEQ(dc.retard_ramp_in, 0.0f);
+        FEQ(dc.sm_decel_rate, 0.0f);
+    }
     /* setLinearCurve / efiRound / setRpmTableBin themselves */
     {
         float a[4];

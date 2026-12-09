@@ -16,16 +16,17 @@
 
 void ce_ltft_cfg_defaults(ce_ltft_cfg *c)
 {
-    int i;
-    /* default_base_engine.cpp: ltft.enabled = ltft.correctionEnabled = true */
+    /* default_base_engine.cpp sets enabled = correctionEnabled = true, then
+       setDefaultLtftSettings (default_fuel.cpp, run later) turns correction off */
     c->enabled = 1;
-    c->correction_enabled = 1;
-    c->deadband = 0.0f;
-    c->max_add = 0.0f;
-    c->max_remove = 0.0f;
-    for (i = 0; i < CE_LTFT_REGIONS; i++) {
-        c->time_constant[i] = 0.0f;
-    }
+    c->correction_enabled = 0;
+    c->deadband = 0.5f;
+    c->max_add = 12.5f;
+    c->max_remove = 12.5f;
+    c->time_constant[CE_FT_IDLE] = 3000.0f;
+    c->time_constant[CE_FT_OVERRUN] = 1500.0f;
+    c->time_constant[CE_FT_POWER] = 30.0f;
+    c->time_constant[CE_FT_CRUISE] = 300.0f;
 }
 
 void ce_ltft_state_reset(ce_ltft_state *s)

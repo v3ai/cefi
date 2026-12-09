@@ -53,10 +53,9 @@ typedef struct ce_launch_cfg {
     p_bool enable_retard;           /* enableLaunchRetard */
     float  timing_retard;           /* launchTimingRetard, absolute deg */
     p_bool smooth_retard;           /* launchSmoothRetard */
-    /* torque reduction settings the launch controller looks at */
-    p_bool tr_enabled;              /* torqueReductionEnabled */
-    int    tr_mode;                 /* torqueReductionActivationMode */
-    float  tr_arming_rpm;           /* torqueReductionArmingRpm */
+    /* the shift torque reduction settings the launch controller looks at (enabled, mode,
+       arming rpm): points at the one real config, NULL = torque reduction off */
+    const struct ce_trq_cfg *trq;
 } ce_launch_cfg;
 
 typedef struct ce_launch_in {

@@ -142,14 +142,25 @@ p_bool ce_tmr_has_s(const ce_tmr *t, p_u32 now_us, float s)
    range); the interpolation is rusEFI's interpolate(): a * x + b. */
 float ce_pr_efi_round(float value, float precision)
 {
-    float r = (float)ce_f2i_round(value / precision) * precision;
+    float r;
+    if (ce_pr_is0(precision)) {
+        return value;                   /* rusEFI asserts; no division by zero here */
+    }
+    r = (float)ce_f2i_round(value / precision) * precision;
     return ce_pr_is0(r) ? 0.0f : r;     /* fixNegativeZero */
 }
 
 void ce_pr_linear_curve(float *a, int n, float from, float to, float precision)
 {
     int i;
-    float k = (to - from) / (float)(n - 1);
+    float k;
+    if (n < 2) {                        /* rusEFI: size >= 2; here only "from" is written */
+        if (n == 1) {
+            a[0] = ce_pr_efi_round(from, precision);
+        }
+        return;
+    }
+    k = (to - from) / (float)(n - 1);
     for (i = 0; i < n; i++) {
         a[i] = ce_pr_efi_round(k * (float)i + from, precision);
     }
