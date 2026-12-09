@@ -492,6 +492,10 @@ void ce_cfg_encode(const ce_cfg *c, unsigned char *page);
 void ce_cfg_defaults(ce_cfg *c);
 /* NULL if the tune is usable, else a short reason (bins not ascending, ...) */
 const char *ce_cfg_check(const ce_cfg *c);
+/* the same with the two-stroke / no-sync trigger settings (ce_trig.h), which are not on
+   the tune page yet; ce_cfg_check is this with ce_tsk_defaults */
+struct ce_tsk_cfg;
+const char *ce_cfg_check_tsk(const ce_cfg *c, const struct ce_tsk_cfg *tsk);
 
 /* The page layout. tune_layout (offset 4092) and year_preset (4094) never move.
    Bump CE_CFG_LAYOUT when a field moves or changes meaning; a field added in free space

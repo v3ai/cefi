@@ -286,6 +286,14 @@ static const char *check_ranges(const ce_cfg *c)
 
 const char *ce_cfg_check(const ce_cfg *c)
 {
+    ce_tsk_cfg k;
+
+    ce_tsk_defaults(&k);
+    return ce_cfg_check_tsk(c, &k);
+}
+
+const char *ce_cfg_check_tsk(const ce_cfg *c, const ce_tsk_cfg *tsk)
+{
     const char *why;
 
     ce_cfg_unused();
@@ -298,8 +306,8 @@ const char *ce_cfg_check(const ce_cfg *c)
         const char *m;
         ce_tcam_cfg k;
         ce_tcam_cfg_tune(&k, c);
-        m = ce_trigrf_check(c->trig_rusefi, c->trig_rf_cam, c->trig_rf_teeth,
-                            c->trig_rf_skip, c->cylinders, &k);
+        m = ce_trigrf_check_tsk(c->trig_rusefi, c->trig_rf_cam, c->trig_rf_teeth,
+                                c->trig_rf_skip, c->cylinders, &k, tsk);
         if (m)
             return m;
     }

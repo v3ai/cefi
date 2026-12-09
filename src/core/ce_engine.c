@@ -24,19 +24,36 @@ const int ce_och_nfields = (int)(sizeof(ce_och_fields) / sizeof(ce_och_fields[0]
 void ce_engine_reload(ce_engine *e, const ce_cfg *cfg)
 {
     p_bool ss = e->trig.rf.self_stim;
+    ce_tsk_cfg k = e->tsk;
 
-    ce_engine_init(e, cfg);
+    ce_engine_init_tsk(e, cfg, &k);
     e->trig.rf.self_stim = ss;
 }
 
 void ce_engine_init(ce_engine *e, const ce_cfg *cfg)
 {
+    ce_tsk_cfg k;
+
+    ce_tsk_defaults(&k);
+    ce_engine_init_tsk(e, cfg, &k);
+}
+
+/* the engine cycle of the trigger in use, cdeg (rusEFI: getEngineCycle(operation mode)) */
+static p_s32 ecyc(const ce_engine *e)
+{
+    return e->trig.type == CE_TRIG_RUSEFI && e->trig.rf.ok ? e->trig.rf.cyc : CE_CYCLE;
+}
+
+void ce_engine_init_tsk(ce_engine *e, const ce_cfg *cfg, const ce_tsk_cfg *tsk)
+{
     int i;
     unsigned char *b = (unsigned char *)e;
+    ce_tsk_cfg tk = *tsk;
 
     for (i = 0; i < (int)sizeof(*e); i++)
         b[i] = 0;
     e->cfg = cfg;
+    e->tsk = tk;
     ce_q_init(&e->q);
     ce_trig_init(&e->trig, cfg->trigger_type, (p_s32)cfg->trigger_offset * 10L,
                  (p_s32)cfg->cam_sync_angle * 10L,
@@ -46,12 +63,12 @@ void ce_engine_init(ce_engine *e, const ce_cfg *cfg)
         ce_trig_shape(&e->trig, cfg->trig_shape);
     if (cfg->trigger_type == CE_TRIG_RUSEFI) {
         ce_tcam_cfg k;                    /* the cam inputs: engine phase, VVT position */
-        (void)ce_trig_rusefi(&e->trig, cfg->trig_rusefi, cfg->trig_rf_cam, cfg->trig_rf_teeth,
-                             cfg->trig_rf_skip);
+        (void)ce_trig_rusefi_tsk(&e->trig, cfg->trig_rusefi, cfg->trig_rf_cam,
+                                 cfg->trig_rf_teeth, cfg->trig_rf_skip, &e->tsk);
         ce_tcam_cfg_tune(&k, cfg);
         ce_trigrf_cams(&e->trig, &k, cfg->cylinders);
     }
-    e->tune_ok = ce_cfg_check(cfg) == 0;
+    e->tune_ok = ce_cfg_check_tsk(cfg, &e->tsk) == 0;
     e->baro10 = 1013;
     e->bench.out = -1;
     e->key_on = 1;
@@ -421,6 +438,7 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     g->dead_us = (p_u32)ce_clamp(ce_interp1(c->dead_bins, c->dead, 8, e->vbat), 0L, 10000L);
     g->inj_end = ce_interp2(c->phase_rpm, 8, c->phase_map, 8, c->inj_phase, (p_s32)rpm, load) * 10L;
     g->ncyl = c->cylinders >= 1 && c->cylinders <= CE_NCYL_MAX ? c->cylinders : 0;
+    g->cyc = ecyc(e);
     for (i = 0; i < CE_NCYL_MAX; i++) {
         g->cyl_fuel[i] = c->cyl_fuel[i];
         g->fire[i] = 0;
@@ -431,7 +449,8 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
         if (cyl < 0 || cyl >= g->ncyl)
             cyl = i;                      /* the tune check refuses this; stay safe */
         g->fire[i] = cyl;
-        g->tdc[cyl] = (p_s32)(((p_s32)i * CE_CYCLE) / (p_s32)g->ncyl);
+        /* rusEFI: the cylinders are spread over getEngineCycle: 360 degrees on a two-stroke */
+        g->tdc[cyl] = (p_s32)(((p_s32)i * g->cyc) / (p_s32)g->ncyl);
     }
 
     /* rev limits: the coolant curve, a soft retard below it, launch and no-lift shift */
@@ -714,14 +733,15 @@ static void schedule_inj(ce_engine *e, int out, p_s32 tdc, p_s32 evp, p_s32 a, p
 static void schedule_knock(ce_engine *e, int cyl, p_s32 a, p_s32 win, p_u32 t0, const tscale *sc)
 {
     const ce_targets *g = &e->cur;
-    p_s32 d = ce_wrap(g->tdc[cyl] + g->knock_start - a, CE_CYCLE);
+    p_s32 d = ce_wrap(g->tdc[cyl] + g->knock_start - a, ecyc(e));
     p_u32 ton;
     p_u32 bit = (p_u32)1 << cyl;
 
     if (d >= win)
         return;
     ton = t0 + ang_us(d, sc);
-    if ((e->knock_seen & bit) && ce_time_since(ton, e->knock_last[cyl]) < ang_us(CE_REV, sc))
+    /* one window per half cycle (a crank turn on a four-stroke) */
+    if ((e->knock_seen & bit) && ce_time_since(ton, e->knock_last[cyl]) < ang_us(ecyc(e) / 2, sc))
         return;
     e->knock_seen |= bit;
     e->knock_last[cyl] = ton;
@@ -757,24 +777,29 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
     const ce_targets *g = &e->cur;
     const ce_trig *t = &e->trig;
     int n = g->ncyl, i, c, mode = g->ign_mode;
-    p_s32 evp, a, trim, dwa = us_ang(g->dwell_us, sc), dwm;
+    p_s32 evp, a, trim, dwa = us_ang(g->dwell_us, sc), dwm, cyc = ecyc(e);
 
+    /* two-stroke: the cycle is one crank turn, so each cylinder's own coil fires once per
+       turn: coil on plug whatever the mode (no pairs 360 degrees apart to waste a spark
+       on; rusEFI: useOddFireWastedSpark is off on a two-stroke) */
+    if (cyc != CE_CYCLE && mode != CE_IGN_SINGLE)
+        mode = CE_IGN_COP;
     if (mode == CE_IGN_COP && !full)
         mode = CE_IGN_WASTED;             /* until the cam has been seen */
     if (mode == CE_IGN_SINGLE) {
         if (!full && (n & 1))
             return;
-        evp = CE_CYCLE / n;
+        evp = cyc / n;
         dwm = smin(dwa, evp * 4 / 10);
         trim = g->cyl_adv[0];
         for (i = 1; i < n; i++)
             trim = smin(trim, g->cyl_adv[i]);
         schedule_coil(e, CE_OUT_IGN(0), 0, g->adv + trim, evp, ce_wrap(t->angle, evp), win, t0, sc, dwm);
     } else if (mode == CE_IGN_COP) {
-        a = ce_wrap(t->angle, CE_CYCLE);
-        dwm = smin(dwa, CE_CYCLE * 4 / 10);
+        a = ce_wrap(t->angle, cyc);
+        dwm = smin(dwa, cyc * 4 / 10);
         for (c = 0; c < n; c++)
-            schedule_coil(e, CE_OUT_IGN(c), g->tdc[c], g->adv + g->cyl_adv[c], CE_CYCLE, a, win, t0, sc, dwm);
+            schedule_coil(e, CE_OUT_IGN(c), g->tdc[c], g->adv + g->cyl_adv[c], cyc, a, win, t0, sc, dwm);
     } else if (!(n & 1)) {
         a = ce_wrap(t->angle, CE_REV);
         dwm = smin(dwa, CE_REV * 4 / 10);
@@ -797,6 +822,7 @@ static void schedule(ce_engine *e)
     p_s32 win = t->next - t->angle, evp, a, pwa = 0;
     p_u32 last_pw = 0xFFFFFFFFUL;
     int full = t->sync == CE_SYNC_FULL, c, n = g->ncyl;
+    p_s32 cyc = ecyc(e);
 
     if (rev == 0u || win <= 0 || n < 1)
         return;
@@ -806,7 +832,7 @@ static void schedule(ce_engine *e)
 
     /* knock windows, per cylinder (needs the 720-degree position) */
     if (g->knock && full) {
-        a = ce_wrap(t->angle, CE_CYCLE);
+        a = ce_wrap(t->angle, cyc);
         for (c = 0; c < n; c++)
             schedule_knock(e, c, a, win, t0, sc);
     }
@@ -816,7 +842,12 @@ static void schedule(ce_engine *e)
        half sync always batch. */
     if (g->fuel_cut)
         return;
-    if (g->inj_mode == CE_INJ_SEQ && full && !g->cranking) {
+    if (cyc != CE_CYCLE) {
+        /* two-stroke: one squirt per cylinder per turn is the whole cycle's fuel (not
+           the half of it a four-stroke batch squirt carries) */
+        evp = cyc;
+        base = g->cranking ? g->crank_us : g->seq_us;
+    } else if (g->inj_mode == CE_INJ_SEQ && full && !g->cranking) {
         evp = CE_CYCLE;
         base = g->seq_us;
     } else {

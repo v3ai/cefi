@@ -18,8 +18,20 @@
 #define RF_OK        0
 #define RF_TYPE      1     /* no such rusEFI trigger type */
 #define RF_SHAPE     2     /* the shape has a definition error or cannot sync */
-#define RF_TWOSTROKE 3     /* cefi runs four-stroke engines only */
+#define RF_TWOSTROKE 3     /* a two-stroke shape, and the tune is not a two-stroke engine */
 #define RF_NOREF     4     /* no one place in the shape to sync on */
+#define RF_FOURSHAPE 5     /* a two-stroke engine, and the shape is a four-stroke one */
+
+void ce_tsk_defaults(ce_tsk_cfg *k)
+{
+    k->two_stroke = 0u;         /* rusEFI: twoStroke = false */
+    k->allow_no_sync = 0u;      /* cefi's behaviour so far */
+}
+
+static int cycle_cd(const ce_tw *s)
+{
+    return s->mode == CE_OM_TWO_STROKE ? (int)CE_REV : (int)CE_CYCLE;
+}
 
 /* the edges of one shape cycle the decoder looks at for its sync point (rusEFI:
    TriggerDecoderBase::decodeTriggerEvent's considerEventForGap) */
@@ -40,15 +52,19 @@ static int sync_edges(const ce_tw *s)
 /* rusEFI: applyShapesConfiguration up to calculateTriggerSynchPoint. The sync point
    search runs at 100 ticks per microsecond, as rusEFI's unit tests and the trigger
    export (test_tws.c, trigdump.c) do. */
-static int build(ce_tw *s, ce_tdec *d, int type, int on_cam, int total, int skipped)
+static int build(ce_tw *s, ce_tdec *d, int type, int on_cam, int total, int skipped,
+                 const ce_tsk_cfg *k)
 {
-    int size;
+    int size, om;
 
     if (type < 0 || type >= CE_TT_COUNT || on_cam < 0 || on_cam > 1)
         return RF_TYPE;
     ce_tw_reset(s);
-    /* rusEFI: lookupOperationMode() (twoStroke is not a cefi setting) */
-    ce_tws_init(s, type, on_cam ? CE_OM_CAM : CE_OM_CRANK, total, skipped);
+    /* rusEFI: lookupOperationMode(): twoStroke gives TWO_STROKE, else the skipped wheel
+       on the cam or the crank. It feeds the shapes that may sit on either shaft; every
+       other shape has its own mode (doesTriggerImplyOperationMode). */
+    om = k->two_stroke ? CE_OM_TWO_STROKE : on_cam ? CE_OM_CAM : CE_OM_CRANK;
+    ce_tws_init(s, type, om, total, skipped);
     memset(d, 0, sizeof(*d));
     d->ticks_per_s = 100000000UL;
     d->trigger_type = type;
@@ -57,15 +73,22 @@ static int build(ce_tw *s, ce_tdec *d, int type, int on_cam, int total, int skip
     size = ce_tw_size(s);
     if (s->def_error || size <= 0)
         return RF_SHAPE;
-    if (s->mode == CE_OM_TWO_STROKE)
+    /* cefi: the engine cycle of the tune and of the shape must agree. rusEFI takes the
+       shape's own operation mode (getWheelOperationMode) whatever twoStroke says, and
+       would run a four-stroke shape on a two-stroke engine; cefi refuses it. */
+    if (s->mode == CE_OM_TWO_STROKE && !k->two_stroke)
         return RF_TWOSTROKE;
+    if (s->mode != CE_OM_TWO_STROKE && k->two_stroke)
+        return RF_FOURSHAPE;
     /* cefi: a shape without isSynchronizationNeeded takes the first edge it looks at
        as its sync point, which is right only when there is one such edge per shape
        cycle. With more (rusEFI's shapeWithoutTdc shapes: N identical teeth, Mazda SOHC 4,
-       Toyota 3 tooth, BMW VANOS) the position is a guess among N; rusEFI runs them
-       (they are cam / VVT shapes, or a distributor's), cefi does not. The 2JZ shape is
-       for rusEFI's simulator only: its gap ratio of 2 recurs in the crank teeth. */
-    if ((!s->sync_needed && sync_edges(s) != 1) || type == CE_TT_2JZ_3_34_SIMULATION_ONLY)
+       Toyota 3 tooth, BMW VANOS) the position is a guess among N: rusEFI runs them (they
+       are cam / VVT shapes, or a distributor's), cefi only with allow_no_sync. The 2JZ
+       shape is for rusEFI's simulator only: its gap ratio of 2 recurs in the crank teeth;
+       with allow_no_sync it runs as rusEFI would run it. */
+    if (!k->allow_no_sync &&
+        ((!s->sync_needed && sync_edges(s) != 1) || type == CE_TT_2JZ_3_34_SIMULATION_ONLY))
         return RF_NOREF;
     /* rusEFI's eventAngles holds 2 * PWM_PHASE_MAX_COUNT events; every rusEFI shape
        fits, a custom wheel might not */
@@ -76,14 +99,26 @@ static int build(ce_tw *s, ce_tdec *d, int type, int on_cam, int total, int skip
 
 int ce_trig_rusefi(ce_trig *t, int type, int on_cam, int total, int skipped)
 {
+    ce_tsk_cfg k;
+
+    ce_tsk_defaults(&k);
+    return ce_trig_rusefi_tsk(t, type, on_cam, total, skipped, &k);
+}
+
+int ce_trig_rusefi_tsk(ce_trig *t, int type, int on_cam, int total, int skipped,
+                       const ce_tsk_cfg *k)
+{
     ce_trigrf *r = &t->rf;
     int i, j;
     float a;
     p_s32 cd, gap;
 
     r->ok = 0;
-    if (build(&r->s, &r->d, type, on_cam, total, skipped) != RF_OK)
+    r->k = *k;
+    if (build(&r->s, &r->d, type, on_cam, total, skipped, k) != RF_OK)
         return -1;
+    /* rusEFI: getEngineCycle(operation mode) */
+    r->cyc = (p_s32)cycle_cd(&r->s);
     r->size = ce_tw_size(&r->s);
     r->len = ce_tw_length(&r->s);
     /* rusEFI: getCrankDivider(getWheelOperationMode()): 1 for a cam-speed shape, 2 for
@@ -96,9 +131,9 @@ int ce_trig_rusefi(ce_trig *t, int type, int on_cam, int total, int skipped)
        wrapAngle(eventAngles[index] - tdcPosition())), in centidegrees, cefi's unit for
        angles in the scheduler; worked out here once rather than on every edge */
     for (i = 0; i < r->len; i++) {
-        a = ce_tw_wrap(r->fa.a[i] - r->s.tdc_position, CE_TW_CYCLE);
+        a = ce_tw_wrap(r->fa.a[i] - r->s.tdc_position, ce_tw_engine_cycle(r->s.mode));
         cd = ce_f2i_round(a * 100.0f);
-        r->ph[i] = cd >= CE_CYCLE ? cd - CE_CYCLE : cd;
+        r->ph[i] = cd >= r->cyc ? cd - r->cyc : cd;
     }
     /* rusEFI: findNextTriggerToothAngle looks for the next event at another angle.
        cefi: the next event the decoder reports, index + 1, or + 2 with
@@ -111,8 +146,8 @@ int ce_trig_rusefi(ce_trig *t, int type, int on_cam, int total, int skipped)
        angle (one event per cycle): the same event a cycle later. */
     j = r->s.only_rising ? 2 : 1;
     for (i = 0; i < r->len; i++) {
-        gap = ce_wrap(r->ph[(i + j) % r->len] - r->ph[i], CE_CYCLE);
-        r->nx[i] = gap != 0 ? gap : CE_CYCLE;
+        gap = ce_wrap(r->ph[(i + j) % r->len] - r->ph[i], r->cyc);
+        r->nx[i] = gap != 0 ? gap : r->cyc;
     }
     r->expect = 0;
     r->last_nx = 0;
@@ -359,7 +394,7 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
         map_cam(t, now);
         return CE_TRIG_NOTHING;
     }
-    t->period = sync == CE_SYNC_FULL ? CE_CYCLE : CE_REV;
+    t->period = sync == CE_SYNC_FULL ? r->cyc : CE_REV;
     t->angle = ce_wrap(r->ph[k] + t->offset, t->period);
     t->next = t->angle + r->nx[k];
     /* rusEFI: decodeMapCam runs after mainTriggerCallback: a phase it finds changes
@@ -376,21 +411,33 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
 static ce_tw chk_s;
 static ce_tdec chk_d;
 static int chk_have, chk_type, chk_cam, chk_total, chk_skip, chk_st, chk_div, chk_need2;
+static ce_tsk_cfg chk_k;
 
 const char *ce_trigrf_check(int type, int on_cam, int total, int skipped, int cylinders,
                             const ce_tcam_cfg *cams)
 {
+    ce_tsk_cfg k;
+
+    ce_tsk_defaults(&k);
+    return ce_trigrf_check_tsk(type, on_cam, total, skipped, cylinders, cams, &k);
+}
+
+const char *ce_trigrf_check_tsk(int type, int on_cam, int total, int skipped, int cylinders,
+                                const ce_tcam_cfg *cams, const ce_tsk_cfg *k)
+{
     int cam = ce_trigrf_has_cam(cams);
 
     if (!chk_have || type != chk_type || on_cam != chk_cam || total != chk_total ||
-        skipped != chk_skip) {
-        chk_st = build(&chk_s, &chk_d, type, on_cam, total, skipped);
+        skipped != chk_skip || k->two_stroke != chk_k.two_stroke ||
+        k->allow_no_sync != chk_k.allow_no_sync) {
+        chk_st = build(&chk_s, &chk_d, type, on_cam, total, skipped, k);
         chk_div = chk_st == RF_OK ? ce_tw_length(&chk_s) / ce_tw_size(&chk_s) : 0;
         chk_need2 = chk_st == RF_OK && chk_s.need_second;
         chk_type = type;
         chk_cam = on_cam;
         chk_total = total;
         chk_skip = skipped;
+        chk_k = *k;
         chk_have = 1;
     }
     if (chk_st == RF_TYPE)
@@ -398,9 +445,21 @@ const char *ce_trigrf_check(int type, int on_cam, int total, int skipped, int cy
     if (chk_st == RF_SHAPE)
         return "the rusEFI trigger shape cannot be decoded (TT_TOOTHED_WHEEL: check the tooth counts)";
     if (chk_st == RF_TWOSTROKE)
-        return "two-stroke trigger shapes are not supported";
+        return "this is a two-stroke trigger shape: set the two-stroke engine setting";
+    if (chk_st == RF_FOURSHAPE)
+        return "a two-stroke engine needs a trigger shape that runs on one crank turn (TWO_STROKE mode)";
     if (chk_st == RF_NOREF)
         return "this trigger has no single sync tooth (rusEFI: shapeWithoutTdc or simulation only)";
+    /* cefi: no cam signal on a two-stroke: its cycle is one crank turn, there is no
+       engine phase to find (rusEFI's cam side would run on a 360 degree cycle) */
+    if (k->two_stroke && cams != 0) {
+        int i;
+        for (i = 0; i < CE_TCAM_INPUTS; i++)
+            if (cams->present[i])
+                return "a two-stroke engine has no cam input";
+        if (cam)
+            return "a two-stroke engine has no cam input";
+    }
     /* cefi's second trigger channel is the shape's second wheel or cam input 1 (the
        board's cam channel); cam inputs 2-4 have pins of their own */
     if (chk_need2 && cams != 0 && cams->present[0])
@@ -444,8 +503,8 @@ int ce_trigrf_edges(const ce_trig *t, p_s32 offset, ce_stim_edge *out, int max)
     first = ce_tw_angle(&r->s, r->s.sync_index);
     for (j = 0; j < r->len; j++) {
         e = j % r->size;
-        a = ce_tw_wrap(ce_tw_angle(&r->s, j) - first - r->s.tdc_position, CE_TW_CYCLE);
-        x.ang = ce_wrap(ce_f2i_round(a * 100.0f) + offset, CE_CYCLE);
+        a = ce_tw_wrap(ce_tw_angle(&r->s, j) - first - r->s.tdc_position, ce_tw_engine_cycle(r->s.mode));
+        x.ang = ce_wrap(ce_f2i_round(a * 100.0f) + offset, r->cyc);
         x.ch = ce_tw_wheel(&r->s, e);
         x.lvl = r->s.sig_state[e] == CE_TV_RISE ? 1 : 0;
         for (k = n; k > 0 && out[k - 1].ang > x.ang; k--)

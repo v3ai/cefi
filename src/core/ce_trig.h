@@ -21,6 +21,19 @@ P_BEGIN_DECLS
 
 struct ce_shape;
 
+/* Settings of the two-stroke and no-sync trigger handling (ce_trigrf.c). The defaults
+   (ce_tsk_defaults) are rusEFI's: a four-stroke engine; the shapes cefi has refused so far
+   stay refused. The tune fields they stand for are listed in the port report. */
+typedef struct ce_tsk_cfg {
+    p_u8 two_stroke;               /* rusEFI engineConfiguration->twoStroke: the engine cycle is
+                                      360 degrees (one crank turn): TWO_STROKE operation mode */
+    p_u8 allow_no_sync;            /* run shapes with no single sync tooth (rusEFI
+                                      shapeWithoutTdc, or !isSynchronizationNeeded with several
+                                      edges per cycle: the first edge decoded is the sync
+                                      point, as in rusEFI). cefi-only setting: rusEFI always
+                                      allows them. 0 = refuse (cefi's behaviour so far) */
+} ce_tsk_cfg;
+
 /* State of the rusEFI trigger (CE_TRIG_RUSEFI, ce_trigrf.c): the shape, its decoder,
    the angle of every event, built once by ce_trig_rusefi(), and rusEFI's cam side
    (ce_tcam: engine phase from the cam, VVT position), set up by ce_trigrf_cams() */
@@ -33,6 +46,9 @@ typedef struct ce_trigrf {
     p_s32 nx[2 * CE_TW_MAX_PHASE]; /* cdeg from that event to the next reported one */
     ce_tcam cam;                   /* rusEFI TriggerCentral's cam side and engine phase */
     int ok;                        /* the shape is usable */
+    p_s32 cyc;                     /* engine cycle, cdeg: CE_CYCLE, or CE_REV on a two-stroke
+                                      (rusEFI getEngineCycle(operation mode)) */
+    ce_tsk_cfg k;                  /* the settings the shape was built with */
     int size, len, div;            /* events in the shape, in the cycle; div = len / size */
     int wait_phase;                /* no position until the cam gives the engine phase */
     int expect;                    /* the last event was decoded (expectedNextPhase valid) */
@@ -122,6 +138,8 @@ typedef struct ce_trig {
     p_s32 tt_gn;
     ce_trigrf rf;          /* rusEFI trigger (ce_trigrf.c) */
 } ce_trig;
+
+void ce_tsk_defaults(ce_tsk_cfg *k);
 
 void ce_trig_init(ce_trig *t, int type, p_s32 offset_cdeg, p_s32 cam_sync_cdeg,
                   int invert_crank, int invert_cam);
