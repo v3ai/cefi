@@ -73,6 +73,8 @@ static void mdio_start(unsigned reg, int write, uint32_t value)
     MACMIIAR = (4u << 2) | (ETH_PHY_ADDR << 11) | (reg << 6) | (write ? 2u : 0u) | 1u;
 }
 
+static int eth_dead;               /* the MAC did not come out of reset: no link, ever */
+
 int eth_init(const unsigned char mac[6])
 {
     unsigned i;
