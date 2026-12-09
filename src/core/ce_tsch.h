@@ -23,7 +23,10 @@
 
 P_BEGIN_DECLS
 
-#define CE_TSCH_RING     256    /* receive ring (rusEFI TS_FIFO_BUFFER_SIZE: BLOCKING_FACTOR + 30) */
+#define CE_TSCH_RING     256    /* receive ring: cefi's own size (rusEFI's TS_FIFO_BUFFER_SIZE is
+                                   BLOCKING_FACTOR + 30 = 1054); a request is at most the 256-byte
+                                   blocking factor plus framing, and ce_ts holds 300 bytes itself,
+                                   so a stalled loop costs a repeated request, not a lost frame */
 #define CE_TSCH_BTX      64     /* one AT command line */
 #define CE_TSCH_SILENT   1000u  /* ms without a byte before a pending Bluetooth setup starts */
 
@@ -62,6 +65,7 @@ typedef struct ce_tsch_cfg {
                                    1 + 16 x port (A = 0) + bit, so C10 = 43 */
     unsigned char rx_pin;       /* binarySerialRxPin */
 } ce_tsch_cfg;
+#define CE_TSCH_DEFAULT_TS_SPEED 38400UL   /* TS_DEFAULT_SPEED */
 #define CE_TSCH_PIN(port_letter_index, bit) ((unsigned char)(1 + 16 * (port_letter_index) + (bit)))
 
 /* rusEFI's defaults: 115200, 38400, secondary UART pins C10 / C11 (setDefaultBasePins) */
@@ -79,7 +83,8 @@ size_t ce_tsch_dma_sync(ce_tsch *c, const unsigned char *dma, size_t dma_size, s
 int    ce_tsch_service(ce_tsch *c, p_u32 ms);
 /* the Bluetooth setup of ce_bt on this channel: see ce_bt_request */
 int    ce_tsch_bt_request(ce_tsch *c, ce_bt_module type, p_u32 baud, const char *name, const char *pin);
-/* 1 while the Bluetooth setup holds the UART */
+/* 1 while the Bluetooth setup is armed or running (ce_bt_busy); ce_bt_running on the
+   channel's ce_bt is the stricter state in which it holds the UART */
 int    ce_tsch_bt_active(const ce_tsch *c);
 
 P_END_DECLS

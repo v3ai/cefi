@@ -13,7 +13,7 @@
 void ce_tsch_cfg_defaults(ce_tsch_cfg *c)
 {
     c->console_speed = 115200UL;
-    c->ts_speed = 38400UL;                  /* TS_DEFAULT_SPEED */
+    c->ts_speed = CE_TSCH_DEFAULT_TS_SPEED;
     c->tx_pin = CE_TSCH_PIN(2, 10);         /* Gpio::C10 */
     c->rx_pin = CE_TSCH_PIN(2, 11);         /* Gpio::C11 */
 }
@@ -79,8 +79,8 @@ int ce_tsch_bt_request(ce_tsch *c, ce_bt_module type, p_u32 baud, const char *na
         return CE_TSCH_BT_NONE;      /* no module on this channel (rusEFI: "does not support bluetooth") */
     if (!c->bt_on) {
         cfg = c->bt->cfg;
-        if (cfg.ts_speed == 0u)
-            ce_bt_cfg_defaults(&cfg);
+        if (cfg.ts_speed == 0u)             /* rusEFI TS_DEFAULT_SPEED (ce_bt's own default is 115200) */
+            cfg.ts_speed = CE_TSCH_DEFAULT_TS_SPEED;
         io.ctx = c;
         io.write = bt_write;
         io.getc = bt_getc;

@@ -2,7 +2,9 @@
  * one tune, framing and CRC errors on one not touching the other, the ring buffer and DMA
  * drain wrapping, partial transmits, and the Bluetooth setup running over a UART channel.
  * rusEFI has no unit test for its UART channels (they need ChibiOS drivers); the DMA drain
- * of connector_uart_dma.cpp is checked here against a simulated circular DMA buffer. */
+ * of connector_uart_dma.cpp is checked here against a simulated circular DMA buffer.
+ * test_nobaud translates rusEFI's unit_tests/tests/test_bluetooth.cpp
+ * (bluetooth.findBaudIndexRestoresConsoleSpeedWhenNoModuleResponds) through a channel. */
 #include <string.h>
 #include "t.h"
 #include "ce_tsch.h"
@@ -48,6 +50,7 @@ typedef struct sim {
     size_t per_call;
     p_u32 baud;
     int bauds;
+    p_u32 baud_log[16];         /* every set_baud call, in order (the first 16) */
     struct ce_tsch *ch;
     int module;
     p_u32 module_baud;
@@ -89,6 +92,8 @@ static void s_baud(void *ctx, p_u32 baud)
     sim *s = (sim *)ctx;
 
     s->baud = baud;
+    if (s->bauds < 16)
+        s->baud_log[s->bauds] = baud;
     s->bauds++;
 }
 
@@ -218,6 +223,11 @@ static void test_two_channels(void)
     (void)ce_tsch_service(&b, ms);
     EQ(take(&sb, pl, &pln), CE_TS_OK);
     CHECK(pln == 9u);
+    /* A: the junk drew no response; what is left is one 0x00 byte waiting for the second
+       byte of a length (the 200 ms timeout below clears it) */
+    EQ(sa.out_n, 0);
+    EQ(a.ts.rxn, 1);
+    EQ(ce_ring_count(&a.rx), 0);
 
     /* a half frame on A is dropped after 200 ms of silence and the channel recovers */
     ms += 300u;
@@ -411,6 +421,16 @@ static void test_dma(void)
     dma[30] = 1;
     dma[31] = 2;
     EQ(ce_ring_dma_sync(&r, dma, 32u, 0u), 2);
+    /* a lap: more bytes than the DMA buffer holds between two drains overwrite the oldest
+       unread ones; they are lost silently (as in rusEFI, where the interrupts make it
+       rarer) - here 40 bytes into 32: the sync sees position 8 and copies 8 */
+    ce_ring_clear(&r);
+    r.dma_pos = 0u;
+    r.overflow = 0u;
+    for (i = 0; i < 40u; i++)
+        dma[i % 32u] = (unsigned char)(100u + i);
+    EQ(ce_ring_dma_sync(&r, dma, 32u, 32u - 8u), 8);
+    EQ(ce_ring_getc(&r), 100 + 32);       /* the first byte of the new lap, bytes 0..7 were overwritten */
     t_mix(got, sizeof(got));
 }
 
@@ -447,15 +467,20 @@ static void test_bluetooth(void)
     EQ(take(&sa, pl, &pln), CE_TS_OK);
     /* the link is quiet for a second: the setup starts; A carries on meanwhile */
     sb.module = 1;
-    for (; ms < 100u + 1500u; ms++) {
+    EQ(b.last_rx_ms, 100);
+    for (; ms < 100u + CE_TSCH_SILENT; ms++) {
         (void)ce_tsch_service(&b, ms);
+        if (ms == 100u + CE_TSCH_SILENT - 1u)
+            EQ(ce_bt_running(&bt), 0);          /* 999 ms of silence: not yet */
         if (ms == 400u) {
             feed(&a, f, n);
             (void)ce_tsch_service(&a, ms);
             EQ(take(&sa, pl, &pln), CE_TS_OK);
         }
     }
+    (void)ce_tsch_service(&b, ms);            /* ms = last byte + 1000 */
     CHECK(ce_bt_running(&bt));
+    ms++;
     EQ(sb.baud, 115200UL);              /* first probe speed */
     for (; ms < 100u + 60000u && ce_tsch_bt_active(&b); ms++)
         (void)ce_tsch_service(&b, ms);
@@ -464,6 +489,12 @@ static void test_bluetooth(void)
     CHECK(strstr(sb.log, "AT+NAME=cefi\r\n") != 0);
     CHECK(strstr(sb.log, "AT+PSWD=4321\r\n") != 0);
     CHECK(strstr(sb.log, "AT+UART=38400,0,0\r\n") != 0);
+    /* the speeds: rusEFI's baudRates[] order, 115200 (no answer) then 9600 (the module's); as
+       rusEFI the UART is not restarted after a successful setup (only after NOBAUD) */
+    EQ(sb.bauds, 3);
+    EQ(sb.baud_log[0], 115200UL);       /* setup start = first probe */
+    EQ(sb.baud_log[1], 9600UL);         /* second probe: the module answers */
+    EQ(sb.baud_log[2], 9600UL);         /* the script's own baud step at the working speed */
     t_mix((const unsigned char *)sb.log, strlen(sb.log));
     t_mix_u32(sb.baud);
     /* afterwards TunerStudio works on B again */
@@ -484,6 +515,51 @@ static void test_bluetooth(void)
     EQ(bt.result, CE_BT_CANCELLED);
 }
 
+/* rusEFI test_bluetooth.cpp, bluetooth.findBaudIndexRestoresConsoleSpeedWhenNoModuleResponds:
+   tunerStudioSerialSpeed = 250000 (not a probe rate), HC-05, nothing answers; rusEFI
+   expects result 255 (here CE_BT_NOBAUD) and the last start at 250000. Through a channel
+   (ce_tsch_bt_attach -> bt cfg -> set_baud -> io.set_baud); also the 7 probe speeds first.
+   Checked against the real rusefi_test: same result and final speed. */
+static void test_nobaud(void)
+{
+    static ce_tsch c;
+    static sim s;
+    static ce_bt bt;
+    static const p_u32 probes[7] = { 115200UL, 9600UL, 38400UL, 2400UL, 4800UL, 19200UL, 57600UL };
+    p_u32 ms = 5000;
+    int i;
+
+    setup_one(&c, &s);
+    ce_tsch_bt_attach(&c, &bt, 250000UL);
+    s.module = 1;                       /* an AT module that never answers: module_baud unreachable */
+    s.module_baud = 1u;
+    EQ(ce_tsch_bt_request(&c, CE_BT_HC05, 38400UL, "x", "1234"), CE_BT_REQ_OK);
+    for (i = 0; i < 100000 && (ce_tsch_bt_active(&c) || i == 0); i++) {
+        ms++;
+        (void)ce_tsch_service(&c, ms);
+    }
+    EQ(ce_tsch_bt_active(&c), 0);
+    EQ(bt.result, CE_BT_NOBAUD);
+    EQ(s.bauds, 8);
+    for (i = 0; i < 7; i++)
+        EQ(s.baud_log[i], probes[i]);
+    EQ(s.baud_log[7], 250000UL);
+    EQ(s.baud, 250000UL);
+    /* a channel whose speed is not set falls back to rusEFI's TS_DEFAULT_SPEED, 38400 */
+    setup_one(&c, &s);
+    ce_tsch_bt_attach(&c, &bt, 0UL);
+    s.module = 1;
+    s.module_baud = 1u;
+    EQ(ce_tsch_bt_request(&c, CE_BT_HC05, 38400UL, "x", "1234"), CE_BT_REQ_OK);
+    for (i = 0; i < 100000 && (ce_tsch_bt_active(&c) || i == 0); i++) {
+        ms++;
+        (void)ce_tsch_service(&c, ms);
+    }
+    EQ(bt.result, CE_BT_NOBAUD);
+    EQ(s.baud, 38400UL);
+    t_mix_u32(s.baud);
+}
+
 void test_tsch(void)
 {
     test_two_channels();
@@ -491,4 +567,5 @@ void test_tsch(void)
     test_ring();
     test_dma();
     test_bluetooth();
+    test_nobaud();
 }

@@ -77,7 +77,13 @@ others. The driver puts bytes in with `ce_tsch_rx_put()` or, for a circular DMA 
 bytes, drained by the main loop on every pass) and a transmit DMA stream. A board names them in
 `board.h`: `BOARD_TS_UART1 { usart, tx, rx }` (primary, speed `uartConsoleSerialSpeed`, default
 115200) and `BOARD_TS_UART2` (secondary, speed `tunerStudioSerialSpeed`, default 38400, pins
-`binarySerialTx/RxPin` from the tune when set; carries the Bluetooth setup). RAM per channel
+`binarySerialTx/RxPin` from the tune, whose default is the board's pins
+(`tsuart_cfg_defaults()`); a tx pin of 0 means no secondary channel, as in rusEFI; carries the
+Bluetooth setup). Bluetooth follows rusEFI's `getBluetoothChannel()`: the secondary channel when the
+board has one, else the primary (Proteus: USART2 on D5/D6); the speed restored when no module answers
+is the channel's own (console speed on the primary; rusEFI restores `tunerStudioSerialSpeed` there).
+A pin code of the tune that names a port above GPIOI is ignored. `./build.sh uart2check` compiles
+the secondary path on every board. RAM per channel
 about 1.3 kB (the secondary adds the Bluetooth state, 1 kB). Settings now come from
 `ce_tsch_cfg_defaults()`; the tune fields are listed in the port report (page 2).
 

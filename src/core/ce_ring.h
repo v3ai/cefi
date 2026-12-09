@@ -2,8 +2,11 @@
  * (universal C). One producer (the receive interrupt or the DMA drain), one consumer
  * (the main loop). The producer only writes `head`, the consumer only `tail`; both are
  * free-running counters (unsigned, so their wrap-around is defined), the size is a power
- * of two. On a CPU where a word access is atomic (all 32-bit targets) that needs no lock;
- * a port to a CPU where it is not must mask the interrupt around the consumer calls.
+ * of two. Producer and consumer must run in the same context (today the main loop does
+ * both): `head` and `tail` are volatile, but the stores into buf[] are plain, so C does
+ * not order them before the `head` update; an interrupt producer would need a compiler
+ * barrier (or a volatile buffer) there, and on a CPU without atomic word access the
+ * consumer calls would need the interrupt masked.
  *
  * ce_ring_dma_sync() is rusEFI's UartDmaTsChannel::copyDataFromDMA
  * (console/connector_uart_dma.cpp): the DMA fills a small circular buffer and the ring

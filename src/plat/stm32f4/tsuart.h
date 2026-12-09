@@ -1,4 +1,5 @@
-/* tsuart.h - TunerStudio over a hardware UART (STM32F4): USART/UART with circular DMA
+/* tsuart.h - (C) rusEFI contributors, GPL v3: adapted from rusEFI console/connector_uart_dma.cpp
+ * and console/binary/tunerstudio_io_serial_ports.cpp at 4185dc5. TunerStudio over a hardware UART (STM32F4): USART/UART with circular DMA
  * receive and DMA transmit, one or two channels (rusEFI's primary and secondary TS UART,
  * console/binary/tunerstudio_io_serial_ports.cpp, console/connector_uart_dma.cpp).
  * Platform code. A board enables them in board.h:
@@ -23,12 +24,16 @@
 #include <stddef.h>
 #include "ce_tsch.h"
 
+/* ce_tsch_cfg_defaults with the board's BOARD_TS_UART2 pins as the secondary pins (a board
+   without BOARD_TS_UART2 has no secondary channel; tx_pin 0 also means none) */
+void tsuart_cfg_defaults(ce_tsch_cfg *c);
 /* start the channels the board has: hooks as the USB channel's, settings from the tune
    (or ce_tsch_cfg_defaults). Returns the number of channels started. */
 int  tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg);
 /* step every channel; returns 1 if any moved bytes (comm LED). Call from the main loop. */
 int  tsuart_service(uint32_t ms);
-/* Bluetooth module setup on the secondary channel (ce_tsch_bt_request) */
+/* Bluetooth module setup on the secondary channel, or on the primary when the board has
+   no secondary (rusEFI getBluetoothChannel); CE_TSCH_BT_NONE when neither runs */
 int  tsuart_bt_request(ce_bt_module type, uint32_t baud, const char *name, const char *pincode);
 int  tsuart_bt_active(void);
 

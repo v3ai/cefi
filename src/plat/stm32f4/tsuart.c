@@ -1,11 +1,18 @@
 /* tsuart.c - TunerStudio over USART/UART with DMA, per RM0090 (platform code, C99).
+ * Adapted from rusEFI firmware/console/connector_uart_dma.cpp (start(), the DMA buffer and
+ * its drain) and console/binary/tunerstudio_io_serial_ports.cpp (primary/secondary
+ * channels, speeds, Bluetooth channel choice) at 4185dc5, (C) rusEFI contributors, GPL v3.
+ * Deviations: registers programmed directly instead of ChibiOS UARTDriver; CR2 is left at
+ * reset, where rusEFI's config sets USART_CR2_LINEN (LIN break detection): that only serves
+ * ChibiOS's idle/timeout path, which this polled driver does not have, and the TS protocol
+ * does not use LIN breaks.
  *
  * Receive: the UART's DMA stream fills a small circular buffer; the main loop drains it
  * into the channel's ring with ce_tsch_dma_sync (rusEFI's copyDataFromDMA). rusEFI also
  * drains from the DMA half and full transfer interrupts and the UART idle interrupt;
  * here the main loop does it on every pass, so the vector table stays untouched and the
- * ring has one context writing it. The DMA buffer holds 8 ms of data at 115200 baud, so
- * a stall of the loop longer than that (a flash write, a long SD access) loses bytes; the
+ * ring has one context writing it. The DMA buffer holds about 5.5 ms of data at 115200 baud (16.7 ms
+ * at 38400), so a stall of the loop longer than that (a flash write, a long SD access) loses bytes; the
  * protocol answers with a CRC error or the host repeats the request.
  * Transmit: the response is copied into the channel's buffer and sent by a DMA stream;
  * a second write is refused (returns 0) until the first is out.
@@ -67,6 +74,10 @@ static chan c1;
 #ifdef BOARD_TS_UART2
 static chan c2;
 static ce_bt bt2;
+#else
+#ifdef BOARD_TS_UART1
+static ce_bt bt1;      /* no secondary channel: Bluetooth runs on the primary (rusEFI getBluetoothChannel) */
+#endif
 #endif
 
 static uint32_t dma_base(const usart_desc *u)
@@ -189,20 +200,43 @@ static void chan_drain(chan *c)
 }
 
 #ifdef BOARD_TS_UART2
+/* code: 0 none, else 1 + 16 x port (A = 0) + bit. Ports above I (GPIOI, index 8) are not
+   GPIO: the address would land on CRC, RCC or the flash interface, so a code from a
+   corrupt tune is treated as none. */
 static pin pin_from_code(uint8_t code)
 {
     pin p;
+    uint32_t port = ((uint32_t)code - 1u) >> 4;
 
-    if (code == 0u) {
+    if (code == 0u || port > 8u) {
         p.port = 0u;
         p.bit = 0u;
     } else {
-        p.port = GPIOA + 0x400u * (uint32_t)((code - 1u) >> 4);
+        p.port = GPIOA + 0x400u * port;
         p.bit = (uint8_t)((code - 1u) & 15u);
     }
     return p;
 }
+
+static uint8_t code_from_pin(pin p)
+{
+    return (uint8_t)(1u + 16u * ((p.port - GPIOA) / 0x400u) + p.bit);
+}
 #endif
+
+void tsuart_cfg_defaults(ce_tsch_cfg *c)
+{
+    ce_tsch_cfg_defaults(c);
+#ifdef BOARD_TS_UART2
+    {
+        static const struct { unsigned u; pin tx, rx; } d2 = BOARD_TS_UART2;
+
+        /* rusEFI: setBoardDefaultConfiguration sets binarySerialTx/RxPin */
+        c->tx_pin = code_from_pin(d2.tx);
+        c->rx_pin = code_from_pin(d2.rx);
+    }
+#endif
+}
 
 int tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg)
 {
@@ -217,6 +251,13 @@ int tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg)
         io.write = io_write;
         io.set_baud = io_set_baud;
         ce_tsch_init(&c1.ch, h, &io);
+#ifndef BOARD_TS_UART2
+        /* rusEFI getBluetoothChannel(): the secondary channel if there is one, else the
+           primary. Deviation: the speed restored when no module answers is the primary's
+           own (console speed); rusEFI restores tunerStudioSerialSpeed even here, which
+           would leave the primary channel at the wrong speed. */
+        ce_tsch_bt_attach(&c1.ch, &bt1, cfg->console_speed);
+#endif
         chan_open(&c1, d1.u, d1.tx, d1.rx, (uint32_t)cfg->console_speed);
         n++;
     }
@@ -226,17 +267,18 @@ int tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg)
         static const struct { unsigned u; pin tx, rx; } d2 = BOARD_TS_UART2;
         pin tx = pin_from_code(cfg->tx_pin), rx = pin_from_code(cfg->rx_pin);
 
-        if (!tx.port) {                    /* rusEFI: no thread unless binarySerialTxPin is valid */
-            tx = d2.tx;
-            rx = d2.rx;
+        /* rusEFI: no secondary channel unless binarySerialTxPin is valid (so the user can
+           use the peripheral for something else, e.g. K-line). The board's pins are only
+           the default of the tune field (tsuart_cfg_defaults). */
+        if (tx.port) {
+            io.ctx = &c2;
+            io.write = io_write;
+            io.set_baud = io_set_baud;
+            ce_tsch_init(&c2.ch, h, &io);
+            ce_tsch_bt_attach(&c2.ch, &bt2, cfg->ts_speed);
+            chan_open(&c2, d2.u, tx, rx, (uint32_t)cfg->ts_speed);
+            n++;
         }
-        io.ctx = &c2;
-        io.write = io_write;
-        io.set_baud = io_set_baud;
-        ce_tsch_init(&c2.ch, h, &io);
-        ce_tsch_bt_attach(&c2.ch, &bt2, cfg->ts_speed);
-        chan_open(&c2, d2.u, tx, rx, (uint32_t)cfg->ts_speed);
-        n++;
     }
 #endif
     return n;
@@ -266,6 +308,9 @@ int tsuart_bt_request(ce_bt_module type, uint32_t baud, const char *name, const 
 #ifdef BOARD_TS_UART2
     if (c2.on)
         return ce_tsch_bt_request(&c2.ch, type, baud, name, pincode);
+#elif defined(BOARD_TS_UART1)
+    if (c1.on)
+        return ce_tsch_bt_request(&c1.ch, type, baud, name, pincode);
 #endif
     (void)type; (void)baud; (void)name; (void)pincode;
     return CE_TSCH_BT_NONE;
@@ -275,6 +320,8 @@ int tsuart_bt_active(void)
 {
 #ifdef BOARD_TS_UART2
     return c2.on && ce_tsch_bt_active(&c2.ch);
+#elif defined(BOARD_TS_UART1)
+    return c1.on && ce_tsch_bt_active(&c1.ch);
 #else
     return 0;
 #endif
@@ -283,6 +330,7 @@ int tsuart_bt_active(void)
 #else  /* the board has no TunerStudio UART */
 
 int tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg) { (void)h; (void)cfg; return 0; }
+void tsuart_cfg_defaults(ce_tsch_cfg *c) { ce_tsch_cfg_defaults(c); }
 int tsuart_service(uint32_t ms) { (void)ms; return 0; }
 int tsuart_bt_request(ce_bt_module type, uint32_t baud, const char *name, const char *pincode)
 {

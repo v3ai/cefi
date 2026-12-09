@@ -593,7 +593,7 @@ int main(void)
     {
         ce_tsch_cfg tc;
 
-        ce_tsch_cfg_defaults(&tc);      /* until the tune carries these (docs/CONNECTIVITY.md) */
+        tsuart_cfg_defaults(&tc);      /* until the tune carries these (docs/CONNECTIVITY.md) */
         (void)tsuart_init(&h, &tc);
     }
 #ifdef BOARD_ETH
