@@ -22,6 +22,10 @@ void test_board_subaru_eg33(void)
     {
         static const unsigned char ch_[] = BOARD_ADC_CH;
         EQ(ch_[CE_AN_IAT], ch_[CE_AN_CLT]);
+        /* the MAF (PA3, channel 3) is on AUX3, the only slot the core reads it from */
+        EQ(ch_[CE_AN_AUX3], 3);
+        EQ(ch_[CE_AN_AUX1], 1);
+        EQ(ch_[CE_AN_AUX2], 2);
     }
     EQ(N7(outs), 23);
     EQ(N7(chips), 4);

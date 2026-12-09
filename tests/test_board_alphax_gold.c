@@ -11,6 +11,17 @@ void test_board_alphax_gold(void)
     int i;
 
     BOARD7_CHECK();
+    /* rusEFI's default pull states: temp (GP_IO3 = PG10) and Hall 2 (OUT_IO11 = PG2) high */
+    {
+        static const pin hi_[] = BOARD_INIT_HIGH;
+        static const pin lo_[] = BOARD_SAFE_LOW;
+        EQ(N7(hi_), 2);
+        EQ(hi_[0].port, GPIOG);
+        EQ(hi_[0].bit, 10);
+        EQ(hi_[1].port, GPIOG);
+        EQ(hi_[1].bit, 2);
+        EQ(N7(lo_), 9);                     /* mux + knock 1/2, tach select, Hall 1/3/4/5/6 */
+    }
     /* ADC_MUX_PIN PF2 is driven low from reset (hellen-common-mega144/176.mk) */
     {
         static const pin mux_[] = BOARD_SAFE_LOW;

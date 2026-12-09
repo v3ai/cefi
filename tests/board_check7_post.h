@@ -26,6 +26,11 @@
 #else
 #define B7_SAFEHI { PIN_NONE }
 #endif
+#ifdef BOARD_INIT_HIGH
+#define B7_INITHI BOARD_INIT_HIGH
+#else
+#define B7_INITHI { PIN_NONE }
+#endif
 #ifdef PIN_VSS
 #define B7_VSS PIN_VSS,
 #else

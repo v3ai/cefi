@@ -46,7 +46,8 @@
 
 /* chips on SPI2 (H_SPI2_* = PB13/14/15), 16-bit frames, rusEFI tle9104_cfg[] / mc33816
    settings. TLE9104 EN (PE0, UART8_RX) and RESN (PE1, UART8_TX) are driven high by the
-   board and shared by the four chips (the driver's own en/resn are Unassigned). */
+   rusEFI board code and shared by the four chips; in cefi the TLE9104 library must do it
+   (not done yet: until then the TLE9104 outputs 11..24 are dead) (the driver's own en/resn are Unassigned). */
 #define BOARD_CHIPS { \
     { CHIP_TLE9104, 0, 2, H144_GP_IO1, H144_UART8_RX, H144_UART8_TX, PIN_NONE, \
       IO4(H144_OUT_IO1, H144_OUT_IO2, H144_OUT_IO3, H144_OUT_IO4) }, \
@@ -67,7 +68,11 @@
    the accelerometer CS2. The chip and ETB pins are in BOARD_CHIPS / BOARD_ETBS. */
 /* ADC_MUX_PIN (hellen-common-mega144/176.mk): driven low from reset = the base ADC channels,
    which are the only ones cefi reads (the +16 pseudo-channels are not) */
-#define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN }
+#define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN, H144_USB1ID }
+/* Deviation / rusEFI quirk: rusEFI sets boardUseTempPullUp = true here but never writes the
+   "Temp PullUp" pin (tempPullUp.initPin on USB1ID only), so OutputPin leaves it LOW; cefi
+   does the same (BOARD_SAFE_LOW) and the CLT/IAT pull-up switch is off, exactly as on a rusEFI
+   4K-GDI. HELLEN_TUNE 4700 below is rusEFI's resistor value for when the switch is on. */
 #define BOARD_EXTRA_PINS HELLEN_ADC_MUX_PIN, H_SPI2_MOSI, H_SPI2_MISO, H_SPI2_SCK, H144_GP_IO5, H144_GP_IO6, \
     H144_USB1ID, HELLEN_ACCEL_CS,
 

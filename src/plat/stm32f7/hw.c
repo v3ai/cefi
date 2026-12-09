@@ -13,6 +13,7 @@ static const pin outs[] = BOARD_OUTS;               /* board outputs 1..n */
 #define N_OUTS ((int)(sizeof(outs) / sizeof(outs[0])))
 static const pin safe_low[] = BOARD_SAFE_LOW;
 static const pin safe_high[] = BOARD_SAFE_HIGH;
+static const pin init_high[] = BOARD_INIT_HIGH;
 static const pin p_pwr = PIN_PWR_EN;
 static const pin p_drv = PIN_DRV_EN;
 static const pin p_led[4] = { PIN_LED_RUN, PIN_LED_COMM, PIN_LED_WARN, PIN_LED_ERR };
@@ -76,6 +77,11 @@ void hw_outputs_safe(void)
     for (i = 0; i < sizeof(safe_high) / sizeof(safe_high[0]); i++) {
         pin_write(safe_high[i], 1);
         pin_mode(safe_high[i], 1u, 0u, 0u);
+    }
+    /* board-switched pull-ups rusEFI's default tune turns on (board_cfg.h BOARD_INIT_HIGH) */
+    for (i = 0; i < sizeof(init_high) / sizeof(init_high[0]); i++) {
+        pin_write(init_high[i], 1);
+        pin_mode(init_high[i], 1u, 0u, 0u);
     }
     out_low(p_pwr);
     /* LEDs off: low, or high on a board whose LEDs are inverted */

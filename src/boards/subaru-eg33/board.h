@@ -133,10 +133,17 @@
    (PC0, reserved; the stock car has none); CLT EFI_ADC_14 (PC4, 1k pull-up); IAT: rusEFI has
    none; deviation: it reads channel 14 too (the PA5 / PA4 "n.u." pins of board_io.h would
    float); AFR: none, channel 14 likewise (the factory lambda source is CAN, not read);
-   AUX1 the MAF EFI_ADC_3 (PA3);
-   AUX2 / AUX3 the ignition current sensors PA1 / PA2 (EFI_ADC_1 / 2). The knock IC output is
-   PA7 (channel 7), not read here. */
-#define BOARD_ADC_CH { 6, 6, 12, 10, 14, 14, 14, 3, 1, 2 }
+   AUX3 the MAF EFI_ADC_3 (PA3): cefi's core reads the MAF only from CE_AN_AUX3
+   (ce_engine.c), so the MAF is on AUX3 and the ignition current sensors PA1 / PA2 (EFI_ADC_1 /
+   2) are on AUX1 / AUX2 (a deviation in slot order only). The knock IC output is PA7
+   (channel 7), not read here.
+   The default tune stays on speed density (load_mode 0) and its MAP slot reads PC0, which is an
+   unpopulated input on this board (rusEFI: map.sensor.hwChannel = EFI_ADC_NONE): until the EG33
+   preset is applied the load reads a floating pin. rusEFI's setSubaruEG33Defaults runs
+   LM_REAL_MAF, i.e. load_mode = CE_LOAD_MAF plus a MAF curve (maf_mv / maf_gs), and sets
+   useLinearCltSensor = true (a linear CLT curve, a further deviation from the NTC table above,
+   which stays the board default): all three belong to the EG33 engine preset. */
+#define BOARD_ADC_CH { 6, 6, 12, 10, 14, 14, 14, 1, 2, 3 }
 
 /* STATIC_BOARD_ID_SUBARU_EG33_F7 0xF000 + 37 */
 #define BOARD_STATIC_ID 0xF025u

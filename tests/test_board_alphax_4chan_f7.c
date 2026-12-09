@@ -9,6 +9,15 @@ void test_board_alphax_4chan_f7(void)
     static const pin outs[] = BOARD_OUTS;
 
     BOARD7_CHECK();
+    /* rusEFI's default pull states: only the temp pull-up (OUT_IO4 = PG5) is driven high */
+    {
+        static const pin hi_[] = BOARD_INIT_HIGH;
+        static const pin lo_[] = BOARD_SAFE_LOW;
+        EQ(N7(hi_), 1);
+        EQ(hi_[0].port, GPIOG);
+        EQ(hi_[0].bit, 5);
+        EQ(N7(lo_), 10);                    /* mux + crank P/N, tach, 2-step, cam VR, cam, D3..D5 */
+    }
     /* ADC_MUX_PIN PF2 is driven low from reset (hellen-common-mega144/176.mk) */
     {
         static const pin mux_[] = BOARD_SAFE_LOW;

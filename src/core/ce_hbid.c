@@ -88,8 +88,11 @@ float ce_hb_calc(float tc1_us, float tc2_us, float r_est, float c, int major_onl
     int ok;
     float r;
 
-    /* deviation: rusEFI leaves the outputs untouched on failure; here they are always
-       defined so that no caller can read an uninitialised value */
+    /* deviation: on a solver failure (criticalError in HellenBoardIdSolver::solve) rusEFI gets
+       Rmeasured = 0 and newC = Cmin (clamp of 0) and carries on, then raises a firmware error
+       (OBD_PCM_Processor_Fault). cefi stops decoding instead: r_measured = 0, new_c = c (the
+       input), idx = -1 (board not detected) on both failure paths, and no engine-stopping
+       error. The outputs are always defined so that no caller reads an uninitialised value. */
     *r_measured = 0.0f;
     *new_c = c;
     *idx = -1;
@@ -102,6 +105,7 @@ float ce_hb_calc(float tc1_us, float tc2_us, float r_est, float c, int major_onl
     *new_c = ce_hb_solve(tc1_us, tc2_us, c_min, r + r_internal, 0.01f, &ok);
     if (!ok) {
         *new_c = c;
+        *idx = -1;                   /* not "the closest resistor": the decode failed */
         return 0.0f;
     }
     *new_c = ce_fclamp(*new_c, c_min, c_max);

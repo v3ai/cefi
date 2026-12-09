@@ -68,7 +68,13 @@
    tune that uses it must leave the D2 pull-down off. */
 /* ADC_MUX_PIN (hellen-common-mega144/176.mk): driven low from reset = the base ADC channels,
    which are the only ones cefi reads (the +16 pseudo-channels are not) */
-#define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN }
+#define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN, H144_OUT_IO1, H144_OUT_IO2, H144_OUT_IO5, \
+    H144_OUT_IO7, H144_OUT_IO9, H144_GP_IO4, H144_OUT_IO8, H144_LS_7, H144_LS_8 }
+/* The boardUse... / boardEn... tune bits are fixed at rusEFI's defaults here (they need tune page 2):
+   the pins below are driven to those defaults from reset by BOARD_INIT_HIGH / BOARD_SAFE_LOW.
+   rusEFI's 4chan default: boardUseTempPullUp = true (OUT_IO4 high: the CLT/IAT pull-ups are in
+   circuit, which HELLEN_TUNE 4700 assumes); tach, crank, 2-step, cam, cam VR and D3..D5 off. */
+#define BOARD_INIT_HIGH { H144_OUT_IO4 }
 #define BOARD_EXTRA_PINS HELLEN_ADC_MUX_PIN, H144_OUT_IO1, H144_OUT_IO4, H144_OUT_IO2, H144_OUT_IO5, \
     H144_OUT_IO7, H144_OUT_IO9, H144_GP_IO4, H144_OUT_IO8, H144_LS_7, \
     H144_LS_8, H144_OUT_PWM6, H144_OUT_PWM4, HELLEN_ACCEL_CS,

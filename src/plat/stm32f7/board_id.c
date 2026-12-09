@@ -135,8 +135,9 @@ release:
 
 /* rusEFI getBoardId(): the detected Hellen ID if there was one, else the board's fixed ID.
    When a Hellen board has resistor pins but no fixed ID and the detection fails, rusEFI
-   returns -2 and so do we (the 4K-GDI case); a board with neither (MRE, Nucleo) returns 0,
-   which rusEFI does not define (its getBoardId() is per-board there).
+   returns -2 and so do we (the 4K-GDI case); every F7 board here has a static ID
+   (MRE 0xF01D, Nucleo 0xF01F, ...) or ID pins, and the final 0 matches rusEFI's
+   "#else return 0" of getBoardId().
    Not ported: the engine-type overrides of rusEFI's getBoardId() (MRE with
    MERCEDES_M111 -> STATIC_BOARD_ID_MRE_M111, 8chan GM_SBC / GEN4 / GEN5 and uaEFI
    GM_SBC_GEN4 -> their static IDs, Proteus engine types): cefi has no engine_type to

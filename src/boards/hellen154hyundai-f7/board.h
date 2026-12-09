@@ -37,7 +37,9 @@
     { 15, CHIP_MC33810, 0, 6, 1 }, { 16, CHIP_MC33810, 0, 7, 1 } }
 
 /* mc33810 config of the rusEFI board: SPI3 (PC10 SCK, PC11 MISO, PC12 MOSI), CS PD13
-   (= H144_OUT_PWM1), EN PG9 (H144_GP_IO4), sck PC10 */
+   (= H144_OUT_PWM1), EN PG9 (H144_GP_IO4), sck PC10. The EN pin is chip data only: rusEFI's
+   board drives it high, in cefi the MC33810 library must (not done yet), so the injectors and
+   coils on outputs 1..4 and 13..16 are dead until it is connected. */
 #define BOARD_CHIPS { \
     { CHIP_MC33810, 0, 3, H144_OUT_PWM1, H144_GP_IO4, PIN_NONE, H_SPI3_SCK, \
       IO8(H144_LS_1, H144_LS_2, H144_LS_3, H144_LS_4, \

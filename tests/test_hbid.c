@@ -95,5 +95,6 @@ void test_hbid(void)
                        &rm2, &nc2, &ix);
         NEAR(milli(r), 0L, 0L);
         NEAR(milli(nc2), 1000L, 0L);
+        EQ(ix, -1);                                 /* idx reset on the C-solve failure too */
     }
 }

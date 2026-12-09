@@ -9,6 +9,14 @@ void test_board_alphax_4kgdi(void)
     static const board_chip chips[] = BOARD_CHIPS;
 
     BOARD7_CHECK();
+    /* rusEFI never writes the temp pull-up pin (USB1ID = PA10): it stays low; nothing is
+       driven high from the defaults */
+    {
+        static const pin lo_[] = BOARD_SAFE_LOW;
+        EQ(N7(lo_), 2);
+        EQ(lo_[1].port, GPIOA);
+        EQ(lo_[1].bit, 10);
+    }
     /* ADC_MUX_PIN PF2 is driven low from reset (hellen-common-mega144/176.mk) */
     {
         static const pin mux_[] = BOARD_SAFE_LOW;

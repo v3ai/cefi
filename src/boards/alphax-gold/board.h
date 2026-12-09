@@ -65,7 +65,14 @@
    (vrThreshold pins PWM7, PWM8); the accelerometer CS2 */
 /* ADC_MUX_PIN (hellen-common-mega144/176.mk): driven low from reset = the base ADC channels,
    which are the only ones cefi reads (the +16 pseudo-channels are not) */
-#define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN }
+#define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN, H144_GP_IO4, H144_GP_IO5, H144_OUT_IO9, H144_OUT_IO10, \
+    H144_OUT_IO12, H144_OUT_IO13, H144_GP_IO2, H144_GP_IO1 }
+/* The boardUse... / boardEn... tune bits are fixed at rusEFI's defaults here (they need tune page 2):
+   the pins below are driven to those defaults from reset by BOARD_INIT_HIGH / BOARD_SAFE_LOW.
+   rusEFI's Gold default: boardEnTempPullUp = true (GP_IO3 high: the CLT/IAT pull-ups are in
+   circuit) and boardEnHall2PullUp = true (OUT_IO11 high); knock 1/2, tach select and the
+   other Halls off. */
+#define BOARD_INIT_HIGH { H144_GP_IO3, H144_OUT_IO11 }
 #define BOARD_EXTRA_PINS HELLEN_ADC_MUX_PIN, H_SPI2_MOSI, H_SPI2_MISO, H_SPI2_SCK, H144_GP_IO3, H144_GP_IO4, \
     H144_GP_IO5, H144_OUT_IO9, H144_OUT_IO10, H144_OUT_IO11, H144_OUT_IO12, H144_OUT_IO13, \
     H144_GP_IO2, H144_GP_IO1, H144_OUT_PWM7, H144_OUT_PWM8, HELLEN_ACCEL_CS,

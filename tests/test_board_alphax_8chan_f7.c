@@ -10,6 +10,15 @@ void test_board_alphax_8chan_f7(void)
     static const board_etb etbs[] = BOARD_ETBS;
 
     BOARD7_CHECK();
+    /* rusEFI's default pull states: only the temp pull-up (MM176_OUT_IO12 = PA8) is high */
+    {
+        static const pin hi_[] = BOARD_INIT_HIGH;
+        static const pin lo_[] = BOARD_SAFE_LOW;
+        EQ(N7(hi_), 1);
+        EQ(hi_[0].port, GPIOA);
+        EQ(hi_[0].bit, 8);
+        EQ(N7(lo_), 8);                     /* mux + crank, Hall 1..5, flex */
+    }
     /* ADC_MUX_PIN PF2 is driven low from reset (hellen-common-mega144/176.mk) */
     {
         static const pin mux_[] = BOARD_SAFE_LOW;

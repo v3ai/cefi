@@ -112,6 +112,7 @@ typedef struct b7_in_t {
     const pin *others; int nother;
     const pin *exti; int nexti;
     const pin *safe_hi; int nsafe;
+    const pin *init_hi; int ninit;   /* BOARD_INIT_HIGH */
     const pin *hid; int nhid;        /* Hellen board-ID resistor pins */
     const pin *inputs; int ninputs;  /* input pins (switches, knock, crank ...) */
     const unsigned char *adc; int nadc;
@@ -382,6 +383,21 @@ static void b7_check(const char *name, const b7_in_t *b, ce_cfg *c)
             CHECK(!b7_same(b->safe_hi[i], b->hid[j]));
     }
 
+    /* control pins driven high from reset (board-switched pull-ups) are not output slots,
+       inputs or ADC pins either */
+    for (i = 0; i < b->ninit; i++) {
+        if (!b7_valid(b->init_hi[i]))
+            continue;
+        for (j = 0; j < b->nout; j++)
+            CHECK(!b7_same(b->init_hi[i], b->outs[j]));
+        for (j = 0; j < b->nadc; j++)
+            CHECK(!b7_same(b->init_hi[i], b7_adc1_pin(b->adc[j])));
+        for (j = 0; j < b->ninputs; j++)
+            CHECK(!b7_same(b->init_hi[i], b->inputs[j]));
+        for (j = 0; j < b->nhid; j++)
+            CHECK(!b7_same(b->init_hi[i], b->hid[j]));
+    }
+
     /* the Hellen board-ID resistor pins are used for nothing else */
     for (i = 0; i < b->nhid; i++) {
         if (!b7_valid(b->hid[i]))
@@ -473,6 +489,7 @@ static void b7_check(const char *name, const b7_in_t *b, ce_cfg *c)
                                        B7_N2O B7_KNOCKPIN B7_DRV B7_PWR B7_LEDS B7_CANPINS \
                                        B7_SDPINS B7_EXTRA PIN_NONE }; \
         static const pin safe_[] = B7_SAFEHI; \
+        static const pin inithi_[] = B7_INITHI; \
         static const pin hid_[] = B7_HID; \
         static const pin inputs_[] = { PIN_CRANK, PIN_CAM, B7_VSS B7_FLEX B7_SWAC B7_SWCLU \
                                        B7_N2O B7_KNOCKPIN PIN_NONE }; \
@@ -488,6 +505,7 @@ static void b7_check(const char *name, const b7_in_t *b, ce_cfg *c)
         in_.others = others_; in_.nother = N7(others_) - 1; \
         in_.exti = exti_; in_.nexti = N7(exti_) - 1; \
         in_.safe_hi = safe_; in_.nsafe = N7(safe_); \
+        in_.init_hi = inithi_; in_.ninit = N7(inithi_); \
         in_.hid = hid_; in_.nhid = N7(hid_); \
         in_.inputs = inputs_; in_.ninputs = N7(inputs_) - 1; \
         in_.adc = adc_; in_.nadc = N7(adc_); \

@@ -16,6 +16,8 @@
  *   BOARD_SAFE_LOW      { pin, ... }  more pins to drive low from reset (LEDs, enables)
  *   BOARD_SAFE_HIGH     { pin, ... }  pins to drive high from reset: chip selects of SPI
  *                       devices that must stay deselected (Hellen: TLE9104 CS, accelerometer CS2)
+ *   BOARD_INIT_HIGH     { pin, ... }  control pins rusEFI drives high from its defaults (board-switched
+ *                       pull-ups): high from reset, like BOARD_SAFE_HIGH but not chip selects
  *   PIN_PWR_EN          Hellen "megaEn" peripheral power enable: low from reset and in a
  *                       fault, driven high by hw_init
  *   BOARD_LEDS_INVERTED 1  the LEDs light when the pin is low (Hellen: rusEFI LED_PIN_MODE=OM_INVERTED)
@@ -48,6 +50,9 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #endif
 #ifndef BOARD_SAFE_HIGH
 #define BOARD_SAFE_HIGH { PIN_NONE }
+#endif
+#ifndef BOARD_INIT_HIGH
+#define BOARD_INIT_HIGH { PIN_NONE }
 #endif
 #ifndef PIN_PWR_EN
 #define PIN_PWR_EN PIN_NONE
