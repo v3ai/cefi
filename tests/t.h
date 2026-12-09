@@ -38,5 +38,6 @@ void test_board_proteus(void);
 void test_msc(void);
 void test_bt(void);
 void test_net(void);
+void test_tsch(void);
 
 #endif

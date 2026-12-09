@@ -90,6 +90,8 @@ void ce_bt_disconnect_notify(ce_bt *b, p_u32 ms);
 /* 1 while the setup runs or is armed, 0 otherwise (b->result says how it ended) */
 int  ce_bt_poll(ce_bt *b, p_u32 ms);
 int  ce_bt_busy(const ce_bt *b);
+/* 1 once the setup has taken the UART (armed and waiting for a quiet link is busy, not running) */
+int  ce_bt_running(const ce_bt *b);
 /* rusEFI's table of the module speeds; code is the AT+BAUD value of BK3231 and JDY */
 p_u32 ce_bt_baud(int index);
 int   ce_bt_baud_count(void);

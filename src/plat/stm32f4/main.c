@@ -9,6 +9,7 @@
 #include "ce_can.h"
 #include "ce_mlg.h"
 #include "ce_ts.h"
+#include "tsuart.h"
 #include "ce_wbf.h"
 #include "ce_msc.h"
 #include "ce_rdisk.h"
@@ -589,6 +590,12 @@ int main(void)
     h.burn = ts_burn;
     h.command = ts_command;
     ce_ts_init(&ts, &h);
+    {
+        ce_tsch_cfg tc;
+
+        ce_tsch_cfg_defaults(&tc);      /* until the tune carries these (docs/CONNECTIVITY.md) */
+        (void)tsuart_init(&h, &tc);
+    }
 #ifdef BOARD_ETH
     net_init(&h);
 #endif
@@ -623,6 +630,8 @@ int main(void)
             usb_poll();
             ts_service();
         }
+        if (tsuart_service(ms_now))
+            comm_blink = 30;
 #ifdef BOARD_ETH
         net_service();
 #endif
