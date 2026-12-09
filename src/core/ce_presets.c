@@ -63,7 +63,9 @@ static void nb(ce_cfg *c)
         c->clt_rev[i] = (p_s16)c->rev_limit;
 }
 
-void ce_cfg_defaults_keep_board(ce_cfg *c)
+/* keep_knock: whether the board enables software knock survives (the board path); the year
+   preset button resets it as it always did, so the engine behaves as before on every board */
+static void keep_board(ce_cfg *c, int keep_knock)
 {
     /* what the board, not the engine, decides: the output assignment, the analog front
        end (reference, divider, battery divider), the thermistor tables for the board's
@@ -95,7 +97,8 @@ void ce_cfg_defaults_keep_board(ce_cfg *c)
     c->map_p1 = map_p1;
     c->tps_v0 = tps_v0;
     c->tps_v1 = tps_v1;
-    c->knock_on = knock_on;
+    if (keep_knock)
+        c->knock_on = knock_on;
     memcpy(c->clt_mv, clt_mv, sizeof(clt_mv));
     memcpy(c->clt_t, clt_t, sizeof(clt_t));
     memcpy(c->iat_mv, iat_mv, sizeof(iat_mv));
@@ -115,11 +118,16 @@ void ce_cfg_defaults_keep_board(ce_cfg *c)
     c->pin_tach = aux[CE_NAUX_PINS];
 }
 
+void ce_cfg_defaults_keep_board(ce_cfg *c)
+{
+    keep_board(c, 1);
+}
+
 int ce_cfg_preset(ce_cfg *c, int preset)
 {
     if (preset < 1 || preset > CE_NPRESETS)
         return 0;
-    ce_cfg_defaults_keep_board(c);
+    keep_board(c, 0);
     switch (preset) {
     case CE_PRESET_NA6:
         break;

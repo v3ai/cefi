@@ -10,6 +10,8 @@
 #include "../../core/ce_etype.h"
 
 #define BOARD_NAME   "hellen-gm-e67"
+#define BOARD_NTC_PULLUP 4700   /* CLT/IAT pull-up the rusEFI board forces after every load (ohm); engine presets'
+                                   thermistor curves run with it */
 /* rusEFI measures the crystal at boot; so does cefi (used only if that fails) */
 #define BOARD_HSE_HZ 8000000u
 
@@ -96,7 +98,7 @@
         /* hellen_gm_e67_boardDefaultConfiguration() calls setGmLs4(): the LS4 V8 (rusEFI engine \
            type 27, GM_SBC_GEN4) is this board's factory engine (after the sensor inputs, \
            as in rusEFI: its MAP and TPS win); the board's own settings follow */ \
-        (void)ce_etype_preset((c), 27); \
+        (void)ce_etype_preset((c), 27, BOARD_NTC_PULLUP); \
         (c)->knock_on = 1;            /* enableSoftwareKnock = true */ \
         (c)->ign_mode = CE_IGN_COP;   /* ignitionMode = IM_INDIVIDUAL_COILS */ \
         (c)->inj_mode = CE_INJ_SEQ;   /* injectionMode = IM_SEQUENTIAL */ \

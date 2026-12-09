@@ -9,6 +9,8 @@
 #include "../../plat/stm32f4/hellen.h"
 
 #define BOARD_NAME   "hellen154hyundai"
+#define BOARD_NTC_PULLUP 4700   /* CLT/IAT pull-up the rusEFI board forces after every load (ohm); engine presets'
+                                   thermistor curves run with it */
 /* rusEFI measures the crystal at boot; so does cefi (used only if that fails) */
 #define BOARD_HSE_HZ 8000000u
 

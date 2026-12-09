@@ -71,7 +71,7 @@ void test_board_hellen88bmw(void)
         EQ(c.ign_mode, CE_IGN_COP);
         EQ(c.inj_flow, 296);
 
-        CHECK(ce_etype_apply(&c, 22, board_only));      /* BMW M52: wasted spark, flow not set */
+        CHECK(ce_etype_apply(&c, 22, board_only, BOARD_NTC_PULLUP));      /* BMW M52: wasted spark, flow not set */
         EQ(c.knock_on, 1);
         EQ(c.inj_flow, 296);
         EQ(c.ign_mode, CE_IGN_WASTED);

@@ -86,9 +86,20 @@ void test_board_hellen_honda_k(void)
         EQ(c.tps_v0, 500);
         EQ(c.tps_v1, 3250);
 
-        CHECK(ce_etype_apply(&c, 22, board_only));
+        CHECK(ce_etype_apply(&c, 22, board_only, BOARD_NTC_PULLUP));
         EQ(c.knock_on, 1);
         EQ(c.fps_comp, 1);
         EQ(c.inj_flow, 310);
+
+        /* a type that sets no displacement (HONDA_OBD2A, empty) keeps setHondaK's 2.4 L, flow and
+           pressure of the board */
+        CHECK(ce_etype_apply(&c, 91, board_only, BOARD_NTC_PULLUP));
+        EQ(c.displacement_cc, 2400);
+        EQ(c.inj_flow, 310);
+        EQ(c.fps_ref, 3500);
+        EQ(c.ign_mode, CE_IGN_COP);
+        /* HONDA_OBD1 assigns IM_ONE_COIL: it wins over the board's coils */
+        CHECK(ce_etype_apply(&c, 66, board_only, BOARD_NTC_PULLUP));
+        EQ(c.ign_mode, CE_IGN_SINGLE);
     }
 }

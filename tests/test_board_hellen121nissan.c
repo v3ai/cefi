@@ -78,11 +78,30 @@ void test_board_hellen121nissan(void)
         EQ(c.inj_mode, CE_INJ_SEQ);
 
         /* an engine type that sets none of these (1NZ-FE) keeps the board's */
-        CHECK(ce_etype_apply(&c, 13, board_only));
+        CHECK(ce_etype_apply(&c, 13, board_only, BOARD_NTC_PULLUP));
         EQ(c.knock_on, 1);
         EQ(c.load_mode, CE_LOAD_ALPHAN);
         EQ(c.crank_rpm, 400);
         EQ(c.fan_on, 850);
         EQ(c.inj_flow, 296);
+
+        /* a function that assigns a value equal to rusEFI's base wins over the board: speed
+           density (0 setFrankensoConfiguration, 20 setMazdaMiataNC, 32 setVwAba, 82 setGenesisCoupeBK1),
+           one coil (66 setHondaObd1, 3 setFordAspire, 32, 50 setEngineBMW_M73_microRusEfi), fan 92 (46) */
+        {
+            static const int sdt[] = { 0, 20, 32, 82 };
+            static const int onec[] = { 66, 3, 32, 50 };
+            int k;
+
+            for (k = 0; k < 4; k++) {
+                CHECK(ce_etype_apply(&c, sdt[k], board_only, BOARD_NTC_PULLUP));
+                EQ(c.load_mode, CE_LOAD_SD);
+                CHECK(ce_etype_apply(&c, onec[k], board_only, BOARD_NTC_PULLUP));
+                EQ(c.ign_mode, CE_IGN_SINGLE);
+            }
+            CHECK(ce_etype_apply(&c, 46, board_only, BOARD_NTC_PULLUP));
+            EQ(c.fan_on, 920);
+            EQ(c.fan_off, 890);
+        }
     }
 }

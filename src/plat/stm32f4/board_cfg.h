@@ -13,6 +13,7 @@
  *   BOARD_TUNE_DEFAULTS(c)  statements adjusting the factory tune (ce_cfg *c) to the
  *                       board: output numbers, dividers
  * Optional:
+ *   BOARD_NTC_PULLUP    the thermistor pull-up in ohm that rusEFI's board forces (see below)
  *   BOARD_TUNE_BOARD(c) the board's part of the tune without a car preset (a board whose
  *                       BOARD_TUNE_DEFAULTS applies a car: the Hellen Miata boards); default
  *                       BOARD_TUNE_DEFAULTS
@@ -43,6 +44,12 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
    setBoardDefaultConfiguration; ce_etype_apply runs it before an engine type's preset) */
 #ifndef BOARD_TUNE_BOARD
 #define BOARD_TUNE_BOARD(c) BOARD_TUNE_DEFAULTS(c)
+#endif
+/* BOARD_NTC_PULLUP: the CLT/IAT pull-up (ohm) rusEFI's board forces after every configuration
+   load (Hellen and uaEFI 4700, hellen88bmw/hellen128 and Proteus 2700); 0 = the board forces
+   none (ce_etype_apply then takes the preset's own pull-up) */
+#ifndef BOARD_NTC_PULLUP
+#define BOARD_NTC_PULLUP 0
 #endif
 #ifndef BOARD_LEDS_INVERTED
 #define BOARD_LEDS_INVERTED 0

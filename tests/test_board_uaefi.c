@@ -87,7 +87,7 @@ void test_board_uaefi(void)
 
             for (k = 0; k < 2; k++) {
                 id = k ? 13 : 22;
-                CHECK(ce_etype_apply(&e, id, uaefi_board));
+                CHECK(ce_etype_apply(&e, id, uaefi_board, BOARD_NTC_PULLUP));
                 BOARD_CHECK_CAL(&e, ntc, 204, 200, 4896, 2500);
                 EQ(e.tps_v0, 500);
                 EQ(e.tps_v1, 3250);
@@ -106,11 +106,40 @@ void test_board_uaefi(void)
         EQ(c.fps_rail, 3000);
 
         /* engine types that do not set them leave the board's knock and rail compensation alone */
-        CHECK(ce_etype_apply(&c, 22, board_only));
+        CHECK(ce_etype_apply(&c, 22, board_only, BOARD_NTC_PULLUP));
         EQ(c.knock_on, 1);
         EQ(c.fps_comp, 1);
-        CHECK(ce_etype_apply(&c, 13, board_only));
+        CHECK(ce_etype_apply(&c, 13, board_only, BOARD_NTC_PULLUP));
         EQ(c.knock_on, 1);
         EQ(c.fps_ref, 3000);
+
+        /* rusEFI allows VAG_5_CYL on a uaEFI (engine_type_impl.cpp): setVag_5_cyl sets the
+           cylinders, the displacement and the firing order and nothing else, so the uaEFI's
+           MPX4250 MAP line, trigger offset, cam mode, coils and knock stay */
+        {
+            static ce_cfg d, v;
+
+            CHECK(ce_etype_apply(&d, 91, board_only, BOARD_NTC_PULLUP));   /* the board alone */
+            CHECK(ce_etype_apply(&v, 77, board_only, BOARD_NTC_PULLUP));
+            EQ(v.cylinders, 5);
+            EQ(v.displacement_cc, 2500);
+            EQ(v.firing_order[0], 1);
+            EQ(v.firing_order[1], 2);
+            EQ(v.firing_order[2], 4);
+            EQ(v.firing_order[3], 5);
+            EQ(v.firing_order[4], 3);
+            EQ(v.map_v0, 204);
+            EQ(v.map_p0, 200);
+            EQ(v.map_v1, 4896);
+            EQ(v.map_p1, 2500);
+            EQ(v.map_v0, d.map_v0);
+            EQ(v.trigger_offset, d.trigger_offset);
+            EQ(v.trigger_offset, 0);
+            EQ(v.vvt_cam_mode1, 0);
+            EQ(v.ign_mode, d.ign_mode);
+            EQ(v.knock_on, 1);
+            EQ(v.fps_comp, d.fps_comp);
+            EQ(v.trig_rusefi, d.trig_rusefi);
+        }
     }
 }

@@ -97,9 +97,28 @@ void test_board_hellen_gm_e67(void)
 
         /* the board's setGmLs4 is part of its callback, so it is under the engine type too (as
            in rusEFI): a 6 cylinder type changes the cylinders, the board's flow 400 stays */
-        CHECK(ce_etype_apply(&c, 22, board_only));
+        CHECK(ce_etype_apply(&c, 22, board_only, BOARD_NTC_PULLUP));
         EQ(c.cylinders, 6);
         EQ(c.inj_flow, 400);
         EQ(c.knock_on, 1);
+
+        /* rusEFI keeps the board's LS4 under a type that sets no geometry: HONDA_OBD2A (91) has an
+           empty function, DEFAULT_FRANKENSO (0) sets a trigger and the load model only */
+        CHECK(ce_etype_apply(&c, 91, board_only, BOARD_NTC_PULLUP));
+        EQ(c.cylinders, 8);
+        EQ(c.displacement_cc, 6200);
+        EQ(c.inj_flow, 400);
+        EQ(c.rev_limit, 6000);
+        EQ(c.crank_rpm, 400);
+        EQ(c.trigger_offset, -860);
+        EQ(c.vvt_cam_mode1, 5);
+        EQ(c.firing_order[1], 8);
+        EQ(c.firing_order[7], 3);
+        EQ(c.ign_mode, CE_IGN_COP);
+        CHECK(ce_etype_apply(&c, 0, board_only, BOARD_NTC_PULLUP));
+        EQ(c.cylinders, 8);
+        EQ(c.displacement_cc, 6200);
+        EQ(c.trigger_offset, -860);
+        EQ(c.load_mode, CE_LOAD_SD);
     }
 }

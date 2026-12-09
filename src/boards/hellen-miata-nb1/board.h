@@ -9,6 +9,8 @@
 #include "../../plat/stm32f4/hellen.h"
 
 #define BOARD_NAME   "hellen-miata-nb1"
+#define BOARD_NTC_PULLUP 4700   /* CLT/IAT pull-up the rusEFI board forces after every load (ohm); engine presets'
+                                   thermistor curves run with it */
 /* rusEFI measures the crystal at boot; so does cefi (used only if that fails) */
 #define BOARD_HSE_HZ 8000000u
 
@@ -78,10 +80,11 @@
    engine type's function). BOARD_TUNE_BOARD alone is the board without a car: what
    ce_etype_apply (a rusEFI engine type picked in TunerStudio) runs, as rusEFI's
    setBoardDefaultConfiguration sets no car. The year preset keeps the board's calibration,
-   pins and knock setting. */
+   pins (not the knock enable: the board tune sets it again). */
 #define BOARD_TUNE_DEFAULTS(c) do { \
         BOARD_TUNE_BOARD(c); \
         (void)ce_cfg_preset((c), CE_PRESET_NB1); \
+        (c)->knock_on = 1;            /* the board enables software knock; a preset resets it */ \
     } while (0)
 
 /* inputs (each on its own EXTI line number) */

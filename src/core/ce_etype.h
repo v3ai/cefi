@@ -3,7 +3,7 @@
  * (applyEngineType), controllers/algo/engine_type_e.h and the preset functions in
  * firmware/config/engines/ (the .cpp files) at 4185dc5, (C) rusEFI contributors, GPL v3.
  *
- * ce_etype_apply(c, 10, board) does for cefi what rusEFI's `set engine_type 10` does, in
+ * ce_etype_apply(c, 10, board, pullup) does for cefi what rusEFI's `set engine_type 10` does, in
  * rusEFI's order (resetConfigurationExt): the tune is reset to rusEFI's base engine
  * (setDefaultEngineConfiguration: a 2 litre inline 4, 1-3-4-2, 60-2 crank wheel, 200 cc/min
  * injectors, 7000 rpm limit, 550 rpm cranking, one coil, sequential, fan 92/88 C ...), then
@@ -13,7 +13,9 @@
  * the fields cefi's tune has: cylinders, displacement, firing order, trigger shape and
  * offset, ignition and injection mode, injector flow, rpm limit, cranking rpm, advance and
  * dwell, load model, cam (VVT) modes and offsets, MAP sensor calibration, TPS calibration,
- * thermistor curves with a pull-up, fixed rail pressure, fan temperatures, software knock.
+ * thermistor curves (with the board's pull-up), fixed rail pressure, fan temperatures, software
+ * knock. A preset applies exactly the fields its rusEFI function assigns (a per-row set mask
+ * derived from rusEFI's functions), including a value equal to the base.
  * What a preset sets in rusEFI that cefi's tune has no field for (pins, ETB, GDI, gear
  * ratios, Lua, canned VE/ignition tables, ...) is listed per preset in ce_etype.c; the
  * tables stay cefi's.
@@ -41,12 +43,19 @@ const char *ce_etype_norow_name(int engine_type);
 const char *ce_etype_norow_why(int engine_type);
 /* Only the preset's own settings, on the tune as it is (no reset, no board): what a board
    whose rusEFI board configuration calls a preset function (the GM e67's setGmLs4) does.
-   Returns 0 if cefi has no preset for the type. */
-int         ce_etype_preset(ce_cfg *c, int engine_type);
-/* Apply the preset of rusEFI engine_type `engine_type` (0..105) on the board's tune:
+   Only the fields rusEFI's function assigns are touched (see ce_etype.c). Returns 0 if
+   cefi has no preset for the type. board_pullup as below. */
+int         ce_etype_preset(ce_cfg *c, int engine_type, unsigned board_pullup);
+/* board_pullup: the CLT/IAT pull-up resistor of the board in ohm where rusEFI's board forces one
+   after every load (Hellen and uaEFI boards 4700, hellen88bmw/hellen128 and Proteus 2700), 0 if
+   the board forces none (Frankenso, miata-ecus: the preset's own pull-up, else 2700). A
+   preset's thermistor curve (its three temperature/resistance points) is turned into the
+   voltage table with that pull-up, as rusEFI's converter does.
+   Apply the preset of rusEFI engine_type `engine_type` (0..105) on the board's tune:
    `board` (may be 0) is called on the reset tune first, as ce_cfg_load does. Returns 0 and
    leaves the tune unchanged if cefi has no preset for it (see ce_etype_norow_why). */
-int         ce_etype_apply(ce_cfg *c, int engine_type, void (*board)(ce_cfg *));
+int         ce_etype_apply(ce_cfg *c, int engine_type, void (*board)(ce_cfg *),
+                           unsigned board_pullup);
 
 P_END_DECLS
 

@@ -9,6 +9,8 @@
 #include "../../plat/stm32f4/hellen.h"
 
 #define BOARD_NAME   "hellen121vag"
+#define BOARD_NTC_PULLUP 4700   /* CLT/IAT pull-up the rusEFI board forces after every load (ohm); engine presets'
+                                   thermistor curves run with it */
 /* rusEFI measures the crystal at boot; so does cefi (used only if that fails) */
 #define BOARD_HSE_HZ 8000000u
 
@@ -93,6 +95,13 @@
         HELLEN_TUNE(c, 4700); \
         (c)->knock_on = 1;            /* enableSoftwareKnock = true */ \
         (c)->ign_mode = CE_IGN_COP;   /* ignitionMode = IM_INDIVIDUAL_COILS */ \
+        /* hellen121_vag_boardDefaultConfiguration (rusEFI sets these in the board, engine type \
+           71 HELLEN_121_VAG_4_CYL applies nothing): globalTriggerAngleOffset 93 (cefi's \
+           trigger_offset has the sign reversed, 0.1 degree), vvtMode[0] VVT_BOSCH_QUICK_START \
+           on cam input 1, MAP Bosch 2.5 bar (above), knock, coils; fuelReferencePressure 300 \
+           without a compensation mode */ \
+        (c)->trigger_offset = -930; \
+        (c)->vvt_cam_mode1 = 5; (c)->vvt_cam_in1 = 1; \
     } while (0)
 
 /* inputs (each on its own EXTI line number) */

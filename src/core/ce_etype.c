@@ -17,16 +17,19 @@
  * 6 degrees / 6 ms dwell, fan 92/88 C, one coil, sequential injection, speed density), then
  * the board's callback (setBoardDefaultConfiguration: pins, analog front end, the board's
  * MAP/TPS/thermistor calibration, knock, fan, cranking, ...: the board header's
- * BOARD_TUNE_BOARD, never a car preset), then the preset (applyEngineType), which overrides
- * only what its rusEFI function sets: a row value that equals rusEFI's base (550 rpm
- * cranking, 7000 rpm, speed density, one coil, sequential injection, 200 cc/min, fan 92/88,
- * 6 ms dwell) is taken as "not set by the function" and leaves the board's value alone,
- * which is what rusEFI does. The values of each row below were taken from rusEFI itself:
- * a scratch gtest linked against rusEFI's unit-test objects ran resetConfigurationExt()
- * for 56 of the types and printed these fields (the asserts of tests/test_etype.c are
- * those numbers); for the 10 types rusEFI's unit-test build fails on ("Unexpected engine
- * type": 36, 70, 77-79, 81, 82, 88, 89, 95) the values are read from the source of the
- * row's function.
+ * BOARD_TUNE_BOARD, never a car preset), then the preset (applyEngineType), which assigns
+ * only the fields its rusEFI function assigns: each row carries the set of those fields
+ * (S_* bits), read from the rusEFI function's behaviour, not guessed from a value (a row value
+ * equal to the base, like IM_ONE_COIL of setHondaObd1, is an assignment and wins over the
+ * board; a field the function leaves alone, like the cylinders of setHondaObd1 or the geometry
+ * of the GM e67 board's LS4 when type 91 is picked, keeps what the base and the board made).
+ * The values of each row below and its set were taken from rusEFI itself: a scratch gtest
+ * linked against rusEFI's unit-test objects (with the HW_HELLEN_MERCEDES/HYUNDAI/121_VAG and
+ * HW_SUBARU_EG33 cases of applyEngineType switched on in a scratch copy of
+ * engine_type_impl.cpp) ran resetConfigurationExt() for every row type: once plain (the
+ * values; tests/test_etype.c asserts those numbers) and twice with a board callback that fills
+ * the fields with two different poison values before applyEngineType (the set: a field comes
+ * out equal in both runs only if the function assigns it).
  *
  * rusEFI engine types without a row are listed with the reason in no_row[] below (every
  * engine_type_e value 0..105 is either a row or in that table; tests/test_etype.c checks it).
@@ -55,21 +58,23 @@
  *     GY6 72 cc -> 100 cc, cranking 1100 rpm -> 1000 rpm; cranking timing angles outside
  *     -10..30 degrees (Ford Aspire -37, Neon 2003 -710) are not applied; injector flow is
  *     rounded to whole cc/min (Dodge Ram 243.6, GM SBC 482.5, Genesis 354.19 / 629.03);
- *     fixed rail pressure is rounded to whole kPa (55 psi = 379, 85 psi = 586);
  *   - the MAP sensor calibration is applied when the preset names a MAP sensor type that
  *     is a straight line through two points (Denso 183 has a negative pressure at 0 V
  *     and is not applied), or sets a custom MAP (setCustomMap); a preset that does not name
  *     a MAP sensor keeps the board's (rusEFI's base MT_MPX4250 is the board's job here);
- *   - thermistors: a preset that names the sensor's resistance points and its pull-up gets
- *     the voltage table of that curve (ntc column; the 16 points of hellen.h's tables, 150 C
- *     down to -40 C, computed once from the Steinhart-Hart fit through the preset's three
- *     points and committed): the Miata NA family (-20/40/80 C = 16150/1150/330 ohm, 2700
- *     ohm), DODGE_NEON_1995 (CLT only), FORD_INLINE_6_1995, TOYOTA_2JZ_GTE_VVTi,
- *     ET_DODGE_NEON_2003 (setDodgeSensor, 10000 ohm) and DODGE_RAM (setDodgeSensor, 2700
- *     ohm). setCommonNTCSensorParameters, setGmCltSensor and setAtSensor (M111, Hellen
- *     Mercedes 4 cyl) name the curve only and leave the pull-up to the board, so the board's
- *     tables stay and the curve is listed under "unmapped" (the Hellen boards' tables are
- *     the common curve already, hellen.h);
+ *   - thermistors: a preset that names the sensor's three resistance points gets the
+ *     voltage table of that curve (ntc_r[]: the resistance at the 16 temperatures of hellen.h's
+ *     tables, 150 C down to -40 C, from the Steinhart-Hart fit through the three points,
+ *     committed) computed with the BOARD's pull-up, not the preset's: rusEFI forces the
+ *     board's pull-up after the load (Hellen/uaEFI 4700 via setDefaultHellenAtPullUps,
+ *     hellen88bmw/hellen128 2700, Proteus 2700), so the curve runs with that. A board that
+ *     forces none (Frankenso, miata-ecus) takes the pull-up the preset's function sets
+ *     (Miata NA family, Neon 1995, Ford inline 6, Toyota JZ 2700; setDodgeSensor 10000 for
+ *     the Neon 2003 and 2700 for the Dodge Ram), else 2700. The curves are the Miata NA
+ *     family, DODGE_NEON_1995 (CLT only), FORD_INLINE_6_1995, TOYOTA_2JZ_GTE_VVTi,
+ *     setDodgeSensor (ET_DODGE_NEON_2003, DODGE_RAM), setGmCltSensor (GM LS, GM SBC),
+ *     setAtSensor (Mercedes M111 / Hellen Mercedes 4 cyl) and setCommonNTCSensorParameters
+ *     (Miata NB);
  *   - TPS calibration is applied as voltages: rusEFI's tpsMin/tpsMax count 1/200 V
  *     (PACK_MULT_RAW_VOLTAGE 0.005, convertVoltageTo10bitADC), so counts * 5 = mV;
  *   - cefi's VE, ignition, lambda, idle and other tables are not rusEFI's (rusEFI's
@@ -130,10 +135,45 @@ static const p_u8 fo_15426378[]     = { 1, 5, 4, 2, 6, 3, 7, 8 };
 static const p_u8 fo_15486372[]     = { 1, 5, 4, 8, 6, 3, 7, 2 };
 static const p_u8 fo_m73[]          = { 1, 7, 5, 11, 3, 9, 6, 12, 2, 8, 4, 10 };
 
+/* The fields a preset function assigns (set of a row): derived from rusEFI's functions, not
+   from comparing a value with the base. Obtained with a rusEFI harness that fills each of
+   these fields with a poison value after setDefaultEngineConfiguration and before
+   applyEngineType, twice with different poison values: a field the function assigns comes
+   out equal in both runs (even when it equals the base, e.g. IM_ONE_COIL of setHondaObd1,
+   setFordAspireEngineConfiguration, setVwAba, setEngineBMW_M73_microRusEfi), a field it does
+   not touch comes out as the poison. A preset applies exactly these fields; the rest of the
+   tune stays as the base engine and the board left it. */
+#define S_CYL    0x00000001UL   /* cylindersCount */
+#define S_CC     0x00000002UL   /* displacement */
+#define S_FO     0x00000004UL   /* firingOrder */
+#define S_TRIG   0x00000008UL   /* trigger.type, skippedWheelOnCam, custom tooth counts */
+#define S_OFF    0x00000010UL   /* globalTriggerAngleOffset */
+#define S_IGN    0x00000020UL   /* ignitionMode */
+#define S_INJ    0x00000040UL   /* injectionMode */
+#define S_FLOW   0x00000080UL   /* injector.flow */
+#define S_REV    0x00000100UL   /* rpmHardLimit */
+#define S_CRANK  0x00000200UL   /* cranking.rpm */
+#define S_LOAD   0x00000400UL   /* fuelAlgorithm */
+#define S_V1     0x00000800UL   /* vvtMode[0] (and its cam input) */
+#define S_VO1    0x00001000UL   /* vvtOffsets[0] */
+#define S_INV    0x00002000UL   /* invertPrimaryTriggerSignal */
+#define S_INVC   0x00004000UL   /* invertCamVVTSignal */
+#define S_MAP    0x00008000UL   /* map.sensor.type (and a custom MAP's points) */
+#define S_CADV   0x00010000UL   /* crankingTimingAngle */
+#define S_DWELL  0x00020000UL   /* ignitionDwellForCrankingMs */
+#define S_FANON  0x00040000UL   /* fanOnTemperature */
+#define S_FANOFF 0x00080000UL   /* fanOffTemperature */
+#define S_RAIL   0x00100000UL   /* injectorCompensationMode and fuelReferencePressure */
+#define S_TPS    0x00200000UL   /* tpsMin, tpsMax */
+#define S_KNOCK  0x00400000UL   /* enableSoftwareKnock = true */
+#define S_CLT    0x00800000UL   /* clt.config points (curve clt_c) */
+#define S_IAT    0x01000000UL   /* iat.config points (curve iat_c) */
+
 typedef struct {
     p_u8 id;
     const char *name;     /* engine_type_e */
     const char *fn;       /* rusEFI preset function */
+    p_u32 set;            /* S_*: the fields the function assigns */
     p_u8 cyl;
     p_u16 cc;             /* displacement, cc (rusEFI litres) */
     const p_u8 *fo;       /* firing order */
@@ -142,22 +182,23 @@ typedef struct {
     p_u16 teeth, skip;    /* customTotalToothCount, customSkippedToothCount */
     p_s16 off;            /* globalTriggerAngleOffset, degrees */
     p_u8 ign, inj;        /* ignition_mode_e (I_*), injection_mode_e (J_*) */
-    p_u16 flow;           /* injector.flow, cc/min; 200 (rusEFI's base) = the board's */
+    p_u16 flow;           /* injector.flow, cc/min */
     p_u16 rev;            /* rpmHardLimit */
     p_u16 crank;          /* cranking.rpm */
     p_u8 load;            /* L_* */
     p_u8 v1, v2;          /* vvtMode[0], vvtMode[1] */
     p_s16 vo1, vo2;       /* vvtOffsets[0..1], degrees */
     p_u8 inv;             /* bit 0 invertPrimaryTriggerSignal, bit 1 invertCamVVTSignal */
-    p_u8 map;             /* M_*; M_NONE = the board's */
-    p_s16 cadv;           /* crankingTimingAngle, degrees; 100 = not set by the preset */
-    p_u8 dwell;           /* ignitionDwellForCrankingMs; 0 = rusEFI's base 6 ms */
-    p_s16 fan_on, fan_off;/* fanOn/OffTemperature, C; 0 = rusEFI's base 92/88 */
-    p_u16 rail;           /* fuelReferencePressure with ICM_FixedRailPressure, kPa; 0 = none */
-    p_u16 tps0, tps1;     /* tpsMin/tpsMax as volts (mV); 0/0 = the board's */
-    p_u8 ntc;             /* thermistor table index (ntc_mv[]) of the preset's curve + pull-up, 0 =
-                             the board's; bit 7: CLT only (IAT stays the board's) */
-    p_u8 knock;           /* enableSoftwareKnock */
+    p_u8 map;             /* M_*; with S_MAP, M_NONE = a sensor cefi cannot hold: the board's stays */
+    p_s16 cadv;           /* crankingTimingAngle, degrees; NS = outside cefi's range, not applied */
+    p_u8 dwell;           /* ignitionDwellForCrankingMs */
+    p_s16 fan_on, fan_off;/* fanOn/OffTemperature, C */
+    p_u16 rail;           /* fuelReferencePressure (0.1 kPa) with ICM_FixedRailPressure; 0 with S_RAIL =
+                             another compensation mode (GDI), not mapped */
+    p_u16 tps0, tps1;     /* tpsMin/tpsMax as volts (mV) */
+    p_u8 clt_c, iat_c;    /* thermistor curve (ntc_cv[] index, 1..) the function sets for CLT / IAT */
+    p_u16 pu;             /* the function's own pull-up for the curve (bias_resistor), ohm; 0 = it
+                             leaves the pull-up alone */
     p_u16 cm[4];          /* M_CUSTOM: mV, 0.1 kPa, mV, 0.1 kPa */
     const char *unmapped;
 } row;
@@ -169,244 +210,334 @@ typedef struct {
 #define B_CC 2000
 #define B_TT CE_TT_TOOTHED_WHEEL_60_2
 
-/* id, name, fn, cyl, cc, fo, tt, cam, teeth, skip, off, ign, inj, flow, rev, crank, load,
-   v1, v2, vo1, vo2, inv, map, cadv, dwell, fan_on, fan_off, rail, tps0, tps1, ntc, knock,
-   cm, unmapped */
+/* id, name, fn, set, cyl, cc, fo, tt, cam, teeth, skip, off, ign, inj, flow, rev, crank, load,
+   v1, v2, vo1, vo2, inv, map, cadv, dwell, fan_on, fan_off, rail, tps0, tps1, clt_c, iat_c,
+   pu, cm, unmapped. A column whose bit is not in `set` holds rusEFI's base value and is not
+   used. */
 static const row rows[] = {
-    { 0, "DEFAULT_FRANKENSO", "setFrankensoConfiguration", B_CYL, B_CC, fo_1342, CE_TT_ONE_PLUS_ONE, 0,
-      0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0,
-      0, NOCM,
+    { 0, "DEFAULT_FRANKENSO", "setFrankensoConfiguration",
+      S_TRIG|S_LOAD,
+      B_CYL, B_CC, fo_1342, CE_TT_ONE_PLUS_ONE, 0, 0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550,
+      L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "analog input channels, CLT/IAT pull-up 2700 (board), injector/ignition pins, SD card" },
-    { 2, "DODGE_NEON_1995", "setDodgeNeon1995EngineConfiguration", B_CYL, B_CC, fo_1342,
-      CE_TT_DODGE_NEON_1995, 0, 0, 0, 137, I_WASTED, J_SEQ, 200, 7000, 550, L_ALPHA, 0, 0, 0, 0, 0,
-      M_NONE, 0, 0, 0, 0, 0, 0, 0, 2|0x80, 0, NOCM,
-      "CLT curve with 2700 ohm pull-up (table 2), crankingInjectionMode simultaneous (cefi has one injection mode), whole timing table 12 deg, Frankenso pins" },
-    { 3, "FORD_ASPIRE_1996", "setFordAspireEngineConfiguration", B_CYL, B_CC, fo_1342,
-      CE_TT_FORD_ASPIRE, 0, 0, 0, 175, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, 0, 0, 0, 0, 0, M_NONE,
-      NS, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+    { 2, "DODGE_NEON_1995", "setDodgeNeon1995EngineConfiguration",
+      S_CYL|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_LOAD|S_CADV|S_CLT,
+      B_CYL, B_CC, fo_1342, CE_TT_DODGE_NEON_1995, 0, 0, 0, 137, I_WASTED, J_SEQ, 200, 7000,
+      550, L_ALPHA, 0, 0, 0, 0, 0, M_NONE, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2700, NOCM,
+      "crankingInjectionMode simultaneous (cefi has one injection mode), whole timing table 12 deg, Frankenso pins" },
+    { 3, "FORD_ASPIRE_1996", "setFordAspireEngineConfiguration",
+      S_CYL|S_FO|S_TRIG|S_OFF|S_IGN|S_CADV,
+      B_CYL, B_CC, fo_1342, CE_TT_FORD_ASPIRE, 0, 0, 0, 175, I_SINGLE, J_SEQ, 200, 7000, 550,
+      L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "crankingTimingAngle -37 (outside cefi's -10..30 degrees), Frankenso pins" },
-    { 5, "GM_SBC_GEN3", "setGmLs4", 8, 6200, fo_18726543, B_TT, 0, 0, 0, 86, I_WASTED, J_BATCH, 400,
-      6000, 400, L_SD, V_BOSCH, 0, 0, 0, 1, M_GM1, NS, 0, 0, 0, 400, 4400, 645, 0, 0, NOCM,
-      "uaEFI variant (wasted spark, primary trigger inverted); etb PID and idle range, GM CLT curve (curve only: the pull-up is the board's), TPS accel and wall wetting limits, banks, trigger inputs and inversion of the 8chan/uaEFI121 variants, Lua" },
-    { 6, "HARLEY", "setHarley", 2, 1900, fo_12, CE_TT_TOOTHED_WHEEL_32_2, 0, 0, 0, 0, I_COP, J_SEQ,
-      200, 7000, 550, L_SD, 0, 0, 0, 0, 0, M_CUSTOM, NS, 0, 0, 0, 0, 0, 0, 0, 0,
-      { 790, 200, 4000, 1013 },
+    { 5, "GM_SBC_GEN3", "setGmLs4",
+      S_CYL|S_CC|S_FO|S_OFF|S_IGN|S_INJ|S_FLOW|S_REV|S_CRANK|S_V1|S_INV|S_MAP|S_RAIL|S_TPS|S_CLT,
+      8, 6200, fo_18726543, B_TT, 0, 0, 0, 86, I_WASTED, J_BATCH, 400, 6000, 400, L_SD, V_BOSCH,
+      0, 0, 0, 1, M_GM1, NS, 0, 0, 0, 4000, 4400, 645, 6, 0, 0, NOCM,
+      "uaEFI variant (wasted spark, primary trigger inverted: setGmLs4 does this only under HW_HELLEN_UAEFI; on a Proteus rusEFI keeps one coil and no inversion, cefi applies it on every board); etb PID and idle range, TPS accel and wall wetting limits, banks, trigger inputs and inversion of the 8chan/uaEFI121 variants, Lua" },
+    { 6, "HARLEY", "setHarley",
+      S_CYL|S_CC|S_FO|S_TRIG|S_IGN|S_INJ|S_V1|S_MAP,
+      2, 1900, fo_12, CE_TT_TOOTHED_WHEEL_32_2, 0, 0, 0, 0, I_COP, J_SEQ, 200, 7000, 550, L_SD,
+      0, 0, 0, 0, 0, M_CUSTOM, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 790, 200, 4000, 1013 },
       "vvtMode VVT_MAP_V_TWIN (cefi has no MAP-sync cam mode), ACR, canned tables, pins, banks" },
-    { 7, "FORD_INLINE_6_1995", "setFordInline6", 6, B_CC, fo_153624, CE_TT_TOOTHED_WHEEL, 1, 6, 0, 0,
-      I_SINGLE, J_BATCH, 200, 7000, 550, L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 3, 0, NOCM,
-      "CLT and IAT curve with 2700 ohm pull-up (table 3), crankingInjectionMode simultaneous, Frankenso pins" },
-    { 8, "GY6_139QMB", "setGy6139qmbDefaultEngineConfiguration", 1, 100, fo_1, CE_TT_TOOTHED_WHEEL, 0,
-      8, 1, 45, I_SINGLE, J_SEQ, 200, 9000, 1000, L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0,
-      0, NOCM,
+    { 7, "FORD_INLINE_6_1995", "setFordInline6",
+      S_CYL|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_CLT|S_IAT,
+      6, B_CC, fo_153624, CE_TT_TOOTHED_WHEEL, 1, 6, 0, 0, I_SINGLE, J_BATCH, 200, 7000, 550,
+      L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 3, 3, 2700, NOCM,
+      "crankingInjectionMode simultaneous, Frankenso pins" },
+    { 8, "GY6_139QMB", "setGy6139qmbDefaultEngineConfiguration",
+      S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_REV|S_CRANK,
+      1, 100, fo_1, CE_TT_TOOTHED_WHEEL, 0, 8, 1, 45, I_SINGLE, J_SEQ, 200, 9000, 1000, L_SD, 0,
+      0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "72 cc and 1100 cranking rpm are outside cefi's field ranges (100 cc and 1000 rpm used), Frankenso pins" },
-    { 9, "POLARIS_RZR", "setMaverickX3", 3, 900, fo_123, CE_TT_TOOTHED_WHEEL_36_2, 0, 0, 0, 0, I_COP,
-      J_SEQ, 320, 7000, 550, L_SD, V_SINGLE, 0, 116, 0, 0, M_NONE, NS, 0, 87, 82, 0, 490, 4630, 0, 0,
-      NOCM,
+    { 9, "POLARIS_RZR", "setMaverickX3",
+      S_CYL|S_CC|S_FO|S_TRIG|S_IGN|S_INJ|S_FLOW|S_V1|S_VO1|S_FANON|S_FANOFF|S_TPS,
+      3, 900, fo_123, CE_TT_TOOTHED_WHEEL_36_2, 0, 0, 0, 0, I_COP, J_SEQ, 320, 7000, 550, L_SD,
+      V_SINGLE, 0, 116, 0, 0, M_NONE, NS, 0, 87, 82, 0, 490, 4630, 0, 0, 0, NOCM,
       "Rotax 900 ACE: forced induction and boost control, idle by TPS and idle timing PID, TPS accel, PPS calibration, ETB PID and idle range, VSS 10 teeth, canned VE/ignition/idle tables, Proteus cam/VSS pins (HW_PROTEUS)" },
-    { 10, "MAZDA_MIATA_NA96", "setMazdaMiata96", 4, 1839, fo_1342, CE_TT_MAZDA_MIATA_NA, 0, 0, 0, 0,
-      I_WASTED, J_SEQ, 265, 7200, 400, L_SD, 0, 0, 0, 0, 0, M_MPXH64, 6, 4, 0, 0, 0, 500, 3250, 1, 0,
-      NOCM,
+    { 10, "MAZDA_MIATA_NA96", "setMazdaMiata96",
+S_CYL|S_CC|S_FO|S_TRIG|S_IGN|S_INJ|S_FLOW|S_REV|S_CRANK|S_MAP|S_CADV|S_DWELL|S_TPS|S_CLT|S_IAT,
+      4, 1839, fo_1342, CE_TT_MAZDA_MIATA_NA, 0, 0, 0, 0, I_WASTED, J_SEQ, 265, 7200, 400, L_SD,
+      0, 0, 0, 0, 0, M_MPXH64, 6, 4, 0, 0, 0, 500, 3250, 1, 1, 2700, NOCM,
       "injector dead time, idle PID and idle timing PID, cranking fuel and idle tables, canned VE/ignition/MAF tables, gear ratios, VSS 4 teeth, tach pulses, bore (setMazdaMiata96 + miataNAcommonEngineSettings)" },
-    { 12, "MITSUBISHI_3A92", "setMitsubishi3A92", 3, 1200, fo_123, CE_TT_36_2_1_1, 0, 0, 0, -360,
-      I_COP, J_SEQ, 200, 7000, 550, L_SD, V_3A92, 0, 316, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0,
-      NOCM,
+    { 12, "MITSUBISHI_3A92", "setMitsubishi3A92",
+      S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_IGN|S_V1|S_VO1,
+      3, 1200, fo_123, CE_TT_36_2_1_1, 0, 0, 0, -360, I_COP, J_SEQ, 200, 7000, 550, L_SD,
+      V_3A92, 0, 316, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "Frankenso pins" },
-    { 13, "TOYOTA_1NZ_FE", "setToyota1NZFE", B_CYL, 1500, fo_1342, B_TT, 0, 0, 0, 230, I_COP, J_SEQ,
-      200, 7000, 550, L_SD, V_4_1, 0, 316, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+    { 13, "TOYOTA_1NZ_FE", "setToyota1NZFE",
+      S_CC|S_OFF|S_IGN|S_V1|S_VO1,
+      B_CYL, 1500, fo_1342, B_TT, 0, 0, 0, 230, I_COP, J_SEQ, 200, 7000, 550, L_SD, V_4_1, 0,
+      316, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "none (the base 60-2 crank wheel stays, as in rusEFI)" },
-    { 14, "FORD_ESCORT_GT", "setFordEscortGt", B_CYL, 1839, fo_1342, CE_TT_MAZDA_DOHC_1_4, 0, 0, 0,
-      -37, I_COP, J_SEQ, 200, 7000, 550, L_SD, 0, 0, 0, 0, 0, M_NONE, 3, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+    { 14, "FORD_ESCORT_GT", "setFordEscortGt",
+      S_CC|S_TRIG|S_OFF|S_IGN|S_LOAD|S_CADV,
+      B_CYL, 1839, fo_1342, CE_TT_MAZDA_DOHC_1_4, 0, 0, 0, -37, I_COP, J_SEQ, 200, 7000, 550,
+      L_SD, 0, 0, 0, 0, 0, M_NONE, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "Frankenso pins, canned tables" },
-    { 16, "BMW_N52", "bmwN52", 6, 3000, fo_153624, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, 90, I_COP, J_SEQ,
-      200, 7000, 550, L_SD, V_VANOS, V_VANOS, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 4545, 580, 0, 0, NOCM,
+    { 16, "BMW_N52", "bmwN52",
+      S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_IGN|S_V1|S_TPS,
+      6, 3000, fo_153624, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, 90, I_COP, J_SEQ, 200, 7000, 550,
+      L_SD, V_VANOS, V_VANOS, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 4545, 580, 0, 0, 0, NOCM,
       "VANOS cam outputs, ETB, Lua (bmw_6hp_mim.lua), second cam (vvtMode[1] VANOS)" },
-    { 20, "MAZDA_MIATA_NC", "setMazdaMiataNC", B_CYL, 2000, fo_1342, CE_TT_36_2_2_2, 0, 0, 0, 0, I_COP,
-      J_SEQ, 210, 7000, 550, L_SD, V_MAZDAL, 0, 0, 0, 0, M_NONE, NS, 4, 0, 0, 380, 0, 0, 0, 0, NOCM,
+    { 20, "MAZDA_MIATA_NC", "setMazdaMiataNC",
+      S_CYL|S_CC|S_FO|S_TRIG|S_IGN|S_INJ|S_FLOW|S_LOAD|S_V1|S_DWELL|S_RAIL,
+      B_CYL, 2000, fo_1342, CE_TT_36_2_2_2, 0, 0, 0, 0, I_COP, J_SEQ, 210, 7000, 550, L_SD,
+      V_MAZDAL, 0, 0, 0, 0, M_NONE, NS, 4, 0, 0, 3800, 0, 0, 0, 0, 0, NOCM,
       "vehicleName, engineCode, ETB, pins" },
-    { 22, "BMW_M52", "bmwM52", 6, 3000, fo_153624, B_TT, 0, 0, 0, 0, I_WASTED, J_SEQ, 200, 7000, 550,
-      L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+    { 22, "BMW_M52", "bmwM52",
+      S_CYL|S_CC|S_FO|S_IGN,
+      6, 3000, fo_153624, B_TT, 0, 0, 0, 0, I_WASTED, J_SEQ, 200, 7000, 550, L_SD, 0, 0, 0, 0,
+      0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "pins" },
-    { 27, "GM_SBC_GEN4", "setGmLs4", 8, 6200, fo_18726543, B_TT, 0, 0, 0, 86, I_WASTED, J_BATCH, 400,
-      6000, 400, L_SD, V_BOSCH, 0, 0, 0, 1, M_GM1, NS, 0, 0, 0, 400, 4400, 645, 0, 0, NOCM,
-      "uaEFI variant (wasted spark, primary trigger inverted); etb PID and idle range, GM CLT curve (curve only: the pull-up is the board's), TPS accel and wall wetting limits, banks, trigger inputs and inversion of the 8chan/uaEFI121 variants, Lua" },
-    { 29, "SACHS", "setSachs", 1, 100, fo_1, CE_TT_TOOTHED_WHEEL, 0, 50, 2, 0, I_SINGLE, J_SEQ, 200,
-      7000, 550, L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+    { 27, "GM_SBC_GEN4", "setGmLs4",
+      S_CYL|S_CC|S_FO|S_OFF|S_IGN|S_INJ|S_FLOW|S_REV|S_CRANK|S_V1|S_INV|S_MAP|S_RAIL|S_TPS|S_CLT,
+      8, 6200, fo_18726543, B_TT, 0, 0, 0, 86, I_WASTED, J_BATCH, 400, 6000, 400, L_SD, V_BOSCH,
+      0, 0, 0, 1, M_GM1, NS, 0, 0, 0, 4000, 4400, 645, 6, 0, 0, NOCM,
+      "uaEFI variant (wasted spark, primary trigger inverted: setGmLs4 does this only under HW_HELLEN_UAEFI; on a Proteus rusEFI keeps one coil and no inversion, cefi applies it on every board); etb PID and idle range, TPS accel and wall wetting limits, banks, trigger inputs and inversion of the 8chan/uaEFI121 variants, Lua" },
+    { 29, "SACHS", "setSachs",
+      S_CYL|S_CC|S_FO|S_TRIG,
+      1, 100, fo_1, CE_TT_TOOTHED_WHEEL, 0, 50, 2, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, 0,
+      0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "twoStroke (cefi has no two-stroke mode: the cycle stays 720 degrees), engine chart size" },
-    { 32, "VW_ABA", "setVwAba", B_CYL, 2000, fo_1342, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, 93, I_SINGLE,
-      J_SEQ, 320, 7000, 550, L_SD, 0, 0, 0, 0, 0, M_GM3, 10, 0, 0, 0, 0, 3700, 675, 0, 0, NOCM,
+    { 31, "UNUSED31", "setEngineBMW_M73_microRusEfi",
+      S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_FLOW|S_CRANK|S_LOAD|S_V1|S_CADV|S_TPS,
+      6, 2700, fo_153624, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, 90, I_SINGLE, J_BATCH, 180, 7000,
+      350, L_ALPHA, V_SINGLE, 0, 0, 0, 0, M_NONE, 15, 0, 0, 0, 0, 4455, 885, 0, 0, 0, NOCM,
+      "as BMW_M73_MRE (rusEFI reaches setEngineBMW_M73_microRusEfi through the same case group as 50 and 51 when HW_MICRO_RUSEFI is defined, as in the unit-test build)" },
+    { 32, "VW_ABA", "setVwAba",
+      S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_IGN|S_FLOW|S_LOAD|S_MAP|S_CADV|S_TPS,
+      B_CYL, 2000, fo_1342, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, 93, I_SINGLE, J_SEQ, 320, 7000,
+      550, L_SD, 0, 0, 0, 0, 0, M_GM3, 10, 0, 0, 0, 0, 3700, 675, 0, 0, 0, NOCM,
       "Frankenso pins, cam pin, VSS, whole timing table 20 deg, PLX wideband" },
-    { 33, "ME17_9_MISC", "setSlingshot", B_CYL, B_CC, fo_1432, CE_TT_TOOTHED_WHEEL_36_1, 0, 0, 0, 110,
-      I_WASTED, J_SEQ, 200, 7000, 550, L_SD, V_BOSCH, 0, 0, 0, 2, M_CUSTOM, NS, 0, 0, 0, 0, 0, 0, 0, 0,
-      { 300, 200, 4650, 2500 },
+    { 33, "ME17_9_MISC", "setSlingshot",
+      S_CYL|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_V1|S_INVC|S_MAP,
+      B_CYL, B_CC, fo_1432, CE_TT_TOOTHED_WHEEL_36_1, 0, 0, 0, 110, I_WASTED, J_SEQ, 200, 7000,
+      550, L_SD, V_BOSCH, 0, 0, 0, 2, M_CUSTOM, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 300, 200, 4650,
+      2500 },
       "Proteus ETB inputs and pins (ECU variant: the unit-test build, which includes the Proteus cam inversion)" },
-    { 34, "MAZDA_MIATA_NA6", "setMazdaMiataNA6", 4, 1600, fo_1342, CE_TT_MAZDA_MIATA_NA, 0, 0, 0, 0,
-      I_WASTED, J_BATCH, 212, 7200, 400, L_SD, 0, 0, 0, 0, 0, M_MPX4250, 10, 0, 0, 0, 0, 500, 3250, 1,
-      0, NOCM,
+    { 34, "MAZDA_MIATA_NA6", "setMazdaMiataNA6",
+      S_CYL|S_CC|S_FO|S_TRIG|S_IGN|S_INJ|S_FLOW|S_REV|S_CRANK|S_MAP|S_CADV|S_TPS|S_CLT|S_IAT,
+      4, 1600, fo_1342, CE_TT_MAZDA_MIATA_NA, 0, 0, 0, 0, I_WASTED, J_BATCH, 212, 7200, 400,
+      L_SD, 0, 0, 0, 0, 0, M_MPX4250, 10, 0, 0, 0, 0, 500, 3250, 1, 1, 2700, NOCM,
       "injector dead time, idle PID, cranking fuel and idle tables, canned VE/ignition/MAF tables, gear ratios, VSS 4 teeth, tach pulses, A/C fan modes" },
-    { 35, "POLARIS", "setSlingshot", B_CYL, B_CC, fo_1432, CE_TT_TOOTHED_WHEEL_36_1, 0, 0, 0, 110,
-      I_WASTED, J_SEQ, 200, 7000, 550, L_SD, V_BOSCH, 0, 0, 0, 2, M_CUSTOM, NS, 0, 0, 0, 0, 0, 0, 0, 0,
-      { 300, 200, 4650, 2500 },
+    { 35, "POLARIS", "setSlingshot",
+      S_CYL|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_V1|S_INVC|S_MAP,
+      B_CYL, B_CC, fo_1432, CE_TT_TOOTHED_WHEEL_36_1, 0, 0, 0, 110, I_WASTED, J_SEQ, 200, 7000,
+      550, L_SD, V_BOSCH, 0, 0, 0, 2, M_CUSTOM, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, { 300, 200, 4650,
+      2500 },
       "as ME17_9_MISC" },
-    { 36, "HELLEN_128_MERCEDES_4_CYL", "setHellenMercedes128_4_cyl", B_CYL, 2295, fo_1342, B_TT, 0, 0,
-      0, 109, I_COP, J_SEQ, 196, 7000, 550, L_SD, V_SINGLE, 0, 0, 0, 0, M_CUSTOM, NS, 0, 0, 0, 0, 4455,
-      345, 0, 1, { 300, 200, 4650, 2500 },
-      "W202 CAN VSS and NBC type, bore 89.9, car mass, camSyncOnSecondCrankRevolution, ETB PID, PPS calibration, Hellen injector pins, CLT curve 0/30/50 C = 5750/1750/750 ohm and IAT curve 0/22/100 C = 7400/2180/180 ohm (setAtSensor: curves only, the pull-up is the board's)" },
-    { 37, "MRE_SUBARU_EJ18", "setSubaruEJ18_MRE", B_CYL, 1800, fo_1324, CE_TT_VVT_SUBARU_7_WITHOUT_6,
-      0, 0, 0, 0, I_WASTED, J_SEQ, 200, 7000, 550, L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0,
-      0, 0, NOCM,
+    { 36, "HELLEN_128_MERCEDES_4_CYL", "setHellenMercedes128_4_cyl",
+      S_CYL|S_CC|S_FO|S_OFF|S_IGN|S_INJ|S_FLOW|S_V1|S_MAP|S_TPS|S_KNOCK|S_CLT|S_IAT,
+      B_CYL, 2295, fo_1342, B_TT, 0, 0, 0, 109, I_COP, J_SEQ, 196, 7000, 550, L_SD, V_SINGLE, 0,
+      0, 0, 0, M_CUSTOM, NS, 0, 0, 0, 0, 4455, 345, 7, 8, 0, { 300, 200, 4650, 2500 },
+      "W202 CAN VSS and NBC type, bore 89.9, car mass, camSyncOnSecondCrankRevolution, ETB PID, PPS calibration, Hellen injector pins" },
+    { 37, "MRE_SUBARU_EJ18", "setSubaruEJ18_MRE",
+      S_CYL|S_CC|S_FO|S_TRIG|S_IGN|S_INJ,
+      B_CYL, 1800, fo_1324, CE_TT_VVT_SUBARU_7_WITHOUT_6, 0, 0, 0, 0, I_WASTED, J_SEQ, 200,
+      7000, 550, L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "microRusEFI MIL pin" },
-    { 39, "PROTEUS_VW_B6", "setProteusVwPassatB6", B_CYL, B_CC, fo_1342, B_TT, 0, 0, 0, 90, I_COP,
-      J_SEQ, 1200, 7000, 550, L_SD, V_BOSCH, 0, 180, 0, 2, M_BOSCH25, NS, 0, 0, 0, 0, 4450, 350, 0, 0,
-      NOCM,
+    { 39, "PROTEUS_VW_B6", "setProteusVwPassatB6",
+      S_CYL|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_FLOW|S_V1|S_VO1|S_INVC|S_MAP|S_RAIL|S_TPS,
+      B_CYL, B_CC, fo_1342, B_TT, 0, 0, 0, 90, I_COP, J_SEQ, 1200, 7000, 550, L_SD, V_BOSCH, 0,
+      180, 0, 2, M_BOSCH25, NS, 0, 0, 0, 0, 4450, 350, 0, 0, 0, NOCM,
       "GDI (ICM_SensedRailPressure is not mapped: cefi has fixed rail pressure only; high and low pressure fuel sensors 0.5-4.5 V 140 bar / 200 psi, GDI wall wetting and injection phase), VW B6 ETB calibration, PPS calibration, gppwm LPFP and radiator fan, idle mode auto, canned VE 55, BPY engine code" },
-    { 40, "FRANKENSO_BMW_M73_F", "setBMW_M73_TwoCoilUnitTest", 12, 5400, fo_m73,
-      CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, 90, I_TWO, J_SEQ, 180, 7000, 350, L_ALPHA, V_SINGLE, 0, 0, 0,
-      0, M_NONE, 15, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+    { 40, "FRANKENSO_BMW_M73_F", "setBMW_M73_TwoCoilUnitTest",
+      S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_IGN|S_FLOW|S_CRANK|S_LOAD|S_V1|S_CADV,
+      12, 5400, fo_m73, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, 90, I_TWO, J_SEQ, 180, 7000, 350,
+      L_ALPHA, V_SINGLE, 0, 0, 0, 0, M_NONE, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "IM_TWO_COILS is cefi wasted spark; Frankenso pins for 12 cylinders" },
-    { 41, "FRANKENSO_MIATA_NA6_MAP", "setMiataNA6_MAP_Frankenso", 4, 1600, fo_1342,
-      CE_TT_MAZDA_MIATA_NA, 0, 0, 0, 0, I_WASTED, J_BATCH, 212, 7200, 400, L_SD, 0, 0, 0, 0, 0, M_GM3,
-      10, 0, 0, 0, 0, 500, 3250, 1, 0, NOCM,
+    { 41, "FRANKENSO_MIATA_NA6_MAP", "setMiataNA6_MAP_Frankenso",
+      S_CYL|S_CC|S_FO|S_TRIG|S_IGN|S_INJ|S_FLOW|S_REV|S_CRANK|S_LOAD|S_MAP|S_CADV|S_TPS|S_CLT|S_IAT,
+      4, 1600, fo_1342, CE_TT_MAZDA_MIATA_NA, 0, 0, 0, 0, I_WASTED, J_BATCH, 212, 7200, 400,
+      L_SD, 0, 0, 0, 0, 0, M_GM3, 10, 0, 0, 0, 0, 500, 3250, 1, 1, 2700, NOCM,
       "Frankenso pins, MAF/AFR channels, vbatt divider 9.75, SD card, as setMazdaMiataNA6 for the rest" },
-    { 43, "HONDA_600", "setHonda600", B_CYL, B_CC, fo_1342, CE_TT_HONDA_CBR_600, 0, 0, 0, 70, I_COP,
-      J_SEQ, 200, 7000, 550, L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+    { 43, "HONDA_600", "setHonda600",
+      S_CYL|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ,
+      B_CYL, B_CC, fo_1342, CE_TT_HONDA_CBR_600, 0, 0, 0, 70, I_COP, J_SEQ, 200, 7000, 550,
+      L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "Frankenso pins" },
-    { 44, "TOYOTA_2JZ_GTE_VVTi", "setToyota_2jz_vics", 6, 3000, fo_153624, CE_TT_TOOTHED_WHEEL_36_2, 0,
-      0, 0, 155, I_WASTED, J_SEQ, 430, 7000, 550, L_SD, V_3TOOTH, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0,
-      0, 0, 4, 0, NOCM,
-      "CLT and IAT curve with 2700 ohm pull-up (table 4), custom MAP sensor (type set, points not set in rusEFI), VICS, pins" },
-    { 46, "ET_DODGE_NEON_2003", "setDodgeNeonNGCEngineConfiguration", B_CYL, 1996, fo_1342,
-      CE_TT_DODGE_NEON_2003_CAM, 0, 0, 0, 38, I_WASTED, J_SEQ, 199, 7000, 550, L_SD, 0, 0, 0, 0, 0,
-      M_NEON03, NS, 0, 92, 89, 0, 625, 3125, 5, 0, NOCM,
-      "CLT and IAT curve with 10000 ohm pull-up (table 5), crankingTimingAngle -710 (outside cefi's -10..30 degrees), bore 87.5, canned tables, Frankenso pins" },
-    { 47, "GM_LCV", "setGmLcv", B_CYL, 2500, fo_1342, B_TT, 0, 0, 0, 90, I_COP, J_SEQ, 200, 7000, 550,
-      L_SD, V_BOSCH, V_BOSCH, 0, 0, 0, M_GM1, NS, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+    { 44, "TOYOTA_2JZ_GTE_VVTi", "setToyota_2jz_vics",
+      S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_FLOW|S_V1|S_MAP|S_CLT|S_IAT,
+      6, 3000, fo_153624, CE_TT_TOOTHED_WHEEL_36_2, 0, 0, 0, 155, I_WASTED, J_SEQ, 430, 7000,
+      550, L_SD, V_3TOOTH, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 4, 4, 2700, NOCM,
+      "custom MAP sensor type (rusEFI sets the type and no points: the board's MAP line stays), VICS, pins" },
+    { 46, "ET_DODGE_NEON_2003", "setDodgeNeonNGCEngineConfiguration",
+S_CYL|S_CC|S_TRIG|S_OFF|S_IGN|S_INJ|S_FLOW|S_LOAD|S_MAP|S_CADV|S_FANON|S_FANOFF|S_TPS|S_CLT|S_IAT,
+      B_CYL, 1996, fo_1342, CE_TT_DODGE_NEON_2003_CAM, 0, 0, 0, 38, I_WASTED, J_SEQ, 199, 7000,
+      550, L_SD, 0, 0, 0, 0, 0, M_NEON03, NS, 0, 92, 89, 0, 625, 3125, 5, 5, 10000, NOCM,
+      "crankingTimingAngle -710 (outside cefi's -10..30 degrees), bore 87.5, canned tables, Frankenso pins" },
+    { 47, "GM_LCV", "setGmLcv",
+      S_CYL|S_CC|S_FO|S_OFF|S_IGN|S_INJ|S_V1|S_MAP|S_RAIL,
+      B_CYL, 2500, fo_1342, B_TT, 0, 0, 0, 90, I_COP, J_SEQ, 200, 7000, 550, L_SD, V_BOSCH,
+      V_BOSCH, 0, 0, 0, M_GM1, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "GDI: HPFP, high-pressure rail sensor, 10 MPa reference (sensed/HPFP compensation), GDI wall wetting and injection phase, SENT ETB, CLT curve; 2nd cam" },
-    { 49, "GM_SBC_GEN5", "setGmSbcGen5", 8, 5300, fo_18726543, B_TT, 0, 0, 0, 90, I_COP, J_SEQ, 990,
-      7000, 550, L_SD, V_BOSCH, 0, 0, 0, 0, M_GM1, NS, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+    { 49, "GM_SBC_GEN5", "setGmSbcGen5",
+      S_CYL|S_CC|S_FO|S_OFF|S_IGN|S_INJ|S_FLOW|S_V1|S_MAP|S_RAIL,
+      8, 5300, fo_18726543, B_TT, 0, 0, 0, 90, I_COP, J_SEQ, 990, 7000, 550, L_SD, V_BOSCH, 0,
+      0, 0, 0, M_GM1, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "GDI: HPFP (0.49 cc, 3 lobes), rail sensor, SENT ETB; 8chan-only inversions and pins" },
-    { 50, "BMW_M73_MRE", "setEngineBMW_M73_microRusEfi", 6, 2700, fo_153624, CE_TT_TOOTHED_WHEEL_60_2,
-      0, 0, 0, 90, I_SINGLE, J_BATCH, 180, 7000, 350, L_ALPHA, V_SINGLE, 0, 0, 0, 0, M_NONE, 15, 0, 0,
-      0, 0, 4455, 885, 0, 0, NOCM,
+    { 50, "BMW_M73_MRE", "setEngineBMW_M73_microRusEfi",
+      S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_FLOW|S_CRANK|S_LOAD|S_V1|S_CADV|S_TPS,
+      6, 2700, fo_153624, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, 90, I_SINGLE, J_BATCH, 180, 7000,
+      350, L_ALPHA, V_SINGLE, 0, 0, 0, 0, M_NONE, 15, 0, 0, 0, 0, 4455, 885, 0, 0, 0, NOCM,
       "microRusEFI pins, PPS, M73 Lua; each of the two ECUs runs 6 of the 12 cylinders" },
-    { 51, "BMW_M73_MRE_SLAVE", "setEngineBMW_M73_microRusEfi", 6, 2700, fo_153624,
-      CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, 90, I_SINGLE, J_BATCH, 180, 7000, 350, L_ALPHA, V_SINGLE, 0,
-      0, 0, 0, M_NONE, 15, 0, 0, 0, 0, 4455, 885, 0, 0, NOCM,
+    { 51, "BMW_M73_MRE_SLAVE", "setEngineBMW_M73_microRusEfi",
+      S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_FLOW|S_CRANK|S_LOAD|S_V1|S_CADV|S_TPS,
+      6, 2700, fo_153624, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, 90, I_SINGLE, J_BATCH, 180, 7000,
+      350, L_ALPHA, V_SINGLE, 0, 0, 0, 0, M_NONE, 15, 0, 0, 0, 0, 4455, 885, 0, 0, 0, NOCM,
       "as BMW_M73_MRE (the second ECU runs the other 6 cylinders)" },
-    { 54, "MAVERICK_X3", "setMaverickX3", 3, 900, fo_123, CE_TT_TOOTHED_WHEEL_36_2, 0, 0, 0, 0, I_COP,
-      J_SEQ, 320, 7000, 550, L_SD, V_SINGLE, 0, 116, 0, 0, M_NONE, NS, 0, 87, 82, 0, 490, 4630, 0, 0,
-      NOCM,
+    { 54, "MAVERICK_X3", "setMaverickX3",
+      S_CYL|S_CC|S_FO|S_TRIG|S_IGN|S_INJ|S_FLOW|S_V1|S_VO1|S_FANON|S_FANOFF|S_TPS,
+      3, 900, fo_123, CE_TT_TOOTHED_WHEEL_36_2, 0, 0, 0, 0, I_COP, J_SEQ, 320, 7000, 550, L_SD,
+      V_SINGLE, 0, 116, 0, 0, M_NONE, NS, 0, 87, 82, 0, 490, 4630, 0, 0, 0, NOCM,
       "Rotax 900 ACE: forced induction and boost control, idle by TPS and idle timing PID, TPS accel, PPS calibration, ETB PID and idle range, VSS 10 teeth, canned VE/ignition/idle tables, Proteus cam/VSS pins (HW_PROTEUS)" },
-    { 55, "GM_LTG", "setGmLtg", B_CYL, 2000, fo_1342, B_TT, 0, 0, 0, 90, I_COP, J_SEQ, 200, 7000, 550,
-      L_SD, V_BOSCH, V_BOSCH, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+    { 55, "GM_LTG", "setGmLtg",
+      S_CYL|S_CC|S_FO|S_OFF|S_IGN|S_INJ|S_V1|S_RAIL,
+      B_CYL, 2000, fo_1342, B_TT, 0, 0, 0, 90, I_COP, J_SEQ, 200, 7000, 550, L_SD, V_BOSCH,
+      V_BOSCH, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "GDI: HPFP (4 lobes), rail sensor, SENT ETB, oil pressure channel; 8chan-only inversions and pins; 2nd cam" },
-    { 56, "SUBARU_2011", "setSubaru2011", B_CYL, 2500, fo_1324, CE_TT_36_2_2_2, 0, 0, 0, 0, I_SINGLE,
-      J_SEQ, 200, 7000, 550, L_SD, V_BOSCH, V_BOSCH, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 680, 3960, 0, 0,
-      NOCM,
+    { 56, "SUBARU_2011", "setSubaru2011",
+      S_CYL|S_CC|S_FO|S_TRIG|S_INJ|S_V1|S_TPS,
+      B_CYL, 2500, fo_1324, CE_TT_36_2_2_2, 0, 0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD,
+      V_BOSCH, V_BOSCH, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 680, 3960, 0, 0, 0, NOCM,
       "PPS calibration, secondary TPS, Proteus ETB inputs; cams 2..4" },
-    { 62, "MRE_VW_B6", "setMreVwPassatB6", B_CYL, B_CC, fo_1342, B_TT, 0, 0, 0, 90, I_COP, J_SEQ, 1200,
-      7000, 550, L_SD, V_BOSCH, 0, 180, 0, 2, M_BOSCH25, NS, 0, 0, 0, 0, 4450, 350, 0, 0, NOCM,
+    { 62, "MRE_VW_B6", "setMreVwPassatB6",
+      S_CYL|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_FLOW|S_V1|S_VO1|S_INVC|S_MAP|S_RAIL|S_TPS,
+      B_CYL, B_CC, fo_1342, B_TT, 0, 0, 0, 90, I_COP, J_SEQ, 1200, 7000, 550, L_SD, V_BOSCH, 0,
+      180, 0, 2, M_BOSCH25, NS, 0, 0, 0, 0, 4450, 350, 0, 0, 0, NOCM,
       "GDI (ICM_SensedRailPressure is not mapped: cefi has fixed rail pressure only; high and low pressure fuel sensors 0.5-4.5 V 140 bar / 200 psi, GDI wall wetting and injection phase), VW B6 ETB calibration, PPS calibration, gppwm LPFP and radiator fan, idle mode auto, canned VE 55, BPY engine code" },
-    { 63, "PROTEUS_BMW_M73", "setEngineBMW_M73_Proteus", 12, 5400, fo_m73, CE_TT_TOOTHED_WHEEL_60_2, 0,
-      0, 0, 90, I_TWO, J_SEQ, 180, 7000, 350, L_ALPHA, V_SINGLE, 0, 0, 0, 0, M_MPX4250, 15, 0, 0, 0, 0,
-      565, 4230, 0, 0, NOCM,
+    { 63, "PROTEUS_BMW_M73", "setEngineBMW_M73_Proteus",
+      S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_IGN|S_FLOW|S_CRANK|S_LOAD|S_V1|S_MAP|S_CADV|S_TPS,
+      12, 5400, fo_m73, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, 90, I_TWO, J_SEQ, 180, 7000, 350,
+      L_ALPHA, V_SINGLE, 0, 0, 0, 0, M_MPX4250, 15, 0, 0, 0, 0, 565, 4230, 0, 0, 0, NOCM,
       "Proteus pins and Hitachi ETB; IM_TWO_COILS is cefi wasted spark" },
-    { 64, "DODGE_RAM", "setDodgeRam1996", 8, 5200, fo_18436572, CE_TT_DODGE_RAM, 0, 0, 0, -50,
-      I_SINGLE, J_SEQ, 244, 7000, 550, L_SD, 0, 0, 0, 0, 0, M_NEON03, NS, 0, 0, 0, 0, 0, 0, 6, 0, NOCM,
-      "CLT and IAT curve with 2700 ohm pull-up (table 6), Frankenso pins" },
-    { 65, "GM_LNF", "setGmLnf", B_CYL, 2000, fo_1342, B_TT, 0, 0, 0, 90, I_COP, J_SEQ, 200, 7000, 550,
-      L_SD, V_BOSCH, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 4400, 645, 0, 0, NOCM,
+    { 64, "DODGE_RAM", "setDodgeRam1996",
+      S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_FLOW|S_LOAD|S_MAP|S_CLT|S_IAT,
+      8, 5200, fo_18436572, CE_TT_DODGE_RAM, 0, 0, 0, -50, I_SINGLE, J_SEQ, 244, 7000, 550,
+      L_SD, 0, 0, 0, 0, 0, M_NEON03, NS, 0, 0, 0, 0, 0, 0, 5, 5, 2700, NOCM,
+      "Frankenso pins" },
+    { 65, "GM_LNF", "setGmLnf",
+      S_CC|S_OFF|S_IGN|S_INJ|S_V1|S_RAIL|S_TPS,
+      B_CYL, 2000, fo_1342, B_TT, 0, 0, 0, 90, I_COP, J_SEQ, 200, 7000, 550, L_SD, V_BOSCH, 0,
+      0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 4400, 645, 0, 0, 0, NOCM,
       "GDI as GM_LCV, secondary TPS, 8chan-only items" },
-    { 66, "HONDA_OBD1", "setHondaObd1", B_CYL, 1645, fo_1342, CE_TT_12_TOOTH_CRANK, 0, 0, 0, 80,
-      I_SINGLE, J_SEQ, 248, 7000, 550, L_SD, V_SINGLE, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 294, 620, 4595,
-      0, 0, NOCM,
+    { 66, "HONDA_OBD1", "setHondaObd1",
+      S_CC|S_TRIG|S_OFF|S_IGN|S_FLOW|S_V1|S_MAP|S_RAIL|S_TPS,
+      B_CYL, 1645, fo_1342, CE_TT_12_TOOTH_CRANK, 0, 0, 0, 80, I_SINGLE, J_SEQ, 248, 7000, 550,
+      L_SD, V_SINGLE, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 2940, 620, 4595, 0, 0, 0, NOCM,
       "Denso 183 MAP (negative pressure at 0 V), fan extra idle, MAP error limit" },
-    { 67, "FORD_ECOBOOST", "setFordEcoboost", B_CYL, B_CC, fo_1342, B_TT, 0, 0, 0, 0, I_SINGLE, J_SEQ,
-      200, 7000, 550, L_SD, 0, V_BOSCH, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+    { 67, "FORD_ECOBOOST", "setFordEcoboost",
+      S_CYL|S_FO,
+      B_CYL, B_CC, fo_1342, B_TT, 0, 0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, 0, V_BOSCH,
+      0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "none beyond the base inline 4" },
-    { 68, "MERCEDES_M111", "setMercedesM111EngineConfiguration", B_CYL, 2295, fo_1342, B_TT, 0, 0, 0,
-      109, I_COP, J_SEQ, 196, 7000, 550, L_SD, V_SINGLE, 0, 0, 0, 0, M_CUSTOM, NS, 0, 0, 0, 0, 4455,
-      345, 0, 1, { 300, 200, 4650, 2500 },
-      "W202 CAN VSS and NBC type, bore 89.9, car mass, camSyncOnSecondCrankRevolution, ETB PID, PPS calibration, MRE pins, CLT curve 0/30/50 C = 5750/1750/750 ohm and IAT curve 0/22/100 C = 7400/2180/180 ohm (setAtSensor: curves only, the pull-up is the board's)" },
-    { 69, "MAZDA_MIATA_NB2", "setMazdaMiataNB2", B_CYL, 1839, fo_1342, CE_TT_MIATA_VVT, 0, 0, 0, 0,
-      I_WASTED, J_SEQ, 265, 7200, 400, L_SD, V_MIATANB, 0, 98, 0, 0, M_NONE, NS, 4, 0, 0, 400, 550,
-      3250, 0, 0, NOCM,
+    { 68, "MERCEDES_M111", "setMercedesM111EngineConfiguration",
+      S_CYL|S_CC|S_FO|S_OFF|S_IGN|S_INJ|S_FLOW|S_V1|S_MAP|S_TPS|S_KNOCK|S_CLT|S_IAT,
+      B_CYL, 2295, fo_1342, B_TT, 0, 0, 0, 109, I_COP, J_SEQ, 196, 7000, 550, L_SD, V_SINGLE, 0,
+      0, 0, 0, M_CUSTOM, NS, 0, 0, 0, 0, 4455, 345, 7, 8, 0, { 300, 200, 4650, 2500 },
+      "W202 CAN VSS and NBC type, bore 89.9, car mass, camSyncOnSecondCrankRevolution, ETB PID, PPS calibration, MRE pins" },
+    { 69, "MAZDA_MIATA_NB2", "setMazdaMiataNB2",
+S_CYL|S_CC|S_FO|S_TRIG|S_IGN|S_INJ|S_FLOW|S_REV|S_CRANK|S_V1|S_VO1|S_DWELL|S_RAIL|S_TPS|S_CLT|S_IAT,
+      B_CYL, 1839, fo_1342, CE_TT_MIATA_VVT, 0, 0, 0, 0, I_WASTED, J_SEQ, 265, 7200, 400, L_SD,
+      V_MIATANB, 0, 98, 0, 0, M_NONE, NS, 4, 0, 0, 4000, 550, 3250, 9, 9, 0, NOCM,
       "NB injector lag table, MAF transfer function, idle tables, canned VE/ignition (mazda_miata_base_maps), gears, VSS" },
-    { 70, "SUBARU_EG33", "setSubaruEG33Defaults", 6, 3300, fo_163254, CE_TT_SUBARU_SVX, 1, 0, 0, 114,
-      I_COP, J_SEQ, 250, 6500, 400, L_MAF, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 900, 4695, 0, 0,
-      NOCM,
+    { 70, "SUBARU_EG33", "setSubaruEG33Defaults",
+      S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_FLOW|S_REV|S_CRANK|S_LOAD|S_TPS,
+      6, 3300, fo_163254, CE_TT_SUBARU_SVX, 1, 0, 0, 114, I_COP, J_SEQ, 250, 6500, 400, L_MAF,
+      0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 900, 4695, 0, 0, 0, NOCM,
       "MC33810/TLE6240 outputs, banks, stepper idle, crankingInjectionMode simultaneous, Subaru Lua" },
-    { 71, "HELLEN_121_VAG_4_CYL", "(board defaults only)", B_CYL, B_CC, fo_1342, B_TT, 0, 0, 0, 93,
-      I_COP, J_SEQ, 200, 7000, 550, L_SD, V_BOSCH, 0, 0, 0, 0, M_BOSCH25, NS, 0, 0, 0, 0, 0, 0, 0, 1,
-      NOCM,
-      "the hellen121vag board defaults (rusEFI sets type 71 in setBoardDefaultConfiguration, which its unit-test build does not run): boostCutPressure 200, ETB, VAG ETB calibration" },
-    { 72, "HELLEN_121_NISSAN_6_CYL", "setHellen121nissanVQ", 6, 4000, fo_123456, CE_TT_NISSAN_VQ35, 0,
-      0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, V_VQ, 0, 157, 0, 2, M_NONE, NS, 0, 0, 0, 0, 0, 0,
-      0, 0, NOCM,
+    { 72, "HELLEN_121_NISSAN_6_CYL", "setHellen121nissanVQ",
+      S_CYL|S_CC|S_FO|S_TRIG|S_V1|S_VO1|S_INVC,
+      6, 4000, fo_123456, CE_TT_NISSAN_VQ35, 0, 0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD,
+      V_VQ, 0, 157, 0, 2, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "MAF 0031 curve, VVT closed loop PID, 2nd bank cam offset, Nissan CAN, cranking fuel; board: fan 85/81, cranking 400, injector 296 (hellen121nissan)" },
-    { 77, "VAG_5_CYL", "setVag_5_cyl", 5, 2500, fo_12453, B_TT, 0, 0, 0, 93, I_COP, J_SEQ, 200, 7000,
-      550, L_SD, V_BOSCH, 0, 0, 0, 0, M_BOSCH25, NS, 0, 0, 0, 0, 0, 0, 0, 1, NOCM,
-      "as HELLEN_121_VAG_4_CYL" },
-    { 78, "HELLEN_121_VAG_V6_CYL", "setHellen121Vag_v6_cyl", 6, 2700, fo_143625, B_TT, 0, 0, 0, 93,
-      I_COP, J_SEQ, 200, 7000, 550, L_SD, V_BOSCH, 0, 0, 0, 0, M_BOSCH25, NS, 0, 0, 0, 0, 0, 0, 0, 1,
-      NOCM,
-      "as HELLEN_121_VAG_4_CYL" },
-    { 79, "HELLEN_121_VAG_VR6_CYL", "setHellen121Vag_vr6_cyl", 6, B_CC, fo_153624, B_TT, 0, 0, 0, 93,
-      I_COP, J_SEQ, 200, 7000, 550, L_SD, V_BOSCH, 0, 0, 0, 0, M_BOSCH25, NS, 0, 0, 0, 0, 0, 0, 0, 1,
-      NOCM,
-      "as HELLEN_121_VAG_4_CYL" },
-    { 80, "MAZDA_MIATA_NA94", "setMazdaMiataNA94", 4, 1800, fo_1342, CE_TT_MAZDA_MIATA_NA, 0, 0, 0, 0,
-      I_WASTED, J_SEQ, 254, 7200, 400, L_SD, 0, 0, 0, 0, 0, M_MPX4250, 10, 0, 100, 96, 0, 500, 3250, 1,
-      0, NOCM,
+    { 77, "VAG_5_CYL", "setVag_5_cyl",
+      S_CYL|S_CC|S_FO,
+      5, 2500, fo_12453, B_TT, 0, 0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, 0, 0, 0, 0, 0,
+      M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+      "none (engineMake only)" },
+    { 78, "HELLEN_121_VAG_V6_CYL", "setHellen121Vag_v6_cyl",
+      S_CYL|S_CC|S_FO,
+      6, 2700, fo_143625, B_TT, 0, 0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, 0, 0, 0, 0,
+      0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+      "camInputs[2] A7 (second bank cam input, pin only)" },
+    { 79, "HELLEN_121_VAG_VR6_CYL", "setHellen121Vag_vr6_cyl",
+      S_CYL|S_FO,
+      6, B_CC, fo_153624, B_TT, 0, 0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, 0, 0, 0, 0,
+      0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+      "none" },
+    { 80, "MAZDA_MIATA_NA94", "setMazdaMiataNA94",
+S_CYL|S_CC|S_FO|S_TRIG|S_IGN|S_INJ|S_FLOW|S_REV|S_CRANK|S_MAP|S_CADV|S_FANON|S_FANOFF|S_TPS|S_CLT|S_IAT,
+      4, 1800, fo_1342, CE_TT_MAZDA_MIATA_NA, 0, 0, 0, 0, I_WASTED, J_SEQ, 254, 7200, 400, L_SD,
+      0, 0, 0, 0, 0, M_MPX4250, 10, 0, 100, 96, 0, 500, 3250, 1, 1, 2700, NOCM,
       "as NA96 (dead time, idle PID, tables, gears), fan 2 on 95 / off 91 C, fan 2 pin" },
-    { 81, "HELLEN_121_VAG_8_CYL", "setHellen121Vag_8_cyl", 8, 4200, fo_15486372, B_TT, 0, 0, 0, 93,
-      I_COP, J_SEQ, 200, 7000, 550, L_SD, V_BOSCH, 0, 0, 0, 0, M_BOSCH25, NS, 0, 0, 0, 0, 0, 0, 0, 1,
-      NOCM,
-      "as HELLEN_121_VAG_4_CYL" },
-    { 82, "HELLEN_154_HYUNDAI_COUPE_BK1", "setGenesisCoupeBK1", B_CYL, 1998, fo_1342, B_TT, 0, 0, 0,
-      475, I_COP, J_SEQ, 354, 7000, 550, L_SD, 0, 0, -154, 335, 0, M_NONE, NS, 0, 80, 75, 379, 490,
-      4630, 0, 1, NOCM,
+    { 81, "HELLEN_121_VAG_8_CYL", "setHellen121Vag_8_cyl",
+      S_CYL|S_CC|S_FO,
+      8, 4200, fo_15486372, B_TT, 0, 0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, 0, 0, 0, 0,
+      0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+      "none" },
+    { 82, "HELLEN_154_HYUNDAI_COUPE_BK1", "setGenesisCoupeBK1",
+      S_CC|S_OFF|S_IGN|S_FLOW|S_LOAD|S_VO1|S_FANON|S_FANOFF|S_RAIL|S_TPS|S_KNOCK,
+      B_CYL, 1998, fo_1342, B_TT, 0, 0, 0, 475, I_COP, J_SEQ, 354, 7000, 550, L_SD, 0, 0, -154,
+      335, 0, M_NONE, NS, 0, 80, 75, 3792, 490, 4630, 0, 0, 0, NOCM,
       "canned tables (hyundai_coupe_canned_tables), PPS calibration, ETB PID, GDI injection, fan 2 on 87 / off 82, second cam mode (vvtMode[1])" },
-    { 83, "MAZDA_MIATA_NB1", "setMazdaMiataNB1", B_CYL, 1839, fo_1342, CE_TT_MIATA_VVT, 0, 0, 0, 0,
-      I_WASTED, J_SEQ, 256, 7200, 400, L_SD, V_MIATANB, 0, 98, 0, 0, M_NONE, NS, 4, 0, 0, 0, 500, 3250,
-      0, 0, NOCM,
+    { 83, "MAZDA_MIATA_NB1", "setMazdaMiataNB1",
+      S_CYL|S_CC|S_FO|S_TRIG|S_IGN|S_INJ|S_FLOW|S_REV|S_CRANK|S_V1|S_VO1|S_DWELL|S_TPS|S_CLT|S_IAT,
+      B_CYL, 1839, fo_1342, CE_TT_MIATA_VVT, 0, 0, 0, 0, I_WASTED, J_SEQ, 256, 7200, 400, L_SD,
+      V_MIATANB, 0, 98, 0, 0, M_NONE, NS, 4, 0, 0, 0, 500, 3250, 9, 9, 0, NOCM,
       "as NB2" },
-    { 84, "HELLEN_121_NISSAN_4_CYL", "setHellen121nissanQR", B_CYL, 2000, fo_1342, CE_TT_NISSAN_QR25,
-      0, 0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, V_VQ, 0, 157, 0, 2, M_NONE, NS, 0, 0, 0, 0, 0,
-      0, 0, 0, NOCM,
+    { 84, "HELLEN_121_NISSAN_4_CYL", "setHellen121nissanQR",
+      S_CYL|S_CC|S_FO|S_TRIG|S_V1|S_VO1|S_INVC,
+      B_CYL, 2000, fo_1342, CE_TT_NISSAN_QR25, 0, 0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550,
+      L_SD, V_VQ, 0, 157, 0, 2, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "as HELLEN_121_NISSAN_6_CYL" },
-    { 86, "MAZDA_MIATA_NB2_36", "setMazdaMiataNB2_36", B_CYL, 1839, fo_1342, CE_TT_TOOTHED_WHEEL_36_1,
-      0, 0, 0, 76, I_WASTED, J_SEQ, 265, 7200, 400, L_SD, V_MIATANB, 0, 98, 0, 0, M_NONE, NS, 4, 0, 0,
-      400, 550, 3250, 0, 0, NOCM,
+    { 86, "MAZDA_MIATA_NB2_36", "setMazdaMiataNB2_36",
+S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_FLOW|S_REV|S_CRANK|S_V1|S_VO1|S_DWELL|S_RAIL|S_TPS|S_CLT|S_IAT,
+      B_CYL, 1839, fo_1342, CE_TT_TOOTHED_WHEEL_36_1, 0, 0, 0, 76, I_WASTED, J_SEQ, 265, 7200,
+      400, L_SD, V_MIATANB, 0, 98, 0, 0, M_NONE, NS, 4, 0, 0, 4000, 550, 3250, 9, 9, 0, NOCM,
       "as NB2" },
-    { 88, "HELLEN_128_MERCEDES_6_CYL", "setHellenMercedes128_6_cyl", 6, B_CC, fo_143625, B_TT, 0, 0, 0,
-      0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0,
-      NOCM,
+    { 88, "HELLEN_128_MERCEDES_6_CYL", "setHellenMercedes128_6_cyl",
+      S_CYL|S_FO,
+      6, B_CC, fo_143625, B_TT, 0, 0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, 0, 0, 0, 0,
+      0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "none (only cylinders and firing order (M112) are set)" },
-    { 89, "HELLEN_128_MERCEDES_8_CYL", "setHellenMercedes128_8_cyl", 8, B_CC, fo_15426378, B_TT, 0, 0,
-      0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0,
-      NOCM,
+    { 89, "HELLEN_128_MERCEDES_8_CYL", "setHellenMercedes128_8_cyl",
+      S_CYL|S_FO,
+      8, B_CC, fo_15426378, B_TT, 0, 0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, 0, 0, 0, 0,
+      0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "none (only cylinders and firing order are set)" },
-    { 90, "HONDA_K", "setHondaK", B_CYL, 2400, fo_1342, CE_TT_HONDA_K_CRANK_12_1, 0, 0, 0, 303, I_COP,
-      J_SEQ, 310, 7000, 550, L_SD, V_KINT, V_KEXH, -21, 183, 0, M_NONE, NS, 0, 0, 0, 350, 500, 4150, 0,
-      0, NOCM,
-      "Denso 183 MAP (negative pressure at 0 V), engineSyncCam, camSyncOnSecondCrankRevolution, exhaust cam mode and offset (vvtMode[1] 183), K-line, board pins" },
-    { 91, "HONDA_OBD2A", "setProteusHondaOBD2A", B_CYL, B_CC, fo_1342, B_TT, 0, 0, 0, 0, I_SINGLE, J_SEQ,
-      200, 7000, 550, L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
-      "none (the rusEFI function is empty: the base inline 4 stays)" },
-    { 95, "HELLEN_154_HYUNDAI_COUPE_BK2", "setGenesisCoupeBK2", B_CYL, 1998, fo_1342, B_TT, 0, 0, 0,
-      475, I_COP, J_SEQ, 629, 7000, 550, L_SD, 0, 0, -154, 335, 0, M_NONE, NS, 0, 80, 75, 586, 490,
-      4630, 0, 1, NOCM,
-      "canned tables (hyundai_coupe_canned_tables), PPS calibration, ETB PID, GDI injection, fan 2 on 87 / off 82, second cam mode (vvtMode[1]); ETB 2 as wastegate" },
-    { 98, "GM_SBC", "setGmSbc", 8, 5200, fo_18436572, CE_TT_TOOTHED_WHEEL, 1, 8, 0, 24, I_SINGLE,
-      J_BATCH, 483, 7000, 550, L_SD, 0, 0, 0, 0, 0, M_GM1, NS, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
-      "ignition override gppwm table, GM CLT curve, main relay unassigned, stepper IAC hardware, Proteus HEI input" },
-    { 103, "PROTEUS_NISSAN_VQ35", "setProteusNissanVQ", 6, 4000, fo_123456, CE_TT_NISSAN_VQ35, 0, 0, 0,
-      0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, V_VQ, 0, 157, 0, 2, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0,
+    { 90, "HONDA_K", "setHondaK",
+      S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_FLOW|S_V1|S_VO1|S_MAP|S_RAIL|S_TPS,
+      B_CYL, 2400, fo_1342, CE_TT_HONDA_K_CRANK_12_1, 0, 0, 0, 303, I_COP, J_SEQ, 310, 7000,
+      550, L_SD, V_KINT, V_KEXH, -21, 183, 0, M_NONE, NS, 0, 0, 0, 3500, 500, 4150, 0, 0, 0,
       NOCM,
+      "Denso 183 MAP (negative pressure at 0 V), engineSyncCam, camSyncOnSecondCrankRevolution, exhaust cam mode and offset (vvtMode[1] 183), K-line, board pins" },
+    { 91, "HONDA_OBD2A", "setProteusHondaOBD2A",
+      0,
+      B_CYL, B_CC, fo_1342, B_TT, 0, 0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD, 0, 0, 0, 0,
+      0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
+      "none (the rusEFI function is empty: the base inline 4 stays)" },
+    { 95, "HELLEN_154_HYUNDAI_COUPE_BK2", "setGenesisCoupeBK2",
+      S_CC|S_OFF|S_IGN|S_FLOW|S_LOAD|S_VO1|S_FANON|S_FANOFF|S_RAIL|S_TPS|S_KNOCK,
+      B_CYL, 1998, fo_1342, B_TT, 0, 0, 0, 475, I_COP, J_SEQ, 629, 7000, 550, L_SD, 0, 0, -154,
+      335, 0, M_NONE, NS, 0, 80, 75, 5861, 490, 4630, 0, 0, 0, NOCM,
+      "canned tables (hyundai_coupe_canned_tables), PPS calibration, ETB PID, GDI injection, fan 2 on 87 / off 82, second cam mode (vvtMode[1]); ETB 2 as wastegate" },
+    { 98, "GM_SBC", "setGmSbc",
+      S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_FLOW|S_MAP|S_CLT,
+      8, 5200, fo_18436572, CE_TT_TOOTHED_WHEEL, 1, 8, 0, 24, I_SINGLE, J_BATCH, 483, 7000, 550,
+      L_SD, 0, 0, 0, 0, 0, M_GM1, NS, 0, 0, 0, 0, 0, 0, 6, 0, 0, NOCM,
+      "ignition override gppwm table, main relay unassigned, stepper IAC hardware, Proteus HEI input" },
+    { 103, "PROTEUS_NISSAN_VQ35", "setProteusNissanVQ",
+      S_CYL|S_CC|S_FO|S_TRIG|S_V1|S_VO1|S_INVC,
+      6, 4000, fo_123456, CE_TT_NISSAN_VQ35, 0, 0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD,
+      V_VQ, 0, 157, 0, 2, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
       "MAF 0031 curve, VVT closed loop PID, 2nd bank cam offset, Nissan CAN, Proteus ETB" },
-    { 104, "HYUNDAI_PB", "setHyundaiPb", B_CYL, 1600, fo_1342, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, 115,
-      I_COP, J_SEQ, 1214, 7000, 550, L_SD, V_SINGLE, 0, 227, 0, 0, M_CUSTOM, NS, 0, 0, 0, 0, 490, 4630,
-      0, 1, { 790, 200, 4000, 1013 },
+    { 104, "HYUNDAI_PB", "setHyundaiPb",
+      S_CYL|S_CC|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_FLOW|S_LOAD|S_V1|S_VO1|S_MAP|S_RAIL|S_TPS|S_KNOCK,
+      B_CYL, 1600, fo_1342, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, 115, I_COP, J_SEQ, 1214, 7000,
+      550, L_SD, V_SINGLE, 0, 227, 0, 0, M_CUSTOM, NS, 0, 0, 0, 0, 490, 4630, 0, 0, 0, { 790,
+      200, 4000, 1013 },
       "GDI (HPFP, rail sensor, 10 MPa reference), canned PB tables, gear ratios, AEM X-series, ETB idle range, second cam mode and offset (vvtMode[1] single tooth, 50)" }
 };
 
@@ -437,7 +568,6 @@ static const norow no_row[] = {
     { 26, "TEST_ENGINE", "setTestEngineConfiguration: " W_TEST },
     { 28, "TEST_CRANK_ENGINE", "setTestCrankEngineConfiguration: " W_TEST },
     { 30, "PROTEUS_ANALOG_PWM_TEST", "setProteusAnalogPwmTest: " W_TEST },
-    { 31, "UNUSED31", W_UNUSED },
     { 38, "DISCOVERY_PDM", W_NOTHING },
     { 42, "UNUSED42", "proteusLuaDemo (as 25)" },
     { 45, "TEST_ENGINE_VVT", "setTestVVTEngineConfiguration: " W_TEST },
@@ -450,6 +580,7 @@ static const norow no_row[] = {
     { 60, "L9779_BENCH_ENGINE", "setL9779TestConfiguration: " W_TEST },
     { 61, "EEPROM_BENCH_ENGINE", "setEepromTestConfiguration: " W_TEST },
     { 73, "PROTEUS_STIM_QC", "proteusStimQc: " W_TEST },
+    { 71, "HELLEN_121_VAG_4_CYL", "rusEFI applies nothing: the hellen121vag board sets this engine in its own setBoardDefaultConfiguration (offset 93, Bosch quick start cam, Bosch 2.5 bar MAP, knock, coils): the hellen121vag board tune carries it" },
     { 74, "HELLEN_4CHAN_STIM_QC", W_NOTHING },
     { 75, "HELLEN_2CHAN_STIM_QC", W_NOTHING },
     { 76, "HELLEN_154_VAG", W_NOTHING },
@@ -564,34 +695,91 @@ static void map_line(ce_cfg *c, const row *r)
     c->map_p1 = p[3];
 }
 
-/* Thermistor voltage tables: the voltage at the pin (mV) for 5 V through the preset's pull-up
-   resistor, at the temperatures of hellen.h's tables (150 C down to -40 C, 0.1 C), with the
-   resistance from the Steinhart-Hart fit (1/T = A + B ln R + C ln R^3) through the three
-   points of the rusEFI preset. Computed once offline, committed. Index = the ntc column:
-   1 Miata NA (mazda_miata_1_6.cpp: -20/40/80 C = 16150/1150/330 ohm, 2700 ohm)
-   2 Dodge Neon 1995 (dodge_neon.cpp:45: 0/30/100 C = 32500/7550/700 ohm, 2700 ohm)
-   3 Ford inline 6 (ford_1995_inline_6.cpp:46: -10/60/120 C = 160310/7700/1180 ohm, 2700 ohm)
-   4 Toyota JZ (toyota_jz.cpp:50: -20/40/120 C = 15000/1200/200 ohm, 2700 ohm)
-   5 setDodgeSensor, 10000 ohm (thermistors.cpp:16: -40/30/120 C = 336660/7550/390 ohm)
-   6 setDodgeSensor, 2700 ohm */
-#define NTC_N 6
+/* Thermistor curves of the presets. rusEFI's presets name a thermistor by three (temperature,
+   resistance) points (config.tempC_1..3, resistance_1..3) and the converter fits a
+   Steinhart-Hart curve through them (thermistors.cpp); the board's pull-up (bias_resistor)
+   then gives the voltage at the pin. cefi's tables are voltages at the pin, so the pull-up
+   matters: rusEFI forces the board's pull-up after every load (Hellen and uaEFI boards:
+   setDefaultHellenAtPullUps() in custom_board_ConfigOverrides, 4700 ohm; hellen88bmw and
+   hellen128 2700; Proteus PROTEUS_DEFAULT_AT_PULLUP 2700), so a preset's curve runs with the
+   board's pull-up, not the preset's. The tables below are the resistance of each curve at the
+   16 temperatures of hellen.h's tables (ntc_t: 150 C down to -40 C, 0.1 C), in 0.1 ohm, from
+   the Steinhart-Hart fit through the three points listed (computed once offline, committed;
+   clamped to 1 ohm .. 10 Mohm where the fit runs away outside its points); the voltage at the
+   pin is 5 V * R / (R + pull-up), computed when the preset is applied. Index = curve number
+   (clt_c / iat_c of a row, 1..NTC_N). */
+#define NTC_N 9
 static const p_s16 ntc_t[16] = { 1500, 1300, 1150, 1000, 900, 800, 700, 600, 500, 400, 300, 200,
                                  100, 0, -200, -400 };
-static const p_s16 ntc_mv[NTC_N + 1][16] = {
-    { 0 },
-    { 120, 177, 242, 338, 427, 545, 699, 900, 1162, 1494, 1901, 2378, 2899, 3421, 4284, 4760 },
-    { 370, 549, 748, 1029, 1275, 1574, 1931, 2339, 2786, 3245, 3683, 4069, 4383, 4616, 4880, 4972 },
-    { 846, 1255, 1670, 2177, 2555, 2949, 3338, 3702, 4024, 4293, 4507, 4668, 4784, 4864, 4951, 4985 },
-    { 222, 296, 373, 479, 572, 688, 834, 1019, 1250, 1538, 1892, 2312, 2790, 3300, 4237, 4808 },
-    { 94, 147, 213, 313, 410, 542, 719, 957, 1270, 1669, 2151, 2695, 3254, 3771, 4515, 4856 },
-    { 330, 506, 706, 992, 1244, 1552, 1918, 2336, 2789, 3249, 3683, 4062, 4367, 4596, 4859, 4960 }
+static const p_u32 ntc_r[NTC_N][16] = {
+    /* 1  Miata NA (mazda_miata_1_6.cpp, mazda_miata_na8.cpp, mazda_miata_vvt.cpp): -20/40/80 C = 16150/1150/330 ohm */
+    { 662UL, 988UL, 1373UL, 1959UL, 2524UL, 3300UL, 4385UL, 5928UL, 8170UL, 11500UL, 16568UL,
+      24492UL, 37258UL, 58519UL, 161500UL, 535916UL },
+    /* 2  Dodge Neon 1995 (dodge_neon.cpp:45): 0/30/100 C = 32500/7550/700 ohm */
+    { 2159UL, 3328UL, 4752UL, 7000UL, 9239UL, 12408UL, 16984UL, 23742UL, 33977UL, 49910UL,
+      75500UL, 118058UL, 191695UL, 325000UL, 1094486UL, 4878758UL },
+    /* 3  Ford inline 6 (ford_1995_inline_6.cpp:46): -10/60/120 C = 160310/7700/1180 ohm */
+    { 5499UL, 9048UL, 13536UL, 20825UL, 28225UL, 38816UL, 54217UL, 77000UL, 111321UL, 164044UL,
+      246744UL, 379413UL, 597441UL, 965184UL, 2743786UL, 8889138UL },
+    /* 4  Toyota JZ (toyota_jz.cpp:50): -20/40/120 C = 15000/1200/200 ohm */
+    { 1257UL, 1698UL, 2179UL, 2864UL, 3489UL, 4310UL, 5409UL, 6907UL, 9000UL, 12000UL, 16434UL,
+      23226UL, 34088UL, 52392UL, 150000UL, 674913UL },
+    /* 5  setDodgeSensor (thermistors.cpp:16): -40/30/120 C = 336660/7550/390 ohm */
+    { 1909UL, 3038UL, 4439UL, 6682UL, 8938UL, 12148UL, 16801UL, 23676UL, 34055UL, 50092UL,
+      75500UL, 116883UL, 186347UL, 306878UL, 930221UL, 3366600UL },
+    /* 6  setGmCltSensor (thermistors.cpp): -40/40/130 C = 100000/1459/70 ohm */
+    { 417UL, 700UL, 1065UL, 1669UL, 2294UL, 3204UL, 4549UL, 6578UL, 9695UL, 14590UL, 22448UL,
+      35370UL, 57177UL, 95013UL, 287518UL, 1000000UL },
+    /* 7  setAtSensor CLT (thermistors.cpp; Mercedes M111, Hellen Mercedes): 0/30/50 C = 5750/1750/750 ohm */
+    { 10UL, 20UL, 139UL, 500UL, 973UL, 1741UL, 2939UL, 4765UL, 7500UL, 11549UL, 17500UL,
+      26206UL, 38921UL, 57500UL, 124742UL, 272382UL },
+    /* 8  setAtSensor IAT (thermistors.cpp): 0/22/100 C = 7400/2180/180 ohm */
+    { 686UL, 974UL, 1304UL, 1800UL, 2275UL, 2928UL, 3847UL, 5177UL, 7165UL, 10252UL, 15279UL,
+      23967UL, 40197UL, 74000UL, 442620UL, 100000000UL },
+    /* 9  setCommonNTCSensorParameters (thermistors.cpp): -20/23.8889/120 C = 18000/2100/100 ohm */
+    { 512UL, 791UL, 1129UL, 1657UL, 2179UL, 2908UL, 3947UL, 5455UL, 7690UL, 11079UL, 16347UL,
+      24761UL, 38606UL, 62154UL, 180000UL, 623329UL }
 };
 
-/* rusEFI's base engine, the parts that are not a board's: setDefaultEngineConfiguration()
-   and what it calls (default_base_engine.cpp, default_fuel.cpp, default_ignition.cpp,
-   default_cranking.cpp). Run before the board's callback, as in rusEFI. */
+/* the voltage at the pin (mV) for 5 V through a pull-up of `pu` ohm to a thermistor of
+   `r10` (0.1 ohm); no float, no overflow: 5000 * pu * 10 <= 5.0e8 for pu <= 10000 */
+static p_s16 ntc_mv(p_u32 r10, p_u32 pu)
+{
+    unsigned long p10 = (unsigned long)pu * 10UL;
+    unsigned long den = (unsigned long)r10 + p10;
+    unsigned long drop = (5000UL * p10 + den / 2UL) / den;
+
+    return (p_s16)(5000UL - drop);
+}
+
+/* rusEFI's base engine: setDefaultEngineConfiguration() and what it calls
+   (default_base_engine.cpp, default_fuel.cpp, default_ignition.cpp, default_cranking.cpp,
+   engine_configuration.cpp setDefaultBaseEngine/setInline4/setCrankOperationMode). Run before
+   the board's callback, as in rusEFI: a preset applies only the fields its function assigns, so
+   every other field is what this leaves and the board changes. The MAP sensor and the
+   thermistor and TPS calibration are not set here: they are the board's (rusEFI's base
+   MT_MPX4250 and the board's pull-up). */
 static void base_engine(ce_cfg *c)
 {
+    static const p_u8 fo[4] = { 1, 3, 4, 2 };
+
+    c->cylinders = B_CYL;                  /* setInline4(): 4 cylinders, 2 litres, 1-3-4-2 */
+    c->displacement_cc = B_CC;
+    memset(c->firing_order, 0, sizeof(c->firing_order));
+    memcpy(c->firing_order, fo, sizeof(fo));
+    c->trigger_type = CE_TRIG_RUSEFI;      /* trigger.type TT_TOOTHED_WHEEL_60_2, one tooth set */
+    c->trig_rusefi = B_TT;
+    c->trig_rf_cam = 0;
+    c->trig_rf_teeth = 0;
+    c->trig_rf_skip = 0;
+    c->trigger_offset = 0;                 /* globalTriggerAngleOffset 0 */
+    c->vvt_cam_mode1 = 0;                  /* vvtMode[0] VVT_INACTIVE */
+    c->vvt_cam_in1 = 0;
+    c->vvt_cam_off1 = 0;
+    c->vvt_cam_mode2 = 0;
+    c->vvt_cam_in2 = 0;
+    c->vvt_cam_off2 = 0;
+    c->vvt_cam_inv = 0;
     c->stoich = 1470;                      /* STOICH_RATIO */
     c->rev_limit = 7000;                   /* rpmHardLimit */
     c->rev_hyst = 50;                      /* rpmHardLimitHyst */
@@ -612,93 +800,112 @@ static void base_engine(ce_cfg *c)
     c->trig_cam = 0;
 }
 
-int ce_etype_preset(ce_cfg *c, int engine_type)
+/* the pull-up a curve runs with: the board's forced one, else the preset's own, else 2700
+   (rusEFI's Frankenso/MRE default and the one cefi's own tune assumes) */
+static p_u32 pullup_of(const row *r, unsigned board_pullup)
+{
+    if (board_pullup)
+        return board_pullup;
+    return r->pu ? r->pu : 2700u;
+}
+
+static void apply_curve(p_s16 *mv, p_s16 *t, int curve, p_u32 pu)
+{
+    int i;
+
+    for (i = 0; i < 16; i++) {
+        mv[i] = ntc_mv(ntc_r[curve - 1][i], pu);
+        t[i] = ntc_t[i];
+    }
+}
+
+int ce_etype_preset(ce_cfg *c, int engine_type, unsigned board_pullup)
 {
     const row *r = find(engine_type);
+    p_u32 s;
     int i;
 
     if (!r)
         return 0;
-    c->cylinders = r->cyl;
-    c->displacement_cc = r->cc;
-    memset(c->firing_order, 0, sizeof(c->firing_order));
-    for (i = 0; i < r->cyl; i++)
-        c->firing_order[i] = r->fo[i];
-    c->trigger_type = CE_TRIG_RUSEFI;
-    c->trig_rusefi = r->tt;
-    c->trig_rf_cam = r->cam;
-    c->trig_rf_teeth = r->teeth;
-    c->trig_rf_skip = r->skip;
+    s = r->set;
+    /* exactly the fields rusEFI's function assigns (the set mask of the row), including a
+       value that equals the base: setHondaObd1 sets IM_ONE_COIL, so a board's coils go */
+    if (s & S_CYL)
+        c->cylinders = r->cyl;
+    if (s & S_CC)
+        c->displacement_cc = r->cc;
+    if (s & S_FO) {
+        memset(c->firing_order, 0, sizeof(c->firing_order));
+        for (i = 0; i < r->cyl; i++)
+            c->firing_order[i] = r->fo[i];
+    }
+    if (s & S_TRIG) {
+        c->trigger_type = CE_TRIG_RUSEFI;
+        c->trig_rusefi = r->tt;
+        c->trig_rf_cam = r->cam;
+        c->trig_rf_teeth = r->teeth;
+        c->trig_rf_skip = r->skip;
+    }
     /* cefi's trigger_offset is rusEFI's globalTriggerAngleOffset with the sign reversed,
        in tenths of a degree */
-    c->trigger_offset = (p_s16)(-r->off * 10);
-    /* a value equal to rusEFI's base (one coil, sequential, speed density, 7000 rpm, 550 rpm
-       cranking, 200 cc/min) is not set by the preset function: the board's stays */
-    if (r->ign != I_SINGLE)
-        c->ign_mode = r->ign == I_COP ? CE_IGN_COP : CE_IGN_WASTED;   /* I_TWO: no two-coil mode */
-    if (r->inj != J_SEQ)
-        c->inj_mode = r->inj == J_BATCH ? CE_INJ_BATCH : CE_INJ_SIMUL;
-    if (r->flow != 200u)
+    if (s & S_OFF)
+        c->trigger_offset = (p_s16)(-r->off * 10);
+    if (s & S_IGN)
+        c->ign_mode = r->ign == I_COP ? CE_IGN_COP : r->ign == I_SINGLE ? CE_IGN_SINGLE
+                                                                         : CE_IGN_WASTED; /* I_TWO: no two-coil mode */
+    if (s & S_INJ)
+        c->inj_mode = r->inj == J_BATCH ? CE_INJ_BATCH : r->inj == J_SEQ ? CE_INJ_SEQ : CE_INJ_SIMUL;
+    if (s & S_FLOW)
         c->inj_flow = r->flow;
-    if (r->rev != 7000u)
+    if (s & S_REV)
         c->rev_limit = r->rev;
-    if (r->crank != 550u)
+    if (s & S_CRANK)
         c->crank_rpm = r->crank;
-    if (r->load != L_SD)
-        c->load_mode = r->load == L_ALPHA ? CE_LOAD_ALPHAN : CE_LOAD_MAF;
-    if (r->cadv != NS)
+    if (s & S_LOAD)
+        c->load_mode = r->load == L_ALPHA ? CE_LOAD_ALPHAN : r->load == L_MAF ? CE_LOAD_MAF : CE_LOAD_SD;
+    if ((s & S_CADV) && r->cadv != NS)
         c->crank_advance = (p_s16)(r->cadv * 10);
-    if (r->dwell)
+    if (s & S_DWELL)
         c->crank_dwell = (p_u16)(r->dwell * 1000u);
-    /* fanOn/OffTemperature are set one by one (the Dodge Neon 2003 sets only the off
-       temperature): a value equal to rusEFI's base 92/88 leaves the board's alone */
-    if (r->fan_on && r->fan_on != 92)
+    if (s & S_FANON)
         c->fan_on = (p_s16)(r->fan_on * 10);
-    if (r->fan_off && r->fan_off != 88)
+    if (s & S_FANOFF)
         c->fan_off = (p_s16)(r->fan_off * 10);
-    if (r->rail) {                         /* ICM_FixedRailPressure + fuelReferencePressure */
+    if ((s & S_RAIL) && r->rail) {         /* ICM_FixedRailPressure + fuelReferencePressure */
         c->fps_comp = 1;
-        c->fps_ref = (p_u16)(r->rail * 10u);
-        c->fps_rail = (p_u16)(r->rail * 10u);
+        c->fps_ref = r->rail;
+        c->fps_rail = r->rail;
     }
-    if (r->knock)
+    if (s & S_KNOCK)
         c->knock_on = 1;
-    c->vvt_cam_mode1 = r->v1;
-    c->vvt_cam_in1 = r->v1 ? 1 : 0;
-    c->vvt_cam_off1 = (p_s16)(r->vo1 * 10);
+    if (s & S_V1) {
+        c->vvt_cam_mode1 = r->v1;
+        c->vvt_cam_in1 = r->v1 ? 1 : 0;
+    }
+    if (s & S_VO1)
+        c->vvt_cam_off1 = (p_s16)(r->vo1 * 10);
     /* cefi's cam inputs 2-4 have no pin (ce_trigrf.h): the second cam's mode (rusEFI
        vvtMode[1], vvtOffsets[1]) is not applied; ce_cfg_check refuses a mode without
        an input it can read */
-    c->vvt_cam_mode2 = 0;
-    c->vvt_cam_in2 = 0;
-    c->vvt_cam_off2 = 0;
-    c->vvt_cam_inv = 0;
-    if (r->inv & 1)
-        c->trigger_invert = 1;
-    if (r->inv & 2)
-        c->vvt_cam_inv = 1;
-    map_line(c, r);
-    if (r->tps0 != 0u || r->tps1 != 0u) {
+    if (s & S_INV)
+        c->trigger_invert = (r->inv & 1) ? 1 : 0;
+    if (s & S_INVC)
+        c->vvt_cam_inv = (r->inv & 2) ? 1 : 0;
+    if (s & S_MAP)
+        map_line(c, r);
+    if (s & S_TPS) {
         c->tps_v0 = r->tps0;
         c->tps_v1 = r->tps1;
     }
-    if (r->ntc) {
-        int k = r->ntc & 0x7f;
-
-        for (i = 0; i < 16; i++) {
-            c->clt_mv[i] = ntc_mv[k][i];
-            c->clt_t[i] = ntc_t[i];
-            if (!(r->ntc & 0x80)) {
-                c->iat_mv[i] = ntc_mv[k][i];
-                c->iat_t[i] = ntc_t[i];
-            }
-        }
-    }
+    if ((s & S_CLT) && r->clt_c)
+        apply_curve(c->clt_mv, c->clt_t, r->clt_c, pullup_of(r, board_pullup));
+    if ((s & S_IAT) && r->iat_c)
+        apply_curve(c->iat_mv, c->iat_t, r->iat_c, pullup_of(r, board_pullup));
     c->year_preset = 0;
     return 1;
 }
 
-int ce_etype_apply(ce_cfg *c, int engine_type, void (*board)(ce_cfg *))
+int ce_etype_apply(ce_cfg *c, int engine_type, void (*board)(ce_cfg *), unsigned board_pullup)
 {
     if (!find(engine_type))
         return 0;
@@ -709,5 +916,5 @@ int ce_etype_apply(ce_cfg *c, int engine_type, void (*board)(ce_cfg *))
     base_engine(c);
     if (board)
         board(c);
-    return ce_etype_preset(c, engine_type);
+    return ce_etype_preset(c, engine_type, board_pullup);
 }

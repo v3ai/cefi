@@ -83,7 +83,7 @@ void test_board_hellen_miata_na96(void)
 
         /* an engine type picked on this board gets the board, not the car preset: rusEFI's board
            configuration sets no car (injectors 200 cc/min, no VVT output, no ignition sense) */
-        CHECK(ce_etype_apply(&c, 13, board_only));
+        CHECK(ce_etype_apply(&c, 13, board_only, BOARD_NTC_PULLUP));
         EQ(c.inj_flow, 200);
         EQ(c.vvt_on, 0);
         EQ(c.ign_sense, 0);

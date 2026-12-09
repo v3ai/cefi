@@ -72,7 +72,45 @@ void test_board_hellen121vag(void)
         EQ(c.ign_mode, CE_IGN_COP);
         EQ(c.fps_comp, 0);
 
-        CHECK(ce_etype_apply(&c, 13, board_only));
+        CHECK(ce_etype_apply(&c, 13, board_only, BOARD_NTC_PULLUP));
         EQ(c.knock_on, 1);
+
+        /* hellen121_vag_boardDefaultConfiguration: globalTriggerAngleOffset 93, vvtMode[0] Bosch
+           quick start, MAP Bosch 2.5 bar, knock, coils; engine type 71 applies nothing in rusEFI */
+        ce_cfg_defaults(&c);
+        BOARD_TUNE_DEFAULTS(&c);
+        EQ(c.trigger_offset, -930);
+        EQ(c.vvt_cam_mode1, 5);
+        EQ(c.vvt_cam_in1, 1);
+        EQ(c.map_v0, 400);
+        EQ(c.map_p0, 200);
+        EQ(c.map_v1, 4650);
+        EQ(c.map_p1, 2500);
+        CHECK(!ce_etype_apply(&c, 71, board_only, BOARD_NTC_PULLUP));
+        CHECK(ce_etype_norow_name(71) != 0);
+        /* the VAG presets set cylinders, displacement and firing order only (vw.cpp): the board's
+           settings above stay under them */
+        {
+            static const struct { int id, cyl, cc, fo2; } v[] = {
+                { 77, 5, 2500, 2 }, { 78, 6, 2700, 4 }, { 79, 6, 2000, 5 }, { 81, 8, 4200, 5 }
+            };
+            int k;
+
+            for (k = 0; k < 4; k++) {
+                CHECK(ce_etype_apply(&c, v[k].id, board_only, BOARD_NTC_PULLUP));
+                EQ(c.cylinders, v[k].cyl);
+                EQ(c.displacement_cc, v[k].cc);
+                EQ(c.firing_order[1], v[k].fo2);
+                EQ(c.trigger_offset, -930);
+                EQ(c.vvt_cam_mode1, 5);
+                EQ(c.vvt_cam_in1, 1);
+                EQ(c.map_v0, 400);
+                EQ(c.map_p1, 2500);
+                EQ(c.knock_on, 1);
+                EQ(c.ign_mode, CE_IGN_COP);
+                EQ(c.fps_comp, 0);
+                CHECK(ce_cfg_check(&c) == 0);
+            }
+        }
     }
 }

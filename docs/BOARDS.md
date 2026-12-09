@@ -117,7 +117,7 @@ chips first.
 
 ## Engine types (rusEFI `engine_type`)
 
-`ce_etype_apply(&cfg, engine_type, board)` (`src/core/ce_etype.c`) fills the tune from rusEFI's
+`ce_etype_apply(&cfg, engine_type, board, pullup)` (`src/core/ce_etype.c`) fills the tune from rusEFI's
 engine preset of that number, in the order of rusEFI's `resetConfigurationExt()`:
 
 1. the base engine: the reset tune and rusEFI's `setDefaultEngineConfiguration()` values (2 L
@@ -131,10 +131,26 @@ engine preset of that number, in the order of rusEFI's `resetConfigurationExt()`
 3. what the preset's function sets, for the fields cefi has (cylinders, displacement, firing order,
    trigger shape and offset, ignition and injection mode, injector flow, rpm limit, cranking rpm,
    advance and dwell, load model, first cam mode and offset, MAP and TPS calibration, thermistor
-   curves that come with a pull-up, fixed rail pressure, fan temperatures, software knock). A
-   value equal to the base (550 rpm, 7000 rpm, 200 cc/min, one coil, sequential, speed density,
-   fan 92/88) is taken as not set by the function and leaves the board's value; a preset that
-   names no MAP sensor, TPS calibration or curve keeps the board's.
+   curves, fixed rail pressure, fan temperatures, software knock). Each preset row carries the set
+   of fields its rusEFI function assigns, found with a rusEFI harness that poisons the fields
+   between the base engine and `applyEngineType` (tests/test_etype.c asserts it for every preset):
+   an assignment wins over the board even when it equals the base (`setHondaObd1`,
+   `setFordAspireEngineConfiguration`, `setVwAba` and `setEngineBMW_M73_microRusEfi` set one coil;
+   the Neon 2003 sets fan 92/89), and a field the function does not assign keeps what the base and
+   the board made (`setVag_5_cyl` sets cylinders, displacement and firing order only, so on a
+   uaEFI the board's MAP line stays; type 91 leaves the GM E67's LS4 as it is).
+
+Thermistor curves: a preset names a sensor by three temperature/resistance points, cefi's tables
+are voltages at the pin, so the board's pull-up matters. rusEFI forces the pull-up of the board
+after every load (Hellen and uaEFI 4700 ohm, hellen88bmw/hellen128 and Proteus 2700), so the
+preset's curve runs with that. Each board header says it in `BOARD_NTC_PULLUP`
+(`ce_etype_apply`'s last argument; 0 = the board forces none, as Frankenso and miata-ecus: the
+preset's own pull-up is used, else 2700). The tables are computed when the preset is applied from
+the curve's resistances (committed in `ce_etype.c`).
+
+Board differences that are not mapped: the GM LS presets (5, 27) take rusEFI's uaEFI branch (wasted
+spark, primary trigger inverted) on every board; on a Proteus rusEFI keeps one coil and no
+inversion.
 
 TunerStudio: Settings, rusEFI engine type. `ce_etype.c` lists, per preset, the rusEFI settings
 cefi's tune has no field for (`ce_etype_unmapped`), and, for every rusEFI engine type without
@@ -148,7 +164,8 @@ The Hellen boards' factory tunes carry the settings of rusEFI's `*_boardDefaultC
 cefi has fields for: software knock (uaefi, uaefi121, hellen-112-17, hellen-gm-e67, hellen-honda-k,
 hellen121nissan, hellen121vag, hellen88bmw, the four Miata boards), fixed rail pressure
 compensation (uaefi, hellen-112-17, hellen-honda-k), hellen121nissan's alpha-N, 400 rpm cranking and
-fan 85/81, ignition and injection modes. hellen-gm-e67's tune is rusEFI's LS4 V8 (`setGmLs4()`).
+fan 85/81, ignition and injection modes, hellen121vag's trigger offset 93 and Bosch quick start cam
+(engine type 71, which rusEFI applies nothing for, is that board's own tune). hellen-gm-e67's tune is rusEFI's LS4 V8 (`setGmLs4()`).
 Not carried: hellen-honda-k's `setHondaK()` trigger (12+1 crank with exhaust-cam sync, which cefi's
 decoder cannot run) and cams, and the default engine types rusEFI's boards name (121nissan 72,
 Miata NA96 10) beyond what the board file sets.

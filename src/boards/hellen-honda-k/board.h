@@ -9,6 +9,8 @@
 #include "../../plat/stm32f4/hellen.h"
 
 #define BOARD_NAME   "hellen-honda-k"
+#define BOARD_NTC_PULLUP 4700   /* CLT/IAT pull-up the rusEFI board forces after every load (ohm); engine presets'
+                                   thermistor curves run with it */
 /* rusEFI measures the crystal at boot; so does cefi (used only if that fails) */
 #define BOARD_HSE_HZ 8000000u
 
@@ -81,7 +83,7 @@
         (c)->ign_mode = CE_IGN_COP;   /* ignitionMode = IM_INDIVIDUAL_COILS */ \
         (c)->inj_mode = CE_INJ_SEQ;   /* injectionMode = IM_SEQUENTIAL */ \
         (c)->fps_comp = 1;            /* injectorCompensationMode = ICM_FixedRailPressure, */ \
-        (c)->fps_ref = 3500; (c)->fps_rail = 3500;   /* fuelReferencePressure 300 kPa (rusEFI default) */ \
+        (c)->fps_ref = 3500; (c)->fps_rail = 3500;   /* setHondaK(): fuelReferencePressure 350 kPa */ \
         (c)->displacement_cc = 2400;  /* setHondaK(): 2.4 L (its trigger, cams and Denso 183 MAP are not carried) */ \
         (c)->inj_flow = 310;          /* setHondaK(): injector.flow */ \
     } while (0)

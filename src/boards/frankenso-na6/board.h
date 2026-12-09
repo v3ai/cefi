@@ -67,10 +67,11 @@
    engine type's function). BOARD_TUNE_BOARD alone is the board without a car: what
    ce_etype_apply (a rusEFI engine type picked in TunerStudio) runs, as rusEFI's
    setBoardDefaultConfiguration sets no car. The year preset keeps the board's calibration,
-   pins and knock setting. */
+   pins (not the knock enable: the board tune sets it again). */
 #define BOARD_TUNE_DEFAULTS(c) do { \
         BOARD_TUNE_BOARD(c); \
         (void)ce_cfg_preset((c), CE_PRESET_NA6); \
+        (c)->knock_on = 1;            /* the board enables software knock; a preset resets it */ \
     } while (0)
 
 /* inputs */

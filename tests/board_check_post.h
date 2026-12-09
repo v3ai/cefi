@@ -58,3 +58,7 @@
 #ifndef BOARD_TUNE_BOARD
 #define BOARD_TUNE_BOARD(c) BOARD_TUNE_DEFAULTS(c)
 #endif
+/* the pull-up rusEFI's board forces; 0 = none (board_cfg.h does the same) */
+#ifndef BOARD_NTC_PULLUP
+#define BOARD_NTC_PULLUP 0
+#endif

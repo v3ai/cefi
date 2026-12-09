@@ -9,6 +9,8 @@
 #define BOARD_H
 
 #define BOARD_NAME   "proteus-f4"
+#define BOARD_NTC_PULLUP 2700   /* CLT/IAT pull-up the rusEFI board forces after every load (ohm); engine presets'
+                                   thermistor curves run with it */
 /* rusEFI measures the Proteus crystal at boot instead of naming it; so does cefi.
    This value is only used if that measurement fails. */
 #define BOARD_HSE_HZ 8000000u

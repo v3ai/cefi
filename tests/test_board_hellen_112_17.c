@@ -81,7 +81,7 @@ void test_board_hellen_112_17(void)
         EQ(c.tps_v0, 500);
         EQ(c.tps_v1, 3250);
 
-        CHECK(ce_etype_apply(&c, 22, board_only));
+        CHECK(ce_etype_apply(&c, 22, board_only, BOARD_NTC_PULLUP));
         EQ(c.knock_on, 1);
         EQ(c.fps_comp, 1);
     }
