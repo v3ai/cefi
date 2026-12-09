@@ -1218,11 +1218,16 @@ static int msq_cams(ce_tcam_cfg *k)
     int i, n = 0, m;
 
     memset(k, 0, sizeof(*k));
+    k->board_inputs = CE_BOARD_CAM_INPUTS;      /* the board this tool targets (build.sh BOARD) */
     for (i = 0; i < CE_TCAM_INPUTS; i++) {
         sprintf(name, "camInputs%d", i + 1);
         if (get_str(name, v, sizeof(v)) && v[0] && strcmp(v, "none") != 0 && strcmp(v, "invalid") != 0) {
-            k->present[i] = P_TRUE;
             n++;
+            if (i < CE_BOARD_CAM_INPUTS)
+                k->present[i] = P_TRUE;
+            else
+                rpt(&r_notes, "camInputs%d is connected, but the board has no pin for cam input %d (cam inputs 2-4 need PIN_CAM2..4): dropped.",
+                    i + 1, i + 1);
         }
         sprintf(name, "vvtOffsets%d", i + 1);
         if (get_num(name, &x) && x >= -720.0 && x <= 1000.0)
@@ -1281,7 +1286,7 @@ static void store_cams(const ce_tcam_cfg *k)
         store(in[i], 0, k->present[i] ? 1.0 : 0.0);
         store(off[i], 0, (double)k->offset[i]);
     }
-    mapped("camInputs1..4", "vvt_cam_in1..4", "connected or not (the pin is cefi's cam channel)");
+    mapped("camInputs1..4", "vvt_cam_in1..4", "connected or not (input 1 is the board's cam channel; 2-4 only on boards with PIN_CAM2..4, else dropped)");
     mapped("vvtOffsets1..4", "vvt_cam_off1..4", "same meaning");
     store("vvt_cam_maxrpm", 0, (double)k->max_resolve_rpm);
     store("vvt_cam_2jz_pos", 0, (double)k->pos_2jz);

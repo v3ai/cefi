@@ -853,7 +853,8 @@ int ce_engine_stim_edge(ce_engine *e, int ch, int level, p_u32 now_us)
     int r;
 
     /* for the MAP cam (VVT_MAP_V_TWIN), whose phase comes from the MAP at a crank angle:
-       cefi's MAP reading (rusEFI: the unfiltered instantMAPValue) */
+       cefi's MAP reading: the slow loop's (rusEFI: the unfiltered instantMAPValue, read per
+       tooth; a fast MAP sample per crank edge is a platform to-do) */
     if (ch == 0 && e->trig.type == CE_TRIG_RUSEFI && e->trig.rf.cam.cfg.mode[0] == CE_VVT_MAP_V_TWIN)
         ce_trigrf_map(&e->trig, (float)e->map10 * 0.1f);
     r = ce_trig_edge(&e->trig, ch, level, now_us);

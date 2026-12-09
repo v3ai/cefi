@@ -12,6 +12,9 @@
 
 void ce_tcomp_cfg_default(ce_tcomp_cfg *c)
 {
+    /* rusEFI's defaults are all 0 (a default tune has no comparator set-up); the values
+       below are cefi's choice, a usable set-up, not rusEFI's. adaptive is rusEFI's: off
+       (EFI_TRIGGER_COMP_ADAPTIVE_HYSTERESIS is not defined in the boards it ships). */
     memset(c, 0, sizeof(*c));
     c->center_volt = 125u;              /* 2.5 V */
     c->hyst_min = 1u;                   /* 20 mV */
@@ -19,7 +22,7 @@ void ce_tcomp_cfg_default(ce_tcomp_cfg *c)
     c->sat_rpm_div50 = 60u;             /* 3000 rpm */
     c->adc_vcc = 3.3f;
     c->shape_size = 116;
-    c->adaptive = P_TRUE;
+    c->adaptive = P_FALSE;
 }
 
 int ce_tcomp_dac_value(const ce_tcomp_cfg *c, unsigned volt_counts)

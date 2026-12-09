@@ -120,8 +120,9 @@ void ce_wchart_free(ce_wchart *w);
 
 /* setChartSize ("chartsize" console command); sizes under 5 are ignored. Returns the size. */
 p_u32 ce_wchart_set_size(ce_wchart *w, int size);
-/* Engine::resetEngineSnifferIfInTestMode and the "reset_engine_chart" console command:
-   resets the chart, ignores events for the next 3 revolutions (resetNow) */
+/* the "reset_engine_chart" console command (resetNow): resets the chart, ignores events
+   for the next 3 revolutions. rusEFI's Engine::resetEngineSnifferIfInTestMode (functional
+   test mode only: a 300 ms pause and a reset) is ce_wchart_pause(w, now, 300). */
 void ce_wchart_reset_in_test_mode(ce_wchart *w);
 /* pause the sniffer for ms from now (engine.cpp: 300 ms) */
 void ce_wchart_pause(ce_wchart *w, p_u32 now_us, p_u32 ms);

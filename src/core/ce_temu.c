@@ -178,6 +178,12 @@ static int toggle(ce_temu *m, int c, p_u32 now_us, ce_temu_ev *out)
     p_u32 at = h->t_next, next;
     float sw;
 
+    /* the waveform may have been rebuilt with fewer phases without ce_temu_reload: treat a
+       phase past the end as a cycle start (rusEFI polls the waveform version instead) */
+    if (h->phase >= count) {
+        h->phase = 0;
+        h->force_start = P_TRUE;
+    }
     if (h->phase == 0)
         cycle_start(h);
     /* callback state index is offset by one */
@@ -208,7 +214,7 @@ static int toggle(ce_temu *m, int c, p_u32 now_us, ce_temu_ev *out)
         h->iteration++;
         h->force_start = P_TRUE;
         h->t_next = now_us;
-    } else if (h->phase == count) {
+    } else if (h->phase >= count) {
         h->phase = 0;
         h->iteration++;
     }
@@ -243,10 +249,25 @@ p_bool ce_temu_level(const ce_temu *m, int channel, int wheel)
     return m->ch[channel].level[wheel];
 }
 
+/* rusEFI: handleEmulatorCallback flips each edge by invertPrimaryTriggerSignal (wheel 0) /
+   invertSecondaryTriggerSignal (wheel 1), and handleShaftSignal flips it again, so the
+   decoder sees the shape unchanged. cefi's ce_trig_edge flips once, so for the crank
+   channel the level is flipped here first and the two cancel. Deviation: rusEFI also
+   flips the cam channels' edges (and nothing flips them back); that looks unintended and
+   is not copied: cam signals are played as the shape has them. */
+static int crank_level(const ce_trig *t, const ce_temu_ev *ev)
+{
+    int lv = ev->rise ? 1 : 0;
+
+    if (ev->wheel >= 0 && ev->wheel < 2)
+        lv ^= t->invert[ev->wheel];
+    return lv;
+}
+
 int ce_temu_feed_trig(struct ce_trig *t, const ce_temu_ev *ev)
 {
     if (ev->channel == 0)
-        return ce_trig_edge(t, ev->wheel, ev->rise ? 1 : 0, ev->time);
+        return ce_trig_edge(t, ev->wheel, crank_level(t, ev), ev->time);
     ce_trigrf_cam_front(t, ev->input, ev->rise ? 1 : 0, ev->time);
     return 0;
 }
@@ -254,7 +275,7 @@ int ce_temu_feed_trig(struct ce_trig *t, const ce_temu_ev *ev)
 int ce_temu_feed(struct ce_engine *e, const ce_temu_ev *ev)
 {
     if (ev->channel == 0)
-        return ce_engine_stim_edge(e, ev->wheel, ev->rise ? 1 : 0, ev->time);
+        return ce_engine_stim_edge(e, ev->wheel, crank_level(&e->trig, ev), ev->time);
     ce_engine_cam_front(e, ev->input, ev->rise ? 1 : 0, ev->time);
     return 0;
 }

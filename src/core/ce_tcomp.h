@@ -41,8 +41,9 @@ typedef struct ce_tcomp_cfg {
     p_bool adaptive;              /* EFI_TRIGGER_COMP_ADAPTIVE_HYSTERESIS */
 } ce_tcomp_cfg;
 
-/* rusEFI's defaults (all the trigger comparator fields are 0 in a default tune; this
-   gives a usable set-up: centre 2.5 V, hysteresis 20 .. 300 mV, saturation 3000 rpm) */
+/* rusEFI's defaults are all 0 (no comparator set-up in a default tune). This gives rusEFI's
+   adaptive = off, and, as cefi's own choice (not rusEFI's), a usable set-up: adcVcc 3.3 V,
+   centre 2.5 V, hysteresis 20 .. 300 mV, saturation 3000 rpm, 116 events per cycle. */
 void ce_tcomp_cfg_default(ce_tcomp_cfg *c);
 
 typedef struct ce_tcomp {

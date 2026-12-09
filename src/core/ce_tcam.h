@@ -90,8 +90,18 @@ struct ce_cfg;
 #define CE_VVT_CHRYSLER_PHASER_V6 36
 #define CE_VVT_COUNT              37
 
+/* How many cam inputs the board wires (input 1 is the board's cam channel, inputs 2-4 need
+   PIN_CAM2..4 of their own). The build sets it from the board (build.sh passes
+   -DCE_BOARD_CAM_INPUTS=n); a board that wires only the cam channel gets 1. A tune that
+   needs a cam input the board does not have is refused (ce_trigrf_check). */
+#ifndef CE_BOARD_CAM_INPUTS
+#define CE_BOARD_CAM_INPUTS 1
+#endif
+
 /* The settings rusEFI reads from engineConfiguration for the cam side. */
 typedef struct ce_tcam_cfg {
+    int board_inputs;                  /* cefi: cam inputs the board has (1..4); 0 = all four
+                                          (the library's own default, host tests) */
     int mode[CE_TCAM_CAMS];            /* vvtMode, per cam position (both banks) */
     float offset[CE_TCAM_INPUTS];      /* vvtOffsets, degrees, per input */
     int sync_cam;                      /* engineSyncCam: the input that syncs the engine */

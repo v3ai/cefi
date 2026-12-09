@@ -44,7 +44,18 @@ CWARN="$WARN -Wfloat-equal -Wdouble-promotion"
 # no fused multiply-add anywhere: the host and the Cortex-M4 must round alike (docs/PORTING.md)
 FPFLAGS="-ffp-contract=off"
 BOARD=${BOARD:-miata-ecus}
+# cam inputs the board wires (CE_BOARD_CAM_INPUTS): 1 (the cam channel) plus one per PIN_CAM2..4
+cam_inputs() {
+    n=1
+    for k in 2 3 4; do
+        grep -q "^#define PIN_CAM$k[[:space:]]" "src/boards/$1/board.h" && n=$k
+    done
+    echo $n
+}
 CORE=$(ls src/core/*.c)
+# the host tests run with all four cam inputs wired (a board with PIN_CAM2..4); the one-input rule
+# is tested through ce_tcam_cfg.board_inputs and by the importer test (build/msq2cefi)
+TESTDEF="-DCE_BOARD_CAM_INPUTS=4"
 TESTS=$(ls tests/*.c)
 # rusEFI's real-engine trigger capture tests (host program build/trigcap, stdio)
 CAPTURE=$(ls tests/capture/*.c)
@@ -67,7 +78,7 @@ find_cross() {
 host_test() {
     mkdir -p build/host
     # shellcheck disable=SC2086
-    $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core $CORE $TESTS -o build/host/cefi_test
+    $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core $TESTDEF $CORE $TESTS -o build/host/cefi_test
     ./build/host/cefi_test | tee build/host/test.out
 }
 
@@ -76,7 +87,7 @@ strict() {
         command -v $c >/dev/null 2>&1 || { echo "strict: $c not found, skipped"; continue; }
         for s in c89 c99 c11 c17 c2x; do
             # shellcheck disable=SC2086
-            $c -std=$s $CWARN -Isrc/core -fsyntax-only $CORE $TESTS
+            $c -std=$s $CWARN -Isrc/core $TESTDEF -fsyntax-only $CORE $TESTS
             # shellcheck disable=SC2086
             $c -std=$s $CWARN -Isrc/core -Itests/capture -fsyntax-only $CAPTURE tests/trigadc/trigadc.c
             printf '%s ' "$c/$s"
@@ -94,7 +105,7 @@ strict() {
         mkdir -p build/host
         # shellcheck disable=SC2086
         gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,address -fno-sanitize-recover=all \
-            -Isrc/core $CORE $TESTS -o build/host/cefi_test_san
+            -Isrc/core $TESTDEF $CORE $TESTS -o build/host/cefi_test_san
         ./build/host/cefi_test_san | tail -2
         # shellcheck disable=SC2086
         gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,address -fno-sanitize-recover=all \
@@ -156,7 +167,7 @@ firmware() {
     # part (UNIVERSAL_C.md section 11) and are built as C99 for the register
     # access idioms, still with every warning an error.
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -c $CORE
+    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -DCE_BOARD_CAM_INPUTS="$(cam_inputs "$BOARD")" -c $CORE
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
         -Isrc/core -I"src/boards/$BOARD" -I$PLAT -c $PLAT/*.c
@@ -221,7 +232,7 @@ armtest() {
     command -v qemu-system-arm >/dev/null 2>&1 || { echo "armtest: qemu-system-arm not found" >&2; exit 1; }
     mkdir -p build/armtest
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c89 $ARMFLAGS -O2 -g -Isrc/core -Itests \
+    ${CROSS}gcc -std=c89 $ARMFLAGS -O2 -g -Isrc/core $TESTDEF -Itests \
         -nostartfiles --specs=rdimon.specs -T src/plat/qemu/mps2.ld \
         src/plat/qemu/start.c $CORE $TESTS -o build/armtest/cefi_test.elf -lrdimon
     qemu-system-arm -M mps2-an386 -nographic -monitor none -serial none \
@@ -294,7 +305,10 @@ tools() {
     mkdir -p build
     # C99 host tool: standard library only, plus the tune layout from the core
     # shellcheck disable=SC2086
-    $CC -std=c99 -O2 -g $WARN -Isrc/core tools/msq2cefi.c $CORE -o build/msq2cefi -lm
+    $CC -std=c99 -O2 -g $WARN -Isrc/core -DCE_BOARD_CAM_INPUTS="$(cam_inputs "$BOARD")" tools/msq2cefi.c $CORE -o build/msq2cefi -lm
+    # the same for a board with all four cam inputs (the test of the importer's cam 2-4 path)
+    # shellcheck disable=SC2086
+    $CC -std=c99 -O2 -g $WARN -Isrc/core -DCE_BOARD_CAM_INPUTS=4 tools/msq2cefi.c $CORE -o build/msq2cefi_4cam -lm
     # the trigger library's output in the format of rusEFI's triggers.txt (core float rules)
     # shellcheck disable=SC2086
     $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core tools/trigdump.c $CORE -o build/trigdump

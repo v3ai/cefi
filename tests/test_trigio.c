@@ -314,6 +314,9 @@ static void quad_cam_trig(void)
     for (a = 1; a < 4; a++)
         EQ(got[a], base);
     EQ(base, -802L);                     /* tenths of a degree: rusEFI's -80.2 */
+    /* rusEFI: EXPECT_NEAR_M3 (1e-3) on the float position of each cam */
+    for (a = 0; a < 4; a++)
+        CHECK(ce_fabs(ce_tcam_vvt(&T.rf.cam, a / CE_TCAM_CAMS, a % CE_TCAM_CAMS) - -80.2f) <= 0.001f);
     d0 = base;
     /* fire the cams again with a millisecond between each */
     for (a = 0; a < 4; a++) {
@@ -331,6 +334,19 @@ static void quad_cam_trig(void)
     NEAR(d0 - d2, ce_f2i_round(one_ms_deg * 10.0f * 2.0f), 1L);
     NEAR(d0 - d3, ce_f2i_round(one_ms_deg * 10.0f * 3.0f), 1L);
     NEAR(d0 - got[3], ce_f2i_round(one_ms_deg * 10.0f * 4.0f), 1L);
+    /* rusEFI: EXPECT_NEAR(basePos - oneMsDegrees * n, position, EPS3D = 0.001), with
+       oneMsDegrees = 1000 / oneDegreeUs */
+    {
+        float one_ms = 1000.0f / T.rf.cam.one_deg_us;
+        for (a = 0; a < 4; a++) {
+            float pos = ce_tcam_vvt(&T.rf.cam, a / CE_TCAM_CAMS, a % CE_TCAM_CAMS);
+            float want = -80.2f - one_ms * (float)(a + 1);
+            if (!(ce_fabs(pos - want) <= 0.001f))
+                printf("  quad cam %d: position %.4f, want %.4f\n", a, (double)pos, (double)want);
+            CHECK(ce_fabs(pos - want) <= 0.001f);
+        }
+        NEAR(ce_f2i_round(one_ms * 1000.0f), 14400, 1);     /* 14.4 deg per ms at 2400 rpm */
+    }
     for (a = 0; a < 4; a++)
         t_mix_u32((p_u32)got[a]);
     printf("  quad cam: base %ld, then %ld %ld %ld %ld (tenths of a degree; rusEFI -802.0, -14.4 deg each ms)\n",
@@ -376,11 +392,207 @@ static void cam_rules(void)
     k.present[2] = P_TRUE;
     k.sync_cam = 2;
     CHECK(ce_trigrf_check(CE_TT_MAZDA_MIATA_NA, 0, 0, 0, 4, &k) == 0);
+    /* a board with one cam input (ce_tcam_cfg.board_inputs = 1: the cam channel; inputs
+       2-4 need PIN_CAM2..4): an engine sync cam on a missing input never sees an edge,
+       so the tune is refused (cefi) instead of never getting its phase */
+    cam_cfg(&k);
+    k.board_inputs = 1;
+    k.mode[0] = CE_VVT_SINGLE_TOOTH;
+    k.mode[1] = CE_VVT_SINGLE_TOOTH;
+    k.present[2] = P_TRUE;
+    k.sync_cam = 2;
+    CHECK(!ce_trigrf_has_cam(&k));
+    CHECK(ce_trigrf_check(CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, 4, &k) != 0);
+    CHECK(ce_trigrf_check(CE_TT_36_2_2_2, 0, 0, 0, 4, &k) != 0);
+    /* a symmetrical crank with only that input: refused with the reason */
+    k.present[0] = P_FALSE;
+    CHECK(ce_trigrf_check(CE_TT_MITSU_4G63_CRANK, 0, 0, 0, 4, &k) != 0);
+    /* the same on cam input 1 is fine, and so is the same tune on a 4-input board */
+    k.present[2] = P_FALSE;
+    k.present[0] = P_TRUE;
+    k.sync_cam = 0;
+    CHECK(ce_trigrf_check(CE_TT_MITSU_4G63_CRANK, 0, 0, 0, 4, &k) == 0);
+    k.present[2] = P_TRUE;
+    k.sync_cam = 2;
+    k.present[0] = P_FALSE;
+    k.board_inputs = 4;
+    CHECK(ce_trigrf_check(CE_TT_MITSU_4G63_CRANK, 0, 0, 0, 4, &k) == 0);
+    k.board_inputs = 0;                   /* the library's default: all four */
+    CHECK(ce_trigrf_check(CE_TT_MITSU_4G63_CRANK, 0, 0, 0, 4, &k) == 0);
+    /* the tune (ce_cfg_check) takes the board's count from the build */
+    {
+        ce_cfg c;
+        ce_cfg_defaults(&c);
+        c.trigger_type = CE_TRIG_RUSEFI;
+        c.trig_rusefi = (p_u8)CE_TT_TOOTHED_WHEEL_60_2;
+        c.cylinders = 4;
+        c.vvt_cam_mode1 = CE_VVT_SINGLE_TOOTH;
+        c.vvt_cam_in1 = 1;
+        c.vvt_cam_in3 = 1;
+        c.vvt_cam_sync = 2;
+        CHECK((ce_cfg_check(&c) == 0) == (CE_BOARD_CAM_INPUTS >= 3));
+    }
     /* a connected input needs a VVT mode */
     cam_cfg(&k);
     k.present[1] = P_TRUE;
     k.sync_cam = 1;
     CHECK(ce_trigrf_check(CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, 4, &k) != 0);
+}
+
+/* ---------------------------------------------------------------- invert, MAP cam, wrap */
+
+/* The emulator plays the library shape with a trigger invert setting: rusEFI's
+   handleEmulatorCallback flips each edge by invertPrimary / invertSecondaryTriggerSignal
+   and handleShaftSignal flips it again, so the decoder sees the shape unchanged. Shapes
+   that use both edges asymmetrically (they never sync with one level reversed) play at
+   1500 rpm with any invert setting. */
+static void temu_invert(void)
+{
+    static const int types[] = {
+        CE_TT_DODGE_NEON_1995, 10, 13, 20, CE_TT_BENELLI_TRE, 27, 29, 30
+    };
+    ce_tcam_cfg k;
+    unsigned i;
+    int v;
+
+    cam_cfg(&k);
+    for (i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+        for (v = 0; v < 4; v++) {
+            p_u32 now = 1000000UL;
+            memset(&T, 0, sizeof(T));
+            ce_trig_init(&T, CE_TRIG_RUSEFI, 0L, 0L, v & 1, (v >> 1) & 1);
+            if (ce_trig_rusefi(&T, types[i], 0, 0, 0) != 0) {
+                printf("  temu invert: type %d does not build\n", types[i]);
+                CHECK(0);
+                continue;
+            }
+            ce_trigrf_cams(&T, &k, 4);
+            ce_temu_init_trig(&M, &T);
+            EQ(ce_temu_set_rpm(&M, 1500, now), 0);
+            ce_temu_start(&M, P_TRUE, now);
+            (void)play(&M, &T, now + 3000000UL);
+            if (!(ce_trig_rpm(&T) > 1497 && ce_trig_rpm(&T) < 1503))
+                printf("  temu invert: type %d invert %d: rpm %d sync %d\n", types[i], v,
+                       (int)ce_trig_rpm(&T), T.sync);
+            NEAR(ce_trig_rpm(&T), 1500, 3);
+            CHECK(T.sync != CE_SYNC_NONE || T.rf.wait_phase);
+        }
+    }
+    /* a plain asymmetric both-edge shape, the primary inverted: sync, 1500 rpm */
+    {
+        p_u32 now = 1000000UL;
+        memset(&T, 0, sizeof(T));
+        ce_trig_init(&T, CE_TRIG_RUSEFI, 0L, 0L, 1, 0);
+        EQ(ce_trig_rusefi(&T, CE_TT_MAZDA_MIATA_NA, 0, 0, 0), 0);
+        ce_trigrf_cams(&T, &k, 4);
+        ce_temu_init_trig(&M, &T);
+        EQ(ce_temu_set_rpm(&M, 1500, now), 0);
+        ce_temu_start(&M, P_TRUE, now);
+        (void)play(&M, &T, now + 3000000UL);
+        NEAR(ce_trig_rpm(&T), 1500, 3);
+        CHECK(T.sync != CE_SYNC_NONE);
+        EQ(T.errors, 0);
+    }
+}
+
+/* The shape is rebuilt with fewer phases while the emulator plays and ce_temu_reload is not
+   called (rusEFI polls the waveform's version at each cycle start): the phase wraps, it
+   does not run past the end of the switch times. */
+static void temu_shape_change(void)
+{
+    ce_tcam_cfg k;
+    p_u32 now = 1000000UL;
+
+    cam_cfg(&k);
+    memset(&T, 0, sizeof(T));
+    ce_trig_init(&T, CE_TRIG_RUSEFI, 0L, 0L, 0, 0);
+    EQ(ce_trig_rusefi(&T, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0), 0);
+    ce_trigrf_cams(&T, &k, 4);
+    ce_temu_init_trig(&M, &T);
+    EQ(ce_temu_set_rpm(&M, 1500, now), 0);
+    ce_temu_start(&M, P_TRUE, now);
+    now = play(&M, &T, now + 500000UL);
+    CHECK(M.ch[0].phase > 4);
+    M.ch[0].phase = 100;                  /* in the middle of the long shape */
+    EQ(ce_trig_rusefi(&T, CE_TT_HALF_MOON, 0, 0, 0), 0);     /* 4 phases now */
+    CHECK(M.ch[0].shape->phase_count < 100);
+    now = play(&M, &T, now + 500000UL);
+    CHECK(M.ch[0].phase < M.ch[0].shape->phase_count);
+    CHECK(M.events > 0u);
+}
+
+/* TEST(trigger, map_cam_by_magic_point) and TEST(trigger, rpmDuringEnginePhaseResync)
+   (test_map_cam.cpp) through the decoder the engine runs (ce_trig_edge, ce_trigrf_map):
+   a half moon crank, the cam phase from the MAP at a crank angle (VVT_MAP_V_TWIN),
+   cranking at 550 rpm. rusEFI's numbers: after 10 rise/fall pairs of 200 ms at MAP 100
+   one MAP sync, no phase resync, rpm 150; then MAP 120: 2 syncs, 1 phase resync, 10
+   cycles between the two. The scheduler contents are the engine's. */
+static void map_cam_trig(void)
+{
+    ce_tcam_cfg k;
+    p_u32 now = 1000000UL;
+    int i, rpm_max = 0;
+
+    cam_cfg(&k);
+    k.mode[0] = CE_VVT_MAP_V_TWIN;
+    k.present[0] = P_TRUE;                /* camInputs[0] = A0 */
+    k.map_angle = 90.0f;
+    memset(&T, 0, sizeof(T));
+    ce_trig_init(&T, CE_TRIG_RUSEFI, 0L, 0L, 0, 0);
+    EQ(ce_trig_rusefi(&T, CE_TT_HALF_MOON, 0, 0, 0), 0);
+    ce_trigrf_cams(&T, &k, 4);
+    CHECK(ce_trigrf_has_cam(&k));
+    CHECK(!ce_tcam_phase_synced(&T.rf.cam));
+    ce_trigrf_map(&T, 100.0f);
+    for (i = 0; i < 10; i++) {
+        now += 200000UL;
+        (void)ce_trig_edge(&T, 0, 1, now);
+        now += 200000UL;
+        (void)ce_trig_edge(&T, 0, 0, now);
+    }
+    NEAR(ce_trig_rpm(&T), 150, 1);
+    EQ(T.rf.cam.map_syncs, 1);            /* rusEFI: the sync counter is 1 */
+    EQ(T.rf.cam.phase_resyncs, 0);
+    CHECK(!ce_tcam_phase_synced(&T.rf.cam));
+    /* the MAP pattern disagrees with the assumed phase: the next detection re-syncs
+       mid-cycle; the crank speed does not change (rpmDuringEnginePhaseResync) */
+    ce_trigrf_map(&T, 120.0f);
+    for (i = 0; i < 4; i++) {
+        int r;
+        now += 200000UL;
+        (void)ce_trig_edge(&T, 0, 1, now);
+        r = (int)ce_trig_rpm(&T);
+        if (r > rpm_max)
+            rpm_max = r;
+        NEAR(r, 150, 1);
+        now += 200000UL;
+        (void)ce_trig_edge(&T, 0, 0, now);
+        r = (int)ce_trig_rpm(&T);
+        if (r > rpm_max)
+            rpm_max = r;
+        NEAR(r, 150, 1);
+    }
+    EQ(T.rf.cam.map_syncs, 2);
+    EQ(T.rf.cam.phase_resyncs, 1);
+    EQ(T.rf.cam.map_cycle_count, 10);     /* MAP_AT_CYCLE_COUNT */
+    CHECK(ce_tcam_phase_synced(&T.rf.cam));
+    NEAR(rpm_max, 150, 1);
+    mix_f(T.rf.cam.map_at_point);
+    mix_f(T.rf.cam.map_at_diff);
+    /* during self-stimulation rusEFI drops the MAP cam's events (hwHandleVvtCamSignal) */
+    ce_trigrf_reset(&T);
+    T.rf.cam.map_syncs = 0u;
+    T.rf.cam.map_prev_angle = 0.0f;
+    T.rf.cam.map_prev_value = 0.0f;
+    T.rf.self_stim = P_TRUE;
+    ce_trigrf_map(&T, 100.0f);
+    for (i = 0; i < 6; i++) {
+        now += 200000UL;
+        (void)ce_trig_edge(&T, 0, 1, now);
+        now += 200000UL;
+        (void)ce_trig_edge(&T, 0, 0, now);
+    }
+    EQ(T.rf.cam.map_syncs, 0);
 }
 
 /* ---------------------------------------------------------------- the ADC VR input */
@@ -534,6 +746,8 @@ static void comp_vr(void)
     p_u32 t = 0u;
 
     ce_tcomp_cfg_default(&c);
+    CHECK(!c.adaptive);                   /* rusEFI: EFI_TRIGGER_COMP_ADAPTIVE_HYSTERESIS off */
+    c.adaptive = P_TRUE;                  /* the adaptive path is what this test runs */
     /* centre 2.5 V of 3.3 V on an 8 bit DAC: 255 * 125 * 0.02 / 3.3 = 193.2; 20 mV: 1.5 -> 2;
        300 mV: 23.2 -> 23; 3000 rpm saturation on 116 events: 172.4 us a tooth */
     dac = ce_tcomp_start(&m, &c, t);
@@ -696,6 +910,21 @@ static void sniffer(void)
     CHECK(ce_wchart_data(&W, &len) == 0);
     EQ(W.counter, 0);
     EQ(W.used, (int)strlen(CE_WC_PROTOCOL) + 1);
+
+    /* a chart whose room is not enough for the longest record (16 + 16 characters) is
+       published, not left waiting for a record that fits */
+    ce_wchart_init(&W, 10000u, 2500u);
+    ce_wchart_set_rpm(&W, 1000.0f);
+    {
+        int i;
+        for (i = 0; i < 400 && !W.published; i++)
+            ce_wchart_add(&W, "0123456789abcdef", "0123456789abcdef", 1000u + (p_u32)i);
+        CHECK(W.published || ce_wchart_publish_if_full(&W, 1000u + 1000000u));
+        CHECK(W.used < CE_WC_SIZE);
+        EQ(trailing_delims(&W), 1);
+        ce_wchart_free(&W);
+        EQ(W.counter, 0);
+    }
 
     /* the format: header, name!msg!time! per event (time from the first event, in 10 us),
        closing delimiter */
@@ -978,6 +1207,9 @@ void test_trigio(void)
     temu_timing();
     temu_rpm();
     temu_self();
+    temu_invert();
+    temu_shape_change();
+    map_cam_trig();
     quad_cam_trig();
     cam_rules();
     adc_vr();

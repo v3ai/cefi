@@ -609,6 +609,7 @@ p_bool ce_tcam_vvt_fresh(const ce_tcam *c, int bank, int cam, p_u32 now)
 void ce_tcam_cfg_tune(ce_tcam_cfg *k, const ce_cfg *t)
 {
     memset(k, 0, sizeof(*k));
+    k->board_inputs = CE_BOARD_CAM_INPUTS;
     k->mode[0] = t->vvt_cam_mode1;
     k->mode[1] = t->vvt_cam_mode2;
     k->offset[0] = (float)t->vvt_cam_off1 * 0.1f;

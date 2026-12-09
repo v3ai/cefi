@@ -128,8 +128,8 @@ int ce_temu_step(ce_temu *m, p_u32 now_us, ce_temu_ev *out, int max);
 p_bool ce_temu_level(const ce_temu *m, int channel, int wheel);
 
 /* TriggerEmulatorHelper::handleEmulatorCallback: feed one change to the engine's trigger
-   input (self-stimulation): the crank signals through ce_engine_edge (the engine's
-   invert-trigger settings apply, as they do to rusEFI's helper), the cam ones to the cam
+   input (self-stimulation): the crank signals through ce_engine_stim_edge (as in rusEFI
+   the invert-trigger settings cancel: the decoder sees the shape as it is), the cam ones to the cam
    side. Returns what ce_engine_edge returned for a crank edge, else 0. */
 int ce_temu_feed(struct ce_engine *e, const ce_temu_ev *ev);
 

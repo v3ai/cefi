@@ -107,9 +107,17 @@ void ce_wchart_add(ce_wchart *w, const char *name, const char *msg, p_u32 now_us
        not fit instead of overrunning */
     nl = (int)strlen(name);
     ml = (int)strlen(msg);
-    need = nl + ml + 14;
-    if (nl > NAME_MAX_LEN || ml > NAME_MAX_LEN || w->used + need > CE_WC_SIZE)
+    need = nl + ml + 15;              /* the record, and room for the closing delimiter */
+    if (nl > NAME_MAX_LEN || ml > NAME_MAX_LEN)
         return;
+    if (w->used + need > CE_WC_SIZE) {
+        /* the chart is as full as this record can make it (not "full" by the tail guard,
+           which is sized for rusEFI's short records): publish it, so it does not wait
+           for a record that fits */
+        if (w->counter != 0u)
+            ce_wchart_publish(w);
+        return;
+    }
 
     if (w->counter == 0u) {
         w->start_us = now_us;
@@ -186,8 +194,10 @@ void ce_wchart_trigger(ce_wchart *w, int signal, int index, p_bool opposite, p_u
 
 void ce_wchart_publish(ce_wchart *w)
 {
-    if (w->used + 1 >= CE_WC_SIZE)
-        return;                       /* not reached: the tail guard keeps room */
+    if (w->used + 1 >= CE_WC_SIZE) {
+        ce_wchart_reset(w);           /* not reached (ce_wchart_add keeps room): never stay stuck */
+        return;
+    }
     put_char(w, CE_WC_DELIMITER);
     if (w->enabled) {
         w->published = P_TRUE;        /* loggingPostBuffer: the console takes it */

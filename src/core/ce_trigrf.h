@@ -83,8 +83,9 @@ int ce_trig_rusefi(ce_trig *t, int type, int on_cam, int total, int skipped);
    as rusEFI's syncEnginePhase). */
 void ce_trigrf_cams(ce_trig *t, const ce_tcam_cfg *k, int cylinders);
 
-/* Whether the cam settings give the engine phase on cefi's board: cam input 1
-   connected, with a VVT mode, and the engine sync cam. */
+/* Whether the cam settings give the engine phase on cefi's board: the engine sync cam
+   (any of the four inputs, but one the board has: ce_tcam_cfg.board_inputs) connected
+   and with a VVT mode, or the MAP cam, which needs no pin. */
 int ce_trigrf_has_cam(const ce_tcam_cfg *k);
 
 /* used by ce_trig.c */
