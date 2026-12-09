@@ -637,7 +637,7 @@ static void os_startup(int start, int rpm)
     os_init(o, 0.0f);
     for (n = 0; n < 5 * OS_EDGES; n++) {
         index = (start + n) % OS_EDGES;
-        now += (p_u32)((long)os_gap(index) * 60000000L / (360L * rpm));
+        now += (p_u32)((p_u64)os_gap(index) * 60000000UL / (360UL * (p_u64)rpm)); /* 64 bit: 32-bit long overflows */
         os_feed(o, index, now);
         if (o->d.synced)
             os_phase(o, index);
