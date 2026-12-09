@@ -210,7 +210,8 @@ void ce_p2_sens_scfg(const ce_cfg *c, ce_scfg *s)
     s->tps_reset_thr = (float)c->tpsExpAverageResetThreshold * 0.01f;
     s->tps_reset_ms = (float)c->tpsExpAverageResetTimeMs;
     s->pps_alpha = (float)c->ppsExpAverageAlpha * 0.0001f;
-    s->vss_filter_recip = (p_u8)c->vssFilterReciprocal;
+    if (c->vssFilterReciprocal != 0)            /* 0 (a page stored before the area existed): the default */
+        s->vss_filter_recip = (p_u8)c->vssFilterReciprocal;
     s->rev_per_km = (float)c->driveWheelRevPerKm;
     s->vss_gear_ratio = (float)c->vssGearRatio * 0.001f;
     s->vss_tooth_count = (p_u8)c->vssToothCount;
@@ -514,8 +515,8 @@ void ce_p2_sens_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
         return;
     if (!c->sens_en) {
         if (r->run) {
+            r->run = 0;                      /* first: the interrupt side stops feeding it */
             ce_sensors_stop(&r->S);
-            r->run = 0;
         }
         return;
     }
@@ -536,9 +537,10 @@ void ce_p2_sens_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
                 ce_sensors_init(&r->S);
                 r->init = 1;
             } else if (r->run) {
+                r->run = 0;                  /* first: the interrupt side stops feeding it */
                 ce_sensors_stop(&r->S);
             }
-            r->run = 0;                      /* the interrupt side stops feeding it */
+            r->run = 0;
             r->prev_hash = hash_cfg(&t);
             copy_cfg(&r->cfg, &t);
             ce_sensors_time(&r->S, now_us);

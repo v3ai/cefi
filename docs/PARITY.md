@@ -432,10 +432,10 @@ One row per `engine_type_e` value (controllers/algo/engine_type_e.h, 106 values)
 | 3 | CLT thermistor | `init/sensor/init_thermistors.cpp` (163)<br>`controllers/sensors/thermistors.cpp` (63)<br>`controllers/sensors/thermistors.h` (27) | Done | cefi 16-point V->C curve; msq2cefi converts rusEFI 3-point data |
 | 4 | IAT thermistor | `init/sensor/init_thermistors.cpp` (163) | Done | as CLT |
 | 5 | Aux temperature 1/2, oil temperature, fuel temperature thermistors | `init/sensor/init_thermistors.cpp` (163) | Done | aux temperature 1/2, oil, fuel, ambient and compressor-discharge thermistors (`auxTempSensor1_*`, `oilTempSensor_*`, ...): three-point fields, any analog input, logged as `sens_*` channels |
-| 6 | MAP analog with 16 preset sensor types (air_pressure_sensor_type_e) | `init/sensor/init_map.cpp` (151)<br>`controllers/sensors/impl/map.cpp` (137)<br>`controllers/sensors/impl/map.h` (30) | Done | all 16 `map_sensor_type` presets and custom (`map_sensor_*`, `mapLow/HighValueVoltage`), error detection limits; msq2cefi carries the fields |
+| 6 | MAP analog with 16 preset sensor types (air_pressure_sensor_type_e) | `init/sensor/init_map.cpp` (151)<br>`controllers/sensors/impl/map.cpp` (137)<br>`controllers/sensors/impl/map.h` (30) | Done | all 16 `map_sensor_type` presets and custom (`map_sensor_*`, `mapLow/HighValueVoltage`), error detection limits; msq2cefi carries the numeric fields (psi converted), not the `*_hwChannel` / `*_adcChannel` pin names (set the channel numbers 1-10 by hand) |
 | 7 | MAP sampling window per cylinder (map averaging), MapFast/MapSlow | `controllers/modules/map_averaging` (351) | Missing | cefi EMA of the 1 kHz reading |
 | 8 | MAP 2 (second bank) | `init/sensor/init_map.cpp` (151) | Missing |  |
-| 9 | Baro: dedicated analog sensor | `init/sensor/init_baro.cpp` (27) | Done | `baroSensor_*` dedicated analog barometer plus `useFixedBaroCorrFromMap`; logged as `sens_baro` |
+| 9 | Baro: dedicated analog sensor | `init/sensor/init_baro.cpp` (27) | Partial | `baroSensor_*` dedicated analog barometer is read and logged as `sens_baro`; the engine's baro correction still comes from MAP at standstill (no override yet) |
 | 10 | Baro: LPS25 I2C pressure sensor | `hw_layer/sensors/lps25.cpp` (218)<br>`hw_layer/sensors/lps25.h` (91) | Missing |  |
 | 11 | TPS 1/2 with primary/secondary redundancy, smoothing | `init/sensor/init_tps.cpp` (405)<br>`controllers/sensors/tps.cpp` (87)<br>`controllers/sensors/tps.h` (51)<br>`controllers/sensors/tps_smoothing.h` (39) | Done | TPS 1/2 primary and secondary, Ford redundant TPS, `tpsExpAverage*` smoothing and error limits (`tps1_1AdcChannel` ...); `sens_use_tps` feeds the engine |
 | 12 | Accelerator pedal (primary/secondary) | `init/sensor/init_tps.cpp` (405) | Partial | pedal primary/secondary (`throttlePedal*`) read, redundancy checked and logged (`sens_pedal`, `sens_intent`); nothing consumes it until the ETB controller exists |
@@ -756,7 +756,7 @@ rusEFI lines = unique files cited in the area (a file shared by several rows cou
 | Electronic throttle (ETB) | 10 | 0 | 1 | 9 | 0 | 3548 |
 | GDI | 4 | 0 | 0 | 0 | 4 | 1487 |
 | Launch, traction, limits and protections | 18 | 4 | 8 | 5 | 1 | 3652 |
-| Sensors (each type / driver) | 37 | 12 | 8 | 16 | 1 | 9357 |
+| Sensors (each type / driver) | 37 | 11 | 9 | 16 | 1 | 9357 |
 | Actuators and outputs | 18 | 5 | 9 | 4 | 0 | 9365 |
 | Knock | 6 | 0 | 2 | 4 | 0 | 4941 |
 | CAN (controllers/can) | 23 | 1 | 3 | 18 | 1 | 9012 |
@@ -768,7 +768,7 @@ rusEFI lines = unique files cited in the area (a file shared by several rows cou
 | MCU platforms (hw_layer/ports) | 9 | 1 | 3 | 3 | 2 | 40933 |
 | Boards (firmware/config/boards) | 58 | 0 | 2 | 34 | 22 | 58442 |
 | Anything else significant | 8 | 2 | 4 | 0 | 2 | 20993 |
-| **All areas** | 588 | 156 | 94 | 250 | 88 | 291584 (unique files overall) |
+| **All areas** | 588 | 155 | 95 | 250 | 88 | 291584 (unique files overall) |
 
 ## 2. Suggested porting order (with rough size)
 

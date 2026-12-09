@@ -2224,6 +2224,14 @@ static void map_page2(void)
             /* a rusEFI thermistor point in the file's temperature unit (tempC_1..3 shown in F) */
             if (strstr(f->name, "_tempC_") != NULL && k != NULL && units_end_f(k->units))
                 v = (v - 32.0) / 1.8;
+            /* rusEFI shows the pedal smoothing alpha in percent */
+            if (!strcmp(f->name, "ppsExpAverageAlpha"))
+                v /= 100.0;
+            /* the sensor pressure ends in psi when the file's unit is psi */
+            if (k != NULL && (!strcmp(f->name, "map_sensor_lowValue") || !strcmp(f->name, "map_sensor_highValue") ||
+                              !strcmp(f->name, "mapErrorDetectionTooLow") || !strcmp(f->name, "mapErrorDetectionTooHigh") ||
+                              !strcmp(f->name, "baroSensor_lowValue") || !strcmp(f->name, "baroSensor_highValue")))
+                axis_convert(&v, 1, k->units, AX_PRESS);
             store(f->name, 0, v);
             mapped(f->name, f->name, "page 2");
         }

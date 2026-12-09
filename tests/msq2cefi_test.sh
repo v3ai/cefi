@@ -420,7 +420,9 @@ cat > $T/sens.msq <<'EOF'
 <constant name="oilTempSensor_bias_resistor">2700</constant>
 <constant name="baroSensor_type">"MPX4100"</constant>
 <constant name="afr_type">"AEM"</constant>
-<constant name="tpsMax">930</constant>
+<constant name="tpsMax" units="V">4.65</constant>
+<constant name="ppsExpAverageAlpha" units="percent">98</constant>
+<constant name="baroSensor_highValue" units="psi">14.5</constant>
 <constant name="fuelLevelValues" rows="8" cols="1">
  0 10 20 30 40 50 60 70
 </constant></page></msq>
@@ -434,7 +436,9 @@ eq sens_res "$(val $T/sens.out oilTempSensor_resistance_1)" 9500
 eq sens_bias "$(val $T/sens.out oilTempSensor_bias_resistor)" 2700
 eq sens_baro "$(val $T/sens.out baroSensor_type)" MPX4100
 eq sens_afr "$(val $T/sens.out afr_type)" AEM
-eq sens_tps "$(val $T/sens.out tpsMax)" 930
+eq sens_tps "$(val $T/sens.out tpsMax)" 4.65
+eq sens_pps "$(val $T/sens.out ppsExpAverageAlpha)" 0.9800
+eq sens_psi "$(val $T/sens.out baroSensor_highValue)" 100.0
 eq sens_fl "$(arr $T/sens.out fuelLevelValues)" "0 10 20 30 40 50 60 70"
 eq sens_off "$(val $T/sens.out sens_en)" off
 report_has sens "$T/sens.rep" 'oilPressure_v1'

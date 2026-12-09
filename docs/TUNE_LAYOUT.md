@@ -63,7 +63,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   | port-lua: bss | +6880 | | miata-ecus-lua 53316 against 46436 |
   | port-lua: heap `LUA_HEAP` | | 18432 | **cut from its planned 32-48 KB**, see below |
   | port-lua: stack reserve (`ce_stack_min`) | 36864 | | src/lua/README.md: 30-40 KB estimated on the M4, 48 KB asked for before |
-  | port-tslog a02bbfa: bss 68736 against 46436 = +22300 (`tlog` 0x3f70 = 16240, `chk_s` 0x0d30 = 3376, rest 2684) | +6060 | +8120 | `tlog` moves to the CCM (interrupts fill it, nothing DMAs it), **halved from 16240 to 8120** to make room for the sensor layer (next row) |
+  | port-tslog a02bbfa: bss 68736 against 46436 = +22300 (`tlog` 0x3f70 = 16240, `chk_s` 0x0d30 = 3376, rest 2684) | +6060 | +8120 | `tlog` moves to the CCM (interrupts fill it, nothing DMAs it), **halved from 16240 to 8120** to make room for the sensor layer (next row); **needs sign-off before port-tslog merges: it builds with CE_TL_BUFS=2 instead of rusEFI's 4 buffers, or another lever (Lua heap, stack reserve) must give the 8 KB** |
   | sensor layer (`sens_rt`, `ce_sensrt`: registry, ~75 sensors, converters, 24 ADC subscriptions, a settings copy; port-sensors integrated) | | +8136 | measured on the F4 build: `eng` is unchanged in size because `eng.sr` is a pointer; `sens_rt` is a separate object in the CCM (`main.c`, cleared at start-up; interrupts use it for the vehicle speed edge) |
   | port-diag: bss 51436 against 46436 (`eng` 0x6614 against 0x528c) | +5000 | | measured |
   | etb + can + candash + chips run-time state (none is in a firmware yet) | +8192 | | estimate: 2 KB + 3 KB + 1 KB + 2 KB; replace by the measured number at each merge |

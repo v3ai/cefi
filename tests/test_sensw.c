@@ -325,8 +325,36 @@ static void t_tune(void)
     CHECK(ce_cfg_check(&c) != 0);
 }
 
+/* a page 2 stored before the area existed has zeros in it: it must still be accepted */
+static void t_zeroed(void)
+{
+    ce_cfg c, d;
+    static unsigned char page[CE_PAGE2_SIZE];
+
+    ce_cfg_defaults(&c);
+    ce_cfg2_encode(&c, page);
+    memset(page + CE_P2_SENS_OFF, 0, 431);          /* 4352 .. 4782 */
+    ce_cfg_defaults(&d);
+    ce_cfg2_decode(&d, page);
+    EQ(d.sens_en, 0);
+    EQ(d.vssFilterReciprocal, 0);
+    EQ(d.tpsMax, 0);
+    CHECK(ce_cfg_check(&d) == 0);
+    /* and 0 is the library's default for the filter, whatever else is set */
+    d.sens_en = 1;
+    ce_scfg_defaults(&RT.cfg);
+    ce_p2_sens_scfg(&d, &RT.cfg);
+    CHECK(RT.cfg.vss_filter_recip >= 3);
+    /* tpsMax is in volts in the tune (rusEFI's tps_limit_t): 4.65 V is 930 counts */
+    d.tpsMax = 930;
+    CHECK(ce_cfg_check(&d) == 0);
+    d.tpsMax = 1001;
+    CHECK(ce_cfg_check(&d) != 0);
+}
+
 void test_sensw(void)
 {
+    t_zeroed();
     t_defaults();
     t_off();
     t_run();
