@@ -792,6 +792,11 @@ static void test_sdm(void)
     EQ(hw_start_calls, 4);
     EQ(s.status, CE_SDST_CONNECTING);
     CHECK(s.present);
+    /* the storage manager restores from the card in the second after the first mount */
+    for (i = 0; i < 400 && (r = ce_sdm_load(&s, CE_STORE_LTFT, big2, 10)) == CE_STO_NOT_AVAILABLE; i++)
+        spin(&s, 1, 0, 1);
+    CHECK(ce_sdm_booting(&s));
+    EQ(r, CE_STO_NOT_FOUND);                                /* no ltft.bin on this card */
     spin(&s, 1200, 0, 1);
     CHECK(!ce_sdm_booting(&s));
     EQ(s.mode, CE_SDMODE_ECU);
@@ -1063,7 +1068,7 @@ static void spin_until_ecu(ce_sdm *s)
 {
     int i;
 
-    for (i = 0; i < 4000 && !ce_sdm_ecu_ready(s); i++)
+    for (i = 0; i < 4000 && (ce_sdm_booting(s) || !ce_sdm_ecu_ready(s)); i++)
         ce_sdm_poll(s, clk++, 0, 1);
 }
 

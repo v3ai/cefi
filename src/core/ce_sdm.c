@@ -220,6 +220,10 @@ void ce_sdm_outputs(const ce_sdm *s, ce_sdm_out *o)
 
 int ce_sdm_ecu_ready(const ce_sdm *s)
 {
+    /* during the second the card stays mounted after the first mount, the writers (the
+       tune backup restore) may use it, as rusEFI's storage manager does */
+    if (s->ph == PH_WAIT || s->ph == PH_UNMOUNT)
+        return 1;
     return s->mode == CE_SDMODE_ECU && s->status == CE_SDST_MOUNTED && s->sw == 0 && !s->frozen;
 }
 
@@ -705,10 +709,15 @@ static void boot_iter(ce_sdm *s)
         s->ph = PH_WAIT;
         break;
     case PH_WAIT:
-        if ((p_u32)(s->now - s->boot_since) >= CE_SDM_BOOT_MS)
+        if ((p_u32)(s->now - s->boot_since) >= CE_SDM_BOOT_MS) {
+            s->wait_since = s->now;
             s->ph = PH_UNMOUNT;
+        }
         break;
     case PH_UNMOUNT:
+        if (s->owner != 0 && s->owner != CE_SDO_MGR && (p_u32)(s->now - s->wait_since) < CE_SDM_FREE_MS)
+            break;                      /* a writer still has an operation going */
+        s->owner = 0;
         r = ce_fs_flush(f);
         if (r == CE_FS_BUSY)
             break;
