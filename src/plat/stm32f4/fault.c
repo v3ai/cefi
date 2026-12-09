@@ -77,7 +77,8 @@ void hw_fault_c(uint32_t *sp)
     __asm__ volatile ("mrs %0, ipsr" : "=r" (ipsr));
     ipsr &= 0x1FFu;
     addr = ipsr == 4u ? SCB_MMFAR : (ipsr == 5u || ipsr == 3u ? SCB_BFAR : 0u);
-    ce_err_log_hard_fault(backup(), ipsr, addr, sp, (uint32_t)(uintptr_t)sp, SCB_CFSR);
+    ce_err_log_hard_fault(backup(), ipsr, addr, (const volatile p_u32 *)(void *)sp,
+                          (p_u32)(uintptr_t)sp, SCB_CFSR);
     hw_outputs_safe();
     SCB_AIRCR = 0x05FA0004u;                /* SYSRESETREQ */
     for (;;)
