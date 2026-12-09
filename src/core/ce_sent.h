@@ -84,7 +84,8 @@ typedef struct ce_sent_cfg {
 
 void ce_sent_defaults(ce_sent_cfg *cfg);
 /* Throttle position 0..100 % from sig0 (decodeTpsSentValue). Like rusEFI's
- * interpolateMsg it extrapolates outside the two points; callers clamp. */
+ * interpolateMsg it extrapolates outside the two points (callers clamp) and is NaN when
+ * the two x values are equal (the Custom default 0/0). */
 float ce_sent_tps(const ce_sent_cfg *cfg, float sig0);
 /* High pressure fuel sensor, GM type: kPa from the average of the two signals, linear
  * through (200, 100 kPa) and (283, 1000 kPa). Returns 0 and the value when within

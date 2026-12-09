@@ -3,7 +3,9 @@
  * util/math/crc8hondak.cpp at 4185dc5, (C) rusEFI contributors, GPL v3. The ChibiOS
  * serial driver and thread are the caller's: it supplies the byte source and sink and
  * calls ce_kline_poll() in a loop. Deviation: the gauge value conversion is clamped
- * (ce_f2i), and the log lines are events passed to a hook. */
+ * (ce_f2i), and the log lines are events passed to a hook. The short status packet
+ * ("hack for now" branch) reads in[4] only when len > 4: rusEFI reads bufferIn[4] with no
+ * length check, i.e. stale stack bytes for a shorter frame. */
 #include "ce_kline.h"
 #include "ce_fmath.h"
 
@@ -12,7 +14,7 @@ void ce_kline_defaults(ce_kline_cfg *cfg)
     cfg->enabled = 0;
     cfg->baud = CE_KLINE_BAUD;
     cfg->period_us = 300;       /* kLinePeriodUs, default_base_engine.cpp:367 */
-    cfg->do_honda_send = 0;
+    cfg->do_honda_send = 1;     /* kLineDoHondaSend = true, default_base_engine.cpp:368 (under EFI_KLINE) */
     cfg->verbose = 0;
     cfg->clt_gauge_adder = 50.0f;
 }

@@ -4,6 +4,7 @@
  * captures (first 1500 pulses, tests/sent_data.c) are checked against the exact numbers
  * rusEFI's own sent_decoder.cpp gives for them (valid and failed frames, last message,
  * unit time, every statistic, slow channel contents), run at 4185dc5 on the same input. */
+#include <string.h>
 #include "t.h"
 #include "sent_data.h"
 #include "ce_sent.h"
@@ -218,12 +219,68 @@ static void conversions(void)
     EQ(ce_sent_gm_pressure(0, 0), -19000);
 }
 
+static unsigned long f_bits(float f)
+{
+    p_u32 u;
+    memcpy(&u, &f, sizeof(u));
+    return (unsigned long)u;
+}
+
+/* rusEFI's etb.sentTpsIntegratedDecode (unit_tests/tests/actuators/test_etb_integrated.cpp)
+ * plus the bit patterns of rusEFI's interpolateMsg formula over sig0 = 0..4095 (hash from
+ * the formula compiled with -ffp-contract=off, see the report) for GM, Ford and Custom
+ * types; Custom with min == max is NaN as in rusEFI (tps_valid stays 0). */
+static void tps_rusefi(void)
+{
+    static const unsigned long want[6] = {938121526UL, 1317074031UL, 2654844313UL,
+                                          2859318108UL, 2062540229UL, 2062540229UL};
+    static const unsigned cust[6][2] = {{0, 0}, {0, 0}, {5000, 1000}, {123, 3971}, {0, 0}, {100, 100}};
+    static const int types[6] = {CE_SENT_ETB_GM1, CE_SENT_ETB_FORD1, CE_SENT_ETB_CUSTOM,
+                                 CE_SENT_ETB_CUSTOM, CE_SENT_ETB_CUSTOM, CE_SENT_ETB_CUSTOM};
+    ce_sent_cfg cfg;
+    int k, s;
+    float tps;
+    ce_sent c;
+    ce_sent_out o;
+
+    ce_sent_defaults(&cfg);
+    cfg.etb_type = CE_SENT_ETB_GM1;
+    tps = ce_sent_tps(&cfg, 3000.0f);
+    NEAR((long)(tps * 1000.0f), 20246, 10);         /* ASSERT_NEAR(20.246, ..., EPS2D) */
+    CHECK(tps > 20.2469f && tps < 20.2470f);       /* rusEFI: 20.246918 */
+    cfg.etb_type = CE_SENT_ETB_CUSTOM;
+    cfg.custom_tps_min = 5000;
+    cfg.custom_tps_max = 1000;
+    NEAR((long)(ce_sent_tps(&cfg, 2000.0f) * 1000.0f), 75000, 10);
+    for (k = 0; k < 6; k++) {
+        unsigned long h = 2166136261UL;
+        cfg.etb_type = (p_u8)types[k];
+        cfg.custom_tps_min = (p_u16)cust[k][0];
+        cfg.custom_tps_max = (p_u16)cust[k][1];
+        for (s = 0; s < 4096; s++) {
+            float r = ce_sent_tps(&cfg, (float)s);
+            h = ((h ^ (r >= 0.0f || r < 0.0f ? f_bits(r) : 0x7FC00000UL)) * 16777619UL) & 0xFFFFFFFFUL;
+        }
+        CHECK(h == want[k]);
+    }
+    /* equal x1, x2 (the default 0/0): NaN, not a valid throttle reading */
+    cfg.custom_tps_min = 0;
+    cfg.custom_tps_max = 0;
+    cfg.etb_type = CE_SENT_ETB_CUSTOM;
+    cfg.etb_input = 1;
+    tps = ce_sent_tps(&cfg, 100.0f);
+    CHECK(!(tps >= 0.0f || tps < 0.0f));
+    run_cap(&caps[2], &c);
+    ce_sent_on_frame(&cfg, &c, 0, &o);
+    EQ(o.tps_valid, 0);
+}
+
 /* Random pulse streams (tests/sent_fz.h) hashed over the observable state after every
  * pulse; the expected values come from rusEFI's own sent_decoder.cpp at 4185dc5 run on
  * the same streams (return value, last message, unit time, statistics). */
 static void fuzz(void)
 {
-    static const unsigned long want[SENT_FZ_MODES] = {1305536118UL, 3169819791UL, 790547425UL};
+    static const unsigned long want[SENT_FZ_MODES] = {3019359592UL, 2431290126UL, 725393553UL};
     int mode, run, i;
     for (mode = 0; mode < SENT_FZ_MODES; mode++) {
         unsigned long h = 2166136261UL;
@@ -246,6 +303,15 @@ static void fuzz(void)
                 h = sent_fz_mix(h, c.stat.pause);
                 h = sent_fz_mix(h, c.stat.sc12);
                 h = sent_fz_mix(h, c.stat.sc_crc_err);
+                h = sent_fz_mix(h, c.stat.long_err);
+                h = sent_fz_mix(h, c.stat.sync_err);
+                h = sent_fz_mix(h, c.stat.crc_err);
+                h = sent_fz_mix(h, c.stat.sc16);
+                if (i % 50 == 49) {         /* the whole slow channel mailbox (-1: not found) */
+                    int id;
+                    for (id = 0; id < 256; id++)
+                        h = sent_fz_mix(h, (unsigned long)ce_sent_slow_value(&c, (p_u8)id));
+                }
             }
         }
         CHECK(h == want[mode]);
@@ -276,6 +342,7 @@ void test_sent(void)
     run_cap(&caps[8], &c);
     EQ(ce_sent_slow_value(&c, 35), 785);
     synthetic();
+    tps_rusefi();
     routing();
     conversions();
 }

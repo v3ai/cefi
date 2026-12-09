@@ -1,7 +1,8 @@
-/* ce_accel.h - SPI accelerometers (universal C): LIS302DL and LIS3DSH, the MEMS parts of
- * the STM32F4 Discovery boards, as rusEFI's accelerometer.cpp uses them through the
- * ChibiOS-Contrib drivers. The Bosch YRS 3 yaw rate sensor of yaw_rate_sensor.cpp has no
- * code in rusEFI (its init function is empty), so there is nothing to translate. */
+/* ce_accel.h - SPI accelerometers (universal C): LIS2DW12, LIS2DH12 (the LSM303AGR
+ * driver; on every Hellen board), LIS302DL and LIS3DSH (STM32F4 Discovery), as rusEFI's
+ * accelerometer.cpp uses them through the ChibiOS drivers. The Bosch YRS 3 yaw rate sensor
+ * of yaw_rate_sensor.cpp has no code in rusEFI (its init function is empty), so there is
+ * nothing to translate. */
 #ifndef CE_ACCEL_H
 #define CE_ACCEL_H
 
@@ -9,11 +10,27 @@
 
 P_BEGIN_DECLS
 
-typedef enum { CE_ACCEL_NONE = 0, CE_ACCEL_LIS302DL = 3, CE_ACCEL_LIS3DSH = 4 } ce_accel_type;
+/* the values of rusEFI's AccelType_t */
+typedef enum {
+    CE_ACCEL_NONE = 0,
+    CE_ACCEL_LIS2DW12 = 1,
+    CE_ACCEL_LIS2DH12 = 2,
+    CE_ACCEL_LIS302DL = 3,
+    CE_ACCEL_LIS3DSH = 4
+} ce_accel_type;
+
+/* cfg.chips bits: the drivers a board builds in (EFI_ONBOARD_MEMS_*); probed in the order
+ * LIS2DW12, LIS2DH12, LIS302DL, LIS3DSH as accelerometer.cpp does */
+#define CE_ACCEL_CHIP_LIS2DW12 1u
+#define CE_ACCEL_CHIP_LIS2DH12 2u
+#define CE_ACCEL_CHIP_LIS302DL 4u
+#define CE_ACCEL_CHIP_LIS3DSH 8u
+#define CE_ACCEL_ALL_CHIPS 15u
 
 typedef struct ce_accel_cfg {
     p_u8 use_imu;               /* useSpiImu: publish the readings */
     p_u8 dev;                   /* chip select index for the SPI callback (accelerometerCsPin) */
+    p_u8 chips;                 /* CE_ACCEL_CHIP_* mask, default all (a board build setting) */
 } ce_accel_cfg;
 
 typedef struct ce_accel {

@@ -9,6 +9,7 @@
  * out-of-range signed/unsigned conversions, the error rate has no 0/0, the GM pressure
  * uses *50 for *100/2 (same value, no division of a negative number). */
 #include "ce_sent.h"
+#include <string.h>
 
 #define ST_CALIB 0
 #define ST_INIT 1
@@ -146,8 +147,10 @@ static long interval_of(const ce_sent *c, p_u32 clocks)
     if (q < (p_u32)OFFSET_INTERVAL)
         return -1;
     q -= (p_u32)OFFSET_INTERVAL;
-    /* rusEFI's (int) of an out-of-range uint32 is implementation-defined; saturate */
-    return q > 0x7FFFFFFFu ? 0x7FFFFFFFL : (long)q;
+    /* rusEFI's (int) of an out-of-range uint32 is implementation-defined; GCC (every
+     * rusEFI target) converts modulo 2^32, a negative interval, which the callers treat
+     * as short (-1). Unreachable with the 16-bit clocks of sent.cpp's ISR. */
+    return q > 0x7FFFFFFFu ? -1L : (long)q;
 }
 
 static int fast_decode(ce_sent *c, p_u32 clocks)
@@ -377,13 +380,25 @@ float ce_sent_error_rate(const ce_sent *c)
     return (float)e / (float)(c->stat.frames + e);
 }
 
-/* interpolateMsg: straight line through two points, no clamping */
+static float nan_f(void)
+{
+    p_u32 u = 0x7FC00000u;
+    float f;
+    memcpy(&f, &u, sizeof(f));
+    return f;
+}
+
+/* interpolateMsg (util/math/interpolation.cpp) literally: a = (y1 - y2) / (x1 - x2),
+ * b = y1 - a * x1, a * x + b; no clamping. Equal x1 and x2 (exact comparison) gives NaN
+ * as in rusEFI (it also warns, which is not translated). */
 static float line(float x1, float y1, float x2, float y2, float x)
 {
-    float dx = x2 - x1;
-    if (dx > -1e-9f && dx < 1e-9f)
-        return y1;       /* rusEFI reports an error for equal x */
-    return y1 + (x - x1) * (y2 - y1) / dx;
+    float a, b;
+    if (!(x1 < x2) && !(x1 > x2))
+        return nan_f();
+    a = (y1 - y2) / (x1 - x2);
+    b = y1 - a * x1;
+    return a * x + b;
 }
 
 float ce_sent_tps(const ce_sent_cfg *cfg, float sig0)
@@ -446,7 +461,10 @@ void ce_sent_on_frame(const ce_sent_cfg *cfg, const ce_sent *ch, unsigned n, ce_
     /* sentTpsDecode: only with a digital TPS and this channel selected */
     if (cfg->etb_type != CE_SENT_ETB_NONE && cfg->etb_input == n + 1u) {
         out->tps = ce_sent_tps(cfg, (float)sig0);
-        out->tps_valid = 1;
+        /* Deviation: rusEFI posts the NaN of an unusable interpolation (Custom type with
+         * customSentTpsMin == customSentTpsMax, the default 0/0) as the sensor value;
+         * here tps_valid stays 0 for it so a caller cannot take it for a reading. */
+        out->tps_valid = (out->tps >= 0.0f || out->tps < 0.0f) ? 1 : 0;
     }
     /* sentPressureDecode: GM type only */
     if (cfg->fp_input == n + 1u && cfg->fp_type == CE_SENT_FP_GM) {

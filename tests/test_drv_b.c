@@ -338,6 +338,16 @@ static void test_hip_advanced_mode(void)
     EQ(e.last_ts, 777);
     NEAR((long)(e.last_volts * 10000.0f), 33089, 1);   /* 677 / 1023 * 5 */
     t_mix_u32(fbits(e.last_volts));
+    /* polling without a wake: -1, no SPI traffic, no state change */
+    {
+        int st = h.state, ntx = e.ntx, smp = (int)h.samples;
+        EQ(h.wake, 0);
+        EQ(ce_hip_process(&h), -1);
+        EQ(ce_hip_process(&h), -1);
+        EQ(e.ntx, ntx);
+        EQ(h.state, st);
+        EQ((int)h.samples, smp);
+    }
     /* the ADC callback does nothing in this mode */
     ce_hip_adc_callback(&h, 3.0f);
     EQ(h.wake, 0);
@@ -651,7 +661,17 @@ static const gps_row gps_rows[] = {
     {"$GPRMC,000001,A,0000.000,N,00000.000,E,1.5,2.5,010100,,*1f", 1, 4, 0x00000000u, 0x00000000u, 0x3fc00000u, 0x4408599au, 0x40200000u, 8, 78, 69, 100, 1, 1, 0, 0, 1, 0},
     {"$GNRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*74", 0, 4, 0x00000000u, 0x00000000u, 0x3fc00000u, 0x4408599au, 0x40200000u, 8, 78, 69, 100, 1, 1, 0, 0, 1, 0},
     {"$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*00", 128, 4, 0x00000000u, 0x00000000u, 0x3fc00000u, 0x4408599au, 0x40200000u, 8, 78, 69, 100, 1, 1, 0, 0, 1, 0},
-    {"$GPXXX,1,2*00", 128, 4, 0x00000000u, 0x00000000u, 0x3fc00000u, 0x4408599au, 0x40200000u, 8, 78, 69, 100, 1, 1, 0, 0, 1, 0}
+    {"$GPXXX,1,2*00", 128, 4, 0x00000000u, 0x00000000u, 0x3fc00000u, 0x4408599au, 0x40200000u, 8, 78, 69, 100, 1, 1, 0, 0, 1, 0},
+    {"$GPGGA,123519,,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*59", 2, 1, 0xca3df4a8u, 0x41384445u, 0x00000000u, 0x4408599au, 0x00000000u, 8, 78, 69, 0, 0, 0, 0, 0, 0, 1},
+    {"$GPGGA,123519,abc,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*39", 2, 1, 0xca3df4a8u, 0x41384445u, 0x00000000u, 0x4408599au, 0x00000000u, 8, 78, 69, 0, 0, 0, 0, 0, 0, 0},
+    {"$GPGGA,123519,4807.038,N,xyz,E,1,08,0.9,545.4,M,46.9,M,,*10", 2, 1, 0x4240781fu, 0xca3df4a8u, 0x00000000u, 0x4408599au, 0x00000000u, 8, 78, 69, 0, 0, 0, 0, 0, 0, 0},
+    {"$GPGGA,123519,nan,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*38", 2, 1, 0x7fc00000u, 0x41384445u, 0x00000000u, 0x4408599au, 0x00000000u, 8, 78, 69, 0, 0, 0, 0, 0, 0, 0},
+    {"$GPGGA,123519,12345678,N,1,E,1,08,0.9,545.4,M,46.9,M,,*4c", 2, 1, 0x47f120a6u, 0x3c88893bu, 0x00000000u, 0x4408599au, 0x00000000u, 8, 78, 69, 0, 0, 0, 0, 0, 0, 0},
+    {"$GPGGA,123519,99999999.5,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*42", 2, 1, 0x49742400u, 0x41384445u, 0x00000000u, 0x4408599au, 0x00000000u, 8, 78, 69, 0, 0, 0, 0, 0, 0, 0},
+    {"$GPGGA,123519,-99999999.5,S,2000000000,W,1,08,0.9,545.4,M,46.9,M,,*4e", 2, 1, 0x49742400u, 0xcb989680u, 0x00000000u, 0x4408599au, 0x00000000u, 8, 83, 87, 0, 0, 0, 0, 0, 0, 0},
+    {"$GPGGA,123519,,N,,E,1,08,0.9,545.4,M,46.9,M,,*75", 2, 1, 0xca3df4a8u, 0xca3df4a8u, 0x00000000u, 0x4408599au, 0x00000000u, 8, 78, 69, 0, 0, 0, 0, 0, 0, 0},
+    {"$GPGGA,,,,,,0,00,,,M,,M,,*66", 2, 0, 0x4a3df4a8u, 0x4a3df4a8u, 0x00000000u, 0xcd946722u, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {"$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47", 2, 1, 0x4240781fu, 0x41384445u, 0x00000000u, 0x4408599au, 0x00000000u, 8, 78, 69, 0, 0, 0, 0, 0, 0, 0}
 };
 
 typedef struct rtc_emu {
@@ -686,6 +706,8 @@ static void test_gps(void)
     memset(&loc, 0, sizeof(loc));
     for (i = 0; i < sizeof(gps_rows) / sizeof(gps_rows[0]); i++) {
         const gps_row *r = &gps_rows[i];
+        if (r->pad)                     /* pad = 1: start from a zeroed record (rows from ref_gps2.cpp) */
+            memset(&loc, 0, sizeof(loc));
         ce_gps_location(&loc, r->msg);
         EQ(loc.type, r->type);
         EQ(loc.quality, r->quality);
@@ -969,7 +991,9 @@ static void test_kline(void)
 typedef struct acc_emu {
     int chip;                       /* 1 LIS302DL, 2 LIS3DSH */
     p_u8 regs[256];
-    p_u8 writes[16][4];
+    p_u8 writes[16][8];
+    p_u8 rcmd[32];                  /* the command byte of every read */
+    int nr;
     size_t wlen[16];
     int nw;
 } acc_emu;
@@ -978,18 +1002,21 @@ static int acc_xfer(void *c, int dev, const p_u8 *tx, p_u8 *rx, size_t n)
 {
     acc_emu *e = (acc_emu *)c;
     size_t i;
+    p_u8 reg;
     if (dev != 4)
         return -1;
     if (tx[0] & 0x80) {                         /* read */
-        p_u8 reg = (p_u8)(tx[0] & 0x3F);
-        if (e->chip == 2)
+        if (e->nr < 32)
+            e->rcmd[e->nr++] = tx[0];
+        reg = (p_u8)(tx[0] & 0x3F);
+        if (e->chip == 2 || e->chip == 3)
             reg = (p_u8)(tx[0] & 0x7F);
         if (rx)
             for (i = 1; i < n; i++)
                 rx[i] = e->regs[(reg + i - 1) & 0xFF];
     } else {
         if (e->nw < 16) {
-            for (i = 0; i < n && i < 4; i++)
+            for (i = 0; i < n && i < 8; i++)
                 e->writes[e->nw][i] = tx[i];
             e->wlen[e->nw] = n;
             e->nw++;
@@ -1058,6 +1085,83 @@ static void test_accel(void)
     EQ(ce_accel_poll(&a), 0);
     NEAR((long)(a.lat * 1000.0f), 0, 0);         /* use_imu off: nothing published */
     t_mix_u32(fbits(mg[0]));
+
+    /* LIS2DW12 (lis2dw12.c): probed first; WHO_AM_I 0x44 read with 0x8F; CTRL_REG2 (address
+     * increment | BDU) written alone, then CTRL_REG1..6 in one 6 byte write (command =
+     * reg & 0x7F): 25 Hz | high performance | low-power mode 2, BDU, BW ODR/4 | 4 g |
+     * LPF | low noise. Raw values are NOT sign extended (rusEFI quirk). */
+    memset(&e, 0, sizeof(e));
+    e.chip = 3;
+    e.regs[0x0F] = 0x44;
+    e.regs[0x28] = 0x64; e.regs[0x29] = 0x00;   /* x = 100 */
+    e.regs[0x2A] = 0xFF; e.regs[0x2B] = 0xFF;   /* y = 65535 (-1 as int16, unsigned in rusEFI) */
+    e.regs[0x2C] = 0x00; e.regs[0x2D] = 0x01;   /* z = 256 */
+    cfg.use_imu = 1;
+    EQ(ce_accel_init(&a, &spi, &cfg), CE_ACCEL_LIS2DW12);
+    EQ(e.nr, 1);
+    EQ(e.rcmd[0], 0x8F);
+    EQ(e.nw, 2);
+    EQ(e.wlen[0], 2);
+    EQ(e.writes[0][0], 0x21); EQ(e.writes[0][1], 0x0C);
+    EQ(e.wlen[1], 7);
+    EQ(e.writes[1][0], 0x20); EQ(e.writes[1][1], 0x35); EQ(e.writes[1][2], 0x0C);
+    EQ(e.writes[1][3], 0x00); EQ(e.writes[1][4], 0x00); EQ(e.writes[1][5], 0x00);
+    EQ(e.writes[1][6], 0x54);
+    e.nr = 0;
+    EQ(ce_accel_read_mg(&a, mg), 0);
+    EQ(e.nr, 1);
+    EQ(e.rcmd[0], 0xA8);                        /* OUT_X_L | read, 6 bytes */
+    CHECK(fbits(a.sens[0]) == fbits(0.488f * 0.00980665f));
+    CHECK(fbits(mg[0]) == fbits(100.0f * (0.488f * 0.00980665f)));
+    CHECK(fbits(mg[1]) == fbits(65535.0f * (0.488f * 0.00980665f)));
+    CHECK(fbits(mg[2]) == fbits(256.0f * (0.488f * 0.00980665f)));
+    EQ(ce_accel_poll(&a), 0);
+    CHECK(fbits(a.lat) == fbits(mg[0] / 1000.0f));
+    t_mix_u32(fbits(mg[1]));
+
+    /* LIS2DH12 (lsm303agr.c, SPI): the LIS2DW12 probe (0x8F) sees 0x33 and fails, then
+     * WHO_AM_I with 0x0F | MS | RD = 0xCF; CTRL_REG1_A..4_A written as one 4 byte write at
+     * 0x20 | 0x40: XYZ | 50 Hz, 0, 0, 4 g; 16 bit signed axes, 0.12 per count */
+    memset(&e, 0, sizeof(e));
+    e.chip = 4;
+    e.regs[0x0F] = 0x33;
+    e.regs[0x28] = 0x00; e.regs[0x29] = 0x04;   /* x = 1024 */
+    e.regs[0x2A] = 0x00; e.regs[0x2B] = 0xFC;   /* y = -1024 */
+    e.regs[0x2C] = 0x10; e.regs[0x2D] = 0x00;   /* z = 16 */
+    EQ(ce_accel_init(&a, &spi, &cfg), CE_ACCEL_LIS2DH12);
+    EQ(e.nr, 2);
+    EQ(e.rcmd[0], 0x8F);
+    EQ(e.rcmd[1], 0xCF);
+    EQ(e.nw, 1);
+    EQ(e.wlen[0], 5);
+    EQ(e.writes[0][0], 0x60); EQ(e.writes[0][1], 0x47); EQ(e.writes[0][2], 0x00);
+    EQ(e.writes[0][3], 0x00); EQ(e.writes[0][4], 0x10);
+    e.nr = 0;
+    EQ(ce_accel_read_mg(&a, mg), 0);
+    EQ(e.nr, 1);
+    EQ(e.rcmd[0], 0xE8);                        /* OUT_X_L | MS | RD */
+    CHECK(fbits(mg[0]) == fbits(1024.0f * 0.120f));
+    CHECK(fbits(mg[1]) == fbits(-1024.0f * 0.120f));
+    CHECK(fbits(mg[2]) == fbits(16.0f * 0.120f));
+    t_mix_u32(fbits(mg[1]));
+
+    /* the probe order: a LIS302DL answering 0x3B makes all four probes in sequence; the
+     * chips mask (a board's EFI_ONBOARD_MEMS_* set) leaves the others out */
+    memset(&e, 0, sizeof(e));
+    e.chip = 1;
+    e.regs[0x0F] = 0x3B;
+    EQ(ce_accel_init(&a, &spi, &cfg), CE_ACCEL_LIS302DL);
+    EQ(e.nr, 3);                                /* LIS2DW12 0x8F, LIS2DH12 0xCF, LIS302DL 0x8F */
+    EQ(e.rcmd[0], 0x8F);
+    EQ(e.rcmd[1], 0xCF);
+    EQ(e.rcmd[2], 0x8F);
+    memset(&e, 0, sizeof(e));
+    e.chip = 4;
+    e.regs[0x0F] = 0x33;
+    cfg.chips = CE_ACCEL_CHIP_LIS302DL | CE_ACCEL_CHIP_LIS3DSH;     /* Discovery build: no LIS2DH12 */
+    EQ(ce_accel_init(&a, &spi, &cfg), CE_ACCEL_NONE);
+    EQ(e.nw, 0);
+    cfg.chips = CE_ACCEL_ALL_CHIPS;
 }
 
 void test_drv_b(void)

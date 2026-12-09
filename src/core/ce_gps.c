@@ -6,7 +6,10 @@
  * checksum reads past the end of a message that ends in '*'; here such messages are
  * dropped. (The date/time record starts zeroed as in rusEFI, whose efidatetime_t has {}
  * member initialisers.) Bytes are read as unsigned char. atoff is rusEFI's own (efistringutil.cpp) and is
- * translated with its quirks (see ce_atoff); modff/roundf are done with ce_fmath conversions. */
+ * translated with its quirks (see ce_atoff); modff/roundf are done with ce_fmath conversions
+ * and are exact for every float (see round_f). Deviation in gps_uart.cpp: it compares
+ * GPSdata.time.second against an undeclared `dateTime`, so that code cannot compile in
+ * rusEFI; here the comparison is against the RTC value read (on_message). */
 #include "ce_gps.h"
 #include <string.h>
 #include "ce_fmath.h"
@@ -66,17 +69,46 @@ static long hex2int(const char *a, int len)
     return val;
 }
 
+/* Deviation: rusEFI's roundf is exact for every float; here values of magnitude >= 2^23
+ * (and infinity) are integers already and NaN stays NaN, so x is returned unchanged
+ * outside (-2^23, 2^23); inside, ce_f2i_round (halves away from zero) is exact. */
 static float round_f(float x)
 {
+    if (!(x > -8388608.0f && x < 8388608.0f))
+        return x;
     return (float)ce_f2i_round(x);
+}
+
+/* modff's integer part: x itself when |x| >= 2^23 (fraction 0; NaN propagates) */
+static float int_part(float x)
+{
+    if (!(x > -8388608.0f && x < 8388608.0f))
+        return x;
+    return (float)ce_f2i(x);
+}
+
+/* deg * 100 as the int multiplication of rusEFI, which wraps modulo 2^32 on the targets
+ * it is built for (signed overflow is undefined in C, so it is done unsigned here; atoff
+ * can return values up to about 2.2e9, giving deg up to 2.2e7) */
+static p_s32 mul100_wrap(p_s32 v)
+{
+    p_u32 u = (p_u32)v;
+    if (v < 0)
+        u = 0u - u;
+    u *= 100u;
+    if (v < 0)
+        u = 0u - u;
+    if (u >= 0x80000000u)
+        return -(p_s32)((0u - u) - 1u) - 1;
+    return (p_s32)u;
 }
 
 static float gps_deg_dec(float deg_point)
 {
-    float ddeg = (float)ce_f2i(deg_point);          /* modff's integer part */
+    float ddeg = int_part(deg_point);               /* modff's integer part */
     float sec = (deg_point - ddeg) * 60.0f;
-    int deg = (int)ce_f2i(ddeg / 100.0f);
-    int min = (int)ce_f2i(deg_point - (float)(deg * 100));
+    p_s32 deg = ce_f2i(ddeg / 100.0f);
+    p_s32 min = ce_f2i(deg_point - (float)mul100_wrap(deg));
     float absdlat = round_f((float)deg * 1000000.0f);
     float absmlat = round_f((float)min * 1000000.0f);
     float absslat = round_f(sec * 1000000.0f);

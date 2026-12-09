@@ -115,11 +115,16 @@ void ce_hip_start_integration(ce_hip *h);
 void ce_hip_end_integration(ce_hip *h, p_u32 now);
 /* hipAdcCallback: the fast ADC delivered `volts` (default mode). */
 void ce_hip_adc_callback(ce_hip *h, float volts);
-/* The worker thread, one pass: settings, channel, then READY. Call after start and each
- * time process() returns. */
+/* The worker thread, one pass: settings, channel, then READY. Call after start and then
+ * only after a ce_hip_process() that was woken (returned 0 or 1), as rusEFI's thread
+ * prepares only after its semaphore fired. Never call it for a -1 (it would run SPI
+ * traffic and set READY_TO_INTEGRATE in the middle of an integration). */
 void ce_hip_prepare(ce_hip *h, int rpm);
 /* The part of the worker after the semaphore: when woken, reads the value (advanced mode)
- * and delivers the sample. Returns 1 when a sample was delivered. */
+ * and delivers the sample. Returns 1 when a sample was delivered, 0 when it was woken but
+ * delivered none (SPI trouble, out-of-sync event, ...), -1 when it was not woken: then
+ * it does nothing at all (no SPI traffic, no state change), so a polling main loop can
+ * call it freely. */
 int ce_hip_process(ce_hip *h);
 
 /* Calling contexts (rusEFI runs the same split through a semaphore and a worker thread):

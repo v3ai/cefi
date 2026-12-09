@@ -432,7 +432,7 @@ int ce_hip_process(ce_hip *h)
     float normalized, volts;
 
     if (!h->wake)
-        return 0;
+        return -1;                    /* not woken: nothing done, nothing to prepare */
     h->wake = 0;
     /* check now, before read_value_and_handle_channel overwrites expected_cylinder */
     correct = (h->cylinder == h->expected_cylinder);
