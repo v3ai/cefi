@@ -56,6 +56,10 @@ void test_board_hellen_alphax_8chan_reva(void);
 void test_board_hellen_alphax_8chan(void);
 void test_board_hellen_alphax_4chan(void);
 void test_board_hellen_alphax_2chan(void);
+void test_board_microrusefi_f4(void);
+void test_board_microrusefi_legacy_f4(void);
+void test_board_alphax_silver(void);
+void test_board_alphax_silver_reva(void);
 void test_board_uaefi121(void);
 void test_board_uaefi(void);
 

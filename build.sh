@@ -211,6 +211,8 @@ stim() {
 
 all_boards() {
     for b in $(ls src/boards); do
+        # shared pin-name headers (src/boards/hellen, shared) are not boards
+        [ -f "src/boards/$b/board.h" ] || continue
         BOARD=$b
         firmware
     done
