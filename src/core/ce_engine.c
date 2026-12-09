@@ -19,6 +19,16 @@ const ce_och_field ce_och_fields[] = {
 };
 const int ce_och_nfields = (int)(sizeof(ce_och_fields) / sizeof(ce_och_fields[0])) - 1;
 
+/* a tune reload: init, but the emulator's directSelfStimulation flag survives (rusEFI keeps
+   it in the engine, outside the trigger initialisation) */
+void ce_engine_reload(ce_engine *e, const ce_cfg *cfg)
+{
+    p_bool ss = e->trig.rf.self_stim;
+
+    ce_engine_init(e, cfg);
+    e->trig.rf.self_stim = ss;
+}
+
 void ce_engine_init(ce_engine *e, const ce_cfg *cfg)
 {
     int i;

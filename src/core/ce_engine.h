@@ -289,6 +289,8 @@ typedef struct ce_engine {
 } ce_engine;
 
 void  ce_engine_init(ce_engine *e, const ce_cfg *cfg);
+/* init again on a live engine (tune burn): keeps the self-stimulation flag */
+void  ce_engine_reload(ce_engine *e, const ce_cfg *cfg);
 int   ce_engine_edge(ce_engine *e, int ch, int level, p_u32 now_us);
 /* A cam edge on cam input `input` (0..3 = bank * 2 + cam; input 0 is also what ch 1 of
    ce_engine_edge gives) for CE_TRIG_RUSEFI: the engine phase and the VVT position of that

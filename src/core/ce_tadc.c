@@ -54,6 +54,13 @@ void ce_tadc_init(ce_tadc *d, const ce_tadc_cfg *cfg, ce_tadc_edge_fn on_edge,
 
     memset(d, 0, sizeof(*d));
     d->cfg = *cfg;
+    /* deviation: a zero timer frequency or period would divide by zero; fall back to
+       rusEFI's defaults (100 kHz, 10 ticks) */
+    if (d->cfg.gpt_freq == 0UL)
+        d->cfg.gpt_freq = 100000UL;
+    if (d->cfg.gpt_period == 0UL)
+        d->cfg.gpt_period = 10UL;
+    cfg = &d->cfg;
     d->on_edge = on_edge;
     d->on_mode = on_mode;
     d->ctx = ctx;
@@ -143,6 +150,10 @@ void ce_tadc_analog(ce_tadc *d, p_u32 stamp, unsigned value)
 
     if (d->mode != CE_TADC_ADC)
         return;
+    /* deviation: (int)value is implementation-defined above INT_MAX; no real ADC exceeds
+       16 bits */
+    if (value > 65535u)
+        value = 65535u;
     /* <1V or >4V? */
     if ((int)value >= d->switch_high || (int)value <= d->switch_low) {
         d->switching_cnt++;

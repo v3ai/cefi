@@ -82,6 +82,8 @@ void hw_init(void)
     /* trigger and frequency inputs: plain inputs (the board conditions them) */
     pin_mode(p_crank, 0u, 0u, 0u);
     pin_mode(p_cam, 0u, 0u, 0u);
+    for (i = 0; i < 3u; i++)
+        pin_mode(p_cams[i], 0u, 0u, 0u);
     pin_mode(p_vss, 0u, 0u, 0u);
     pin_mode(p_flex, 0u, 0u, 0u);
 

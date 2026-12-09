@@ -15,12 +15,20 @@
 
 int ce_temu_prev_index(int current, int size)
 {
+    /* deviation: rusEFI never plays an empty waveform; here a shape can be emptied under
+       the emulator (ce_tw_reset, ce_trig_init), so a size <= 0 must not divide by zero */
+    if (size <= 0)
+        return 0;
     return (current + size - 1) % size;
 }
 
 p_bool ce_temu_need_event(const ce_tw *s, int index, int wheel)
 {
-    int prev = ce_temu_prev_index(index, s->phase_count);
+    int prev;
+
+    if (s->phase_count <= 0 || index < 0 || index >= s->phase_count)
+        return P_FALSE;                    /* deviation: empty waveform, no event */
+    prev = ce_temu_prev_index(index, s->phase_count);
     return ce_tw_channel_state(s, wheel, prev) != ce_tw_channel_state(s, wheel, index);
 }
 
@@ -126,7 +134,9 @@ void ce_temu_reload(ce_temu *m)
 /* the channel plays now */
 static p_bool playing(const ce_temu *m, int c)
 {
-    return m->running && m->ch[c].active && m->ch[c].period_us > 0.0f;
+    /* deviation: an emptied waveform (cam mode off, trigger re-initialised) does not play */
+    return m->running && m->ch[c].active && m->ch[c].period_us > 0.0f &&
+           m->ch[c].shape != 0 && ce_tw_size(m->ch[c].shape) > 0;
 }
 
 static p_bool before(p_u32 a, p_u32 b)           /* a is earlier than b, modulo 2^32 */
@@ -178,6 +188,9 @@ static int toggle(ce_temu *m, int c, p_u32 now_us, ce_temu_ev *out)
     int count = s->phase_count, cb, w, n = 0;
     p_u32 at = h->t_next, next;
     float sw;
+
+    if (count <= 0)                    /* deviation: emptied waveform, nothing to toggle */
+        return 0;
 
     /* the waveform may have been rebuilt with fewer phases without ce_temu_reload: treat a
        phase past the end as a cycle start (rusEFI polls the waveform version instead) */

@@ -188,6 +188,7 @@ firmware() {
         echo "fw: no board '$BOARD' (boards: $(ls src/boards | tr '\n' ' '))" >&2
         exit 1
     }
+    NCAM=$(cam_inputs "$BOARD") || exit 1
     FW=build/fw/$BOARD
     rm -rf "$FW"
     mkdir -p "$FW"
@@ -196,7 +197,7 @@ firmware() {
     # part (UNIVERSAL_C.md section 11) and are built as C99 for the register
     # access idioms, still with every warning an error.
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -DCE_BOARD_CAM_INPUTS="$(cam_inputs "$BOARD")" -c $CORE
+    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -DCE_BOARD_CAM_INPUTS="$NCAM" -c $CORE
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
         -Isrc/core -I"src/boards/$BOARD" -I$PLAT -c $PLAT/*.c
@@ -332,10 +333,11 @@ ini() {
 }
 
 tools() {
+    NCAM=$(cam_inputs "$BOARD") || exit 1
     mkdir -p build
     # C99 host tool: standard library only, plus the tune layout from the core
     # shellcheck disable=SC2086
-    $CC -std=c99 -O2 -g $WARN -Isrc/core -DCE_BOARD_CAM_INPUTS="$(cam_inputs "$BOARD")" tools/msq2cefi.c $CORE -o build/msq2cefi -lm
+    $CC -std=c99 -O2 -g $WARN -Isrc/core -DCE_BOARD_CAM_INPUTS="$NCAM" tools/msq2cefi.c $CORE -o build/msq2cefi -lm
     # the same for a board with all four cam inputs (the test of the importer's cam 2-4 path)
     # shellcheck disable=SC2086
     $CC -std=c99 -O2 -g $WARN -Isrc/core -DCE_BOARD_CAM_INPUTS=4 tools/msq2cefi.c $CORE -o build/msq2cefi_4cam -lm

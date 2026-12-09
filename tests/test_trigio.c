@@ -525,6 +525,77 @@ static void temu_shape_change(void)
     CHECK(M.events > 0u);
 }
 
+/* The waveform the emulator plays becomes empty while the channel is active: a cam whose
+   mode turns inactive (ce_tcam_init resets its shape), and the whole trigger being
+   re-initialised (ce_trig_init clears it). Nothing may be played or read out of range (the
+   sanitizer build catches it); after the shape is rebuilt and ce_temu_reload is called the
+   channel plays again. */
+static void temu_shape_empty(void)
+{
+    ce_tcam_cfg k;
+    p_u32 now = 1000000UL, when;
+    ce_temu_ev ev[CE_TEMU_MAX_EVENTS];
+    int i, n, got;
+
+    cam_cfg(&k);
+    k.mode[0] = CE_VVT_SINGLE_TOOTH;
+    k.present[0] = P_TRUE;
+    memset(&T, 0, sizeof(T));
+    ce_trig_init(&T, CE_TRIG_RUSEFI, 0L, 0L, 0, 0);
+    EQ(ce_trig_rusefi(&T, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0), 0);
+    ce_trigrf_cams(&T, &k, 4);
+    ce_temu_init_trig(&M, &T);
+    CHECK(M.ch[1].active);
+    EQ(ce_temu_set_rpm(&M, 1500, now), 0);
+    ce_temu_start(&M, P_TRUE, now);
+    for (i = 0; i < 300 && ce_temu_next(&M, &when); i++)
+        (void)ce_temu_step(&M, when, ev, CE_TEMU_MAX_EVENTS);
+    CHECK(M.ch[1].shape->phase_count > 0);
+
+    /* the cam mode off: its shape is empty, the cam channel stops, the crank plays on */
+    k.mode[0] = CE_VVT_INACTIVE;
+    k.present[0] = P_FALSE;
+    ce_trigrf_cams(&T, &k, 4);
+    EQ(ce_tw_size(M.ch[1].shape), 0);
+    got = 0;
+    for (i = 0; i < 2000 && ce_temu_next(&M, &when); i++) {
+        n = ce_temu_step(&M, when, ev, CE_TEMU_MAX_EVENTS);
+        while (n-- > 0)
+            EQ(ev[n].channel, 0);
+        got++;
+    }
+    CHECK(got > 0);
+    /* rebuilt: the channel plays again after the reload */
+    k.mode[0] = CE_VVT_SINGLE_TOOTH;
+    k.present[0] = P_TRUE;
+    ce_trigrf_cams(&T, &k, 4);
+    CHECK(ce_tw_size(M.ch[1].shape) > 0);
+    ce_temu_reload(&M);
+    got = 0;
+    for (i = 0; i < 3000 && ce_temu_next(&M, &when); i++) {
+        n = ce_temu_step(&M, when, ev, CE_TEMU_MAX_EVENTS);
+        while (n-- > 0)
+            if (ev[n].channel == 1)
+                got++;
+    }
+    CHECK(got > 0);
+
+    /* ce_trig_init empties both: nothing plays */
+    ce_trig_init(&T, CE_TRIG_RUSEFI, 0L, 0L, 0, 0);
+    EQ(ce_tw_size(M.ch[0].shape), 0);
+    got = 0;
+    for (i = 0; i < 100; i++) {
+        if (ce_temu_next(&M, &when))
+            got++;
+        EQ(ce_temu_step(&M, now + 5000000UL, ev, CE_TEMU_MAX_EVENTS), 0);
+    }
+    EQ(got, 0);
+    ce_trig_init(&T, CE_TRIG_RUSEFI, 0L, 0L, 0, 0);
+    EQ(ce_trig_rusefi(&T, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0), 0);
+    ce_temu_reload(&M);
+    CHECK(ce_temu_next(&M, &when));
+}
+
 /* TEST(trigger, map_cam_by_magic_point) and TEST(trigger, rpmDuringEnginePhaseResync)
    (test_map_cam.cpp) through the decoder the engine runs (ce_trig_edge, ce_trigrf_map):
    a half moon crank, the cam phase from the MAP at a crank angle (VVT_MAP_V_TWIN),
@@ -1204,6 +1275,12 @@ static void defaults_and_engine(void)
     EQ(Eng.trig.sync, CE_SYNC_HALF);           /* sync cam 3 gets no signal: half sync */
     CHECK(Eng.trig.rf.cam.rise[0] > 10u);      /* the cam wheel came in as input 1 */
     EQ(Eng.trig.rf.cam.rise[2], 0);
+    /* a tune burn during self-stimulation: the sensors stay ignored */
+    ce_engine_reload(&Eng, &Cfg);
+    CHECK(Eng.trig.rf.self_stim);
+    EQ(ce_engine_edge(&Eng, 0, 1, now + 3000010UL), CE_TRIG_NOTHING);
+    ce_temu_init_trig(&M, &Eng.trig);
+    ce_temu_stimulator(&M, &Eng, CE_TEMU_SELF, now + 3000020UL);
     /* off again: the sensors count */
     ce_temu_stimulator(&M, &Eng, CE_TEMU_OFF, now + 3000000UL);
     CHECK(!M.direct);
@@ -1223,6 +1300,7 @@ void test_trigio(void)
     temu_self();
     temu_invert();
     temu_shape_change();
+    temu_shape_empty();
     map_cam_trig();
     quad_cam_trig();
     cam_rules();
