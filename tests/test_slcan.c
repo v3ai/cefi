@@ -164,19 +164,20 @@ static void test_transmit(void)
     ce_slcan_cfg c;
     int bus, k, p;
     static const char *prefixes[3] = { "*", "&", "$" };
+    static const char *cmds3[2] = { "t1232aAbB\r", "T1fFfFfFf8001122334455aBfF\r" };
     char line[40];
     static const char *bad[6] = { "t8000\r", "T200000000\r", "t1239\r", "T000001239\r",
                                   "r1230\r", "R000001230\r" };
     static const char *pre[4] = { "", "*", "&", "$" };
 
     ce_slcan_cfg_defaults(&c);
-    c.nbuses = 3;                        /* the rusEFI test runs with 3 buses' worth of drivers */
+    c.nbuses = 2;                        /* rusEFI's unit test build: EFI_CAN_BUS_COUNT == 2 */
     ce_slcan_init(&s);
     IS(&s, &c, "S6\r", "\r");
     IS(&s, &c, "O\r", "\r");
 
     /* UnprefixedFramesUseConfiguredBus */
-    for (bus = 0; bus < 3; bus++) {
+    for (bus = 0; bus < 2; bus++) {
         c.tx_bus = (unsigned char)(1 + bus);
         IS(&s, &c, "t1232aAbB\r", "z\r");
         EQ(txf.pending, 1);
@@ -190,7 +191,7 @@ static void test_transmit(void)
     /* PrefixOverridesConfiguredBusAndAllowsDisabledDefault */
     for (k = 0; k < 3; k++) {
         c.tx_bus = (unsigned char)(k == 0 ? 0 : k);
-        for (bus = 0; bus < 3; bus++) {
+        for (bus = 0; bus < 2; bus++) {
             strcpy(line, prefixes[bus]);
             strcat(line, "t7ff0\r");
             IS(&s, &c, line, "z\r");
@@ -202,7 +203,7 @@ static void test_transmit(void)
     /* ExtendedFramesPreserveIdentifierAndAllPayloadBytes */
     {
         static const unsigned char want[8] = { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0xAB, 0xFF };
-        for (bus = 0; bus < 3; bus++) {
+        for (bus = 0; bus < 2; bus++) {
             strcpy(line, prefixes[bus]);
             strcat(line, "T1fFfFfFf8001122334455aBfF\r");
             IS(&s, &c, line, "Z\r");
@@ -224,30 +225,30 @@ static void test_transmit(void)
     EQ(txf.f.ext, 1);
     /* UnprefixedFramesRequireConfiguredBus: none, and a bus the ECU does not have */
     c.tx_bus = 0;
-    IS(&s, &c, "t1230\r", "\a");
-    IS(&s, &c, "T000001230\r", "\a");
-    c.tx_bus = 5;
-    IS(&s, &c, "t1230\r", "\a");
-    IS(&s, &c, "T000001230\r", "\a");
+    IS(&s, &c, "t1230\r", "\a"); EQ(txf.pending, 0);
+    IS(&s, &c, "T000001230\r", "\a"); EQ(txf.pending, 0);
+    c.tx_bus = 4;                        /* EFI_CAN_BUS_COUNT + 2 */
+    IS(&s, &c, "t1230\r", "\a"); EQ(txf.pending, 0);
+    IS(&s, &c, "T000001230\r", "\a"); EQ(txf.pending, 0);
     /* PrefixDoesNotBypassClosedOrListenOnlyTerminal */
     c.tx_bus = 1;
     IS(&s, &c, "C\r", "\r");
     for (p = 0; p < 4; p++) {
-        strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &c, line, "\a");
-        strcpy(line, pre[p]); strcat(line, "T000001230\r"); IS(&s, &c, line, "\a");
+        strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
+        strcpy(line, pre[p]); strcat(line, "T000001230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
     }
     IS(&s, &c, "S6\r", "\r");
     IS(&s, &c, "L\r", "\r");
     for (p = 0; p < 4; p++) {
-        strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &c, line, "\a");
-        strcpy(line, pre[p]); strcat(line, "T000001230\r"); IS(&s, &c, line, "\a");
+        strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
+        strcpy(line, pre[p]); strcat(line, "T000001230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
     }
     IS(&s, &c, "C\r", "\r");
     IS(&s, &c, "S6\r", "\r");
     IS(&s, &c, "O\r", "\r");
     IS(&s, &c, "C\r", "\r");
     for (p = 0; p < 4; p++) {
-        strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &c, line, "\a");
+        strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
     }
     /* InvalidIdentifiersLengthsAndRemoteFramesAreRejected */
     IS(&s, &c, "S6\r", "\r");
@@ -263,16 +264,43 @@ static void test_transmit(void)
     /* deviations from rusEFI: the third bus on a two bus ECU is refused with a bell (rusEFI:
        criticalError), a short or non-hex frame is refused (rusEFI reads stale bytes) */
     c.nbuses = 2;
-    IS(&s, &c, "$t1230\r", "\a");
-    IS(&s, &c, "$T000001230\r", "\a");
+    IS(&s, &c, "$t1230\r", "\a"); EQ(txf.pending, 0);
+    IS(&s, &c, "$T000001230\r", "\a"); EQ(txf.pending, 0);
     c.tx_bus = 3;
-    IS(&s, &c, "t1230\r", "\a");
+    IS(&s, &c, "t1230\r", "\a"); EQ(txf.pending, 0);
     c.tx_bus = 1;
-    IS(&s, &c, "t12\r", "\a");
-    IS(&s, &c, "t1232AA\r", "\a");
-    IS(&s, &c, "t12G2AABB\r", "\a");
-    IS(&s, &c, "t1232AAXB\r", "\a");
+    IS(&s, &c, "t12\r", "\a"); EQ(txf.pending, 0);
+    IS(&s, &c, "t1232AA\r", "\a"); EQ(txf.pending, 0);
+    IS(&s, &c, "t12G2AABB\r", "\a"); EQ(txf.pending, 0);
+    IS(&s, &c, "t1232AAXB\r", "\a"); EQ(txf.pending, 0);
     IS(&s, &c, "t1232AABB\r", "z\r");
+    /* cefi-only extension (not in rusEFI): three buses, the '$' prefix and CAN3 */
+    c.nbuses = 3;
+    for (bus = 0; bus < 3; bus++) {
+        c.tx_bus = (unsigned char)(1 + bus);
+        for (k = 0; k < 2; k++) {
+            IS(&s, &c, cmds3[k], k == 0 ? "z\r" : "Z\r");
+            EQ(txf.pending, 1);
+            EQ(txf.bus, bus);
+            strcpy(line, prefixes[bus]);
+            strcat(line, cmds3[k]);
+            IS(&s, &c, line, k == 0 ? "z\r" : "Z\r");
+            EQ(txf.bus, bus);
+        }
+    }
+    c.nbuses = 2;
+    /* cefi-only: a non-ASCII byte spoils the line; ce_slcan_idle drops a partial line */
+    ce_slcan_init(&s);
+    EQ(ce_slcan_putc(&s, &c, 'S', answer, &txf), 0);
+    EQ(ce_slcan_putc(&s, &c, 200, answer, &txf), 0);
+    EQ(ce_slcan_putc(&s, &c, '\r', answer, &txf), 1);
+    EQ(answer[0], '\a');
+    EQ(ce_slcan_putc(&s, &c, 'S', answer, &txf), 0);
+    ce_slcan_idle(&s);
+    EQ(ce_slcan_putc(&s, &c, 'S', answer, &txf), 0);
+    EQ(ce_slcan_putc(&s, &c, '6', answer, &txf), 0);
+    EQ(ce_slcan_putc(&s, &c, '\r', answer, &txf), 1);
+    EQ(answer[0], '\r');
     /* which frames the platform shows */
     c.read[1] = 1;
     c.listen_ours[2] = 1;

@@ -14,7 +14,14 @@
  *    CurrentlyRaisesCriticalErrorForUnavailableThirdBus documents it as a bug to fix);
  *  - the printfs of can_init are dropped (nothing is configured by a sniffer open/close);
  *  - a line that overflows (62 characters without CR) is dropped as rusEFI's readLine does,
- *    and what follows starts a new line. */
+ *    and what follows starts a new line;
+ *  - a byte outside 1..127 (not ASCII; storing it in a plain char would be implementation
+ *    defined) is stored as DEL (127), which no command accepts, so the line is answered with
+ *    a BELL (or ignored) at its CR; rusEFI stores the raw byte, which fails the same way;
+ *  - rusEFI's readLine drops a partial line after 100 ms without a character (chnGetTimeout);
+ *    cefi has no clock: the platform calls ce_slcan_idle() after 100 ms of silence;
+ *  - ce_slcan_line keeps up to 63 characters (snprintf into line[64] in rusEFI's test
+ *    helper); ce_slcan_putc takes at most 62 plus the CR, as readLine does. */
 #include "ce_slcan.h"
 
 #define BELL '\a'
@@ -269,7 +276,7 @@ int ce_slcan_line(ce_slcan *s, const ce_slcan_cfg *c, const char *cmd, char *res
 {
     int n = 0;
     tx->pending = 0;
-    while (cmd[n] != '\0' && n < CE_SLCAN_LINE - 2) {
+    while (cmd[n] != '\0' && n < CE_SLCAN_LINE - 1) {
         s->line[n] = cmd[n];
         n++;
     }
@@ -281,7 +288,8 @@ int ce_slcan_line(ce_slcan *s, const ce_slcan_cfg *c, const char *cmd, char *res
 int ce_slcan_putc(ce_slcan *s, const ce_slcan_cfg *c, int ch, char *resp, ce_slcan_tx *tx)
 {
     tx->pending = 0;
-    s->line[s->len] = (char)ch;
+    /* ch is a byte: only 1..127 is stored as is, anything else becomes DEL (see the header) */
+    s->line[s->len] = (ch >= 1 && ch <= 127) ? (char)ch : (char)127;
     if (ch == '\r') {
         int n = s->len;
         s->line[s->len + 1] = '\0';
@@ -294,4 +302,9 @@ int ce_slcan_putc(ce_slcan *s, const ce_slcan_cfg *c, int ch, char *resp, ce_slc
     if (s->len >= CE_SLCAN_LINE - 2)     /* no space left for "\r\0": overflow, dropped */
         s->len = 0;
     return 0;
+}
+
+void ce_slcan_idle(ce_slcan *s)
+{
+    s->len = 0;                          /* readLine: no character for 100 ms, start over */
 }

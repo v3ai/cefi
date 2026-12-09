@@ -58,6 +58,9 @@ typedef struct ce_slcan_tx {
    command has no answer). A complete line is executed at its CR. If it asked to transmit a
    frame, tx->pending is set to 1 (it is cleared at the start of every call). */
 int ce_slcan_putc(ce_slcan *s, const ce_slcan_cfg *c, int ch, char *resp, ce_slcan_tx *tx);
+/* The platform calls this after 100 ms without a character: a partial line is dropped
+   (rusEFI's readLine timeout). */
+void ce_slcan_idle(ce_slcan *s);
 /* A whole line at once (executeCommandForUnitTest's way: no CR needed). Same answer. */
 int ce_slcan_line(ce_slcan *s, const ce_slcan_cfg *c, const char *cmd, char *resp, ce_slcan_tx *tx);
 

@@ -6,10 +6,14 @@
  *    which for a standard frame is the 11 bit id;
  *  - the hash and the float are written byte by byte, little endian, as the Cortex-M4 holds
  *    them in rusEFI's union FloatIntBytes, so the frames do not depend on the host;
+ *  - a frame shorter than the packet needs (len < 1, or len < 6 for USER_CONTROL and
+ *    REQ_CALIBRATION) is ignored; rusEFI reads data8[0] / the 2..5 bytes whatever the DLC,
+ *    i.e. stale bytes of a short frame;
  *  - the TS command, the value lookup and the image size are the caller's (ce_cecu_ops);
  *  - rusEFI also logs a line per request/image info (efiPrintf): dropped. */
 #include <string.h>
 #include "ce_cecu.h"
+#include "p_util.h"
 
 static void clear(ce_can_frame *f, p_u32 id)
 {
@@ -21,22 +25,14 @@ static void clear(ce_can_frame *f, p_u32 id)
         f->d[i] = 0;
 }
 
-static void put_le32(unsigned char *d, p_u32 v)
-{
-    d[0] = (unsigned char)(v & 0xffu);
-    d[1] = (unsigned char)((v >> 8) & 0xffu);
-    d[2] = (unsigned char)((v >> 16) & 0xffu);
-    d[3] = (unsigned char)((v >> 24) & 0xffu);
-}
-
 void ce_cecu_cal_reply(p_u32 hash, float value, ce_can_frame *f)
 {
     p_u32 bits = 0;
     clear(f, CE_ECU_GET_CALIBRATION);
     /* the IEEE bits of the float: same size (checked by the arm digest), copied */
     memcpy(&bits, &value, sizeof(bits) < sizeof(value) ? sizeof(bits) : sizeof(value));
-    put_le32(&f->d[4], bits);
-    put_le32(&f->d[0], hash);          /* first half: a copy of the hash, so a recipient knows */
+    p_store_u32le(&f->d[4], bits);
+    p_store_u32le(&f->d[0], hash);          /* first half: a copy of the hash, so a recipient knows */
 }
 
 void ce_cecu_image_info(int kind, p_u32 size, ce_can_frame *f)
@@ -44,7 +40,7 @@ void ce_cecu_image_info(int kind, p_u32 size, ce_can_frame *f)
     clear(f, CE_ECU_IMAGE_INFO);
     if (kind == 1 || kind == 2) {
         f->d[0] = (unsigned char)kind;
-        put_le32(&f->d[4], size);
+        p_store_u32le(&f->d[4], size);
     }
 }
 

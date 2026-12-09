@@ -8,7 +8,8 @@
  * Translated from rusEFI firmware/controllers/can/can_bench_test.{cpp,h} and
  * libfirmware/can/can_common.h at 4185dc5, (C) rusEFI contributors, GPL v3.
  * Deviations: see ce_cbench.c. The QC dynamic outputs (qc_dynamic_outputs.cpp, Hellen
- * fixtures) and the ECU calibration / user-control packets are not translated.
+ * fixtures) are in ce_qc.h; the ECU user-control, calibration request / set and dash alive /
+ * image info packets are in ce_cecu.h.
  */
 #ifndef CE_CBENCH_H
 #define CE_CBENCH_H
