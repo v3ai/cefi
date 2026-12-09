@@ -196,7 +196,9 @@ int ce_stft_correction_state(const ce_stft_cfg *c, const ce_stft_in *in)
 
 int ce_stft_learning_state(const ce_stft_cfg *c, const ce_stft_in *in, int bank)
 {
-    float lambda = in->lambda_valid[bank] ? in->lambda[bank] : 0.0f;
+    /* rusEFI maps an unknown bank to SensorType::Invalid, which reads as 0: AFR out of range */
+    float lambda = (bank >= 0 && bank < CE_STFT_BANKS && in->lambda_valid[bank])
+                       ? in->lambda[bank] : 0.0f;
     float afr = lambda * CE_STOICH_RATIO;
 
     /* pause (but do not reset) when the AFR is off scale */
@@ -298,6 +300,8 @@ void ce_lmon_cfg_defaults(ce_lmon_cfg *c)
             c->dev_table[i][j] = 0.0f;
         }
     }
+    /* cefi deviation: rusEFI never sets lambdaMaxDeviationLoadBins / RpmBins (they stay
+       0); cefi gives them a rising axis so that a table filled in later interpolates */
     for (i = 0; i < CE_LMON_LOAD_N; i++) {
         c->dev_load_bins[i] = 20.0f + 20.0f * (float)i;
     }

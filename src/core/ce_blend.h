@@ -91,6 +91,8 @@ typedef struct ce_blend_result {
 /* defaults of one blend table: the linear axes of default_fuel.cpp / default_ignition.cpp
    (load 0..100, rpm 0..7000, blend bins and values 0..100); table all 0, off */
 void ce_blend_table_defaults(ce_blend_table *b);
+/* the targetAfrBlends defaults: as above but the load bins stay 0 (default_fuel.cpp) */
+void ce_blend_table_defaults_target_afr(ce_blend_table *b);
 
 /* calculateBlend(blend_table_s, rpm, load) */
 ce_blend_result ce_blend_calc(const ce_blend_table *b, ce_blend_read_fn rd, void *ctx,

@@ -23,6 +23,14 @@
  *   test_lambda_monitor.cpp          LambdaMonitor.Response, ZeroTimeoutRequiresBadReading
  *   test_rolling_launch.cpp          RollingLaunch.* (all but the pin / Lua binding tests,
  *                                    whose pin and script are the caller's)
+ *   ignition_injection/test_injector_model.cpp  getInjectionDuration, WithFlowRatio,
+ *                                    nonLinearFordMode, nonlinearPolynomial, Deadtime (the
+ *                                    mocks' values are the ce_inj_cfg / model fields; the
+ *                                    pressure / HPFP / linearisation tests need the engine)
+ * Not translated: ClosedLoopFuel.StartupDelay* (3 tests): they drive rusEFI's engine
+ * singleton (rpmCalculator, fuelComputer.running.timeSinceCrankingInSecs and the post-cranking
+ * enrichment); cefi's library takes the startup condition from its caller (enabled_state)
+ * and the delay is covered by the hand-written inclusive-threshold check in stft_tests.
  * Tolerances are rusEFI's; ASSERT_FLOAT_EQ is a 4-ULP comparison. The results' bits go
  * into the digest. */
 #include <string.h>
@@ -31,6 +39,7 @@
 #include "ce_inj.h"
 #include "ce_stft.h"
 #include "ce_roll.h"
+#include "ce_fuel.h"
 #include "ce_fmath.h"
 #include "ce_tw.h"
 
@@ -278,6 +287,9 @@ static void blend_tests(void)
     FEQ(g_bl[0].load_bins[2], 30.0f);
     FEQ(g_bl[0].load_bins[7], 100.0f);
     FEQ(g_bl[0].rpm_bins[7], 7000.0f);
+    ce_blend_table_defaults_target_afr(&g_bl[1]);       /* targetAfrBlends: load bins stay 0 */
+    FEQ(g_bl[1].load_bins[3], 0.0f);
+    FEQ(g_bl[1].rpm_bins[7], 7000.0f);
     FEQ(g_bl[0].rpm_bins[1], 1000.0f);
     FEQ(g_bl[0].blend_values[7], 100.0f);
 
@@ -402,6 +414,140 @@ static void blend_tests(void)
 }
 
 /* ================================================================ staged injection */
+
+/* InjectorModel.* from test_injector_model.cpp, plus the zero guards and the secondary rule */
+static void inj_model_tests(void)
+{
+    static ce_inj_cfg c, sc;
+    ce_inj_model m, sm;
+    static const float ford[21] = {
+        0.344f, 0.625f, 0.906f, 1.187f, 1.467f, 1.748f, 2.029f, 2.350f, 2.685f, 3.021f,
+        3.357f, 3.693f, 4.028f, 4.364f, 4.700f, 5.035f, 5.371f, 5.707f, 6.042f, 6.378f, 6.714f
+    };
+    static const float polyx[7] = { -3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f };
+    static const float polyd[7] = { -13532.0f, -711.0f, -4.0f, 1.0f, 36.0f, 1793.0f, 24604.0f };
+    float poly[8], pulse, odu0 = 0.0f;
+    int i;
+
+    /* getInjectionDuration: 400 cc/min = 4.8 g/s mass flow, dead time 2 ms */
+    ce_inj_cfg_defaults(&c, 0);
+    c.flow_as_mass = 1;
+    c.flow = 4.8f;
+    ce_inj_prepare(&m, &c, 1.0f, 2.0f);
+    FNEAR(ce_inj_duration(&m, &c, 0.01f), 10.0f / 4.8f + 2.0f, 1e-4f);
+    FNEAR(ce_inj_duration(&m, &c, 0.02f), 20.0f / 4.8f + 2.0f, 1e-4f);
+    /* getInjectionDurationWithFlowRatio */
+    ce_inj_prepare(&m, &c, 1.1f, 2.0f);
+    FNEAR(ce_inj_duration(&m, &c, 0.01f), 10.0f / (4.8f * 1.1f) + 2.0f, 1e-4f);
+    FNEAR(ce_inj_duration(&m, &c, 0.02f), 20.0f / (4.8f * 1.1f) + 2.0f, 1e-4f);
+
+    /* Deadtime: pressure 300 (both rows alike), battery 11 and 15 V */
+    ce_inj_cfg_defaults(&c, 0);
+    c.press_bins[0] = 300.0f;
+    c.press_bins[1] = 600.0f;
+    {
+        static const float row[CE_INJ_LAG_BATT] =
+            { 3.37f, 1.97f, 1.38f, 1.19f, 1.04f, 0.91f, 0.77f, 0.73f };
+        for (i = 0; i < CE_INJ_LAG_BATT; i++) {
+            c.lag[0][i] = row[i];
+            c.lag[1][i] = row[i];
+        }
+    }
+    /* rusEFI stores battLagCorrTable as int16 with scale 0.01, so its 1.194 / 0.726 read back
+       as 1.19 / 0.73 and its test's EPS2D (0.01) around 1.18 / 0.72 holds; cefi keeps
+       floats, so the same stored values are given here (tolerance 0.0101: a float 0.01) */
+    FNEAR(ce_inj_lag(&c, 300.0f, 11.0f), 1.18f, 0.0101f);
+    FNEAR(ce_inj_lag(&c, 300.0f, 15.0f), 0.72f, 0.0101f);
+
+    /* nonLinearFordMode: 2005 F150 injectors, flow 2.979 g/s, small flow 3.562, break 6.27 mg */
+    ce_inj_cfg_defaults(&c, 0);
+    c.flow_as_mass = 1;
+    c.flow = 2.979f;
+    c.nl_mode = CE_INJ_NL_FORD;
+    c.ford_small_slope = 3.562f;
+    c.ford_break_mg = 6.27f;
+    ce_inj_prepare(&m, &c, 1.0f, 0.0f);
+    for (i = 0; i <= 20; i++) {
+        FNEAR(ce_inj_base_ms(&m, &c, 0.001f * (float)i), ford[i], 1e-3f);
+    }
+
+    /* nonlinearPolynomial: coefficients 1..8, apply below 10 */
+    for (i = 0; i < 8; i++) {
+        poly[i] = (float)(i + 1);
+    }
+    for (i = 0; i < 7; i++) {
+        FNEAR(ce_fx_inj_poly(poly, 10.0f, polyx[i]), polyx[i] + polyd[i], 1e-4f);
+    }
+    TRUE_(ce_fx_inj_poly(poly, 10.0f, 9.9f) > 9.9f + 1.0f);   /* corrected (EXPECT_NE) */
+    FEQ(ce_fx_inj_poly(poly, 10.0f, 10.1f), 10.1f);
+    /* the same through the model: 1 mg at 1 g/s is a 1 ms base, 0.5 ms with the polynomial */
+    ce_inj_cfg_defaults(&c, 0);
+    c.flow_as_mass = 1;
+    c.flow = 1.0f;
+    c.nl_mode = CE_INJ_NL_POLY;
+    c.apply_below_ms = 2.0f;
+    c.poly[0] = 0.25f;
+    c.poly[1] = 0.1f;
+    ce_inj_prepare(&m, &c, 1.0f, 0.0f);
+    FNEAR(ce_inj_base_ms(&m, &c, 0.001f), 1.0f * 1.1f + 0.25f, 1e-5f);
+    FNEAR(ce_inj_base_ms(&m, &c, 0.1f), 100.0f, 1e-4f);
+
+    /* the secondary injector never gets the non-linear correction: stage 2 is the linear
+       model plus dead time (InjectorModelSecondary::getNonlinearMode() is INJ_None) */
+    {
+        static ce_stage_cfg sg;
+        ce_stage st;
+        float d1, d2, frac;
+        ce_inj_cfg_defaults(&c, 0);
+        ce_inj_cfg_defaults(&sc, 1);
+        sc.nl_mode = CE_INJ_NL_POLY;
+        sc.apply_below_ms = 100.0f;
+        sc.poly[0] = 5.0f;
+        ce_inj_prepare(&m, &c, 1.0f, 1.0f);
+        ce_inj_prepare_secondary(&sm, &sc, 1.0f, 2.0f);
+        FEQ((float)sm.nl_mode, 0.0f);
+        ce_stage_cfg_defaults(&sg);
+        sg.enabled = 1;
+        for (i = 0; i < CE_INJ_STAGE_N; i++) {
+            fill_n(sg.table[i], CE_INJ_STAGE_N, 40.0f);
+        }
+        ce_stage_init(&st);
+        ce_stage_split(&st, &sg, &m, &c, &sm, &sc, 3000.0f, 50.0f, 0.01f, &d1, &d2);
+        frac = st.fraction;
+        FNEAR(frac, 0.4f, 1e-6f);
+        FNEAR(d2, (0.01f * frac) / sm.mass_flow * 1000.0f + 2.0f, 1e-5f);
+        sc.nl_mode = CE_INJ_NL_FORD;
+        sc.ford_small_slope = 1.0f;
+        sc.ford_break_mg = 50.0f;
+        ce_inj_prepare_secondary(&sm, &sc, 1.0f, 2.0f);
+        ce_stage_split(&st, &sg, &m, &c, &sm, &sc, 3000.0f, 50.0f, 0.01f, &d1, &d2);
+        FNEAR(d2, (0.01f * frac) / sm.mass_flow * 1000.0f + 2.0f, 1e-5f);
+    }
+
+    /* zero guards (rusEFI relies on IEEE inf): no flow, no Ford slope, no flow ratio,
+       no one-degree time */
+    ce_inj_cfg_defaults(&c, 0);
+    c.nl_mode = CE_INJ_NL_FORD;                 /* slope 0 by default: linear model */
+    ce_inj_prepare(&m, &c, 1.0f, 0.0f);
+    FEQ((float)m.nl_mode, 0.0f);
+    FNEAR(ce_inj_base_ms(&m, &c, 0.002f), 0.002f / m.mass_flow * 1000.0f, 1e-5f);
+    c.ford_small_slope = 1.0f;
+    c.ford_break_mg = 5.0f;
+    ce_inj_prepare(&m, &c, 0.0f, 0.0f);         /* flow ratio 0 */
+    FEQ(ce_inj_base_ms(&m, &c, 0.002f), 0.0f);
+    FEQ(ce_inj_duration(&m, &c, 0.002f), 0.0f + m.deadtime);
+    c.flow = 0.0f;
+    ce_inj_prepare(&m, &c, 1.0f, 0.0f);         /* flow 0 */
+    FEQ(ce_inj_base_ms(&m, &c, 0.002f), 0.0f);
+    c.flow = 200.0f;
+    c.ford_break_mg = 0.0f;
+    ce_inj_prepare(&m, &c, 1.0f, 0.0f);         /* no break point: linear */
+    FEQ((float)m.nl_mode, 0.0f);
+    pulse = ce_injph_correction(CE_INJ_TIMING_END, 5.0f, odu0);
+    FEQ(pulse, 0.0f);
+    FEQ(ce_injph_correction(CE_INJ_TIMING_CENTER, 5.0f, -1.0f), 0.0f);
+}
+
 #define S2_FRACTION 17.0f
 #define S2_MASS 12.34f
 
@@ -430,7 +576,7 @@ static void staged_tests(void)
     }
     FNEAR(ce_inj_lag(&pc, 300.0f, 13.0f), prim_dead, 1e-5f);
     ce_inj_prepare(&pm, &pc, 1.0f, ce_inj_lag(&pc, 300.0f, 13.0f));
-    ce_inj_prepare(&sm, &scf, 1.0f, ce_inj_lag(&scf, 300.0f, 13.0f));
+    ce_inj_prepare_secondary(&sm, &scf, 1.0f, ce_inj_lag(&scf, 300.0f, 13.0f));
     prim_base = S2_MASS / 239.17f * 1000.0f;
     sec_base = S2_MASS / 174.17f * 1000.0f;
 
@@ -493,22 +639,7 @@ static void staged_tests(void)
     FNEAR(ce_inj_lag(&pc, 206.843f, 12.0f), 1.308f, 1e-5f);
     FNEAR(ce_inj_lag(&pc, 413.685f, 6.0f), 3.084f, 1e-5f);
     FNEAR(ce_inj_lag(&pc, 300.0f, 100.0f), (0.913f + 0.603f) / 2.0f, 0.02f);
-    /* the Ford and polynomial small-pulse models of getBaseDurationImpl */
-    pc.nl_mode = CE_INJ_NL_FORD;
-    pc.ford_small_slope = 0.5f;
-    pc.ford_break_mg = 5.0f;
-    ce_inj_prepare(&pm, &pc, 1.0f, 0.0f);
-    FNEAR(pm.small_bp, 0.005f, 1e-9f);
-    FNEAR(ce_inj_base_ms(&pm, &pc, 0.01f), 0.01f / pm.mass_flow * 1000.0f, 1e-5f);
-    FNEAR(ce_inj_base_ms(&pm, &pc, 0.002f),
-          0.002f / 0.5f * 1000.0f + 1000.0f * (0.005f / pm.mass_flow - 0.005f / 0.5f), 1e-4f);
-    pc.nl_mode = CE_INJ_NL_POLY;
-    pc.apply_below_ms = 2.0f;
-    pc.poly[0] = 0.25f;
-    pc.poly[1] = 0.1f;
-    ce_inj_prepare(&pm, &pc, 1.0f, 0.0f);
-    FNEAR(ce_inj_base_ms(&pm, &pc, 0.001f), (0.001f / pm.mass_flow * 1000.0f) * 1.1f + 0.25f, 1e-5f);
-    FNEAR(ce_inj_base_ms(&pm, &pc, 0.1f), 0.1f / pm.mass_flow * 1000.0f, 1e-5f);
+    inj_model_tests();
 }
 
 /* ================================================================ injection phase */
@@ -541,15 +672,21 @@ static void phase_tests(void)
     FNEAR(ce_injph_correction(CE_INJ_TIMING_CENTER, 5.0f, odu), 30.0f, 1e-3f);
     FNEAR(ce_injph_correction(CE_INJ_TIMING_END, 5.0f, odu), 60.0f, 1e-3f);
     /* the opening angle: offset - correction, wrapped, plus the firing order offset */
-    TRUE_(ce_injph_angle(CE_INJ_TIMING_END, 300.0f, 5.0f, odu, 0.0f, 720.0f, &a));
+    TRUE_(ce_injph_angle(CE_INJ_TIMING_END, 300.0f, 5.0f, odu, 0.0f, 720.0f, &a, 0));
     FNEAR(a, 240.0f, 1e-3f);
-    TRUE_(ce_injph_angle(CE_INJ_TIMING_CENTER, 300.0f, 5.0f, odu, 180.0f, 720.0f, &a));
+    TRUE_(ce_injph_angle(CE_INJ_TIMING_CENTER, 300.0f, 5.0f, odu, 180.0f, 720.0f, &a, 0));
     FNEAR(a, 450.0f, 1e-3f);
-    TRUE_(ce_injph_angle(CE_INJ_TIMING_START, 20.0f, 5.0f, odu, 540.0f, 720.0f, &a));
+    TRUE_(ce_injph_angle(CE_INJ_TIMING_START, 20.0f, 5.0f, odu, 540.0f, 720.0f, &a, 0));
     FNEAR(a, 560.0f, 1e-3f);
-    TRUE_(ce_injph_angle(CE_INJ_TIMING_END, 20.0f, 5.0f, odu, 0.0f, 720.0f, &a));
+    TRUE_(ce_injph_angle(CE_INJ_TIMING_END, 20.0f, 5.0f, odu, 0.0f, 720.0f, &a, 0));
     FNEAR(a, 680.0f, 1e-3f);                           /* 20 - 60 wraps */
-    FALSE_(ce_injph_angle(CE_INJ_TIMING_END, 20.0f, 5.0f, nan_f(), 0.0f, 720.0f, &a));
+    FALSE_(ce_injph_angle(CE_INJ_TIMING_END, 20.0f, 5.0f, nan_f(), 0.0f, 720.0f, &a, 0));
+    {   /* the injectionOffset channel: the angle before the firing-order offset */
+        float cyl = -1.0f;
+        TRUE_(ce_injph_angle(CE_INJ_TIMING_START, 20.0f, 5.0f, odu, 540.0f, 720.0f, &a, &cyl));
+        FEQ(cyl, 20.0f);
+        FEQ(a, 560.0f);
+    }
 
     /* fuelCut.injectionAngleKeptDuringFuelCut (End timing at 2000 rpm) */
     ce_injev_init(&ev);
@@ -706,6 +843,8 @@ static void stft_tests(void)
     g_sc.max_afr = 18.0f;
     g_in.lambda[0] = 1.0f;
     EQ(ce_stft_learning_state(&g_sc, &g_in, 0), CE_STFT_ENABLED);
+    EQ(ce_stft_learning_state(&g_sc, &g_in, CE_STFT_BANKS), CE_STFT_DIS_AFR_RANGE);   /* unknown bank: lambda 0 */
+    EQ(ce_stft_learning_state(&g_sc, &g_in, -1), CE_STFT_DIS_AFR_RANGE);
     g_in.launch_active = 1;                      /* pre-launch spark skip window */
     EQ(ce_stft_learning_state(&g_sc, &g_in, 0), CE_STFT_DIS_LAUNCH);
     g_in.launch_active = 0;
@@ -1338,6 +1477,13 @@ static void rolling_tests(void)
     ce_roll_lua_reset(&g_r);
     FALSE_(g_r.lua_state);
     ce_roll_slow(&g_r, &g_rc, g_now, 1, 4000.0f, 1, 30.0f, 0);
+    {
+        ce_spark_lim lsoft, lhard;
+        ce_spark_lim_init(&lsoft, 0);
+        ce_spark_lim_init(&lhard, 1);
+        ce_spark_skip_update(&lsoft, &lhard, 1, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, ce_roll_spark_skip(&g_r));
+        FEQ(lhard.target_skip_ratio, 0.0f);        /* hardSparkLimiter.getTargetSkipRatio() */
+    }
     FALSE_(g_r.active);
     FALSE_(g_r.armed);
     TRUE_(g_r.ramp_active);

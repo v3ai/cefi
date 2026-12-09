@@ -8,15 +8,23 @@
  *  - The injector model carries the static flow, the battery/pressure lag table and the
  *    polynomial and Ford small-pulse models; the HPFP compensation and the flow
  *    linearisation table of getInjectionDuration are not carried.
- *  - assertAngleRange / firmwareError (|angle| > 10000) is "not computable" (false)
- *    instead of a fatal error; wrapAngle's NaN gives 0 as in rusEFI after its error.
+ *  - rusEFI's assertAngleRange fires a firmwareError at |angle| > 10,000,000. cefi
+ *    instead treats |angle| > 10000 as "not computable" (false / 0): a cefi deviation
+ *    that keeps ce_tw_wrap's loop short (TunerStudio limits the table to +-720 deg).
+ *    wrapAngle's NaN gives 0 as in rusEFI after its error.
+ *  - Divisions by zero (a zero flow, flow ratio, small-pulse slope or one-degree time) are
+ *    guarded: rusEFI relies on IEEE infinity there, which is undefined behaviour in
+ *    universal C. A model without a positive flow gives no pulse; the Ford model is
+ *    used only with a positive slope and break point (as ce_fuel.c does).
+ *  - The secondary injector never gets the polynomial or Ford correction
+ *    (InjectorModelSecondary::getNonlinearMode() is INJ_None): see ce_inj_prepare_secondary.
  *  - Each stage's pressure compensation is the caller's flow_ratio. */
 #include "ce_inj.h"
 #include "ce_fuel.h"
 #include "ce_fmath.h"
 #include "ce_tw.h"
 
-#define ANGLE_LIMIT 10000.0f        /* assertAngleRange */
+#define ANGLE_LIMIT 10000.0f        /* cefi limit, see the deviations (rusEFI: 1e7) */
 
 void ce_inj_cfg_defaults(ce_inj_cfg *c, p_bool secondary)
 {
@@ -27,7 +35,9 @@ void ce_inj_cfg_defaults(ce_inj_cfg *c, p_bool secondary)
         { 3.084f, 1.641f, 1.149f, 1.194f, 0.992f, 0.759f, 0.637f, 0.603f }
     };
     int i, j;
-    (void)secondary;                 /* the secondary starts as the primary: flow 200 too */
+    /* the secondary starts as the primary: flow 200 too (default_fuel.cpp sets both
+       injectors alike); its non-linear fields are ignored by ce_inj_prepare_secondary */
+    (void)secondary;
     c->flow = 200.0f;
     c->flow_as_mass = 0;
     for (j = 0; j < CE_INJ_LAG_BATT; j++) {
@@ -55,7 +65,7 @@ float ce_inj_lag(const ce_inj_cfg *c, float pressure_kpa, float vbatt)
                           c->batt_bins, CE_INJ_LAG_BATT, vbatt);
 }
 
-void ce_inj_prepare(ce_inj_model *m, const ce_inj_cfg *c, float flow_ratio, float deadtime_ms)
+static void prepare_common(ce_inj_model *m, const ce_inj_cfg *c, float flow_ratio, float deadtime_ms)
 {
     /* getBaseFlowRate: g/s; convertToGramsPerSecond(cc/min) = cc * (density / 60) */
     float base = c->flow_as_mass ? c->flow : c->flow * (CE_INJ_FUEL_DENSITY / 60.0f);
@@ -65,20 +75,46 @@ void ce_inj_prepare(ce_inj_model *m, const ce_inj_cfg *c, float flow_ratio, floa
     m->small_flow = 0.0f;
     m->small_bp = 0.0f;
     m->small_offset = 0.0f;
+    m->nl_mode = CE_INJ_NL_NONE;
+}
+
+void ce_inj_prepare(ce_inj_model *m, const ce_inj_cfg *c, float flow_ratio, float deadtime_ms)
+{
+    prepare_common(m, c, flow_ratio, deadtime_ms);
+    m->nl_mode = c->nl_mode;
     if (c->nl_mode == CE_INJ_NL_FORD) {
-        m->small_flow = flow_ratio * c->ford_small_slope;
-        m->small_bp = 0.001f * c->ford_break_mg;      /* milligrams -> grams */
-        m->small_offset = 1000.0f * ((m->small_bp / m->mass_flow) - (m->small_bp / m->small_flow));
+        float sf = flow_ratio * c->ford_small_slope;
+        float bp = 0.001f * c->ford_break_mg;     /* milligrams -> grams */
+        /* deviation: rusEFI divides by the flows unguarded (IEEE inf) */
+        if (m->mass_flow > 0.0f && sf > 0.0f && bp > 0.0f) {
+            m->small_flow = sf;
+            m->small_bp = bp;
+            m->small_offset = 1000.0f * ((bp / m->mass_flow) - (bp / sf));
+        } else {
+            m->nl_mode = CE_INJ_NL_NONE;       /* not configured: the linear model */
+        }
     }
+}
+
+void ce_inj_prepare_secondary(ce_inj_model *m, const ce_inj_cfg *c, float flow_ratio,
+                              float deadtime_ms)
+{
+    /* InjectorModelSecondary: getNonlinearMode() is INJ_None, the small-pulse flow rate
+       and break point are 0 ("nonlinear not supported on second bank") */
+    prepare_common(m, c, flow_ratio, deadtime_ms);
 }
 
 float ce_inj_base_ms(const ce_inj_model *m, const ce_inj_cfg *c, float mass_g)
 {
-    float base = mass_g / m->mass_flow * 1000.0f;
+    float base;
 
-    switch (c->nl_mode) {
+    if (!(m->mass_flow > 0.0f)) {
+        return 0.0f;                /* deviation: no flow known (rusEFI: inf) */
+    }
+    base = mass_g / m->mass_flow * 1000.0f;
+    switch (m->nl_mode) {
     case CE_INJ_NL_FORD:
-        if (mass_g < m->small_bp) {
+        if (mass_g < m->small_bp) {   /* small_flow > 0 by ce_inj_prepare */
             return (mass_g / m->small_flow * 1000.0f) + m->small_offset;
         }
         return base;
@@ -151,6 +187,7 @@ void ce_stage_split(ce_stage *s, const ce_stage_cfg *c, const ce_inj_model *prim
     m2 = mass_g * s->fraction;
     m1 = mass_g - m2;
     *dur1_ms = ce_inj_duration(primary, pcfg, m1);
+    /* the secondary model must come from ce_inj_prepare_secondary (linear only) */
     *dur2_ms = c->enabled ? ce_inj_duration(secondary, scfg, m2) : 0.0f;
 }
 
@@ -190,6 +227,9 @@ float ce_injph_correction(int mode, float fuel_ms, float one_degree_us)
     if (mode == CE_INJ_TIMING_START) {
         return 0.0f;                /* start of injection gets no correction for duration */
     }
+    if (!(one_degree_us > 0.0f)) {
+        return 0.0f;                /* deviation: rusEFI divides (inf) when rpm is unknown */
+    }
     duration_angle = (fuel_ms * 1000.0f) / one_degree_us;
     if (mode == CE_INJ_TIMING_CENTER) {
         return duration_angle * 0.5f;
@@ -198,7 +238,7 @@ float ce_injph_correction(int mode, float fuel_ms, float one_degree_us)
 }
 
 p_bool ce_injph_angle(int mode, float offset, float fuel_ms, float one_degree_us,
-                      float fire_offset, float cycle, float *out)
+                      float fire_offset, float cycle, float *out, float *cyl_rel)
 {
     float corr, opening;
     if (ce_fisnan(one_degree_us) || ce_fisnan(fuel_ms) || ce_fisnan(offset)) {
@@ -213,6 +253,9 @@ p_bool ce_injph_angle(int mode, float offset, float fuel_ms, float one_degree_us
     }
     opening = offset - corr;
     opening = ce_tw_wrap(opening, cycle);
+    if (cyl_rel != 0) {
+        *cyl_rel = opening;         /* the injectionOffset channel */
+    }
     /* convert from cylinder-relative to cylinder-1-relative */
     opening += fire_offset;
     if (ce_fisnan(opening) || opening > ANGLE_LIMIT || opening < -ANGLE_LIMIT) {
@@ -225,6 +268,7 @@ p_bool ce_injph_angle(int mode, float offset, float fuel_ms, float one_degree_us
 void ce_injev_init(ce_injev *e)
 {
     e->start_angle = 0.0f;
+    e->cyl_angle = 0.0f;
     e->has_start = 0;
 }
 
@@ -238,7 +282,7 @@ p_bool ce_injev_update(ce_injev *e, int mode, float offset, float fuel_ms, float
 {
     float a;
     p_bool no_fuel;
-    if (!ce_injph_angle(mode, offset, fuel_ms, one_degree_us, fire_offset, cycle, &a)) {
+    if (!ce_injph_angle(mode, offset, fuel_ms, one_degree_us, fire_offset, cycle, &a, &e->cyl_angle)) {
         return 0;
     }
     /* With no fuel (fuel cut) the angle would be worked out for a pulse of no length, so

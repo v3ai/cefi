@@ -93,11 +93,11 @@ strict() {
     if command -v gcc >/dev/null 2>&1; then
         mkdir -p build/host
         # shellcheck disable=SC2086
-        gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,address -fno-sanitize-recover=all \
+        gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,float-divide-by-zero,address -fno-sanitize-recover=all \
             -Isrc/core $CORE $TESTS -o build/host/cefi_test_san
         ./build/host/cefi_test_san | tail -2
         # shellcheck disable=SC2086
-        gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,address -fno-sanitize-recover=all \
+        gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,float-divide-by-zero,address -fno-sanitize-recover=all \
             -Isrc/core -Itests/capture $CAPTURE $CORE -o build/host/trigcap_san
         ./build/host/trigcap_san
     fi

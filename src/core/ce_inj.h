@@ -55,17 +55,25 @@ typedef struct ce_inj_model {
     float small_flow;           /* m_smallPulseFlowRate */
     float small_bp;             /* m_smallPulseBreakPoint, g */
     float small_offset;         /* m_smallPulseOffset, ms */
+    int   nl_mode;              /* the effective CE_INJ_NL_*: NONE for the secondary and for an
+                                   unconfigured Ford model */
 } ce_inj_model;
 
 /* the factory injector: the cfg defaults to the Bosch 0280155868 lag table, 200 cc/min and no non-linearity;
-   the secondary starts the same (default_fuel.cpp) */
+   the secondary starts the same (default_fuel.cpp); the secondary's nl_mode/poly/ford fields
+   are never used (ce_inj_prepare_secondary) */
 void ce_inj_cfg_defaults(ce_inj_cfg *c, p_bool secondary);
 /* getDeadtime's lookup: battLagCorrTable over pressure and battery voltage */
 float ce_inj_lag(const ce_inj_cfg *c, float pressure_kpa, float vbatt);
 /* prepare(): flow_ratio = getInjectorFlowRatio() (1 without pressure compensation),
    deadtime_ms = getDeadtime() */
 void  ce_inj_prepare(ce_inj_model *m, const ce_inj_cfg *c, float flow_ratio, float deadtime_ms);
-/* getBaseDurationImpl, ms */
+/* the secondary injector's prepare(): linear flow and dead time only, whatever the
+   nonlinear fields of its cfg say (rusEFI's InjectorModelSecondary). Use it for the
+   model given to ce_stage_split. */
+void  ce_inj_prepare_secondary(ce_inj_model *m, const ce_inj_cfg *c, float flow_ratio,
+                               float deadtime_ms);
+/* getBaseDurationImpl, ms; 0 when the flow is not positive */
 float ce_inj_base_ms(const ce_inj_model *m, const ce_inj_cfg *c, float mass_g);
 /* InjectorModelWithConfig::getInjectionDuration (no HPFP / flow linearisation): 0 for
    no mass, else base + dead time, ms */
@@ -111,18 +119,21 @@ void ce_injph_cfg_defaults(ce_injph_cfg *c);
    out-of-range angle */
 float ce_injph_offset(const ce_injph_cfg *c, float rpm, float load, float cycle);
 /* getInjectionAngleCorrection, deg: none for Start, half the pulse for Center, all of it
-   for End. one_degree_us = getOneDegreeUs() */
+   for End. one_degree_us = getOneDegreeUs(); 0 when it is not > 0 */
 float ce_injph_correction(int mode, float fuel_ms, float one_degree_us);
 /* computeInjectionAngle: opening angle in [0, cycle) of one injector. fire_offset is
    getPerCylinderFiringOrderOffset (the cylinder's slot in the firing order plus its
    odd-fire adjustment). Returns false when the angle cannot be computed (NaN inputs,
-   rpm not known: one_degree_us NaN or <= 0). */
+   rpm not known: one_degree_us NaN or <= 0).
+   cyl_rel (may be NULL) receives the angle after the wrap and before the firing-order
+   offset (what rusEFI stores in the injectionOffset output channel). */
 p_bool ce_injph_angle(int mode, float offset, float fuel_ms, float one_degree_us,
-                      float fire_offset, float cycle, float *out);
+                      float fire_offset, float cycle, float *out, float *cyl_rel);
 
 /* one injection event's start angle (InjectionEvent) */
 typedef struct ce_injev {
     float  start_angle;         /* injectionStartAngle */
+    float  cyl_angle;           /* injectionOffset channel: the last computed cylinder-relative angle */
     p_bool has_start;           /* m_hasStartAngle */
 } ce_injev;
 void   ce_injev_init(ce_injev *e);

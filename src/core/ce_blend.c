@@ -35,6 +35,17 @@ void ce_blend_table_defaults(ce_blend_table *b)
     b->y_axis_override = CE_GPPWM_ZERO;
 }
 
+void ce_blend_table_defaults_target_afr(ce_blend_table *b)
+{
+    /* default_fuel.cpp sets only the rpm bins and the blend curves for targetAfrBlends:
+       the load bins stay 0 (the other tables get 0..100 from ce_blend_table_defaults) */
+    int i;
+    ce_blend_table_defaults(b);
+    for (i = 0; i < CE_BLEND_N; i++) {
+        b->load_bins[i] = 0.0f;
+    }
+}
+
 static ce_blend_result zero_result(void)
 {
     ce_blend_result r;
