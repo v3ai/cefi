@@ -62,7 +62,7 @@ eq "fixture status" "$rc" 0
 M=$T/small.msq
 
 # every constant of ini/cefi.ini's page, and nothing else, with the ini's signature
-sed -n '/^page = 1/,/^\[/p' ini/cefi.ini | sed -n 's/^   \([a-z0-9_]*\) *= *\(scalar\|array\|bits\).*/\1/p' | sort > $T/ini.names
+sed -n '/^page = 1/,/^\[/p' ini/cefi.ini | grep -v noMsqSave | sed -n 's/^   \([a-z0-9_]*\) *= *\(scalar\|array\|bits\).*/\1/p' | sort > $T/ini.names
 sed -n 's/.*<constant [^>]*name="\([^"]*\)".*/\1/p' $M | sort > $T/out.names
 if cmp -s $T/ini.names $T/out.names; then ok; else bad "the .msq constants differ from ini/cefi.ini"; fi
 [ -s $T/ini.names ] && ok || bad "no constants read from ini/cefi.ini"

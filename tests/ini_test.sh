@@ -7,8 +7,12 @@
 #    readout, graph line, datalog entry, VE Analyze / warm-up analyze channel and filter;
 #    the tables and curves of the analyzers and tools; the constants of curves, tables,
 #    dialogs, the restart list and the help text; the panels and sub-menus.
-# 3. The status-bit masks the analyzers filter on are the bits they name.
-# The checker is POSIX awk; it knows no TunerStudio built-ins but timeNow.
+# 3. The status-bit masks the analyzers filter on are the bits they name; the warm-up
+#    analyzer drops after-start / acceleration enrichment (accelPct above 0).
+# 4. No name is defined twice (constants, PC variables, channels, gauges, tables, curves,
+#    dialogs), and a defaultValue has as many values as its array has cells.
+# The checker is POSIX awk (no length(array), no ^); it knows no TunerStudio built-ins
+# but timeNow.
 cd "$(dirname "$0")/.." || exit 1
 
 T=build/ini_test
@@ -20,6 +24,22 @@ ${CC:-cc} -std=c89 -O1 -Isrc/core tools/mkini.c $CORE -o "$T/mkini" || { echo "F
 "$T/mkini" tools/cefi.ini.in > "$T/cefi.ini" || { echo "FAIL ini: mkini failed"; exit 1; }
 if cmp -s "$T/cefi.ini" ini/cefi.ini; then :; else
     echo "FAIL ini: ini/cefi.ini is not what tools/mkini makes (run ./build.sh ini)"
+    fail=$((fail + 1))
+fi
+
+# 5. requiresPowerCycle is exactly the set of fields that restart the engine core
+#    (outputs_changed / cams_changed / layout_changed in src/plat/stm32f4/main.c, the
+#    pins of ce_cfg_aux_pins) plus the boot-only can_on and sd_log. The out_* function
+#    selectors are read live and must not be listed.
+sed -n '/^static int outputs_changed/,/^static void keep_layout/p' src/plat/stm32f4/main.c |
+    grep -o 'a->[a-z0-9_]*' | sed 's/^a->//' > "$T/rpc.want"
+sed -n '/^void ce_cfg_aux_pins/,/^}/p' src/core/ce_cfg.c | grep -o 'c->pin_[a-z0-9_]*' | sed 's/^c->//' >> "$T/rpc.want"
+printf 'can_on\nsd_log\n' >> "$T/rpc.want"
+sort -u "$T/rpc.want" > "$T/rpc.want.s"
+sed -n 's/^   requiresPowerCycle *= *\([a-z0-9_]*\).*/\1/p' tools/cefi.ini.in | sort > "$T/rpc.have"
+if [ -s "$T/rpc.want.s" ] && cmp -s "$T/rpc.want.s" "$T/rpc.have"; then :; else
+    echo "FAIL ini: requiresPowerCycle differs from the restart fields of main.c:"
+    diff "$T/rpc.want.s" "$T/rpc.have" | head
     fail=$((fail + 1))
 fi
 
@@ -50,6 +70,10 @@ function expr(e, what,    t, id) {
         if (!(id in och) && !(id in con)) bad(what ": \"" id "\" is no channel or constant")
     }
 }
+function def(set, name, what) {
+    if (name in set) bad(what " \"" name "\" is defined twice")
+}
+function pow2(k,    r) { r = 1; while (k-- > 0) r = r * 2; return r }
 function ref(set, name, what) { pend[++np] = name; pwhat[np] = what; pset[np] = set; pline[np] = NR }
 {
     line = trim(strip($0))
@@ -60,19 +84,31 @@ function ref(set, name, what) { pend[++np] = name; pwhat[np] = what; pset[np] = 
     n = split(val, f, /,/)
     for (i = 1; i <= n; i++) f[i] = trim(f[i])
 }
-sec == "[Constants]" && line ~ /= *(scalar|array|bits) *,/ { con[key] = 1; next }
-sec == "[PcVariables]" && line ~ /= *(scalar|array|bits) *,/ { con[key] = 1; pcv[key] = 1; next }
+sec == "[Constants]" && line ~ /= *(scalar|array|bits) *,/ {
+    def(con, key, "constant"); con[key] = 1
+    if (f[1] == "array") {
+        sz = val; sub(/^[^\[]*\[/, "", sz); sub(/\].*/, "", sz)
+        if (sz ~ /x/) { split(sz, dm, /x/); sz = dm[1] * dm[2] }
+        asize[key] = sz + 0
+    }
+    next
+}
+sec == "[PcVariables]" && line ~ /= *(scalar|array|bits) *,/ {
+    def(con, key, "PC variable"); con[key] = 1; pcv[key] = 1
+    if (f[1] == "array") { sz = val; sub(/^[^\[]*\[/, "", sz); sub(/\].*/, "", sz); asize[key] = sz + 0 }
+    next
+}
 sec == "[OutputChannels]" {
     if (line ~ /^(ochGetCommand|ochBlockSize)/) next
-    och[key] = 1
+    def(och, key, "output channel"); och[key] = 1
     if (line ~ /= *bits *,/) {
         b = val; sub(/.*\[/, "", b); sub(/:.*/, "", b); bitidx[key] = b + 0
     } else if (val ~ /^\{/) { exprs[++ne] = val; eline[ne] = NR }
     next
 }
 sec == "[TableEditor]" || sec == "[CurveEditor]" {
-    if (key == "table") { tab[f[1]] = 1; tabs[++nt] = f[1] }
-    if (key == "curve") cur[f[1]] = 1
+    if (key == "table") { def(tab, f[1], "table"); tab[f[1]] = 1; tabs[++nt] = f[1] }
+    if (key == "curve") { def(cur, f[1], "curve"); cur[f[1]] = 1 }
     if (key == "xBins" || key == "yBins" || key == "zBins") {
         ref("con", f[1], key)
         if (f[2] != "" && sec == "[TableEditor]") ref("och", f[2], key " channel")
@@ -82,7 +118,7 @@ sec == "[TableEditor]" || sec == "[CurveEditor]" {
     next
 }
 sec == "[UserDefined]" {
-    if (key == "dialog" || key == "indicatorPanel" || key == "readoutPanel") dlg[f[1]] = 1
+    if (key == "dialog" || key == "indicatorPanel" || key == "readoutPanel") { def(dlg, f[1], "dialog / panel"); dlg[f[1]] = 1 }
     if (key == "field" && n >= 2) ref("con", f[2], "dialog field")
     if (key == "panel") ref("panel", f[1], "panel")
     if (key == "commandButton") ref("cmd", f[n], "command button")
@@ -91,10 +127,10 @@ sec == "[UserDefined]" {
     if (key == "indicator") { sub(/^[^{]*/, "", val); ind = val; sub(/\}.*/, "}", ind); expr(ind, "indicator") }
     next
 }
-sec == "[ControllerCommands]" { cmd[key] = 1; next }
+sec == "[ControllerCommands]" { def(cmd, key, "command"); cmd[key] = 1; next }
 sec == "[GaugeConfigurations]" {
     if (key == "gaugeCategory") next
-    gau[key] = 1
+    def(gau, key, "gauge"); gau[key] = 1; ngau++
     # gaugeName = channel, "title", "units", lo, hi, ... (expressions in braces are checked as such)
     ref("och", f[1], "gauge " key " channel")
     rest = val; sub(/^[^,]*,/, "", rest); gsub(/"[^"]*"/, " ", rest)
@@ -119,6 +155,7 @@ sec == "[VeAnalyze]" || sec == "[WueAnalyze]" {
     if (key == "filter" && f[1] != "std_Custom" && f[1] != "std_DeadLambda") {
         ref("och", f[3], "filter " f[1] " channel")
         if (f[3] == "status" && f[4] == "&") { mask[f[1]] = f[5] + 0 }
+        if (sec == "[WueAnalyze]" && f[3] == "accelPct" && f[4] == ">" && f[5] + 0 == 0) asefilter = 1
     }
     next
 }
@@ -127,7 +164,12 @@ sec == "[KeyActions]" { if (key == "showPanel") ref("panel", f[2], "key action p
 sec == "[EventTriggers]" { if (key == "triggeredPageRefresh") expr(f[2], "page refresh"); next }
 sec == "[ConstantsExtensions]" {
     if (key == "requiresPowerCycle") ref("con", val, "requiresPowerCycle")
-    if (key == "defaultValue") ref("con", f[1], "defaultValue")
+    if (key == "defaultValue") {
+        ref("con", f[1], "defaultValue")
+        dv[++ndv] = f[1]; dvline[ndv] = NR
+        cnt = split(f[2], dvv, " ")
+        dvn[ndv] = cnt
+    }
     next
 }
 sec == "[SettingContextHelp]" { ref("con", key, "help text"); nhelp++; next }
@@ -147,13 +189,16 @@ END {
     # the analyzer filters name a status bit by its mask
     if (!("accelEnr" in bitidx) || !("dfcoOn" in bitidx)) { print "FAIL ini: status bits accelEnr / dfcoOn missing"; nbad++ }
     else {
-        if (("accelFilter" in mask) && mask["accelFilter"] != 2 ^ bitidx["accelEnr"]) { print "FAIL ini: accelFilter mask " mask["accelFilter"] " is not bit accelEnr"; nbad++ }
-        if (("overrunFilter" in mask) && mask["overrunFilter"] != 2 ^ bitidx["dfcoOn"]) { print "FAIL ini: overrunFilter mask " mask["overrunFilter"] " is not bit dfcoOn"; nbad++ }
+        if (("accelFilter" in mask) && mask["accelFilter"] != pow2(bitidx["accelEnr"])) { print "FAIL ini: accelFilter mask " mask["accelFilter"] " is not bit accelEnr"; nbad++ }
+        if (("overrunFilter" in mask) && mask["overrunFilter"] != pow2(bitidx["dfcoOn"])) { print "FAIL ini: overrunFilter mask " mask["overrunFilter"] " is not bit dfcoOn"; nbad++ }
     }
     if (!("accelFilter" in mask) || !("overrunFilter" in mask)) { print "FAIL ini: analyzer status filters missing"; nbad++ }
     if (nhelp < 10) { print "FAIL ini: help text missing"; nbad++ }
-    if (length(gau) < 30) { print "FAIL ini: too few gauges"; nbad++ }
-    printf "ini: %d gauges, %d references checked, %d help texts, %d problems\n", length(gau), np, nhelp, nbad + 0
+    if (!asefilter) { print "FAIL ini: the warm-up analyzer has no after-start / accel enrichment filter (accelPct > 0)"; nbad++ }
+    for (i = 1; i <= ndv; i++)
+        if ((dv[i] in asize) && dvn[i] != asize[dv[i]]) { NR = dvline[i]; bad("defaultValue of " dv[i] " has " dvn[i] " values, the array has " asize[dv[i]] " cells") }
+    if (ngau < 30) { print "FAIL ini: too few gauges"; nbad++ }
+    printf "ini: %d gauges, %d references checked, %d help texts, %d problems\n", ngau, np, nhelp, nbad + 0
     exit nbad > 0
 }' "$T/cefi.ini" || fail=$((fail + 1))
 
