@@ -5,6 +5,13 @@
 #include "board_check.h"
 #include "../src/boards/hellen-miata-nb2/board.h"
 #include "board_check_post.h"
+#include "ce_etype.h"
+
+/* the board's part of the tune without a car, as ce_etype_apply gets it in the firmware */
+static void board_only(ce_cfg *b)
+{
+    BOARD_TUNE_BOARD(b);
+}
 
 void test_board_hellen_miata_nb2(void)
 {
@@ -66,5 +73,28 @@ void test_board_hellen_miata_nb2(void)
             EQ(c.tps_v0, 0);
             EQ(c.tps_v1, 5000);
         }
+
+        /* rusEFI's Hellen Miata board configuration: enableSoftwareKnock, IM_INDIVIDUAL_COILS;
+           the factory tune is the board plus the car */
+        EQ(c.knock_on, 1);
+        EQ(c.year_preset, CE_PRESET_NB2);
+        EQ(c.inj_pin[0], 1);
+        EQ(c.vbat_div, 5853);
+        EQ(c.inj_flow, 265);
+        EQ(c.vvt_on, 1);
+
+        /* an engine type picked on this board gets the board, not the car preset: rusEFI's board
+           configuration sets no car (injectors 200 cc/min, no VVT output, no ignition sense) */
+        CHECK(ce_etype_apply(&c, 13, board_only));
+        EQ(c.inj_flow, 200);
+        EQ(c.vvt_on, 0);
+        EQ(c.ign_sense, 0);
+        EQ(c.out_mainrly, 0);
+        EQ(c.knock_on, 1);
+        EQ(c.year_preset, 0);
+        EQ(c.inj_pin[0], 1);
+        EQ(c.vbat_div, 5853);
+        EQ(c.clt_mv[0], 54);
+        EQ(c.fps_comp, 0);
     }
 }

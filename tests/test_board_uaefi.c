@@ -12,6 +12,12 @@ static void uaefi_board(ce_cfg *b)
     BOARD_TUNE_DEFAULTS(b);
 }
 
+/* the board's part of the tune without a car, as ce_etype_apply gets it in the firmware */
+static void board_only(ce_cfg *b)
+{
+    BOARD_TUNE_BOARD(b);
+}
+
 void test_board_uaefi(void)
 {
     BOARD_CHECK();
@@ -91,5 +97,20 @@ void test_board_uaefi(void)
                 CHECK(ce_cfg_check(&e) == 0);
             }
         }
+
+        /* uaefi_boardDefaultConfiguration: enableSoftwareKnock, ICM_FixedRailPressure with
+           rusEFI's default fuelReferencePressure 300 kPa */
+        EQ(c.knock_on, 1);
+        EQ(c.fps_comp, 1);
+        EQ(c.fps_ref, 3000);
+        EQ(c.fps_rail, 3000);
+
+        /* engine types that do not set them leave the board's knock and rail compensation alone */
+        CHECK(ce_etype_apply(&c, 22, board_only));
+        EQ(c.knock_on, 1);
+        EQ(c.fps_comp, 1);
+        CHECK(ce_etype_apply(&c, 13, board_only));
+        EQ(c.knock_on, 1);
+        EQ(c.fps_ref, 3000);
     }
 }

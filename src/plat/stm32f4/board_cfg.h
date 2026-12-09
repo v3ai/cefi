@@ -13,6 +13,9 @@
  *   BOARD_TUNE_DEFAULTS(c)  statements adjusting the factory tune (ce_cfg *c) to the
  *                       board: output numbers, dividers
  * Optional:
+ *   BOARD_TUNE_BOARD(c) the board's part of the tune without a car preset (a board whose
+ *                       BOARD_TUNE_DEFAULTS applies a car: the Hellen Miata boards); default
+ *                       BOARD_TUNE_DEFAULTS
  *   BOARD_SAFE_LOW      { pin, ... }  more pins to drive low from reset (LEDs, enables)
  *   PIN_DRV_EN          open-drain driver enable, low = drivers on
  *   PIN_PWR_EN          board power-management enable (rusEFI setHellenEnPin/MegaEnPin:
@@ -36,6 +39,11 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 
 #include "board.h"
 
+/* BOARD_TUNE_BOARD(c): the board's part of BOARD_TUNE_DEFAULTS alone, without a car (rusEFI's
+   setBoardDefaultConfiguration; ce_etype_apply runs it before an engine type's preset) */
+#ifndef BOARD_TUNE_BOARD
+#define BOARD_TUNE_BOARD(c) BOARD_TUNE_DEFAULTS(c)
+#endif
 #ifndef BOARD_LEDS_INVERTED
 #define BOARD_LEDS_INVERTED 0
 #endif

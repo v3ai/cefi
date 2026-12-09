@@ -67,11 +67,14 @@ void ce_cfg_defaults_keep_board(ce_cfg *c)
 {
     /* what the board, not the engine, decides: the output assignment, the analog front
        end (reference, divider, battery divider), the thermistor tables for the board's
-       pull-ups, and the MAP and TPS calibration of the board's sensors */
+       pull-ups, the MAP and TPS calibration of the board's sensors, and whether the board
+       wires a software knock input and enables it (rusEFI's board configuration sets
+       enableSoftwareKnock; the default tune and the miata-ecus board leave it off) */
     p_u8 inj[CE_MAXCYL], ign[CE_MAXCYL], aux[CE_NAUX_PINS + 1];
     p_u16 vref = c->vref, an_div = c->an_div, vbat_div = c->vbat_div;
     p_u16 map_v0 = c->map_v0, map_v1 = c->map_v1, map_p0 = c->map_p0, map_p1 = c->map_p1;
     p_u16 tps_v0 = c->tps_v0, tps_v1 = c->tps_v1;
+    p_u8 knock_on = c->knock_on;
     p_s16 clt_mv[16], clt_t[16], iat_mv[16], iat_t[16];
 
     memcpy(inj, c->inj_pin, sizeof(inj));
@@ -92,6 +95,7 @@ void ce_cfg_defaults_keep_board(ce_cfg *c)
     c->map_p1 = map_p1;
     c->tps_v0 = tps_v0;
     c->tps_v1 = tps_v1;
+    c->knock_on = knock_on;
     memcpy(c->clt_mv, clt_mv, sizeof(clt_mv));
     memcpy(c->clt_t, clt_t, sizeof(clt_t));
     memcpy(c->iat_mv, iat_mv, sizeof(iat_mv));

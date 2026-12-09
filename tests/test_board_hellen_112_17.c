@@ -5,6 +5,13 @@
 #include "board_check.h"
 #include "../src/boards/hellen-112-17/board.h"
 #include "board_check_post.h"
+#include "ce_etype.h"
+
+/* the board's part of the tune without a car, as ce_etype_apply gets it in the firmware */
+static void board_only(ce_cfg *b)
+{
+    BOARD_TUNE_BOARD(b);
+}
 
 void test_board_hellen_112_17(void)
 {
@@ -65,5 +72,17 @@ void test_board_hellen_112_17(void)
             static const pin x_pwr = { GPIOE, 10 };
             CHECK(same_pin(p_pwr, x_pwr));
         }
+
+        /* hellen-112-17: enableSoftwareKnock (hellen_knock_config.h: PF7, ADC3 channel 5),
+           ICM_FixedRailPressure, setTPS1Calibration(100, 650) */
+        EQ(c.knock_on, 1);
+        EQ(c.fps_comp, 1);
+        EQ(c.fps_ref, 3000);
+        EQ(c.tps_v0, 500);
+        EQ(c.tps_v1, 3250);
+
+        CHECK(ce_etype_apply(&c, 22, board_only));
+        EQ(c.knock_on, 1);
+        EQ(c.fps_comp, 1);
     }
 }

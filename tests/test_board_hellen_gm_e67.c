@@ -5,6 +5,13 @@
 #include "board_check.h"
 #include "../src/boards/hellen-gm-e67/board.h"
 #include "board_check_post.h"
+#include "ce_etype.h"
+
+/* the board's part of the tune without a car, as ce_etype_apply gets it in the firmware */
+static void board_only(ce_cfg *b)
+{
+    BOARD_TUNE_BOARD(b);
+}
 
 void test_board_hellen_gm_e67(void)
 {
@@ -58,5 +65,41 @@ void test_board_hellen_gm_e67(void)
         /* the thermistor tables rise as the temperature falls */
         for (i = 1; i < 16; i++)
             CHECK(c.clt_mv[i] > c.clt_mv[i - 1] && c.clt_t[i] < c.clt_t[i - 1]);
+
+        /* hellen_gm_e67_boardDefaultConfiguration calls setGmLs4(): rusEFI engine type 27's
+           LS V8 (8 cyl, 6.2 L, 1-8-7-2-6-5-4-3, 400 cc/min, 6000 rpm, cranking 400, Bosch quick
+           start cam, GM 1 bar MAP, TPS 880/129 counts), then enableSoftwareKnock,
+           IM_INDIVIDUAL_COILS, IM_SEQUENTIAL, invertPrimaryTriggerSignal */
+        {
+            static const int fo[8] = { 1, 8, 7, 2, 6, 5, 4, 3 };
+
+            EQ(c.cylinders, 8);
+            EQ(c.displacement_cc, 6200);
+            for (i = 0; i < 8; i++)
+                EQ(c.firing_order[i], fo[i]);
+            EQ(c.firing_order[8], 0);
+            EQ(c.inj_flow, 400);
+            EQ(c.rev_limit, 6000);
+            EQ(c.crank_rpm, 400);
+            EQ(c.vvt_cam_mode1, 5);
+            EQ(c.map_v1, 5000);
+            EQ(c.map_p1, 1050);
+            EQ(c.tps_v0, 4400);
+            EQ(c.tps_v1, 645);
+            EQ(c.fps_comp, 1);
+            EQ(c.fps_ref, 4000);
+            EQ(c.knock_on, 1);
+            EQ(c.ign_mode, CE_IGN_COP);
+            EQ(c.inj_mode, CE_INJ_SEQ);
+            EQ(c.trigger_invert, 1);
+            CHECK(ce_cfg_check(&c) == 0);
+        }
+
+        /* the board's setGmLs4 is part of its callback, so it is under the engine type too (as
+           in rusEFI): a 6 cylinder type changes the cylinders, the board's flow 400 stays */
+        CHECK(ce_etype_apply(&c, 22, board_only));
+        EQ(c.cylinders, 6);
+        EQ(c.inj_flow, 400);
+        EQ(c.knock_on, 1);
     }
 }

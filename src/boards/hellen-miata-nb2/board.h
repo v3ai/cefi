@@ -18,12 +18,12 @@
     2 G8   injector 2
     3 D11  injector 3
     4 D10  injector 4
-    5 D9   injector 5 (main 2C)
+    5 D9   injector 5 (main 2C; rusEFI's fan 2 output, fan2Pin, on this board)
     6 F12  injector 6 (main 2N)
     7 F13  injector 7 (main 3C)
     8 F14  injector 8 (main 3D)
     9 I8   ignition 1
-   10 E5   ignition 3
+   10 E5   ignition 2 (IGN_2, 2&3 in rusEFI's comment)
    11 E4   ignition 3 (main 2O)
    12 E3   ignition 4 (main 3N)
    13 E2   ignition 5 (main 3Z)
@@ -59,10 +59,8 @@
    configuration names them (0 = rusEFI leaves the job unassigned). Analog scaling:
    HELLEN_TUNE (hellen.h): 2.0 input divider, 33k/6.8k battery divider, 3.3 V reference,
    4700 ohm NTC pull-ups (board configuration). */
-#define BOARD_TUNE_DEFAULTS(c) do { \
+#define BOARD_TUNE_BOARD(c) do { \
         int k_; \
-        /* the car first (rusEFI: defaults, engine, board); the preset keeps the board's calibration */ \
-        (void)ce_cfg_preset((c), CE_PRESET_NB2); \
         for (k_ = 0; k_ < 12; k_++) { \
             (c)->inj_pin[k_] = 0; \
             (c)->ign_pin[k_] = 0; \
@@ -89,6 +87,19 @@
         (c)->map_v0 = 204; (c)->map_p0 = 200; (c)->map_v1 = 4896; (c)->map_p1 = 2500; \
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
         HELLEN_TUNE(c, 4700); \
+        /* rusEFI's setBoardDefaultConfiguration: software knock on, ignition mode coils */ \
+        (c)->knock_on = 1; \
+        (c)->ign_mode = CE_IGN_COP; \
+    } while (0)
+
+/* The factory tune: the board's settings, then the car (rusEFI: the board callback, then the
+   engine type's function). BOARD_TUNE_BOARD alone is the board without a car: what
+   ce_etype_apply (a rusEFI engine type picked in TunerStudio) runs, as rusEFI's
+   setBoardDefaultConfiguration sets no car. The year preset keeps the board's calibration,
+   pins and knock setting. */
+#define BOARD_TUNE_DEFAULTS(c) do { \
+        BOARD_TUNE_BOARD(c); \
+        (void)ce_cfg_preset((c), CE_PRESET_NB2); \
     } while (0)
 
 /* inputs (each on its own EXTI line number) */

@@ -5,6 +5,13 @@
 #include "board_check.h"
 #include "../src/boards/hellen-honda-k/board.h"
 #include "board_check_post.h"
+#include "ce_etype.h"
+
+/* the board's part of the tune without a car, as ce_etype_apply gets it in the firmware */
+static void board_only(ce_cfg *b)
+{
+    BOARD_TUNE_BOARD(b);
+}
 
 void test_board_hellen_honda_k(void)
 {
@@ -65,5 +72,23 @@ void test_board_hellen_honda_k(void)
             static const pin x_pwr = { GPIOE, 10 };
             CHECK(same_pin(p_pwr, x_pwr));
         }
+
+        /* hellen-honda-k: enableSoftwareKnock, ICM_FixedRailPressure with setHondaK()'s 350 kPa
+           (fuelReferencePressure), setHondaK(): 2.4 L, injector.flow 310, coils, sequential;
+           setTPS1Calibration(100, 650) */
+        EQ(c.knock_on, 1);
+        EQ(c.fps_comp, 1);
+        EQ(c.fps_ref, 3500);
+        EQ(c.displacement_cc, 2400);
+        EQ(c.inj_flow, 310);
+        EQ(c.ign_mode, CE_IGN_COP);
+        EQ(c.inj_mode, CE_INJ_SEQ);
+        EQ(c.tps_v0, 500);
+        EQ(c.tps_v1, 3250);
+
+        CHECK(ce_etype_apply(&c, 22, board_only));
+        EQ(c.knock_on, 1);
+        EQ(c.fps_comp, 1);
+        EQ(c.inj_flow, 310);
     }
 }

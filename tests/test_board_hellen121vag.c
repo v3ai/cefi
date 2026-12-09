@@ -5,6 +5,13 @@
 #include "board_check.h"
 #include "../src/boards/hellen121vag/board.h"
 #include "board_check_post.h"
+#include "ce_etype.h"
+
+/* the board's part of the tune without a car, as ce_etype_apply gets it in the firmware */
+static void board_only(ce_cfg *b)
+{
+    BOARD_TUNE_BOARD(b);
+}
 
 void test_board_hellen121vag(void)
 {
@@ -58,5 +65,14 @@ void test_board_hellen121vag(void)
         /* the thermistor tables rise as the temperature falls */
         for (i = 1; i < 16; i++)
             CHECK(c.clt_mv[i] > c.clt_mv[i - 1] && c.clt_t[i] < c.clt_t[i - 1]);
+
+        /* hellen121vag: enableSoftwareKnock, IM_INDIVIDUAL_COILS; fuelReferencePressure 300
+           without a compensation mode (injectorCompensationMode is commented out) */
+        EQ(c.knock_on, 1);
+        EQ(c.ign_mode, CE_IGN_COP);
+        EQ(c.fps_comp, 0);
+
+        CHECK(ce_etype_apply(&c, 13, board_only));
+        EQ(c.knock_on, 1);
     }
 }

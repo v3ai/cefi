@@ -74,6 +74,12 @@
         (c)->tps_v0 = 500; (c)->tps_v1 = 4445; \
         (c)->inj_flow = 296; \
         HELLEN_TUNE(c, 4700); \
+        (c)->knock_on = 1;            /* enableSoftwareKnock = true */ \
+        (c)->ign_mode = CE_IGN_COP;   /* ignitionMode = IM_INDIVIDUAL_COILS */ \
+        (c)->inj_mode = CE_INJ_SEQ;   /* injectionMode = IM_SEQUENTIAL */ \
+        (c)->load_mode = CE_LOAD_ALPHAN;   /* fuelAlgorithm = LM_ALPHA_N */ \
+        (c)->crank_rpm = 400;         /* cranking.rpm */ \
+        (c)->fan_on = 850; (c)->fan_off = 810;   /* fanOn/OffTemperature 85/81 */ \
     } while (0)
 
 /* inputs (each on its own EXTI line number) */

@@ -5,6 +5,13 @@
 #include "board_check.h"
 #include "../src/boards/hellen88bmw/board.h"
 #include "board_check_post.h"
+#include "ce_etype.h"
+
+/* the board's part of the tune without a car, as ce_etype_apply gets it in the firmware */
+static void board_only(ce_cfg *b)
+{
+    BOARD_TUNE_BOARD(b);
+}
 
 void test_board_hellen88bmw(void)
 {
@@ -58,5 +65,15 @@ void test_board_hellen88bmw(void)
         /* the thermistor tables rise as the temperature falls */
         for (i = 1; i < 16; i++)
             CHECK(c.clt_mv[i] > c.clt_mv[i - 1] && c.clt_t[i] < c.clt_t[i - 1]);
+
+        /* hellen88bmw: enableSoftwareKnock, IM_INDIVIDUAL_COILS, injector.flow 296.2 */
+        EQ(c.knock_on, 1);
+        EQ(c.ign_mode, CE_IGN_COP);
+        EQ(c.inj_flow, 296);
+
+        CHECK(ce_etype_apply(&c, 22, board_only));      /* BMW M52: wasted spark, flow not set */
+        EQ(c.knock_on, 1);
+        EQ(c.inj_flow, 296);
+        EQ(c.ign_mode, CE_IGN_WASTED);
     }
 }

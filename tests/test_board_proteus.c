@@ -4,6 +4,13 @@
 #include "board_check.h"
 #include "../src/boards/proteus-f4/board.h"
 #include "board_check_post.h"
+#include "ce_etype.h"
+
+/* the board's part of the tune without a car, as ce_etype_apply gets it in the firmware */
+static void board_only(ce_cfg *b)
+{
+    BOARD_TUNE_BOARD(b);
+}
 
 void test_board_proteus(void)
 {
@@ -62,5 +69,15 @@ void test_board_proteus(void)
         CHECK(same_pin(p_flex, x_flex));
         CHECK(same_pin(knock, x_knock));
         EQ(BOARD_KNOCK_CH, 14);
+
+        /* proteus_boardDefaultConfiguration sets enableSoftwareKnock; engine types that do not
+           set it (BMW M52, Miata NA6, Toyota 1NZ) leave it on */
+        CHECK(ce_etype_apply(&c, 22, board_only));
+        EQ(c.knock_on, 1);
+        CHECK(ce_etype_apply(&c, 34, board_only));
+        EQ(c.knock_on, 1);
+        CHECK(ce_etype_apply(&c, 13, board_only));
+        EQ(c.knock_on, 1);
+        EQ(c.vbat_div, 9200);
     }
 }

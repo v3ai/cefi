@@ -71,12 +71,17 @@
         (c)->map_v0 = 204; (c)->map_p0 = 200; (c)->map_v1 = 4896; (c)->map_p1 = 2500; \
         (c)->tps_v0 = 500; (c)->tps_v1 = 3250; \
         HELLEN_TUNE(c, 4700); \
+        (c)->knock_on = 1;            /* enableSoftwareKnock = true */ \
+        (c)->fps_comp = 1;            /* injectorCompensationMode = ICM_FixedRailPressure, */ \
+        (c)->fps_ref = 3000; (c)->fps_rail = 3000;   /* fuelReferencePressure 300 kPa (rusEFI default) */ \
     } while (0)
 
 /* inputs (each on its own EXTI line number) */
 #define PIN_CRANK   { GPIOB, 1 }    /* rusEFI triggerInputPins[0] */
 #define PIN_CAM     { GPIOE, 12 }    /* camInputs[0] */
 #define PIN_VSS     { GPIOE, 13 }    /* vehicleSpeedSensorInputPin */
+#define PIN_KNOCK   { GPIOF, 7 }    /* software knock: ADC3 channel 5 (rusEFI hellen_knock_config.h) */
+#define BOARD_KNOCK_CH 5u
 
 /* SD card on SPI1 (rusEFI hellen_logic.h) */
 #define BOARD_SD_SPI 1

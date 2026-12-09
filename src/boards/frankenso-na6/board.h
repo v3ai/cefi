@@ -33,10 +33,8 @@
    front end of rusEFI's Frankenso: reference 3.0 V (adcVcc), input divider 2.0
    (analogInputDividerCoefficient), battery (10k + 33k) / 10k * 2 = 8.6, CLT and IAT
    pull-ups 2700 ohm. */
-#define BOARD_TUNE_DEFAULTS(c) do { \
+#define BOARD_TUNE_BOARD(c) do { \
         int k_; \
-        /* the car first (rusEFI: defaults, engine, board); the preset keeps the board's calibration */ \
-        (void)ce_cfg_preset((c), CE_PRESET_NA6); \
         for (k_ = 0; k_ < 12; k_++) { \
             (c)->inj_pin[k_] = 0; \
             (c)->ign_pin[k_] = 0; \
@@ -63,6 +61,16 @@
         /* rusEFI engine type 41: MT_GM_3_BAR MAP, tpsMin 100 / tpsMax 650 (counts of 5 mV: 0.5 V and 3.25 V) */ \
         (c)->map_v0 = 631; (c)->map_p0 = 400; (c)->map_v1 = 4914; (c)->map_p1 = 3040; \
         (c)->tps_v0 = 500; (c)->tps_v1 = 3250; \
+    } while (0)
+
+/* The factory tune: the board's settings, then the car (rusEFI: the board callback, then the
+   engine type's function). BOARD_TUNE_BOARD alone is the board without a car: what
+   ce_etype_apply (a rusEFI engine type picked in TunerStudio) runs, as rusEFI's
+   setBoardDefaultConfiguration sets no car. The year preset keeps the board's calibration,
+   pins and knock setting. */
+#define BOARD_TUNE_DEFAULTS(c) do { \
+        BOARD_TUNE_BOARD(c); \
+        (void)ce_cfg_preset((c), CE_PRESET_NA6); \
     } while (0)
 
 /* inputs */

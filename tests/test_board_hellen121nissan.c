@@ -5,6 +5,13 @@
 #include "board_check.h"
 #include "../src/boards/hellen121nissan/board.h"
 #include "board_check_post.h"
+#include "ce_etype.h"
+
+/* the board's part of the tune without a car, as ce_etype_apply gets it in the firmware */
+static void board_only(ce_cfg *b)
+{
+    BOARD_TUNE_BOARD(b);
+}
 
 void test_board_hellen121nissan(void)
 {
@@ -58,5 +65,24 @@ void test_board_hellen121nissan(void)
         /* the thermistor tables rise as the temperature falls */
         for (i = 1; i < 16; i++)
             CHECK(c.clt_mv[i] > c.clt_mv[i - 1] && c.clt_t[i] < c.clt_t[i - 1]);
+
+        /* hellen121_nissan_boardDefaultConfiguration: enableSoftwareKnock, LM_ALPHA_N,
+           cranking.rpm 400, fan 85/81, injector.flow 296.2, IM_INDIVIDUAL_COILS, IM_SEQUENTIAL */
+        EQ(c.knock_on, 1);
+        EQ(c.load_mode, CE_LOAD_ALPHAN);
+        EQ(c.crank_rpm, 400);
+        EQ(c.fan_on, 850);
+        EQ(c.fan_off, 810);
+        EQ(c.inj_flow, 296);
+        EQ(c.ign_mode, CE_IGN_COP);
+        EQ(c.inj_mode, CE_INJ_SEQ);
+
+        /* an engine type that sets none of these (1NZ-FE) keeps the board's */
+        CHECK(ce_etype_apply(&c, 13, board_only));
+        EQ(c.knock_on, 1);
+        EQ(c.load_mode, CE_LOAD_ALPHAN);
+        EQ(c.crank_rpm, 400);
+        EQ(c.fan_on, 850);
+        EQ(c.inj_flow, 296);
     }
 }

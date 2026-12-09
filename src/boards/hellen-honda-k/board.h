@@ -77,6 +77,13 @@
         (c)->map_v0 = 500; (c)->map_p0 = 114; (c)->map_v1 = 4800; (c)->map_p1 = 1707; \
         (c)->tps_v0 = 500; (c)->tps_v1 = 3250; \
         HELLEN_TUNE(c, 4700); \
+        (c)->knock_on = 1;            /* enableSoftwareKnock = true */ \
+        (c)->ign_mode = CE_IGN_COP;   /* ignitionMode = IM_INDIVIDUAL_COILS */ \
+        (c)->inj_mode = CE_INJ_SEQ;   /* injectionMode = IM_SEQUENTIAL */ \
+        (c)->fps_comp = 1;            /* injectorCompensationMode = ICM_FixedRailPressure, */ \
+        (c)->fps_ref = 3500; (c)->fps_rail = 3500;   /* fuelReferencePressure 300 kPa (rusEFI default) */ \
+        (c)->displacement_cc = 2400;  /* setHondaK(): 2.4 L (its trigger, cams and Denso 183 MAP are not carried) */ \
+        (c)->inj_flow = 310;          /* setHondaK(): injector.flow */ \
     } while (0)
 
 /* inputs (each on its own EXTI line number) */

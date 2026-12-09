@@ -91,6 +91,8 @@
         (c)->map_v0 = 400; (c)->map_p0 = 200; (c)->map_v1 = 4650; (c)->map_p1 = 2500; \
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
         HELLEN_TUNE(c, 4700); \
+        (c)->knock_on = 1;            /* enableSoftwareKnock = true */ \
+        (c)->ign_mode = CE_IGN_COP;   /* ignitionMode = IM_INDIVIDUAL_COILS */ \
     } while (0)
 
 /* inputs (each on its own EXTI line number) */

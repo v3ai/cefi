@@ -54,3 +54,7 @@
 #else
 #define PIN_SD_
 #endif
+/* a board without a car in its factory tune: the board part is all of it (board_cfg.h does the same) */
+#ifndef BOARD_TUNE_BOARD
+#define BOARD_TUNE_BOARD(c) BOARD_TUNE_DEFAULTS(c)
+#endif

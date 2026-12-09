@@ -5,6 +5,13 @@
 #include "board_check.h"
 #include "../src/boards/uaefi121/board.h"
 #include "board_check_post.h"
+#include "ce_etype.h"
+
+/* the board's part of the tune without a car, as ce_etype_apply gets it in the firmware */
+static void board_only(ce_cfg *b)
+{
+    BOARD_TUNE_BOARD(b);
+}
 
 void test_board_uaefi121(void)
 {
@@ -65,5 +72,11 @@ void test_board_uaefi121(void)
             static const pin x_pwr = { GPIOE, 10 };
             CHECK(same_pin(p_pwr, x_pwr));
         }
+
+        /* board_configuration_uaefi121.cpp:58 enableSoftwareKnock */
+        EQ(c.knock_on, 1);
+
+        CHECK(ce_etype_apply(&c, 22, board_only));
+        EQ(c.knock_on, 1);
     }
 }
