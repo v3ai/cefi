@@ -93,9 +93,22 @@ void test_board_uaefi_h7(void)
         static ce_cfg c;
         /* rusEFI's calibration points -20 C 18000 ohm, 23.8889 C 2100 ohm, 120 C 100 ohm,
            mV = 5000 R / (R + 4700) (ResistanceFunc inverted): 3965, 1544, 104; the 16-point
-           table is on a 10 C grid, so between its points the curve is a straight line */
+           table is on cefi's default grid (150 130 115 100 90 .. 0 -20 -40 C), so between its
+           points the curve is a straight line */
         ce_cfg_defaults(&c);
         BOARD_TUNE_DEFAULTS(&c);
+        /* every grid point: rusEFI's ThermistorFunc (Steinhart-Hart from the three points
+           above, float) then ResistanceFunc, V = 5000 R / (R + 4700), in mV rounded; computed
+           independently of the committed table and checked here at 150 .. -40 C (221.5 at 90 C: committed as 221) */
+        {
+            static const int mv[16] = { 54, 83, 117, 170, 221, 291, 387, 520, 703, 954, 1290,
+                                        1725, 2255, 2847, 3965, 4649 };
+            int k;
+            for (k = 0; k < 16; k++) {
+                EQ(c.clt_mv[k], mv[k]);
+                EQ(c.iat_mv[k], mv[k]);
+            }
+        }
         EQ(c.tps_v0, 500);
         EQ(c.tps_v1, 3250);
         EQ(ce_interp1(c.clt_mv, c.clt_t, 16, 3965), -200);        /* -20 C: a grid point */
@@ -120,8 +133,8 @@ void test_board_uaefi_h7(void)
     CHECK(sig_ok("CAN3_TX", tx3));
     CHECK(sig_ok("SPI3_SCK", s3k));
     CHECK(sig_ok("SPI3_MISO", s3i));
-    CHECK(sig_ok("I2C_SCL", scl));
-    CHECK(sig_ok("I2C_SDA", sda));
+    CHECK(sig_ok(SIGN(I2C, BOARD_I2C, SCL), scl));
+    CHECK(sig_ok(SIGN(I2C, BOARD_I2C, SDA), sda));
     /* the table lookup itself: a pin of another signal or an unknown name is refused */
     CHECK(!sig_ok("SPI1_SCK", miso));
     CHECK(!sig_ok("CAN1_RX", tx));

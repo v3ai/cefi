@@ -77,7 +77,7 @@ A board whose `plat` file has `h723` on its second line is built with `-DSTM32H7
 | | H743 | H723 |
 |---|---|---|
 | Flash | two banks of 8 x 128 KB | one bank, 1 MB: the tune is sector 7 (0x080E0000), the code gets 896 KB (the linker asserts it) |
-| Burn | bank 2 is erased while bank 1 runs | **the CPU stalls for the erase** (engine interrupts too), as on the F4: burn with the engine stopped |
+| Burn | bank 2 is erased while bank 1 runs | **the CPU stalls for the erase** (engine interrupts too), as on the F4: burn with the engine stopped; the IWDG is stretched to 8 s around the erase (hw_wdg_long) when it is running (not for the boot-time recovery erase, before the watchdog starts); fl_wait times out at 7 s |
 | USB | OTG_FS (USB2) at 0x40080000, AHB1ENR bit 27 | the one OTG, OTG_HS1, at 0x40040000, AHB1ENR bit 25, used with its full-speed PHY on PA11/PA12 (same registers) |
 | D2 SRAM | SRAM1..3 (clock bits 29..31) | SRAM1 + SRAM2 (bits 29, 30), still the 32 KB DMA window at 0x30000000 |
 | ADC3 | knock input | another peripheral, no driver: **no knock** (a board that names PIN_KNOCK is refused at build time). rusEFI has no H723 knock either |

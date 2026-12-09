@@ -49,8 +49,8 @@
    temperatures of cefi's default table, 150 .. -40 C), computed with rusEFI's
    ThermistorFunc::configure / convert float math (the three calibration points come out
    at -19.99998, 23.88889 and 120.00003 C) and V = 5000 * R / (R + 4700) (ResistanceFunc).
-   setTPS1Calibration(100, 650) is 0.5 .. 3.25 V (rusEFI's units are the 10-bit ADC value
-   scaled to 5 V: 100 / 1023 * 5 = 0.49 V; cefi keeps the round 500 / 3250 mV). */
+   setTPS1Calibration(100, 650) is 0.5 .. 3.25 V (rusEFI's tpsMin / tpsMax are tps_limit_t, units of 5 mV
+   (PACK_MULT_RAW_VOLTAGE 0.005), so 100 / 650 are exactly 500 / 3250 mV: an exact translation). */
 #define UAEFI_NTC_MV { 54, 83, 117, 170, 221, 291, 387, 520, 703, 954, 1290, 1725, 2255, \
                        2847, 3965, 4649 }
 #define BOARD_TUNE_DEFAULTS(c) do { \
@@ -144,6 +144,7 @@
    USART2), the 5 V peripheral diagnostic input (DIAG_5VP_PIN = SPI3_MOSI, PC12) */
 #define PIN_VR_THRESH { GPIOD, 14 }
 #define PIN_CAM2      { GPIOE, 13 }
+#define BOARD_I2C     2                      /* I2C2, AF4 */
 #define PIN_I2C_SCL   { GPIOB, 10 }
 #define PIN_I2C_SDA   { GPIOB, 11 }
 /* USART2 by its silicon function (AF7: PD5 = USART2_TX, PD6 = USART2_RX), as

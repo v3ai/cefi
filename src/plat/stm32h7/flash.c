@@ -13,7 +13,9 @@
  *    CPU or the engine interrupts. The H723 has ONE bank: the tune sector is in the same
  *    bank as the code, and any fetch (instruction, literal, vector) that misses the cache
  *    stalls until the erase ends, so fl_wait cannot feed the watchdog in that time. As the
- *    F4 does, the erase there runs with the IWDG stretched to 8 s (hw_wdg_long); the
+ *    F4 does, the erase there runs with the IWDG stretched to 8 s (hw_wdg_long, only once the
+ *    watchdog runs: the boot-time recovery erase happens before hw_wdg_start, with no
+ *    watchdog to stretch); the
  *    programming of a word is short and keeps the normal 250 ms;
  *  - the data cache sits in front of the flash: it is invalidated over the sector after
  *    every erase or program, or a read would return the old contents;

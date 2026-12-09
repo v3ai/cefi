@@ -50,12 +50,19 @@ static const wpin CAN3_TX[] = { WP(GPIOD, 13), WP(GPIOF, 7), WP(GPIOG, 9) };
 /* USART2 (AF7): TX PA2 / PD5, RX PA3 / PD6 */
 static const wpin USART2_TX[] = { WP(GPIOA, 2), WP(GPIOD, 5) };
 static const wpin USART2_RX[] = { WP(GPIOA, 3), WP(GPIOD, 6) };
-static const wpin I2C_SCL[] = { WP(GPIOB, 6), WP(GPIOB, 8), WP(GPIOB, 10), WP(GPIOF, 1),
-                                WP(GPIOH, 4), WP(GPIOH, 7), WP(GPIOH, 11), WP(GPIOD, 12) };
-static const wpin I2C_SDA[] = { WP(GPIOB, 7), WP(GPIOB, 9), WP(GPIOB, 11), WP(GPIOF, 0),
-                                WP(GPIOH, 5), WP(GPIOH, 8), WP(GPIOH, 12), WP(GPIOD, 13) };
+/* I2C (AF4; I2C4 also AF6 on PB6..PB9), per instance: an SCL of one instance with the SDA of another is a typo */
+static const wpin I2C1_SCL[] = { WP(GPIOB, 6), WP(GPIOB, 8) };
+static const wpin I2C1_SDA[] = { WP(GPIOB, 7), WP(GPIOB, 9) };
+static const wpin I2C2_SCL[] = { WP(GPIOB, 10), WP(GPIOF, 1), WP(GPIOH, 4) };
+static const wpin I2C2_SDA[] = { WP(GPIOB, 11), WP(GPIOF, 0), WP(GPIOH, 5) };
+static const wpin I2C3_SCL[] = { WP(GPIOA, 8), WP(GPIOH, 7) };
+static const wpin I2C3_SDA[] = { WP(GPIOC, 9), WP(GPIOH, 8) };
+static const wpin I2C4_SCL[] = { WP(GPIOB, 6), WP(GPIOB, 8), WP(GPIOD, 12), WP(GPIOF, 14),
+                                 WP(GPIOH, 11) };
+static const wpin I2C4_SDA[] = { WP(GPIOB, 7), WP(GPIOB, 9), WP(GPIOD, 13), WP(GPIOF, 15),
+                                 WP(GPIOH, 12) };
 
-/* does the pin carry the named signal ("SPI3_SCK", "CAN1_RX", "I2C_SCL", ...) */
+/* does the pin carry the named signal ("SPI3_SCK", "CAN1_RX", "I2C2_SCL", ...) */
 static int sig_ok(const char *sig, pin p)
 {
     struct { const char *n; const wpin *t; int k; } const tab[] = {
@@ -64,7 +71,8 @@ static int sig_ok(const char *sig, pin p)
         SIG(SPI2_MOSI), SIG(SPI3_SCK), SIG(SPI3_MISO), SIG(SPI3_MOSI), SIG(SPI4_SCK),
         SIG(SPI4_MISO), SIG(SPI4_MOSI), SIG(SPI5_SCK), SIG(SPI5_MISO), SIG(SPI5_MOSI),
         SIG(CAN1_RX), SIG(CAN1_TX), SIG(CAN2_RX), SIG(CAN2_TX), SIG(CAN3_RX), SIG(CAN3_TX),
-        SIG(USART2_TX), SIG(USART2_RX), SIG(I2C_SCL), SIG(I2C_SDA)
+        SIG(USART2_TX), SIG(USART2_RX), SIG(I2C1_SCL), SIG(I2C1_SDA), SIG(I2C2_SCL), SIG(I2C2_SDA),
+        SIG(I2C3_SCL), SIG(I2C3_SDA), SIG(I2C4_SCL), SIG(I2C4_SDA)
 #undef SIG
     };
     int i;

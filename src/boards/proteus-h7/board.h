@@ -90,6 +90,7 @@
 #define PIN_SPI5_MISO { GPIOF, 8 }
 #define PIN_SPI5_MOSI { GPIOF, 9 }
 /* LPS25 barometer on I2C: lps25BaroSensorScl PB10, lps25BaroSensorSda PB11 (I2C2 AF4) */
+#define BOARD_I2C     2                      /* I2C2, AF4 */
 #define PIN_I2C_SCL { GPIOB, 10 }
 #define PIN_I2C_SDA { GPIOB, 11 }
 /* the two VR conditioners' outputs (MAX9926, PROTEUS_VR_1/2); trigger or cam from the tune */

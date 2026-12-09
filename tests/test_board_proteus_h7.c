@@ -55,8 +55,10 @@ void test_board_proteus_h7(void)
         CHECK(sig_ok("SPI5_SCK", s5k));
         CHECK(sig_ok("SPI5_MISO", s5i));
         CHECK(sig_ok("SPI5_MOSI", s5o));
-        CHECK(sig_ok("I2C_SCL", scl));
-        CHECK(sig_ok("I2C_SDA", sda));
+        CHECK(sig_ok(SIGN(I2C, BOARD_I2C, SCL), scl));
+        CHECK(sig_ok(SIGN(I2C, BOARD_I2C, SDA), sda));
+        CHECK(!sig_ok("I2C1_SCL", scl));   /* not the other instance */
+        CHECK(!sig_ok("I2C1_SDA", sda));
     }
     {
         /* the factory tune puts cylinder n on low side n and ignition n */

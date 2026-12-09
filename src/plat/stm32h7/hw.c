@@ -377,29 +377,46 @@ void hw_leds(int run, int comm, int warn, int err)
 }
 
 /* --- independent watchdog: LSI ~32 kHz --- */
+static int wdg_on;                                 /* set once hw_wdg_start has run */
+
+/* wait for the PVU/RVU bits to clear, at most 5 ms. Deviation from the F4 (and a
+   defence): with the IWDG not started the LSI may be off and the update never completes,
+   so the wait must not spin forever */
+static void wdg_wait(void)
+{
+    uint32_t t0 = hw_us();
+
+    while ((IWDG_SR & 3u) && (uint32_t)(hw_us() - t0) < 5000u)
+        ;
+}
+
 static void wdg_set(uint32_t pr, uint32_t rlr)
 {
     IWDG_KR = 0x5555u;
-    while (IWDG_SR & 3u)
-        ;
+    wdg_wait();
     IWDG_PR = pr;
     IWDG_RLR = rlr;
-    while (IWDG_SR & 3u)
-        ;
+    wdg_wait();
     IWDG_KR = 0xAAAAu;
 }
 
 void hw_wdg_start(void)
 {
     IWDG_KR = 0xCCCCu;
+    wdg_on = 1;
     wdg_set(3u, 250u);                             /* /32 -> 1 kHz, 250 ms */
 }
 
 /* the long watchdog for a flash erase that stalls the CPU (the H723: one flash bank, as on
    the F4): on = 8 s (/256, RLR 1000), off = the normal 250 ms. The F4 does the same around
-   its erase (not in rusEFI, which has no such guard) */
+   its erase (not in rusEFI, which has no such guard). Deviation: does nothing before
+   hw_wdg_start. The torn-word recovery of ce_f256_boot erases at boot, before the IWDG
+   runs; writing PR/RLR then would wait on an LSI that is not running (and would not need
+   the stretch anyway: no watchdog is counting) */
 void hw_wdg_long(int on)
 {
+    if (!wdg_on)
+        return;
     if (on)
         wdg_set(6u, 1000u);
     else
