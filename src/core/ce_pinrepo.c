@@ -326,6 +326,8 @@ int ce_outpin_init(ce_outpin *o, const char *msg, p_u16 pin, int mode)
     int pad;
     int ext;
 
+    /* as rusEFI's initPin under EFI_UNIT_TEST (efi_gpio.cpp), where the counter exists */
+    o->toggles = 0;
     if (!ce_pin_valid(r, pin)) {
         return 0;
     }
@@ -358,8 +360,8 @@ int ce_outpin_init(ce_outpin *o, const char *msg, p_u16 pin, int mode)
      * setting it could drive a brief mystery state (potentially dangerous). */
     o->mode = mode;
     ce_outpin_set(o, 0);
-    /* (as rusEFI the toggle counter is not reset: the INITIAL -> 0 change of the default
-     * state counts, so a freshly initialised pin has pinToggleCounter 1) */
+    /* (the INITIAL -> 0 change of the default state counts, so a freshly initialised pin
+     * has pinToggleCounter 1, as in rusEFI) */
     pad = (mode == CE_OM_DEFAULT || mode == CE_OM_INVERTED) ? CE_PAD_OUTPUT_PUSHPULL
                                                            : CE_PAD_OUTPUT_OPENDRAIN;
     ce_pin_set_pad_mode_noclaim(r, pin, pad);

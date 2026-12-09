@@ -305,10 +305,12 @@ static void test_ign(void)
     int ik = KEY - CE_PIN_ONCHIP_FIRST;
 
     ce_pinrepo_init(&repo, 0, 0);
-    in.digital_pin = CE_PIN_UNASSIGNED;
-    in.digital_mode = CE_PI_DEFAULT;
-    in.has_key_sensor = 0;
-    in.key_volts = 0.0f;
+    in.batt_volts = 5.0f;
+    ce_ign_in_defaults(&in);
+    EQ(in.digital_pin, CE_PIN_UNASSIGNED);
+    EQ(in.digital_mode, CE_PI_DEFAULT);
+    EQ(in.has_key_sensor, 0);
+    CHECK(!ce_ign_voltage(&repo, &in));             /* no battery voltage: no ignition */
     in.batt_volts = 12.0f;
     /* battery voltage above 6 V */
     CHECK(ce_ign_voltage(&repo, &in));

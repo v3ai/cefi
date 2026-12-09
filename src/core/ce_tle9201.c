@@ -78,6 +78,9 @@ void ce_tle9201_poll(ce_tle9201 *c, p_u32 now_ms, int ign_voltage)
 {
     p_u8 diag = 0, rev = 0;
 
+    /* Deviations from rusEFI's Tle9201 thread: (1) it sleeps 100 ms before the first
+     * read, cefi reads on the first poll; (2) its diagOkCounter is one static shared by
+     * all chips, here one per chip. */
     if (c->state != CE_TLE9201_READY) {
         return;     /* DISABLED or FAILED */
     }

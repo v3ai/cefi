@@ -717,8 +717,29 @@ static void test_stepdir(void)
     }
 }
 
+/* rusEFI's defaults (default_base_engine.cpp) */
+static void test_defaults(void)
+{
+    ce_stepper_cfg sc;
+    ce_dualhb_cfg hc;
+
+    sc.force_parking_every_restart = 0;
+    sc.parking_extra_steps_pct = 7;
+    ce_stepper_cfg_defaults(&sc);
+    EQ(sc.force_parking_every_restart, 1);
+    EQ(sc.parking_extra_steps_pct, 0);
+    EQ(CE_STEPPER_DEFAULT_TOTAL_STEPS, 200);
+    CHECK(feq(CE_STEPPER_DEFAULT_REACTION_MS, 3.0f));
+    hc.num_micro_steps = 4; hc.max_duty_pct = 50; hc.min_duty_pct = 20;
+    ce_dualhb_cfg_defaults(&hc);
+    EQ(hc.num_micro_steps, 0);
+    EQ(hc.max_duty_pct, 0);
+    EQ(hc.min_duty_pct, 0);
+}
+
 void test_stepper(void)
 {
+    test_defaults();
     test_ignore_small();
     test_hbridge_idle();
     test_initial_position();

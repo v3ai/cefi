@@ -87,6 +87,10 @@ typedef struct ce_ign_in {
     float batt_volts;           /* BatteryVoltage, 0 if failed */
 } ce_ign_in;
 
+/* rusEFI defaults: ignitionKeyDigitalPin unassigned, mode CE_PI_DEFAULT, no key sensor,
+ * no battery voltage */
+void ce_ign_in_defaults(ce_ign_in *in);
+
 /* isIgnVoltage: key pin if configured, else key voltage sensor, else battery voltage,
  * above 6 V. repo may be NULL (no digital pin). */
 p_bool ce_ign_voltage(ce_pinrepo *repo, const ce_ign_in *in);

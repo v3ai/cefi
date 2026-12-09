@@ -80,6 +80,8 @@ void ce_debounce_init(ce_debounce *d, ce_debounce_list *list, ce_pinrepo *repo,
         d->next = list->first;
         list->first = d;
     }
+    /* Deviation: rusEFI resets timeLast and storedValue here only under EFI_UNIT_TEST;
+     * cefi always does (a re-init after a configuration change starts from a clean state). */
     ce_dtimer_init(&d->time_last);
     d->stored_value = 0;
     d->threshold_us = threshold_ms * 1000UL;
@@ -227,4 +229,13 @@ p_bool ce_ign_gate_have_voltage(ce_ign_gate *g, int with_voltage)
         }
     }
     return with_voltage ? P_TRUE : P_FALSE;
+}
+
+void ce_ign_in_defaults(ce_ign_in *in)
+{
+    in->digital_pin = CE_PIN_UNASSIGNED;
+    in->digital_mode = CE_PI_DEFAULT;
+    in->has_key_sensor = 0;
+    in->key_volts = 0.0f;
+    in->batt_volts = 0.0f;
 }

@@ -8,7 +8,8 @@
  * frequency of setPadPWM is ignored, as in rusEFI. The driver thread (init, then ping
  * every 100 ms, push changed outputs) is ce_pca9685_poll(). I2C frames: register write
  * {reg, value}, burst write {LEDn_ON_L, on_l, on_h, off_l, off_h} (auto-increment),
- * register read as write {reg} then read 1 byte (repeated start). */
+ * register read as write {reg} then read 1 byte (STOP
+ * between on the bit-banged bus, repeated start on hardware I2C). */
 #ifndef CE_PCA9685_H
 #define CE_PCA9685_H
 
@@ -59,6 +60,11 @@ typedef struct ce_pca9685 {
     int timer_set;
     int more;                   /* an output update is continuing on the next poll */
 } ce_pca9685;
+
+/* rusEFI has no code defaults (all tune fields 0: no bus, address 0, chip default
+ * frequency, push-pull, not inverted); ce_pca9685_add refuses this until i2c_bus and
+ * i2c_addr are set. */
+void ce_pca9685_cfg_defaults(ce_pca9685_cfg *c);
 
 /* pca9685_add(base, index, cfg): -1 for a bad config, -13 if already added, else the
  * registration result (the chip base). The pin names are "LED0".."LED15". */

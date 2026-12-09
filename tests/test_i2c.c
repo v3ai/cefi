@@ -510,6 +510,62 @@ static void test_mgr(void)
     ce_i2c_stop(&m, 7);
 }
 
+/* initI2cModules / stopI2cModules and the config defaults */
+static void test_mgr_modules(void)
+{
+    static mgr_env env;
+    ce_pinrepo repo;
+    ce_i2c_mgr m;
+    ce_i2c_cfg c;
+    ce_pca9685_cfg pc;
+    int changed[4];
+    p_u16 p1 = (p_u16)(CE_PIN_ONCHIP_FIRST + 8), p2 = (p_u16)(CE_PIN_ONCHIP_FIRST + 9);
+
+    ce_i2c_cfg_defaults(&c);
+    EQ(c.enabled, 0);
+    EQ(c.scl, CE_PIN_UNASSIGNED);
+    EQ(c.sda, CE_PIN_UNASSIGNED);
+    EQ(c.speed, CE_I2C_SPEED_400K);
+    ce_pca9685_cfg_defaults(&pc);
+    EQ(pc.inverted, 0);
+    EQ(pc.od, 0);
+    EQ(pc.i2c_bus, CE_I2C_NONE);
+    EQ(pc.i2c_addr, 0);
+    EQ(pc.pwm_freq, 0);
+
+    memset(&env, 0, sizeof(env));
+    ce_pinrepo_init(&repo, 0, 0);
+    ce_i2c_mgr_init(&m, &repo);
+    m.ctx = &env;
+    m.hw_start = env_hw_start;          /* hw_ok 0: always the bit-bang fallback */
+    m.bb_hw = env_bb_hw;
+    /* bus 1: enabled, valid pins; bus 2: enabled, pins unassigned; bus 3: pins, disabled */
+    m.cfg[1].enabled = 1;
+    m.cfg[1].scl = p1;
+    m.cfg[1].sda = p2;
+    m.cfg[2].enabled = 1;
+    m.cfg[3].scl = (p_u16)(CE_PIN_ONCHIP_FIRST + 10);
+    m.cfg[3].sda = (p_u16)(CE_PIN_ONCHIP_FIRST + 11);
+    ce_i2c_init_modules(&m);
+    CHECK(ce_i2c_get_bus(&m, 1) != 0);
+    CHECK(ce_i2c_get_bus(&m, 2) == 0);
+    CHECK(ce_i2c_get_bus(&m, 3) == 0);
+    CHECK(ce_i2c_get_bus(&m, 4) == 0);
+    CHECK(ce_pin_owner(&repo, p1) != 0);
+    CHECK(ce_pin_owner(&repo, (p_u16)(CE_PIN_ONCHIP_FIRST + 10)) == 0);
+
+    /* only the changed buses are stopped */
+    changed[0] = 0; changed[1] = 1; changed[2] = 1; changed[3] = 0;
+    ce_i2c_stop_modules(&m, changed);
+    CHECK(ce_i2c_get_bus(&m, 1) != 0);
+    CHECK(ce_pin_owner(&repo, p1) != 0);
+    changed[0] = 1; changed[1] = 0; changed[2] = 0; changed[3] = 0;
+    ce_i2c_stop_modules(&m, changed);
+    CHECK(ce_i2c_get_bus(&m, 1) == 0);
+    CHECK(ce_pin_owner(&repo, p1) == 0);
+    CHECK(ce_pin_owner(&repo, p2) == 0);
+}
+
 /* ---- PCA9685 ---- */
 
 /* A PCA9685 register-level model on top of a bus-op level fake: it records exactly what the
@@ -593,6 +649,33 @@ static void pca_poll_all(ce_pca9685 *c, p_u32 now)
     while (c->more && guard++ < 32) {
         ce_pca9685_poll(c, now);
     }
+}
+
+/* a re-init while a chunked update runs drops the update and starts over with the chip init */
+static void test_pca_reinit(void)
+{
+    pca_bus pb;
+    ce_pca9685 pc;
+    ce_pca9685_cfg cfg;
+    ce_gpio_hub hub;
+
+    pb_setup(&pb);
+    ce_gpio_hub_init(&hub);
+    memset(&pc, 0, sizeof(pc));
+    ce_pca9685_cfg_defaults(&cfg);
+    cfg.i2c_bus = CE_I2C_BUS_1;
+    cfg.i2c_addr = 0x40;
+    cfg.pwm_freq = 200;
+    EQ(ce_pca9685_add(&pc, &hub, CE_PIN_EXTIOCHIP_0_IO_1, &cfg), CE_PIN_EXTIOCHIP_0_IO_1);
+    ce_pca9685_set_bus(&pc, &pb.bus);
+    EQ(ce_gpio_init_all(&hub), 16);
+    ce_pca9685_poll(&pc, 0);
+    EQ(pc.more, 1);
+    EQ(pc.chip.init(pc.chip.ctx), 0);
+    EQ(pc.more, 0);
+    EQ(pc.chip.need_init, 1);
+    ce_pca9685_poll(&pc, 1);
+    EQ(pc.chip.init_cnt, 2);            /* the chip was initialised again */
 }
 
 static void test_pca9685(void)
@@ -820,5 +903,7 @@ void test_i2c(void)
     test_write_nack();
     test_bb_frames();
     test_mgr();
+    test_mgr_modules();
+    test_pca_reinit();
     test_pca9685();
 }

@@ -194,7 +194,9 @@ static int hb_step(void *ctx, int positive, p_u32 now_us)
             if (!positive) {
                 incr = -incr;
             }
-            h->phase = (p_u8)(((int)h->phase + incr) & TABLE_SIZE_MASK);
+            /* unsigned arithmetic: incr may be negative (table size is added first) */
+            h->phase = (p_u8)(((unsigned)h->phase + (unsigned)(TABLE_SIZE_MASK + 1) +
+                               (unsigned)incr) & (unsigned)TABLE_SIZE_MASK);
             (void)hb_update(h, duty_mult);
             h->stage = HB_MICRO_WAIT;
             break;
@@ -430,4 +432,17 @@ int ce_stepper_iterate(ce_stepper *m, const ce_stepper_env *env, p_u32 now_us)
             return 1;
         }
     }
+}
+
+void ce_dualhb_cfg_defaults(ce_dualhb_cfg *c)
+{
+    c->num_micro_steps = 0;
+    c->max_duty_pct = 0;
+    c->min_duty_pct = 0;
+}
+
+void ce_stepper_cfg_defaults(ce_stepper_cfg *c)
+{
+    c->force_parking_every_restart = 1;
+    c->parking_extra_steps_pct = 0;
 }

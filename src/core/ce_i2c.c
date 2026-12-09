@@ -299,10 +299,7 @@ void ce_i2c_mgr_init(ce_i2c_mgr *m, ce_pinrepo *repo)
         m->bb[i].repo = 0;
     }
     for (i = 0; i < 1 + CE_I2C_BUS_COUNT; i++) {
-        m->cfg[i].enabled = 0;
-        m->cfg[i].scl = CE_PIN_UNASSIGNED;
-        m->cfg[i].sda = CE_PIN_UNASSIGNED;
-        m->cfg[i].speed = CE_I2C_SPEED_400K;
+        ce_i2c_cfg_defaults(&m->cfg[i]);
     }
     m->repo = repo;
     m->hw_start = 0;
@@ -421,4 +418,12 @@ ce_i2c_bus *ce_i2c_get_bus_pins(ce_i2c_mgr *m, p_u16 scl, p_u16 sda)
         }
     }
     return 0;
+}
+
+void ce_i2c_cfg_defaults(ce_i2c_cfg *c)
+{
+    c->enabled = 0;
+    c->scl = CE_PIN_UNASSIGNED;
+    c->sda = CE_PIN_UNASSIGNED;
+    c->speed = CE_I2C_SPEED_400K;
 }

@@ -148,6 +148,18 @@ int ce_gpio_unregister(ce_gpio_hub *h, p_u16 base)
     if (s->base != base) {
         return -106;
     }
+    /* Deviation (rusEFI bug): an external PWM that points at the freed slot would call
+     * through a NULL chip, or drive whatever chip is registered there next; free it. */
+    {
+        int idx = (int)(s - h->slots);
+        int i;
+
+        for (i = 0; i < CE_GPIO_MAX_PWMS; i++) {
+            if (h->pwms[i].slot == idx) {
+                h->pwms[i].slot = -1;
+            }
+        }
+    }
     s->name = 0;
     s->chip = 0;
     s->base = CE_PIN_UNASSIGNED;
@@ -268,7 +280,11 @@ int ce_gpio_get_diag(ce_gpio_hub *h, p_u16 pin)
 
 static ce_gpio_slot *pwm_slot(const ce_gpio_pwm *p)
 {
-    return p->slot >= 0 ? &p->hub->slots[p->slot] : 0;
+    /* a slot whose chip was unregistered counts as unused (see ce_gpio_unregister) */
+    if (p->slot < 0 || !p->hub->slots[p->slot].chip) {
+        return 0;
+    }
+    return &p->hub->slots[p->slot];
 }
 
 static int pwm_call(ce_gpio_slot *s, unsigned pin, float f, float d)

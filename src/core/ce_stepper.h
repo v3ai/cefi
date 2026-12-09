@@ -83,6 +83,10 @@ typedef struct ce_dualhb {
     ce_steppause pause;
 } ce_dualhb;
 
+/* rusEFI's defaults (stepperNumMicroSteps etc. have none in default_base_engine.cpp, so
+ * they are 0: full steps, duty 0 %). Set the duties before using micro-steps. */
+void ce_dualhb_cfg_defaults(ce_dualhb_cfg *c);
+
 /* DualHBridgeStepper::initialize; -1 on rusEFI's "Invalid Stepping Mode" (more than 8
  * micro-steps) */
 int ce_dualhb_init(ce_dualhb *h, ce_dcmotor *motor_a, ce_dcmotor *motor_b,
@@ -99,6 +103,13 @@ typedef struct ce_stepper_cfg {
     int force_parking_every_restart;    /* stepperForceParkingEveryRestart */
     int parking_extra_steps_pct;        /* stepperParkingExtraSteps, % */
 } ce_stepper_cfg;
+
+/* default_base_engine.cpp: stepperForceParkingEveryRestart = true,
+ * stepperParkingExtraSteps = 0 (not set there). The other defaults of the idle stepper,
+ * for the caller of ce_stepper_init / ce_stepdir_init / ce_dualhb_init: */
+#define CE_STEPPER_DEFAULT_TOTAL_STEPS  200    /* idleStepperTotalSteps */
+#define CE_STEPPER_DEFAULT_REACTION_MS  3.0f   /* idleStepperReactionTime, ms */
+void ce_stepper_cfg_defaults(ce_stepper_cfg *c);
 
 /* backup RAM for the position that survives a restart */
 typedef struct ce_stepper_store {

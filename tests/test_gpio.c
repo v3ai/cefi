@@ -753,6 +753,10 @@ static void test_smartcs(void)
     ce_smartcs cs, cs2, cs3;
 
     ce_pinrepo_init(&repo, 0, 0);
+    /* a ce_smartcs must be zeroed before its first start (see ce_smartgpio.h) */
+    memset(&cs, 0, sizeof(cs));
+    memset(&cs2, 0, sizeof(cs2));
+    memset(&cs3, 0, sizeof(cs3));
     /* default mode: not selected = pin high */
     ce_smartcs_start(&cs, &repo, "tle8888 CS", PIN_A6, CE_OM_DEFAULT);
     CHECK(ce_pin_read(&repo, PIN_A6));
@@ -764,6 +768,17 @@ static void test_smartcs(void)
     ce_smartcs_start(&cs3, &repo, "tle6240 CS", CE_PIN_UNASSIGNED, CE_OM_DEFAULT);
     EQ(cs3.pin.pin, CE_PIN_UNASSIGNED);
     EQ(repo.err.count, 0);
+    /* a second start on the same pin without stop keeps the claim: no error */
+    ce_smartcs_start(&cs, &repo, "tle8888 CS", PIN_A6, CE_OM_DEFAULT);
+    EQ(repo.err.count, 0);
+    CHECK(strcmp(ce_pin_owner(&repo, PIN_A6), "tle8888 CS") == 0);
+    /* a start on another pin without stop is a reassignment (rusEFI firmwareError) */
+    ce_smartcs_start(&cs, &repo, "tle8888 CS", PIN_A6 + 1, CE_OM_DEFAULT);
+    EQ(repo.err.count, 1);
+    EQ(repo.err.last_code, CE_ERR_PIN_REASSIGN);
+    CHECK(ce_pin_owner(&repo, PIN_A6 + 1) == 0);
+    EQ(cs.pin.pin, PIN_A6);
+    repo.err.count = 0;
     ce_smartcs_stop(&cs);
     CHECK(ce_pin_owner(&repo, PIN_A6) == 0);
     ce_smartcs_stop(&cs2);
@@ -774,8 +789,111 @@ static void test_smartcs(void)
     EQ(repo.err.count, 1);
 }
 
+/* the toggle counter restarts at init (rusEFI initPin under EFI_UNIT_TEST) */
+static void test_toggles_reinit(void)
+{
+    ce_pinrepo repo;
+    ce_outpin o;
+
+    ce_pinrepo_init(&repo, 0, 0);
+    ce_outpin_zero(&o, &repo);
+    EQ(ce_outpin_init(&o, "t", PIN_A6, CE_OM_DEFAULT), 0);
+    EQ(o.toggles, 1);
+    ce_outpin_set(&o, 1);
+    ce_outpin_set(&o, 0);
+    ce_outpin_set(&o, 1);
+    EQ(o.toggles, 4);
+    EQ(ce_outpin_init(&o, "t", PIN_A6, CE_OM_DEFAULT), 0);
+    EQ(o.toggles, 1);
+}
+
+/* the startup self-check: an on-chip push-pull pin must read back as logical 0 */
+typedef struct hwv { int level; } hwv;
+static int hwv_read(void *ctx, p_u16 pin)
+{
+    (void)pin;
+    return ((hwv *)ctx)->level;
+}
+
+static void test_hw_validation(void)
+{
+    ce_pinrepo repo;
+    ce_pin_hw hw;
+    hwv v;
+    ce_outpin o;
+
+    v.level = 1;
+    hw.ctx = &v;
+    hw.set_mode = 0;
+    hw.write = 0;
+    hw.read = hwv_read;
+    /* push-pull reading back 1: fails, no owner */
+    ce_pinrepo_init(&repo, 0, &hw);
+    ce_outpin_zero(&o, &repo);
+    EQ(ce_outpin_init(&o, "t", PIN_A6, CE_OM_DEFAULT), -5);
+    EQ(repo.err.last_code, CE_ERR_HW_VALIDATION);
+    EQ(repo.err.count, 1);
+    CHECK(ce_pin_owner(&repo, PIN_A6) == 0);
+    EQ(o.pin, CE_PIN_UNASSIGNED);
+    /* inverted: electrical 1 is logical 0, passes */
+    ce_pinrepo_init(&repo, 0, &hw);
+    ce_outpin_zero(&o, &repo);
+    EQ(ce_outpin_init(&o, "t", PIN_A6, CE_OM_INVERTED), 0);
+    EQ(repo.err.count, 0);
+    CHECK(ce_pin_owner(&repo, PIN_A6) != 0);
+    /* open drain is not checked */
+    ce_pinrepo_init(&repo, 0, &hw);
+    ce_outpin_zero(&o, &repo);
+    EQ(ce_outpin_init(&o, "t", PIN_A6, CE_OM_OPENDRAIN), 0);
+    EQ(repo.err.count, 0);
+    /* reading 0: push-pull passes */
+    v.level = 0;
+    ce_pinrepo_init(&repo, 0, &hw);
+    ce_outpin_zero(&o, &repo);
+    EQ(ce_outpin_init(&o, "t", PIN_A6, CE_OM_DEFAULT), 0);
+    EQ(repo.err.count, 0);
+}
+
+/* unregistering a chip frees the external PWMs that point at it */
+static void test_pwm_unregister(void)
+{
+    ce_gpio_hub hub;
+    ce_gpio_chip chip, chip2;
+    rec_pwm r, r2;
+    ce_gpio_pwm *pwm;
+    int calls;
+
+    ce_gpio_hub_init(&hub);
+    chip_zero(&chip);
+    chip.ctx = &r;
+    chip.init = rec_init;
+    chip.set_pad_pwm = rec_pwm_fn;
+    r.last_f = 0.0f; r.last_d = 0.0f; r.calls = 0; r.bad_pin = 0; r.max_f = 0.0f;
+    EQ(ce_gpio_register(&hub, CE_PIN_HBRIDGE_1_OUT, "H-bridge", &chip, 1), CE_PIN_HBRIDGE_1_OUT);
+    EQ(ce_gpio_init_all(&hub), 1);
+    pwm = ce_gpio_try_init_pwm(&hub, "lua", CE_PIN_HBRIDGE_1_OUT, 100.0f, 0.5f);
+    CHECK(pwm != 0);
+    EQ(ce_gpio_unregister(&hub, CE_PIN_HBRIDGE_1_OUT), 0);
+    /* no crash, no call */
+    calls = r.calls;
+    ce_gpio_pwm_set_duty(pwm, 0.2f);
+    CHECK(!ce_gpio_pwm_set_frequency(pwm, 200.0f));
+    EQ(r.calls, calls);
+    /* a new chip in the same slot is not driven by the old PWM */
+    chip2 = chip;
+    chip2.ctx = &r2;
+    r2 = r;
+    r2.calls = 0;
+    EQ(ce_gpio_register(&hub, CE_PIN_HBRIDGE_1_OUT, "other", &chip2, 1), CE_PIN_HBRIDGE_1_OUT);
+    ce_gpio_pwm_set_duty(pwm, 0.3f);
+    EQ(r2.calls, 0);
+}
+
 void test_gpio(void)
 {
+    test_toggles_reinit();
+    test_hw_validation();
+    test_pwm_unregister();
     test_gpioext();
     test_register_errors();
     test_ext_pwm();

@@ -5,10 +5,11 @@
 
 void ce_smartcs_start(ce_smartcs *cs, ce_pinrepo *repo, const char *name, p_u16 pin, int mode)
 {
-    /* a second start without stop (configuration reload on the same pin) keeps the claim:
-     * zeroing would forget it and report the pin as used by itself. (The object must be
-     * zeroed once, before the first start: ce_smartcs is a ce_outpin.) */
-    if (!(cs->pin.repo == repo && cs->pin.pin == pin && pin != CE_PIN_UNASSIGNED)) {
+    /* A second start without stop keeps the object: zeroing would forget the claim and
+     * report the pin as used by itself. A start on a different pin then gets
+     * CE_ERR_PIN_REASSIGN from ce_outpin_init (rusEFI: "already assigned, cannot
+     * reassign"). The object must be zeroed once, before the first start. */
+    if (cs->pin.repo != repo) {
         ce_outpin_zero(&cs->pin, repo);
     }
     (void)ce_outpin_init(&cs->pin, name, pin, mode);

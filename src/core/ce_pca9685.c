@@ -227,6 +227,7 @@ static int pc_init(void *ctx)
     }
     p->chip.need_init = 1;      /* force init from the driver */
     p->timer_set = 0;
+    p->more = 0;        /* drop a chunked update in progress: the next poll re-inits */
     return 0;
 }
 
@@ -332,4 +333,13 @@ void ce_pca9685_poll(ce_pca9685 *p, p_u32 now_ms)
     } else {
         p->chip.alive_cnt++;
     }
+}
+
+void ce_pca9685_cfg_defaults(ce_pca9685_cfg *c)
+{
+    c->inverted = 0;
+    c->od = 0;
+    c->i2c_bus = 0;
+    c->i2c_addr = 0;
+    c->pwm_freq = 0;
 }
