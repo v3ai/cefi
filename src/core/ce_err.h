@@ -133,6 +133,9 @@ void ce_err_clear(ce_err *e, ce_err_backup *backup);
 void ce_err_init(ce_err *e, ce_err_backup *backup, int reset_cause, p_bool rethrow_hard_fault);
 /* errorHandlerIsStartFromError */
 p_bool ce_err_start_from_error(const ce_err *e);
+/* Deviation (cefi): true only if the last run was a crash: hard fault, panic, firmware error
+   or a watchdog reset; a deliberate reboot (cookie REBOOT) is not. Drives the warning LED. */
+p_bool ce_err_last_was_crash(const ce_err *e);
 /* errorHandlerRaiseWatchdogResetError: after the hardware is up, before the SD card report */
 void ce_err_raise_watchdog(ce_err *e);
 

@@ -737,6 +737,7 @@ static void test_backup_ram(void)
     ce_err_clear(&err, &backup);
     ce_err_init(&err, &backup, CE_RESET_IWDG, P_FALSE);
     CHECK(ce_err_start_from_error(&err));
+    CHECK(ce_err_last_was_crash(&err));                               /* hard fault + IWDG */
     EQ(err.boot_count, 1);
     EQ(backup.err.cookie, 0);                                         /* cleared in backup RAM */
     EQ(backup.boot_count, 2);
@@ -814,12 +815,15 @@ static void test_backup_ram(void)
     ce_err_report(&err, rep_line, NULL);
     CHECK(rep_has("Last error type Deliberate reboot"));
     CHECK(rep_has("Deliberate reboot: jump to DFU bootloader"));
+    CHECK(ce_err_start_from_error(&err));
+    CHECK(!ce_err_last_was_crash(&err));                              /* no warning LED after a reboot */
     ce_err_log_panic(&backup, "assert text", "ce_x.c", 77, stack_words, 0x20000D00u);
     ce_err_clear(&err, &backup);
     ce_err_init(&err, &backup, CE_RESET_SOFT, P_FALSE);
     nrep = 0;
     ce_err_report(&err, rep_line, NULL);
     CHECK(rep_has("Last error type ChibiOS panic"));
+    CHECK(ce_err_last_was_crash(&err));
     CHECK(rep_has("msg assert text"));
     CHECK(rep_has("file ce_x.c"));
     CHECK(rep_has("line 77"));

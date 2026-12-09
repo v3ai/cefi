@@ -422,7 +422,7 @@ int main(void)
        callback once, and nothing in cefi latches on it. */
     {
         const ce_err *fe = hw_fault_init(0);
-        fault_seen = (ce_err_start_from_error(fe) || fe->watchdog_detected) ? 1 : 0;
+        fault_seen = ce_err_last_was_crash(fe) ? 1 : 0   /* not a deliberate reboot / DFU jump */;
     }
     hw_init();
     hw_periph_init();

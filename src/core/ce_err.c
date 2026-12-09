@@ -262,6 +262,14 @@ p_bool ce_err_start_from_error(const ce_err *e)
     return e->last.cookie != CE_ERR_COOKIE_NONE ? P_TRUE : P_FALSE;
 }
 
+p_bool ce_err_last_was_crash(const ce_err *e)
+{
+    if (e->last.cookie == CE_ERR_COOKIE_HARDFAULT || e->last.cookie == CE_ERR_COOKIE_PANIC
+        || e->last.cookie == CE_ERR_COOKIE_FIRMWARE || e->watchdog_detected)
+        return P_TRUE;
+    return P_FALSE;
+}
+
 void ce_err_raise_watchdog(ce_err *e)
 {
     if (!e->watchdog_detected)

@@ -115,6 +115,16 @@ static void test_strings(void)
     CHECK(strcmp(buf, "7") == 0);
     (void)ce_fmt_fixed(buf, sizeof(buf), 0.004f, 2);
     CHECK(strcmp(buf, "0.00") == 0);
+    (void)ce_fmt_fixed(buf, sizeof(buf), 3000.0f, 6);
+    CHECK(strcmp(buf, "3000.000000") == 0);
+    (void)ce_fmt_fixed(buf, sizeof(buf), 1999999.0f, 6);
+    CHECK(strcmp(buf, "1999999.000000") == 0);
+    (void)ce_fmt_fixed(buf, sizeof(buf), 0.9999999f, 6);
+    CHECK(strcmp(buf, "1.000000") == 0);                    /* the fraction carries into the integer part */
+    (void)ce_fmt_fixed(buf, sizeof(buf), -0.0000001f, 6);
+    CHECK(strcmp(buf, "0.000000") == 0);                    /* no minus sign on a zero */
+    (void)ce_fmt_fixed(buf, sizeof(buf), 2500000.0f, 2);
+    CHECK(strcmp(buf, "big") == 0);
 }
 
 /* ---- the console ---- */
@@ -412,6 +422,8 @@ static void test_settings(void)
         EQ(fp[8], 7);
         CHECK(ce_con_get_value(&c2, "big32", &v));          /* 0xFFFFFFFF, read unsigned */
         CHECK(v > 4.0e9f);
+        CHECK(ce_con_set_value(&c2, "big32", 3000000000.0f));   /* documented cap: 2^31-1 */
+        EQ(fp[12], 0xFF); EQ(fp[13], 0xFF); EQ(fp[14], 0xFF); EQ(fp[15], 0x7F);
     }
 
     /* the other standard commands */

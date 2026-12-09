@@ -327,7 +327,7 @@ int ce_snprintf(char *buf, size_t size, const char *fmt, ...)
 int ce_fmt_fixed(char *buf, size_t size, float v, int dec)
 {
     static const long pow10[7] = { 1L, 10L, 100L, 1000L, 10000L, 100000L, 1000000L };
-    long scale, scaled, ip, fp;
+    long scale, ip, fp;
     p_bool neg;
     if (dec < 0)
         dec = 0;
@@ -349,13 +349,12 @@ int ce_fmt_fixed(char *buf, size_t size, float v, int dec)
             ip++;
             fp -= scale;
         }
-        scaled = ip * scale + fp;                /* zero test below */
     }
     {
         char tmp[32];
         int k, p = 0;
         long m = fp;
-        if (neg && scaled != 0)
+        if (neg && (ip != 0 || fp != 0)   /* no ip*scale: it would overflow a 32-bit long */)
             tmp[p++] = '-';
         p += ce_snprintf(tmp + p, sizeof(tmp) - (size_t)p, "%ld", ip);
         if (dec > 0) {

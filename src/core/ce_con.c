@@ -583,6 +583,8 @@ static void store_raw(const ce_field *f, unsigned char *p, long raw)
         p_store_u32le(p, (p_u32)((unsigned long)raw & 0xFFFFFFFFul));
 }
 
+/* Deviation: a U32 field is set only up to 2147483647 (the conversion of the value saturates
+   at 2^31-1); get reads the full unsigned range. */
 static p_bool raw_range(const ce_field *f, long *lo, long *hi)
 {
     switch (f->type[0]) {
