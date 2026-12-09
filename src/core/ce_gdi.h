@@ -55,7 +55,8 @@ void ce_gdi_pt2001_cfg(const ce_gdi_cfg *c, ce_pt2001_cfg *out);
 
 /* ---- the module's alive frame and the GdiComms limp */
 typedef struct ce_gdi_comms {
-    p_u32 last_ms;              /* externalGdiCanBusComms: the last alive frame (0 = boot) */
+    p_u32 last_ms;              /* externalGdiCanBusComms: the last alive frame */
+    int   seen;                 /* an alive frame was received since boot */
 } ce_gdi_comms;
 
 void ce_gdi_comms_init(ce_gdi_comms *g);
@@ -131,6 +132,8 @@ void ce_gdi_flow_defaults(ce_gdi_flow_cfg *c);
 float ce_gdi_mass_comp(const ce_gdi_flow_cfg *c, p_bool fp_ok, float fp_kpa, float mass_g);
 /* the linearization table: the pulse width in ms straight from pressure and mass.
    fp_ok false: the reference pressure is used (fuelReferencePressure). */
+/* the mass compensation axes strictly increasing (engine_controller.cpp, isGdiEngine) */
+p_bool ce_gdi_flow_validate(const ce_gdi_flow_cfg *c);
 float ce_gdi_flow_lin_ms(const ce_gdi_flow_cfg *c, p_bool fp_ok, float fp_kpa, float ref_kpa,
                          float mass_g);
 

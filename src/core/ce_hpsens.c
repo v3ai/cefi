@@ -139,11 +139,11 @@ void ce_hpsens_gm_read(const unsigned char nibbles[7], int *stat, int *sig0, int
     *stat = (int)nibbles[0];
 }
 
-int ce_hpsens_gm_pressure(int sig0, int sig1)
+long ce_hpsens_gm_pressure(long sig0, long sig1)
 {
     /* Signals are close but not identical. Sig0 about 197..198 at 1 atm and 282 at
        1000 kPa (9.86 atm); Sig1 about 202..203 and 283: 84..85 and 80..81 units for
        8.86 atm. Measurements are not ideal, so rusEFI ASSUMES 10 units per atm. In
        0.001 atm. The sum is always even-multiplied by 100, so the division is exact. */
-    return ((sig0 - 198 + 10 + sig1 - 202 + 10) * 100 / 2);
+    return ((sig0 - 198L + 10L + sig1 - 202L + 10L) * 100L / 2L);
 }

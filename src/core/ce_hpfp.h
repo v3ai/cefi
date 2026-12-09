@@ -26,6 +26,22 @@ P_BEGIN_DECLS
 #define CE_HPFP_COMP_SIZE         10   /* HPFP_COMPENSATION_SIZE (load axis) */
 #define CE_HPFP_COMP_RPM_SIZE     10   /* HPFP_COMPENSATION_RPM_SIZE */
 
+/* WIRING CONTRACT for the platform:
+ *  - ce_hpfp_fast() (5 ms task) and ce_hpfp_event() (angle scheduler, ISR/scheduler
+ *    context) read and write the same ce_hpfp. This relies on aligned 32-bit float/int
+ *    stores being atomic, and on h->running being set only before the event chain starts.
+ *    Fields shared with the event context: running, lobe_index, activation_phase,
+ *    deactivation_phase, deadangle, and the controller's output/target state.
+ *  - After the first event, h->running stays 1 and only the event chain continues. The
+ *    platform must never drop the pending HPFP event (rusEFI's TriggerScheduler keeps it
+ *    pending); if it does (stop, desync, reschedule), it must clear h->running so the next
+ *    ce_hpfp_fast() restarts the chain. rusEFI's m_running is volatile.
+ *  - GDI also needs: a cam sync requirement for ignition (limp_manager.cpp criticalError
+ *    "For GDI please configure CAM and require sync for ignition") and the setGDIFueling
+ *    preset (sequential injection, IPT_High, ICM_SensedRailPressure, reference 10000 kPa,
+ *    0.2 ms lag, injectionPhase -200), to be done with the tune page work.
+ */
+
 /* hpfp_cam_e: which cam drives the pump (its VVT position shifts the lobes) */
 #define CE_HPFP_CAM_NONE 0
 #define CE_HPFP_CAM_IN1  1
@@ -113,6 +129,16 @@ typedef struct ce_hpfp {
    as the flat array table[row * nx + col]. Also used by ce_gdi.c. */
 float ce_hpfp_interp3(const float *table, const float *ybins, int ny, float y, const float *xbins,
                       int nx, float x);
+
+/* engine_controller.cpp's isGdiEngine() axis check: the HPFP target and compensation axes
+   (and, for ce_gdi_flow_cfg, the mass compensation axes via ce_gdi_flow_validate) must be
+   strictly increasing. P_TRUE when they are. */
+struct ce_hpfp_cfg;
+p_bool ce_hpfp_axes_ok(const float *axis, int n);
+
+/* The same with an explicit row stride (table[row * stride + col]); ny, nx >= 2. */
+float ce_hpfp_interp3s(const float *table, int stride, const float *ybins, int ny, float y,
+                       const float *xbins, int nx, float x);
 
 /* rusEFI's firmware defaults (setDefaultHPFP, setGdiDefaults, and the Bosch HDEV 5 lobe
    profile of setBoschHDEV_5_injectors): 3 lobes, 0.29 cc, P 0.01, I 0.0003, target 5000 kPa

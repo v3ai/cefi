@@ -142,6 +142,12 @@ static void test_lobe(void)
             FEQ(ce_hpfp_next_lobe(&H, &C, &IN), (float)(0 + 123 + cam * 20));
         }
     }
+    /* many lobes: next_index * 720 does not fit a 16-bit int */
+    C.cam = CE_HPFP_CAM_NONE;
+    C.cam_lobes = 100;
+    H.lobe_index = 98;
+    FEQ(ce_hpfp_next_lobe(&H, &C, &IN), 123.0f + 712.0f);   /* 99 * 720 / 100 = 712 */
+    H.lobe_index = 0;
     /* a different number of lobes */
     C.cam = CE_HPFP_CAM_NONE;
     C.cam_lobes = 4;

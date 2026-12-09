@@ -68,6 +68,7 @@ void ce_gdi_pt2001_cfg(const ce_gdi_cfg *c, ce_pt2001_cfg *out)
 void ce_gdi_comms_init(ce_gdi_comms *g)
 {
     g->last_ms = 0;
+    g->seen = 0;                                /* rusEFI's Timer starts expired: cut until the first frame */
 }
 
 void ce_gdi_comms_rx(ce_gdi_comms *g, p_u32 now_ms, p_u32 id, int extended,
@@ -75,15 +76,18 @@ void ce_gdi_comms_rx(ce_gdi_comms *g, p_u32 now_ms, p_u32 id, int extended,
 {
     /* rusEFI tests CAN_EID(frame) without the extended flag; a standard id cannot be
        0xBB20 (11 bits), so the flag is only a guard */
-    if (extended && id == CE_GDI4_BASE_ADDRESS && data[7] == CE_GDI4_MAGIC)
+    if (extended && id == CE_GDI4_BASE_ADDRESS && data[7] == CE_GDI4_MAGIC) {
         g->last_ms = now_ms;
+        g->seen = 1;
+    }
 }
 
 p_bool ce_gdi_comms_ok(const ce_gdi_comms *g, p_u32 now_ms, p_bool is_gdi, int external_module)
 {
     if (is_gdi && external_module) {
         /* getElapsedSeconds() > 1 */
-        if ((p_u32)(now_ms - g->last_ms) > 1000U)
+        /* cefi: the seen flag stands in for rusEFI's Timer InitialState (and does not wrap) */
+        if (!g->seen || (p_u32)(now_ms - g->last_ms) > 1000U)
             return P_FALSE;
     }
     return P_TRUE;
@@ -213,8 +217,10 @@ void ce_gdi_tx_tick(ce_gdi_tx *t, const ce_gdi_cfg *c, p_u32 *id, unsigned char 
     int kind, i;
     float fp = CE_GDI4_FIXED_POINT;
 
-    t->counter++;
-    kind = t->counter % CE_GDI4_TX_KINDS;
+    /* cefi: the script's counter grows forever; only its rotation matters, and it must not
+       overflow an int */
+    t->counter = (t->counter + 1) % CE_GDI4_TX_KINDS;
+    kind = t->counter;
     switch (kind) {
     case 0:
         set_two(t->buf, 1, (float)c->hvolt);
@@ -291,19 +297,24 @@ float ce_gdi_mass_comp(const ce_gdi_flow_cfg *c, p_bool fp_ok, float fp_kpa, flo
                            CE_GDI_MC_SIZE, mass_g * 1000.0f);
 }
 
+p_bool ce_gdi_flow_validate(const ce_gdi_flow_cfg *c)
+{
+    return (p_bool)(ce_hpfp_axes_ok(c->mc_mass_mg, CE_GDI_MC_SIZE) &&
+                    ce_hpfp_axes_ok(c->mc_bar, CE_GDI_MC_SIZE));
+}
+
 float ce_gdi_flow_lin_ms(const ce_gdi_flow_cfg *c, p_bool fp_ok, float fp_kpa, float ref_kpa,
                          float mass_g)
 {
     float kpa = fp_ok ? fp_kpa : ref_kpa;
-    float table[CE_GDI_LIN_MAX * CE_GDI_LIN_MAX];
-    int i, j;
 
-    /* the flat layout of ce_hpfp_interp3 follows the used size, not the array's */
-    for (i = 0; i < c->lin_rows; i++)
-        for (j = 0; j < c->lin_cols; j++)
-            table[i * c->lin_cols + j] = c->lin[i][j];
-    return ce_hpfp_interp3(table, c->lin_bar, c->lin_rows, 0.01f * kpa, c->lin_mass_mg,
-                           c->lin_cols, mass_g * 1000.0f);
+    /* cefi: rusEFI's table is a fixed 2x2; the size here is a config value, so an unusable one
+       gives 0 (no linearization) instead of reading outside the arrays */
+    if (c->lin_rows < 2 || c->lin_cols < 2 || c->lin_rows > CE_GDI_LIN_MAX ||
+        c->lin_cols > CE_GDI_LIN_MAX)
+        return 0.0f;
+    return ce_hpfp_interp3s(&c->lin[0][0], CE_GDI_LIN_MAX, c->lin_bar, c->lin_rows, 0.01f * kpa,
+                            c->lin_mass_mg, c->lin_cols, mass_g * 1000.0f);
 }
 
 float ce_gdi_diff_pressure_fixed(float ref_kpa, float baro_kpa, p_bool map_ok, float map_kpa)

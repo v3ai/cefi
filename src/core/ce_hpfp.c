@@ -42,9 +42,10 @@ static float clampf(float lo, float x, float hi)
     return maxf(lo, minf(x, hi));
 }
 
-/* interpolate3d: table[row (y)][col (x)], as ce_fuel.c's (kept private there) */
-float ce_hpfp_interp3(const float *table, const float *ybins, int ny, float y, const float *xbins,
-                     int nx, float x)
+/* interpolate3d: table[row (y)][col (x)], as ce_fuel.c's (kept private there). cefi: the row
+   stride is a parameter so a table can be indexed in place. ny and nx must be >= 2. */
+float ce_hpfp_interp3s(const float *table, int stride, const float *ybins, int ny, float y,
+                      const float *xbins, int nx, float x)
 {
     int ri, ci;
     float rf, cf, ll, ul, lr, ur, left, right;
@@ -73,13 +74,29 @@ float ce_hpfp_interp3(const float *table, const float *ybins, int ny, float y, c
                 break;
         cf = (x - xbins[ci]) / (xbins[ci + 1] - xbins[ci]);
     }
-    ll = table[ri * nx + ci];
-    ul = table[(ri + 1) * nx + ci];
-    lr = table[ri * nx + ci + 1];
-    ur = table[(ri + 1) * nx + ci + 1];
+    ll = table[ri * stride + ci];
+    ul = table[(ri + 1) * stride + ci];
+    lr = table[ri * stride + ci + 1];
+    ur = table[(ri + 1) * stride + ci + 1];
     left = ul * rf + ll * (1.0f - rf);
     right = ur * rf + lr * (1.0f - rf);
     return right * cf + left * (1.0f - cf);
+}
+
+float ce_hpfp_interp3(const float *table, const float *ybins, int ny, float y, const float *xbins,
+                     int nx, float x)
+{
+    return ce_hpfp_interp3s(table, nx, ybins, ny, y, xbins, nx, x);
+}
+
+p_bool ce_hpfp_axes_ok(const float *axis, int n)
+{
+    int i;
+
+    for (i = 1; i < n; i++)
+        if (!(axis[i] > axis[i - 1]))           /* also false for NaN */
+            return P_FALSE;
+    return P_TRUE;
 }
 
 /* wrapAngle: into [0, cycle). cefi: a NaN or an absurd angle (rusEFI raises a firmware
@@ -224,7 +241,7 @@ float ce_hpfp_next_lobe(ce_hpfp *h, const ce_hpfp_cfg *c, const ce_hpfp_in *in)
     /* rusEFI: "heh, looks like we assume 4 stroke here?" The 720 and the integer
        division (losing the fraction when 720 is not divisible by the lobe count) are
        rusEFI's; test HPFP.LobeAngleTruncated pins that. */
-    return ((float)c->peak_pos + vvt) + (float)(next_index * 720 / lobes);
+    return ((float)c->peak_pos + vvt) + (float)((long)next_index * 720L / (long)lobes);
 }
 
 /* ---- HpfpQuantity */

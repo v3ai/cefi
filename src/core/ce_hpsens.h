@@ -60,7 +60,7 @@ int  ce_hpsens_get(const ce_hpsens *s, p_u32 now_ms, float *kpa);
    (nibbles[0] status, [1..3] sig0 MSB first, [4..6] sig1 LSB first) */
 void ce_hpsens_gm_read(const unsigned char nibbles[7], int *stat, int *sig0, int *sig1);
 /* SentGmFuelSensor::gm_GetPressure, in 0.001 atm */
-int  ce_hpsens_gm_pressure(int sig0, int sig1);
+long ce_hpsens_gm_pressure(long sig0, long sig1);   /* long: 12-bit signals times 100 overflow a 16-bit int */
 
 P_END_DECLS
 

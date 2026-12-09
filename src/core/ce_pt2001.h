@@ -5,7 +5,7 @@
  * the chip is reset, its microcode, data and registers are loaded over SPI (the images
  * are in ce_pt2001_data.c), the currents and timings are written, the boost converter
  * is enabled, and the status is checked at each step. rusEFI's restart() sleeps in
- * six places (1, 1, 10, 5, 10 ms); here ce_pt2001_poll() is called every millisecond
+ * five places (1, 1, 10, 5, 10 ms); here ce_pt2001_poll() is called every millisecond
  * and each sleep is a wait state, so nothing blocks the 1 kHz loop.
  *
  * The SPI bus and the pins are reached through a ce_pt2001_bus the platform fills in
@@ -130,15 +130,15 @@ int ce_pt2001_poll(ce_pt2001 *p, p_u32 now_ms, int ign_voltage);
 
 /* Pt2001Base::restart, step by step: begin, then call ce_pt2001_step until it stops
    returning CE_PT2001_BUSY. Result CE_PT2001_READY, or CE_PT2001_IDLE with p->fault. */
-void ce_pt2001_begin(ce_pt2001 *p, p_u32 now_ms);
+void ce_pt2001_begin(ce_pt2001 *p, p_u32 now_ms);   /* does nothing while BUSY */
 int  ce_pt2001_step(ce_pt2001 *p, p_u32 now_ms);
 
 /* Pt2001Base::shutdown: HV off, chip in reset */
 void ce_pt2001_shutdown(ce_pt2001 *p);
 /* Pt2001Base::readStatus(reg) */
 p_u16 ce_pt2001_read_status(ce_pt2001 *p, int reg);
-/* setTimings(): re-read the tune and rewrite the chip; safe while running (takes the
-   bus itself). */
+/* setTimings(): re-read the tune and rewrite the chip; valid only in READY (does
+   nothing otherwise; takes the bus itself). */
 void ce_pt2001_set_timings(ce_pt2001 *p);
 
 /* the DAC word for a current in A (dacEquation) and for a boost voltage */

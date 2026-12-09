@@ -184,7 +184,7 @@ static void test_limp(void)
 
     /* GdiComms: a GDI engine with the external module and no alive frame for over a second */
     c.external_module = 1;
-    EQ(ce_gdi_cut_reason(&g, 900, 1, &c, 1.0f), 0);        /* still within the first second */
+    EQ(ce_gdi_cut_reason(&g, 900, 1, &c, 1.0f), CE_CLEAR_GDI_COMMS);   /* no frame seen since boot: rusEFI's Timer starts expired */
     EQ(ce_gdi_cut_reason(&g, 1001, 1, &c, 1.0f), CE_CLEAR_GDI_COMMS);
     EQ(CE_CLEAR_GDI_COMMS, 18);
     {
@@ -247,14 +247,44 @@ static void test_flow(void)
     FEQ(ce_gdi_flow_lin_ms(&f, 0, 0.0f, 10000.0f, 0.01f), 3.0f);   /* the reference pressure */
     FEQ(ce_gdi_flow_lin_ms(&f, 1, 1000.0f, 10000.0f, 0.01f), 0.5f);
     mixf(ce_gdi_flow_lin_ms(&f, 1, 5500.0f, 10000.0f, 0.015f));
+    /* cefi: unusable table sizes and a NaN pressure are safe */
+    f.lin_rows = 1;
+    FEQ(ce_gdi_flow_lin_ms(&f, 1, 5500.0f, 10000.0f, 0.015f), 0.0f);
+    f.lin_rows = 0;
+    FEQ(ce_gdi_flow_lin_ms(&f, 1, 5500.0f, 10000.0f, 0.015f), 0.0f);
+    f.lin_rows = -3;
+    FEQ(ce_gdi_flow_lin_ms(&f, 1, 5500.0f, 10000.0f, 0.015f), 0.0f);
+    f.lin_rows = CE_GDI_LIN_MAX + 1;
+    FEQ(ce_gdi_flow_lin_ms(&f, 1, 5500.0f, 10000.0f, 0.015f), 0.0f);
+    f.lin_rows = 2;
+    f.lin_cols = 1;
+    FEQ(ce_gdi_flow_lin_ms(&f, 1, 5500.0f, 10000.0f, 0.015f), 0.0f);
+    f.lin_cols = CE_GDI_LIN_MAX + 1;
+    FEQ(ce_gdi_flow_lin_ms(&f, 1, 5500.0f, 10000.0f, 0.015f), 0.0f);
+    f.lin_cols = 2;
+    CHECK(ce_gdi_flow_validate(&f));
+    f.mc_bar[3] = f.mc_bar[2];
+    CHECK(!ce_gdi_flow_validate(&f));
 
     /* RailPressureFixed: reference 350 + baro 100 - MAP 75 = 375 kPa */
     FEQ(ce_gdi_diff_pressure_fixed(350.0f, 100.0f, 1, 75.0f), 375.0f);
     /* RailPressureSensedAbsolute / Gauge / Differential: MAP 50, baro 110 */
+    CHECK(ce_gdi_diff_pressure(CE_FPM_ABSOLUTE, 1, 100.0f, 1, 50.0f, 110.0f, &out));
+    FEQ(out, 100.0f - 50.0f);
     CHECK(ce_gdi_diff_pressure(CE_FPM_ABSOLUTE, 1, 200.0f, 1, 50.0f, 110.0f, &out));
     FEQ(out, 150.0f);
+    CHECK(ce_gdi_diff_pressure(CE_FPM_ABSOLUTE, 1, 300.0f, 1, 50.0f, 110.0f, &out));
+    FEQ(out, 300.0f - 50.0f);
+    CHECK(ce_gdi_diff_pressure(CE_FPM_GAUGE, 1, 100.0f, 1, 50.0f, 110.0f, &out));
+    FEQ(out, 100.0f + 110.0f - 50.0f);
     CHECK(ce_gdi_diff_pressure(CE_FPM_GAUGE, 1, 200.0f, 1, 50.0f, 110.0f, &out));
     FEQ(out, 200.0f + 110.0f - 50.0f);
+    CHECK(ce_gdi_diff_pressure(CE_FPM_GAUGE, 1, 300.0f, 1, 50.0f, 110.0f, &out));
+    FEQ(out, 300.0f + 110.0f - 50.0f);
+    CHECK(ce_gdi_diff_pressure(CE_FPM_DIFFERENTIAL, 1, 100.0f, 0, 0.0f, 110.0f, &out));
+    FEQ(out, 100.0f);
+    CHECK(ce_gdi_diff_pressure(CE_FPM_DIFFERENTIAL, 1, 200.0f, 0, 0.0f, 110.0f, &out));
+    FEQ(out, 200.0f);
     CHECK(ce_gdi_diff_pressure(CE_FPM_DIFFERENTIAL, 1, 300.0f, 0, 0.0f, 110.0f, &out));
     FEQ(out, 300.0f);
     CHECK(!ce_gdi_diff_pressure(CE_FPM_GAUGE, 1, 200.0f, 0, 0.0f, 110.0f, &out));   /* no MAP */
@@ -354,8 +384,9 @@ static void test_hpsens(void)
     ce_hpsens_gm_read(nib, &stat, &s0, &s1);
     EQ(s1, 200);
     /* gm_GetPressure: 0.001 atm; the sensors' 1 atm readings (198, 202) give 1 atm */
-    EQ(ce_hpsens_gm_pressure(198, 202), 1000);
-    EQ(ce_hpsens_gm_pressure(282, 283), 9250);
+    EQ(ce_hpsens_gm_pressure(198, 202), 1000L);
+    EQ(ce_hpsens_gm_pressure(282, 283), 9250L);
+    EQ(ce_hpsens_gm_pressure(2200, 2200), 201000L);   /* 12-bit signals: 32-bit arithmetic */
 
     /* the CAN source (the external module's pressure frame): 1000 ms timeout */
     c.source = CE_HPS_CAN;

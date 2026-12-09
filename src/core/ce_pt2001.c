@@ -10,7 +10,7 @@
  *
  * The SPI word sequences are rusEFI's, word for word (tests/test_pt2001.c replays them
  * against rusEFI's own pt2001.cpp). Deviations from rusEFI are marked "cefi:":
- *   - restart() blocks in sleepMs(); here its six sleeps are wait states of a state
+ *   - restart() blocks in sleepMs(); here its five sleeps are wait states of a state
  *     machine stepped from ce_pt2001_poll (no RTOS, docs/PORTING.md);
  *   - the virtual methods are the function pointers of ce_pt2001_bus;
  *   - float to integer conversions clamp (an out-of-range conversion is undefined
@@ -184,6 +184,9 @@ static void set_timings_locked(ce_pt2001 *p)
 
 void ce_pt2001_set_timings(ce_pt2001 *p)
 {
+    /* cefi: while the restart sequence holds the bus (BUSY) it writes the timings itself */
+    if (p->state != CE_PT2001_READY)
+        return;
     acquire_bus(p);
     set_timings_locked(p);
     release_bus(p);
@@ -452,6 +455,9 @@ static int fail(ce_pt2001 *p, int fault, int release)
 
 void ce_pt2001_begin(ce_pt2001 *p, p_u32 now_ms)
 {
+    /* cefi: a sequence already running holds the bus; do not abandon it */
+    if (p->state == CE_PT2001_BUSY)
+        return;
     /* start with everything off */
     ce_pt2001_shutdown(p);
     deselect_chip(p);
@@ -563,10 +569,12 @@ int ce_pt2001_poll(ce_pt2001 *p, p_u32 now_ms, int ign_voltage)
         /* IgnVoltageGatekeeper: a loss of power means the chip must be re-initialised */
         if (p->state == CE_PT2001_READY) {
             logmsg(p, "Power loss? Would have to re-init smart chip.");
+            /* cefi: rusEFI only clears isInitialized here; the chip is also shut down (HV
+               off, in reset) so it does not stay half-driven with the supply gone. */
             ce_pt2001_shutdown(p);
             p->state = CE_PT2001_IDLE;
         }
-            return p->state;
+        return p->state;
     }
     if (p->state == CE_PT2001_READY)
         return CE_PT2001_READY;
