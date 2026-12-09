@@ -37,7 +37,8 @@ void     hw_knock_window(int pos, int on);
 void     hw_knock_poll(void);
 int      hw_can_init(void);
 int      hw_can_rx(ce_can_frame *f);
-void     hw_can_tx(const ce_can_frame *f);
+int      hw_can_tx(const ce_can_frame *f);
+unsigned hw_can_tx_free(void);
 void     hw_can_poll(void);
 /* The SD card is never waited for: each of these does at most the SPI work the tick's
    budget allows (hw_sd_tick opens it, about 100 us) and keeps its place.

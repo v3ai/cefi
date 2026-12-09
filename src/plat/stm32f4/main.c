@@ -344,7 +344,13 @@ static void can_service(void)
         if (cfg.can_on && ce_can_rx(&can, &eng, &f, &r))
             hw_can_tx(&r);
     }
-    if (cfg.can_on) {
+    /* rusEFI pauses the CAN broadcasts while serial-over-CAN traffic is active
+       (pauseCANdueToSerialUntil) */
+    if (cfg.can_on
+#if BOARD_TS_CAN
+        && !ce_tscan_quiet(&tscan, ms_now)
+#endif
+        ) {
         n = ce_can_tx(&can, &eng, ms_now, out, 16);
         for (i = 0; i < n; i++)
             hw_can_tx(&out[i]);
@@ -373,8 +379,10 @@ static void can_service(void)
         ce_ts_tick(&ts_can, ms_now);
         if (ts_can.txn && ce_tscan_write(&tscan, ts_can.tx, ts_can.txn))
             ts_can.txn = 0;
-        for (i = 0; i < 6 && ce_tscan_poll(&tscan, ms_now, &r); i++)
-            hw_can_tx(&r);
+        /* only pop a frame when the queue can take it: a lost consecutive frame breaks the
+           TS session */
+        for (i = 0; i < 6 && hw_can_tx_free() > 0u && ce_tscan_poll(&tscan, ms_now, &r); i++)
+            (void)hw_can_tx(&r);
     }
 #endif
     hw_can_poll();

@@ -292,6 +292,23 @@ static void test_session(void)
     blt_setup(32u, 0);
     session(CE_BLT_IF_CAN, 8u);
 
+    /* rusEFI's signer: hex2dfu.bin -c 0x0800801C on a 1024-byte image (byte i =
+       (i*7+3)&0xFF, linked at 0x08008000) writes size 0x400 at 0x20 and CRC 0x766659B6 at
+       0x1C, so the size word is covered by the CRC and only the CRC word is left out */
+    blt_setup(4u, 0);
+    {
+        unsigned i;
+
+        for (i = 0; i < 1024u; i++)
+            S.mem[i] = (unsigned char)((i * 7u + 3u) & 0xFFu);
+        le32(S.mem + CE_BLT_IMG_CRC, 0x766659B6UL);
+        le32(S.mem + CE_BLT_IMG_SIZE, 0x400UL);
+        CHECK(ce_blt_image_ok(&B));
+        EQ(ce_blt_image_crc(S.mem, 1024u), 0x766659B6UL);
+        S.mem[0x20] = 0x04u;             /* a different size word breaks it */
+        CHECK(!ce_blt_image_ok(&B));
+    }
+
     /* a corrupt image is not started, and the bootloader says so with the image check */
     blt_setup(4u, 0);
     memcpy(S.mem, img, sizeof(img));
@@ -372,7 +389,9 @@ static void test_xcp(void)
     c[0] = 0xD0u; c[1] = 4u; memset(c + 2, 0, 4);
     CHECK(is_err(xcp(CE_BLT_IF_CAN, c, 6), 0x31));
     CHECK(is_ok(set_mta(CE_BLT_IF_CAN, SIM_BASE + SIM_SIZE - 4u)));
-    CHECK(is_err(xcp(CE_BLT_IF_CAN, c, 6), 0x00 + 0x31) || 1);
+    CHECK(is_ok(xcp(CE_BLT_IF_CAN, c, 6)));      /* ends exactly at app_end: allowed */
+    CHECK(is_ok(set_mta(CE_BLT_IF_CAN, SIM_BASE + SIM_SIZE - 3u)));
+    CHECK(is_err(xcp(CE_BLT_IF_CAN, c, 6), 0x31));   /* one unit further: refused */
     CHECK(is_ok(set_mta(CE_BLT_IF_CAN, 0x080E0000UL)));
     CHECK(is_err(prog_clear(CE_BLT_IF_CAN, 0x20000UL), 0x31));   /* the tune sector */
     CHECK(is_ok(set_mta(CE_BLT_IF_CAN, SIM_BASE + SIM_SIZE - 8u)));
@@ -1166,8 +1185,9 @@ static void test_tscan_flow(void)
     fc_frame(&a, 1, 0, 0, 8);
     ce_tscan_rx(&s, &a, ms);
     ce_tscan_rx(&s, &a, ms);
+    ce_tscan_rx(&s, &a, ms);            /* 3 WAITs: sendDataTimeout keeps going */
     EQ(ce_tscan_busy(&s), 1);
-    ce_tscan_rx(&s, &a, ms);
+    ce_tscan_rx(&s, &a, ms);            /* the 4th ends it */
     EQ(ce_tscan_busy(&s), 0);
 
     /* blocks and the separation time: 76 bytes = first frame (6) + 10 consecutive frames;

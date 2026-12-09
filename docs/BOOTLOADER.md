@@ -22,6 +22,8 @@ ST-Link.
 ```
 0x08000000  bootloader, 32 KB (sectors 0, 1)
 0x08008000  application: vector table (reset vector, ...), word at +0x1C = CRC-32, +0x20 = size
+            (the CRC covers the whole image except the CRC word itself, as rusEFI's
+            FlashVerifyChecksum and hex2dfu -c do; checked against hex2dfu's output)
 0x080E0000  the tune (sector 11), not touched by the bootloader
 0x20000000  16 bytes shared between the two (the bootloader's request flags, reset counters)
 0x20000010  RAM of the application

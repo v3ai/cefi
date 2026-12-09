@@ -4,8 +4,8 @@
  *   bltsum -c file.bin        check a signed image: exit 0 if the bootloader would run it
  *
  * The bootloader (src/plat/blt) starts the application only if the 32 bits at 0x1C of the
- * image are the CRC-32 of the image except offsets 0x1C..0x23 and the 32 bits at 0x20 its
- * size, exactly as rusEFI's OpenBLT build does it (openblt_flash.cpp FlashVerifyChecksum;
+ * image are the CRC-32 of the image except the CRC word itself (offsets 0x1C..0x1F; the
+ * size word at 0x20 is covered), exactly as rusEFI's OpenBLT build does it (openblt_flash.cpp FlashVerifyChecksum;
  * rusEFI signs with hex2dfu -c). The image is padded with 0xFF to a multiple of 4 first.
  * Uses the bootloader's own code (ce_blt.c), so the two cannot disagree.
  * Translated in part from rusEFI firmware/bootloader/openblt_chibios/openblt_flash.cpp at

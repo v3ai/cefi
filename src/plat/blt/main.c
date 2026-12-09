@@ -104,8 +104,6 @@ void hw_dfu_check(void)
 
 /* ---- time: TIM2 counts microseconds ---- */
 
-static uint32_t t0;
-
 static void timer_start(void)
 {
     RCC_APB1ENR |= 1u << 0;
@@ -116,12 +114,35 @@ static void timer_start(void)
     TIM2_EGR = 1u;
     TIM2_SR = 0;
     TIM2_CR1 = 1u;
-    t0 = TIM2_CNT;
 }
 
+/* A modular 32-bit millisecond clock: whole elapsed milliseconds are added to a counter
+   (dividing the 32-bit microsecond count directly would jump from 4294967 to 0 after 71
+   minutes). Must be called at least once per 71 minutes. */
 static uint32_t ms_now(void)
 {
-    return (TIM2_CNT - t0) / 1000u;
+    static uint32_t last_us, ms, rem_us;
+    uint32_t now = TIM2_CNT, d = now - last_us;     /* unsigned: wraps correctly */
+
+    last_us = now;
+    rem_us += d;
+    ms += rem_us / 1000u;
+    rem_us %= 1000u;
+    return ms;
+}
+
+/* rusEFI's CopServiceHook() (wdgResetI). The firmware starts a 250 ms IWDG; a watchdog
+   that is already running when the bootloader starts must not fire during the 1..2 s
+   erase of a 128 KB sector, so it is first set to the longest period (PR=6: /256, RLR=0xFFF:
+   about 26 s) and then serviced by the main loop, flash.c and the blank checks. Writing
+   the registers does nothing if the IWDG is not running (it is not started here: the
+   firmware does that). */
+static void wdg_longest(void)
+{
+    IWDG_KR = 0x5555u;                            /* unlock PR and RLR */
+    IWDG_PR = 6u;
+    IWDG_RLR = 0xFFFu;
+    IWDG_KR = 0xAAAAu;                            /* reload */
 }
 
 /* ---- CAN: polled bxCAN, 500 kbit/s, every frame accepted ---- */
@@ -350,12 +371,16 @@ int main(void)
     ce_blt_cfg c;
     ce_blt_hw hw;
     static char station[48];
+    /* rusEFI's USB boards set BOOT_BACKDOOR_ENTRY_TIMEOUT_MS to 0 (the bootloader is entered
+       by request only); cefi keeps the 200 ms wait of the default (ce_blt_cfg_defaults) unless
+       the board defines BOARD_BLT_WAIT_MS */
     int cause, loop, wd = 0, usb_on, can_on = 0, app_checked = 0;
     unsigned i;
 
     cause = reset_cause();
     usb_on = hw_clock_init();                     /* USB needs the crystal's exact 48 MHz */
     timer_start();
+    wdg_longest();
 
     ce_blt_sp_init(blt_shared);
     loop = ce_blt_reset_loop(blt_shared, cause, &wd);
@@ -365,6 +390,9 @@ int main(void)
     c.app_base = APP_BASE;
     c.app_end = APP_END;
     c.unit = 4u;
+#ifdef BOARD_BLT_WAIT_MS
+    c.timeout_ms = BOARD_BLT_WAIT_MS;
+#endif
     memcpy(station, "cefi.", 5);
     for (i = 0; BOARD_NAME[i] && i < sizeof(station) - 6u; i++)
         station[5u + i] = BOARD_NAME[i];
@@ -390,6 +418,7 @@ int main(void)
         const uint8_t *p;
         size_t n, used = 0;
 
+        IWDG_KR = 0xAAAAu;
         blink(ms, wd, boot.waited);
 
         if (usb_on) {

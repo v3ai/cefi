@@ -43,7 +43,7 @@ static void flush_caches(void)
 static int wait_done(void)
 {
     while (FLASH_SR & (1u << 16))                                /* BSY */
-        ;
+        IWDG_KR = 0xAAAAu;      /* CopService(): a running watchdog must not fire in an erase */
     if (FLASH_SR & 0xF2u) {                      /* PGSERR PGPERR PGAERR WRPERR OPERR */
         FLASH_SR = 0xF3u;
         return 0;
@@ -64,9 +64,12 @@ int blt_flash_blank(uint32_t addr, uint32_t len)
 {
     uint32_t i;
 
-    for (i = 0; i < len; i++)
+    for (i = 0; i < len; i++) {
+        if ((i & 0xFFFu) == 0u)
+            IWDG_KR = 0xAAAAu;
         if (*(volatile const uint8_t *)(uintptr_t)(addr + i) != 0xFFu)
             return 0;
+    }
     return 1;
 }
 

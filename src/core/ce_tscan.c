@@ -84,8 +84,10 @@ void ce_tscan_rx(ce_tscan *s, const ce_can_frame *f, p_u32 ms)
             s->in_block = 0;
             s->tx_state = CE_TSCAN_TX_CF;
             s->next_cf = ms;
-        } else if ((f->d[0] & 0xF) == CE_ISOTP_FC_WAIT && s->fc_waits < 2) {
-            s->fc_waits++;                  /* "give it 3 attempts" */
+        } else if ((f->d[0] & 0xF) == CE_ISOTP_FC_WAIT && s->fc_waits < 3) {
+            /* CanStreamerState::sendDataTimeout (the TS stream) tolerates 3 WAITs and fails
+               on the 4th (numFcReceived 0..2); IsoTpRxTx::writeTimeout (UDS) only 2 */
+            s->fc_waits++;
             s->deadline = ms + s->cfg.timeout_ms;
         } else {                            /* abort, unknown status, too many waits */
             s->tx_state = CE_TSCAN_TX_IDLE;

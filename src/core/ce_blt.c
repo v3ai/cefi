@@ -142,8 +142,8 @@ p_u32 ce_blt_image_crc(const unsigned char *img, p_u32 size)
 
     if (size < CE_BLT_IMG_MIN)
         return 0;
-    crc = ce_crc32(0, img, CE_BLT_IMG_CRC);                 /* before checksum + size */
-    return ce_crc32(crc, img + CE_BLT_IMG_CRC + 8u, size - (CE_BLT_IMG_CRC + 8u));
+    crc = ce_crc32(0, img, CE_BLT_IMG_CRC);                 /* before the CRC word; the size word is covered, as in FlashVerifyChecksum */
+    return ce_crc32(crc, img + CE_BLT_IMG_CRC + 4u, size - (CE_BLT_IMG_CRC + 4u));
 }
 
 p_u32 ce_blt_image_sign(unsigned char *img, p_u32 len)
@@ -186,7 +186,7 @@ int ce_blt_image_ok(const ce_blt *b)
     if (size < CE_BLT_IMG_MIN || size > b->cfg.app_end - base)
         return 0;
     crc = ce_crc32(0, hdr, CE_BLT_IMG_CRC);
-    pos = CE_BLT_IMG_CRC + 8u;
+    pos = CE_BLT_IMG_CRC + 4u;
     /* the rest of the header read above, then the image in chunks */
     crc = ce_crc32(crc, hdr + pos, sizeof(hdr) - pos);
     pos = (p_u32)sizeof(hdr);
@@ -509,7 +509,8 @@ int ce_blt_can_rx(ce_blt *b, const ce_can_frame *f, ce_can_frame *reply)
     if (n == 0u)
         return 0;
     if (n > 8u)
-        n = 8u;                                         /* cannot happen: dto is 8 */
+        n = 8u;     /* deviation: the '?' reply "blt 1.16.0\r\n" is 12 bytes; rusEFI would send a
+                       CAN frame with DLC 12, here it is cut to the 8 a frame can carry */
     reply->id = CE_BLT_CAN_TX_ID;
     reply->ext = 1;
     reply->len = (int)n;

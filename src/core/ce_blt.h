@@ -173,7 +173,8 @@ int  ce_blt_boot_poll(ce_blt_boot *s, const ce_blt_cfg *c, int connected, p_u32 
 
 /* ---- application image (rusEFI openblt_flash.cpp FlashVerifyChecksum) ----
    The image starts with its vector table. Word 7 (offset 0x1C) holds the CRC-32 and word
-   8 the image size in bytes; the CRC covers the image except those two words. */
+   8 the image size in bytes; the CRC covers the whole image except the CRC word itself (the
+   size word is covered), as FlashVerifyChecksum and rusEFI's hex2dfu -c do. */
 #define CE_BLT_IMG_CRC   0x1Cu
 #define CE_BLT_IMG_SIZE  0x20u
 #define CE_BLT_IMG_MIN   0x28u
