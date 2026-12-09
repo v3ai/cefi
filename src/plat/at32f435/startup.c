@@ -2,7 +2,9 @@
  * A copy of src/plat/stm32f4/startup.c: the interrupt numbers up to 64 are the STM32F4's
  * for the blocks cefi uses (EXTI 6..10, 23, 40, CAN1_RX0 20, TIM2 28, CAN2_RX0 64); the
  * table has the AT32F435's 91 interrupts (IRQ 0..90, os/common/ext/Artery/AT32F4xx/
- * at32f435xx.h in rusEFI's ChibiOS tree). build.sh checks the table (tools/vtcheck.c). */
+ * at32f435xx.h in rusEFI's ChibiOS tree). build.sh checks the table (tools/vtcheck.c).  *
+ * Translated from rusEFI firmware/ChibiOS/os/common/ext/Artery/AT32F4xx/at32f435xx.h (IRQn list) at 4185dc5,
+ * (C) rusEFI contributors, GPL v3. */
 #include "at32f435.h"
 #include "hw.h"
 

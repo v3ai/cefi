@@ -32,6 +32,7 @@ const tab_ent art_bits[] = {
     B("FL.LOCK", FLASH_CTRL_LOCK_Pos), B("FL.OBF", FLASH_STS_OBF_Pos), B("FL.PRGMERR", FLASH_STS_PRGMERR_Pos),
     B("FL.EPPERR", FLASH_STS_EPPERR_Pos), B("FL.ODF", FLASH_STS_ODF_Pos),
     B("ADC.ADON", ADC_CR2_ADON_Pos), B("ADC.CONT", ADC_CR2_CONT_Pos), B("ADC.DMA", ADC_CR2_DMA_Pos),
+    B("TIM.PMEN", 10 /* not in the Artery header; ChibiOS stm32_tim.h:52 AT32_TIM_CR1_PMEN */),
     B("ADC.DDS", ADC_CR2_DDS_Pos), B("ADC.SWSTART", ADC_CR2_SWSTART_Pos), B("ADC.SCAN", ADC_CR1_SCAN_Pos),
     B("ADC.SQR1L", ADC_SQR1_L_Pos), B("ADC.EOC", ADC_SR_EOC_Pos),
     B("USART.TE", USART_CR1_TE_Pos), B("USART.RE", USART_CR1_RE_Pos), B("USART.UE", USART_CR1_UE_Pos),

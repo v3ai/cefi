@@ -10,7 +10,9 @@
  * internal oscillator (that needs the HEXT to timer-input remap, which rusEFI's AT32
  * tree does not use), so hw_hse_mhz() returns 0 and the board header's value is used;
  * with no crystal the chip stays on its reset clock (HICK 48 MHz / 6) and the caller is
- * told. */
+ * told.  *
+ * Translated from rusEFI firmware/ChibiOS/os/hal/ports/AT32/AT32F4xx/hal_lld.c, firmware/hw_layer/ports/at32/at32f4/cfg/mcuconf.h at 4185dc5,
+ * (C) rusEFI contributors, GPL v3. */
 #include "at32f435.h"
 #include "board.h"
 #include "hw.h"

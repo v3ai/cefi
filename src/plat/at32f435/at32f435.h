@@ -5,8 +5,8 @@
  * ChibiOS tree carries (firmware/ChibiOS/os/common/ext/Artery/AT32F4xx/at32f435xx.h at
  * 4185dc5), and ChibiOS's AT32 port (os/hal/ports/AT32/AT32F4xx: hal_lld.c, hal_efl_lld.c,
  * at32_registry.h) and ADCv2 driver, which rusEFI runs on this chip. The AT32F435 is
- * register-compatible with the STM32F4 for GPIO, timers, EXTI, bxCAN, SPI, USART
- * and OTG_FS, so those blocks keep the names stm32f4.h uses and the shared firmware
+ * register-compatible with the STM32F4 for GPIO, EXTI, bxCAN, SPI, USART and OTG_FS,
+ * and for the timers except that TMR2/TMR5 are 32-bit only with PMEN (TIM_CR1_PMEN), so those blocks keep the names stm32f4.h uses and the shared firmware
  * code is a copy of src/plat/stm32f4 with the differences below:
  *   - clock control is CRM, not RCC (same offsets and enable bits as written here, except
  *     DMA2EN, which is AHB1 bit 24 here), with the PLL fields and MISC1/MISC2 of Artery;
@@ -120,6 +120,11 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 /* ---- TIM2 (32-bit) ---- */
 #define TIM2_BASE       0x40000000u
 #define TIM2_CR1        REG(TIM2_BASE + 0x00u)
+/* Plus mode enable: TMR2 and TMR5 count 32 bits only with it set (CTRL1 bit 10). From
+   rusEFI's ChibiOS os/hal/ports/STM32/LLD/TIMv1/stm32_tim.h:51-52 (AT32_TIM_CR1_PMEN) and
+   hal_pwm_lld.c:607-611, which sets it on every Artery part. Not in Artery's header, so
+   tools/at32verify holds it as a fixed expectation. */
+#define TIM_CR1_PMEN    (1u << 10)
 #define TIM2_DIER       REG(TIM2_BASE + 0x0Cu)
 #define TIM2_SR         REG(TIM2_BASE + 0x10u)
 #define TIM2_EGR        REG(TIM2_BASE + 0x14u)

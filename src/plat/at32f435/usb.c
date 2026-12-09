@@ -5,7 +5,9 @@
  *
  * VID/PID 0483:5740 is ST's virtual COM port ID, which ST lets its MCUs' VCP
  * firmware use (rusEFI does the same). Use your own (e.g. from pid.codes) if you
- * distribute boards. */
+ * distribute boards.  *
+ * Translated from rusEFI firmware/ChibiOS/os/hal/ports/STM32/LLD/OTGv1/hal_usb_lld.c at 4185dc5,
+ * (C) rusEFI contributors, GPL v3. */
 #include <string.h>
 #include "at32f435.h"
 #include "usb.h"
@@ -300,7 +302,7 @@ void usb_init(void)
     delay(1000);
     /* PHY on; this board has no VBUS sense pin, so the B-session is assumed valid */
     OTG_GCCFG = (1u << 16) | (1u << 21);
-    OTG_GUSBCFG = (1u << 30) | (6u << 10) | (1u << 6);  /* force device, turnaround 6, FS PHY */
+    OTG_GUSBCFG = (1u << 30) | (5u << 10) | (1u << 6);  /* force device, turnaround 5 (ChibiOS OTGv1 TRDT_VALUE_FS, hal_usb_lld.c:35; the F4 code has 6), FS PHY */
     delay(hw_sysclk_hz() / 1000u * 25u / 4u);          /* ~25 ms for the mode change */
     OTG_PCGCCTL = 0;
     OTG_DCFG = (OTG_DCFG & ~3u) | 3u;                  /* full speed */

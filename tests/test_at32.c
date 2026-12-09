@@ -212,6 +212,20 @@ void test_at32(void)
     EQ(v, 0x1A0005u);
     EQ(ce_at32_can_btr(1000000u, 500000u, &v), -1);            /* 2 quanta only */
     EQ(ce_at32_can_btr(144000000u, 0u, &v), -1);
+    EQ(ce_at32_can_btr(0xFFFFFFFFu, 0x10000000u, &v), -1);     /* bitrate * quanta wrapped to 0 */
+    EQ(ce_at32_can_btr(0xFFFFFFFFu, 0xFFFFFFFFu, &v), -1);
+    {
+        /* rusEFI at32_can.cpp's 144 MHz / 500 kbit/s value, BRP(16-1) TS1(15-1) TS2(2-1)
+           SJW(17<<24 -> field 1): 0x011E000F. Decoded: 16 * (1 + 15 + 2) = 288 clocks per
+           bit, 88.9 %; ours is 18 * 16 = 288, 87.5 %. Same bit rate, different sampling. */
+        p_u32 r = 0x011E000Fu, m = 0u;
+        EQ(144000000u / (((r & 0x3FFu) + 1u) * (1u + ((r >> 16) & 0xFu) + 1u + ((r >> 20) & 7u) + 1u)), 500000);
+        EQ(ce_at32_can_btr(144000000u, 500000u, &m), 0);
+        EQ(144000000u / (((m & 0x3FFu) + 1u) * (1u + ((m >> 16) & 0xFu) + 1u + ((m >> 20) & 7u) + 1u)), 500000);
+        EQ(((r >> 16) & 0xFu) + 1u, 15);
+        EQ((m >> 24) & 3u, 0);                                   /* our SJW is 1 tq, rusEFI's 2 tq */
+        EQ((r >> 24) & 3u, 1);
+    }
 
     /* ---- reset cause (rusEFI test_at32_port.cpp) ---- */
     EQ(ce_at32_reset_cause(1u << 26), CE_AT32_RST_NRST);

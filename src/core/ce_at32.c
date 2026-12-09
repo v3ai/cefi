@@ -7,9 +7,11 @@
  * mcuconf.h (PLL limits and the 288 MHz setting), at 4185dc5, (C) rusEFI contributors,
  * GPL v3.
  * Changes: plain C89 integer code; the PLL is searched for instead of fixed for an
- * 8 MHz crystal; the CAN timing is computed (87.5 % sample point, SJW 1) instead of
- * the fixed 16-quanta table, because rusEFI's table writes SJW(18-1), which does not
- * fit the field; the tune region and the image check are new. */
+ * 8 MHz crystal; the CAN timing is computed (87.5 % sample point, SJW 1 tq,
+ * 16 quanta, BRP 18) instead of rusEFI's fixed table (18 quanta: BRP 16, TS1 15, TS2 2,
+ * 88.9 %; its SJW(18-1) writes 17 << 24, which leaves SJW = 1, i.e. 2 tq, plus a reserved
+ * bit, BTR 0x011E000F). The computed value is kept because it also serves other clocks and
+ * rates, and 87.5 % with 1 tq SJW is the common CiA 301 choice; both give 500 kbit/s; the tune region and the image check are new. */
 #include "ce_at32.h"
 
 /* rusEFI at32f43x_types[] */
@@ -263,9 +265,11 @@ int ce_at32_can_btr(p_u32 pclk_hz, p_u32 bitrate, p_u32 *btr)
     p_u32 tq, brp, ts1, ts2, sp, err, best_err = 0xFFFFFFFFu, best = 0u;
     int found = 0;
 
-    if (bitrate == 0u)
+    if (bitrate == 0u || bitrate > pclk_hz / 8u)     /* fewer than 8 quanta; also no wrap below */
         return -1;
     for (tq = 8u; tq <= 25u; tq++) {
+        if (bitrate > 0xFFFFFFFFu / tq)
+            continue;
         if (pclk_hz % (bitrate * tq) != 0u)
             continue;
         brp = pclk_hz / (bitrate * tq);

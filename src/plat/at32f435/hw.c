@@ -1,7 +1,9 @@
 /* hw.c - AT32F435/437 hardware: outputs, trigger inputs, ADC, the output timer,
  * watchdog and tune storage. The board (pins, peripherals) comes from board_cfg.h.
  * Platform code (C99). A copy of src/plat/stm32f4/hw.c; what differs is the ADC and its
- * DMA (channel based, with a request id), the flash and the clocks. See at32f435.h. */
+ * DMA (channel based, with a request id), the flash and the clocks. See at32f435.h.  *
+ * Translated from rusEFI firmware/ChibiOS/os/hal/ports/STM32/LLD/ADCv2/hal_adc_lld.c (AT32 branch), os/hal/ports/STM32/LLD/DMAv1/stm32_dmamux.h, firmware/hw_layer/ports/at32/at32_can.cpp at 4185dc5,
+ * (C) rusEFI contributors, GPL v3. */
 #include "board_cfg.h"
 #include "hw.h"
 #include "ce_engine.h"
@@ -90,13 +92,15 @@ void hw_init(void)
        144 MHz PCLK1 while the APB divider is not 1) */
     RCC_APB1ENR |= 1u << 0;
     (void)RCC_APB1ENR;
-    TIM2_CR1 = 0;
+    TIM2_CR1 = TIM_CR1_PMEN;                       /* 32-bit mode first (TIM_CR1_PMEN) */
     TIM2_PSC = hw_tmrclk_hz() / 1000000u - 1u;
     TIM2_ARR = 0xFFFFFFFFu;
     TIM2_CCMR1 = 0;                                /* CC1: output compare, frozen */
     TIM2_EGR = 1u;                                 /* load the prescaler */
     TIM2_SR = 0;
-    TIM2_CR1 = 1u;
+    TIM2_CR1 = TIM_CR1_PMEN | 1u;
+    if (TIM2_ARR != 0xFFFFFFFFu)                   /* still 16-bit: no usable time base */
+        eng.ext_status |= CE_ST_HSE_FAIL;
 
     /* ADC1: scan of the ten inputs, continuous, DMA2 channel 1 circular into adc_buf.
        ADC1 channels 0-7 are PA0-7, 8-9 PB0-1, 10-15 PC0-5. */
@@ -535,8 +539,10 @@ int hw_tune_save(const uint8_t *page, size_t n)
         /* region full: erase it, sector by sector (the CPU stalls while a bank is
            erased; the caller only burns with the engine stopped). Stretch the watchdog. */
         wdg_set(6u, 1000u);                        /* /256 -> 156 Hz, ~6.4 s */
-        for (i = tune_addr; ok && i < tune_end; i += fl_geom.sector)
+        for (i = tune_addr; ok && i < tune_end; i += fl_geom.sector) {
             ok = flash_erase_sector(i);
+            hw_wdg_feed();                         /* the stretch only covers one sector */
+        }
         wdg_set(3u, 250u);
         a = tune_addr;
     }

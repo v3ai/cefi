@@ -18,7 +18,7 @@ const tab_ent my_bits[] = {
     B("PWR.LDO13", 1), B("PWR.DBP", 8), B("BDCR.LSEON", 0),
     B("FL.PRGM", 0), B("FL.SECERS", 1), B("FL.ERSTR", 6), B("FL.LOCK", 7),    /* hw.c */
     B("FL.OBF", 0), B("FL.PRGMERR", 2), B("FL.EPPERR", 4), B("FL.ODF", 5),
-    B("ADC.ADON", 0), B("ADC.CONT", 1), B("ADC.DMA", 8), B("ADC.DDS", 9), B("ADC.SWSTART", 30),
+    B("TIM.PMEN", 10), B("ADC.ADON", 0), B("ADC.CONT", 1), B("ADC.DMA", 8), B("ADC.DDS", 9), B("ADC.SWSTART", 30),
     B("ADC.SCAN", 8), B("ADC.SQR1L", 20), B("ADC.EOC", 1),
     B("USART.TE", 3), B("USART.RE", 2), B("USART.UE", 13), B("USART.M", 12), B("USART.PCE", 10),
     B("USART.RXNE", 5), B("USART.TXE", 7),

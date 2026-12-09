@@ -3,7 +3,9 @@
  * wideband controller's UART and BOOT0/NRST, reboot and DFU. Which ones a board has,
  * and on which pins, comes from board_cfg.h. Platform code (C99). A copy of
  * src/plat/stm32f4/periph.c for the AT32F435: knock on a DMA channel with a request id,
- * bus clocks from the clock plan (144 MHz APB), CAN and UART timing computed from them. */
+ * bus clocks from the clock plan (144 MHz APB), CAN and UART timing computed from them.  *
+ * Translated from rusEFI firmware/ChibiOS/os/hal/ports/STM32/LLD/ADCv2/hal_adc_lld.c (AT32 branch), stm32_dmamux.h, firmware/hw_layer/ports/at32/at32_can.cpp at 4185dc5,
+ * (C) rusEFI contributors, GPL v3. */
 #include "board_cfg.h"
 #include "hw.h"
 #include "ce_engine.h"
@@ -96,10 +98,11 @@ uint32_t hw_din(uint32_t idle)
 
 /* ================================================================ knock (ADC3, DMA2 channel 2) */
 
-#define KN_MAX 1024u
+#define KN_MAX 1600u      /* 4.67 ms at 342857 Hz, the F4's window time (1024 at 218750 Hz); longer windows are cut short */
 /* sample time code 5 (92.5 cycles) + 12.5 conversion cycles = 210 half cycles on the ADC
    clock (HCLK / 8: 36 MHz): 342857 Hz (ce_at32_adc_rate, host-tested). The STM32F4 board code samples at 218750 Hz; the knock window
-   code takes the rate as an argument. */
+   code takes the rate as an argument. The sample-time table (code 5 = 92.5 cycles) is from
+   Artery's reference manual, which is not in the rusEFI tree. */
 static uint32_t kn_fs;
 static uint16_t kn_buf[2][KN_MAX];
 static volatile int kn_cur, kn_active, kn_pos;
@@ -163,7 +166,13 @@ void hw_knock_window(int pos, int on)
     }
     if (!kn_active || pos != kn_pos)
         return;
-    ADC3_CR2 = 1u;                                 /* stop converting */
+    /* stop converting with ADABRT (CR2 bit 4) as rusEFI's ADCv2 AT32 branch does
+       (hal_adc_lld.c:461-467); ADON stays set, so cycling it (the race rusEFI avoids) is
+       not done, then CONT and DMA are cleared */
+    ADC3_CR2 |= 1u << 4;
+    for (kn_pos = 0; (ADC3_CR2 & (1u << 4)) && kn_pos < 100000; kn_pos++)
+        ;
+    ADC3_CR2 = 1u;
     kn_n[b] = KN_MAX - DMA_CNDTR(2);
     DMA_CCR(2) = 0;
     kn_rpos[b] = pos;
@@ -221,7 +230,7 @@ int hw_can_init(void)
         if (t > 100000u)
             return 0;
     /* PCLK1 144 MHz: 16 quanta (1 + 13 + 2) of prescaler 18, 500 kbit/s, sample point
-       87.5 % (rusEFI uses 18 quanta with SJW(18 - 1); see ce_at32_can_btr) */
+       87.5 %, SJW 1 tq. rusEFI: 18 quanta, BRP 16, 88.9 %, SJW 2 tq (see ce_at32_can_btr) */
     {
         p_u32 btr;
         if (ce_at32_can_btr(hw_pclk_hz(), 500000u, &btr) != 0)
