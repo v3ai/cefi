@@ -1,0 +1,16 @@
+/* usb.h - USB CDC-ACM (virtual serial port) on the STM32F4 OTG_FS core, polled.
+ * Platform code. */
+#ifndef USB_H
+#define USB_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+void   usb_init(void);
+void   usb_poll(void);                 /* call often from the main loop */
+int    usb_configured(void);
+size_t usb_rx_peek(const uint8_t **p); /* received bytes not yet dropped */
+void   usb_rx_drop(size_t n);
+int    usb_tx(const uint8_t *p, size_t n);   /* 1 = queued, 0 = busy (try later) */
+
+#endif

@@ -1,8 +1,8 @@
 # Boards
 
 A board is one header, `src/boards/<name>/board.h`. Build it with
-`BOARD=<name> ./build.sh fw`. The output goes to `build/fw/<name>/`. All boards share the
-STM32F4 platform code in `src/plat/stm32f4/`. `board_cfg.h` lists what a header must
+`BOARD=<name> ./build.sh fw`. The output goes to `build/fw/<name>/`. The STM32F4 boards share the
+platform code in `src/plat/stm32f4/`; a board with a `plat` file uses that platform instead. `board_cfg.h` lists what a header must
 define and what it may leave out.
 
 As in rusEFI, outputs are assigned in the tune, not in the firmware. The board lists its
@@ -70,6 +70,49 @@ Peripherals: CAN1 (PD0/PD1) and SD on SPI3. The VR conditioners (PE7/PE8) are no
 yet. Sensor inputs follow rusEFI's defaults: MAP AV1, TPS AV2, CLT AT3, IAT AT2, AFR
 AV10, battery on its own divider (9.2).
 
+## f407-discovery (`BOARD=f407-discovery`)
+
+STM32F4DISCOVERY wired as a Frankenso (rusEFI's first target). Pin map exactly as rusEFI's
+`f407-discovery` board and the Frankenso defaults it inherits (`setFrankensoConfiguration`):
+
+| Output | Pin | Default job |
+|---|---|---|
+| 1–4 | PB9, PE2, PB8, PB7 | injectors 1–4 |
+| 5–8 | PE14, PC7, PC9, PE10 | coils 1–4 |
+| 9 | PC13 | idle valve |
+| 10, 11, 12 | PE4, PD7, PE5 | fuel pump, main relay, fan |
+
+Trigger PC6 (no cam input), knock PA3 (ADC3), CAN2 on PB12 (RX) / PB6 (TX), the blue LED
+PD15 as the comms LED. ADC: TPS PA2, MAP PA4, CLT PA6, IAT PA7, AFR and battery PC4 (rusEFI sets
+both to ADC 14). Battery divider 8.6. **Not yet run on a board.**
+
+## f429-discovery and nucleo_f429 (dev boards)
+
+rusEFI sets no engine pins on either (default engine `MINIMAL_PINS`); `board.h` keeps what it
+does fix, and says where cefi chose.
+- `f429-discovery` (STM32F429I-Discovery): running LED PG13, error LED PG14, USB on the
+  OTG_HS core in full speed mode on PB14/PB15 (`BOARD_USB_HS`). Twelve outputs and the
+  trigger inputs on pins the board file leaves unnamed. Only PA5 and PC3 reach ADC1 free of
+  other uses, so the sensor inputs share those two.
+- `nucleo_f429` (NUCLEO-F429ZI): LEDs PB0 (running), PB7 (comms), PB14 (error); the clock is
+  the ST-LINK's 8 MHz (`BOARD_HSE_BYPASS`); the Ethernet pins rusEFI reserves are kept
+  clear. Twelve outputs on Arduino/ZIO header pins, crank PG2, cam PG3, CAN1 PD0/PD1.
+
+Both build with the 1 MB-flash image (tune in sector 11); the F429's second megabyte is
+unused. **Not yet run on a board.**
+
+## at_start_f435 and m74_9 (Artery AT32F435)
+
+These two use the AT32F435 platform, `src/plat/at32f435`: see [AT32F435.md](AT32F435.md)
+for the chip, what differs from the STM32F4 and how little of it was checked. A board's
+`plat` file (`src/boards/<name>/plat`, one line) names the platform; no file means
+`stm32f4`.
+- `at_start_f435`: Artery's evaluation board, rusEFI's `at_start_f435` (LEDs, USB, 8 MHz
+  crystal; the engine pins are cefi's choice).
+- `m74_9`: Itelma M74.9, an AT32F435 with an L9779 engine driver; the outputs are the L9779's
+  direct input pins and only switch once the L9779 is enabled over SPI (that driver is not
+  ported yet). No USB, so no tuner link yet.
+
 ## Adding a board
 
 1. Copy a header to `src/boards/<name>/board.h` and fill it in from the board's own
@@ -80,5 +123,6 @@ AV10, battery on its own divider (9.2).
    listed twice.
 3. Run `./build.sh test` and `./build.sh boards`.
 
-Boards on other MCU families (STM32F7, H7) need their own `src/plat/` directory. See
-docs/ROADMAP.md.
+Boards on another MCU family need their own `src/plat/<name>/` directory and a one-line
+`src/boards/<board>/plat` file naming it (the AT32F435 is the first; see AT32F435.md).
+See also docs/ROADMAP.md.

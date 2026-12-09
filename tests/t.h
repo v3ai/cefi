@@ -35,8 +35,11 @@ void test_wbf(void);
 void test_stim(void);
 void test_board_miata(void);
 void test_board_proteus(void);
+void test_at32(void);
 void test_board_f407(void);
 void test_board_nucleo(void);
 void test_board_f429d(void);
+void test_board_at32(void);
+void test_board_m74(void);
 
 #endif

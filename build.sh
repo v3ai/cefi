@@ -2,8 +2,11 @@
 # build.sh - the whole build. POSIX sh; needs only a C compiler.
 #
 #   ./build.sh fw        firmware for one board (arm-none-eabi-gcc), BOARD=name,
-#                        default miata-ecus; boards are src/boards/<name>/board.h
-#                        -> build/fw/<board>/cefi.elf .bin .hex
+#                        default miata-ecus; boards are src/boards/<name>/board.h, and
+#                        their MCU platform is the directory src/plat/<name in the board's
+#                        "plat" file, default stm32f4> (at32f435 for the Artery boards)
+#                        -> build/fw/<board>/cefi.elf .bin .hex; the vector table and the
+#                        size are checked (tools/vtcheck.c)
 #   ./build.sh boards    firmware for every board
 #   ./build.sh stim      the trigger stimulator firmware (STM32F407 Discovery), see
 #                        docs/BENCH.md -> build/fw/stim/stim.elf .bin .hex
@@ -151,7 +154,25 @@ firmware() {
     FW=build/fw/$BOARD
     rm -rf "$FW"
     mkdir -p "$FW"
-    PLAT=src/plat/stm32f4
+    PLAT=src/plat/$(cat "src/boards/$BOARD/plat" 2>/dev/null || echo stm32f4)
+    [ -d "$PLAT" ] || { echo "fw: board $BOARD names the platform $PLAT, which does not exist" >&2; exit 1; }
+    # image limits of the platform: the vector table length (startup.c), the RAM, and the
+    # code area, which ends where the tune storage starts (the F4: sector 11, 896 KB; the
+    # AT32: the last 128 KB of the part's flash, BOARD_FLASH_KB in board.h)
+    mkdir -p build
+    $CC -std=c89 -O1 $WARN -Isrc/core tools/vtcheck.c src/core/ce_at32.c -o build/vtcheck
+    case $PLAT in
+        */at32f435)
+            NVEC=91
+            kb=$(printf '#include "board.h"\nBOARD_FLASH_KB\n' | $CC -E -P -I"src/boards/$BOARD" - | tail -1 | tr -dc '0-9')
+            [ -n "$kb" ] || { echo "fw: board $BOARD has no BOARD_FLASH_KB" >&2; exit 1; }
+            LIMIT=$(./build/vtcheck limit "$kb" 131072)
+            LDFLAGS_PLAT="-Wl,--defsym=__code_limit=$LIMIT" ;;
+        *)
+            NVEC=82
+            LIMIT=917504
+            LDFLAGS_PLAT="" ;;
+    esac
     # The core is universal C; the platform files are the isolated, chip-specific
     # part (UNIVERSAL_C.md section 11) and are built as C99 for the register
     # access idioms, still with every warning an error.
@@ -165,7 +186,7 @@ firmware() {
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/wbo_image.c" -o "$FW/wbo_image.o"
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
-        -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
+        -T "$(ls $PLAT/*.ld)" $LDFLAGS_PLAT -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
         "$FW"/*.o -o "$FW/cefi.elf"
     # startup.c gives these handlers weak defaults (the stim firmware needs none of
     # them); the engine firmware must define each, or an edge would hang it there
@@ -180,7 +201,10 @@ firmware() {
     ${CROSS}objcopy -O binary "$FW/cefi.elf" "$FW/cefi.bin"
     ${CROSS}objcopy -O ihex "$FW/cefi.elf" "$FW/cefi.hex"
     ${CROSS}size "$FW/cefi.elf"
-    echo "firmware: $FW/cefi.bin (board $BOARD, flash at 0x08000000)"
+    # the vector table: stack at the top of the 128 KB of RAM, every handler a Thumb
+    # address inside the image, the image below the tune storage
+    ./build/vtcheck bin "$FW/cefi.bin" $NVEC 0x20000000 131072 "$LIMIT"
+    echo "firmware: $FW/cefi.bin (board $BOARD, platform ${PLAT#src/plat/}, flash at 0x08000000)"
 }
 
 # The trigger stimulator: portable pattern code from the core, plus the F4 start-up,
