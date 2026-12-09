@@ -14,6 +14,7 @@
 #include "ce_tt.h"
 #include "ce_tws_init.h"
 #include "ce_kick.h"
+#include "ce_fmath.h"
 
 /* ------------------------------------------------ test_trigger_noiseless.cpp */
 
@@ -568,8 +569,233 @@ static void test_spinup(void)
     t_mix_u32(ST.rev_us);
 }
 
+/* ------------------------------------------------ trigger/test_gm_lt1_optispark.cpp */
+
+/* Independent low-resolution edge angles from Ardu-Stim's optispark_lt1 sample stream
+   (720 samples per engine cycle), as the rusEFI test lists them; not generated from the
+   production waveform, so a wrong definition fails */
+#define OS_EDGES 16
+static const int os_edges[OS_EDGES] = {86, 100, 176, 180, 266, 290, 356, 360,
+                                       446, 480, 536, 540, 626, 670, 716, 720};
+#define OS_SYNC 1
+
+typedef struct os {
+    ce_tw s;
+    ce_tdec d;
+    p_u32 now;
+} os;
+
+static os OS;
+
+static int os_gap(int index)
+{
+    return index == 0 ? 86 : os_edges[index] - os_edges[index - 1];
+}
+
+/* the shape of TT_GM_LT1_OPTISPARK_8 with a decoder that is not synced yet; the sync point
+   found as applyShapesConfiguration does, rpm = 0 as an idle Sensor Rpm */
+static void os_init(os *o, float rpm)
+{
+    ce_tdec init;
+
+    memset(o, 0, sizeof(*o));
+    ce_tw_reset(&o->s);
+    ce_tws_init(&o->s, CE_TT_GM_LT1_OPTISPARK_8, CE_OM_CAM, 0, 0);
+    memset(&init, 0, sizeof(init));
+    init.ticks_per_s = 1000000UL;
+    init.trigger_type = CE_TT_GM_LT1_OPTISPARK_8;
+    (void)ce_tdec_find_sync(&init, &o->s);
+    CHECK(!o->s.def_error);
+    o->d.ticks_per_s = 1000000UL;
+    o->d.trigger_type = CE_TT_GM_LT1_OPTISPARK_8;
+    o->d.rpm = rpm;
+    ce_tdec_reset(&o->d);
+    o->now = 0u;
+}
+
+/* feed(): even indices are rising edges */
+static void os_feed(os *o, int index, p_u32 now)
+{
+    o->now = now;
+    (void)ce_tdec_event(&o->d, &o->s, index % 2 == 0 ? CE_EV_PRIMARY_RISE : CE_EV_PRIMARY_FALL,
+                        now, 0);
+}
+
+/* expectPhase() */
+static void os_phase(const os *o, int index)
+{
+    CHECK(o->d.synced);
+    EQ(o->d.index, (index - OS_SYNC + OS_EDGES) % OS_EDGES);
+}
+
+static void os_startup(int start, int rpm)
+{
+    os *o = &OS;
+    int n, index;
+    p_u32 now = 0u;
+
+    os_init(o, 0.0f);
+    for (n = 0; n < 5 * OS_EDGES; n++) {
+        index = (start + n) % OS_EDGES;
+        now += (p_u32)((long)os_gap(index) * 60000000L / (360L * rpm));
+        os_feed(o, index, now);
+        if (o->d.synced)
+            os_phase(o, index);
+        if (n >= OS_EDGES + 3)
+            CHECK(o->d.synced);
+    }
+    EQ(o->d.total_errors, 0);
+}
+
+static ce_trig OT;
+
+static void test_optispark(void)
+{
+    static const int rpms[4] = {80, 200, 1000, 6500};
+    os *o = &OS;
+    int r, start, n, index, lost;
+    p_u32 now;
+    float us_per_deg;
+
+    /* AcquiresCorrect720DegreePhaseFromEveryEdgeAndSpeed */
+    for (r = 0; r < 4; r++)
+        for (start = 0; start < OS_EDGES; start++)
+            os_startup(start, rpms[r]);
+
+    /* ReverseRotationCannotEstablishPhase: edges reverse polarity going backwards */
+    os_init(o, 0.0f);
+    now = 0u;
+    for (n = 0; n < 5 * OS_EDGES; n++) {
+        index = OS_EDGES - 1 - n % OS_EDGES;
+        now += (p_u32)os_gap((index + 1) % OS_EDGES) * 100u;
+        o->now = now;
+        (void)ce_tdec_event(&o->d, &o->s, index % 2 == 0 ? CE_EV_PRIMARY_FALL : CE_EV_PRIMARY_RISE,
+                            now, 0);
+        CHECK(!o->d.synced);
+    }
+
+    /* WaveformUsesOneCamSpeedInputAndBothEdges */
+    os_init(o, 0.0f);
+    CHECK(!o->s.def_error);
+    /* the shape's own operation mode: the test's EXPECT_EQ(FOUR_STROKE_CAM_SENSOR) */
+    EQ(o->s.mode, CE_OM_CAM);
+    EQ(o->s.sync_edge, CE_SE_BOTH);
+    CHECK(!o->s.need_second);
+    CHECK(!o->s.without_tdc);
+    EQ(ce_tw_size(&o->s), OS_EDGES);
+    EQ(o->s.sync_index, OS_SYNC);
+    for (n = 0; n < OS_EDGES; n++) {
+        float a = ce_tw_switch_angle(&o->s, n);
+        CHECK(a > (float)os_edges[n] - 1.0e-3f && a < (float)os_edges[n] + 1.0e-3f);
+    }
+
+    /* TracksAccelerationAndIntervalJitter: from 167 rpm, 1 % faster per edge, +-3 % jitter */
+    os_init(o, 0.0f);
+    now = 0u;
+    us_per_deg = 1000.0f;
+    for (n = 0; n < 12 * OS_EDGES; n++) {
+        float jitter = n % 2 == 0 ? 0.97f : 1.03f;
+
+        index = n % OS_EDGES;
+        now += (p_u32)ce_f2i((float)os_gap(index) * us_per_deg * jitter);
+        os_feed(o, index, now);
+        if (n >= OS_EDGES + 3)
+            os_phase(o, index);
+        us_per_deg *= 0.99f;
+    }
+    EQ(o->d.total_errors, 0);
+
+    /* EqualWidthPulsesCannotEstablishPhase */
+    os_init(o, 0.0f);
+    now = 0u;
+    for (n = 0; n < 5 * OS_EDGES; n++) {
+        now += 4500u;
+        os_feed(o, n % OS_EDGES, now);
+        CHECK(!o->d.synced);
+    }
+
+    /* MissingPulseIsDetectedAndCleanSignalResynchronizes: a complete pulse dropped after
+       two good cycles, the elapsed time kept */
+    os_init(o, 0.0f);
+    now = 0u;
+    lost = 0;
+    for (n = 0; n < 7 * OS_EDGES; n++) {
+        index = n % OS_EDGES;
+        now += (p_u32)os_gap(index) * 100u;
+        if (n == 2 * OS_EDGES + 4 || n == 2 * OS_EDGES + 5)
+            continue;
+        os_feed(o, index, now);
+        if (n >= 2 * OS_EDGES + 6 && !o->d.synced)
+            lost = 1;
+        if (n >= 5 * OS_EDGES)
+            os_phase(o, index);
+    }
+    CHECK(lost);
+    CHECK(o->d.total_errors > 0u);
+    t_mix_u32(o->d.total_errors);
+
+    /* EngineStopRequiresNewSynchronization: 2 s without edges */
+    os_init(o, 0.0f);
+    now = 0u;
+    for (n = 0; n < 3 * OS_EDGES; n++) {
+        index = n % OS_EDGES;
+        now += (p_u32)os_gap(index) * 100u;
+        os_feed(o, index, now);
+    }
+    CHECK(o->d.synced);
+    now += 2000000u;
+    os_feed(o, 0, now);
+    CHECK(!o->d.synced);
+    for (n = 1; n < 3 * OS_EDGES; n++) {
+        index = n % OS_EDGES;
+        now += (p_u32)os_gap(index) * 100u;
+        os_feed(o, index, now);
+        if (n >= OS_EDGES + 3)
+            os_phase(o, index);
+    }
+
+    /* ExtraPulseIsDetectedAndCleanSignalResynchronizes (Rpm mocked to 1666.67: overflow
+       diagnostics are suppressed at zero rpm) */
+    os_init(o, 1666.67f);
+    now = 0u;
+    lost = 0;
+    for (n = 0; n < 7 * OS_EDGES; n++) {
+        index = n % OS_EDGES;
+        if (n == 2 * OS_EDGES + 6) {
+            /* an extra 100 us pulse in the low interval before the next real rise */
+            os_feed(o, 0, now + 100u);
+            os_feed(o, 1, now + 200u);
+        }
+        now += (p_u32)os_gap(index) * 100u;
+        os_feed(o, index, now);
+        if (n >= 2 * OS_EDGES + 6 && !o->d.synced)
+            lost = 1;
+        if (n >= 5 * OS_EDGES)
+            os_phase(o, index);
+    }
+    CHECK(lost);
+    CHECK(o->d.total_errors > 0u);
+    t_mix_u32(o->d.total_errors);
+
+    /* ReportsCrankshaftRpmWithOnlyLowResolutionInput: through the engine's trigger: 100
+       us per degree is 1666.67 crank rpm, not the 833.33 of the cam */
+    ce_trig_init(&OT, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+    CHECK(ce_trig_rusefi(&OT, CE_TT_GM_LT1_OPTISPARK_8, 0, 0, 0) == 0);
+    now = 1000000UL;
+    for (n = 0; n < 6 * OS_EDGES; n++) {
+        index = n % OS_EDGES;
+        now += (p_u32)os_gap(index) * 100u;
+        (void)ce_trig_edge(&OT, 0, index % 2 == 0, now);
+    }
+    NEAR(ce_trig_rpm(&OT), 1667, 1);         /* rusEFI: 1666.67 +- 1 */
+    EQ(OT.sync, CE_SYNC_FULL);               /* shaft synchronized and phase synchronized */
+    CHECK(OT.rf.d.synced);
+    t_mix_u32(ce_trig_rpm(&OT));
+}
+
 void test_engtest(void)
 {
+    test_optispark();
     test_spinup();
     test_override_gaps();
     test_kickstart();
