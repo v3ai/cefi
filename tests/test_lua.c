@@ -324,7 +324,7 @@ static void test_oom(void)
     ce_lua_cfg c;
     ce_lua_host h;
     size_t sz;
-    int ok_seen = 0, fail_seen = 0, ok_after_fail = 0;
+    int ok_seen = 0, fail_seen = 0, ok_after_fail = 0, failed_all = 1;
 
     memset(&h, 0, sizeof h);
     h.ctx = &M;
@@ -344,11 +344,16 @@ static void test_oom(void)
             ce_lua_poll(&r, 10000);
         } else {
             fail_seen = 1;
-            CHECK(r.failed);
+            if (!r.failed)
+                failed_all = 0;
         }
         ce_lua_stop(&r);
         EQ(ce_lua_heap_used(&r.heap), 0);
     }
+    /* one check after the loop: the smallest heap that starts the script depends on the
+       pointer size (64-bit objects are larger), so a check per failed size made the number
+       of checks differ between the host and the Cortex-M4 (7 more on the host) */
+    CHECK(failed_all);
     CHECK(ok_seen && fail_seen && ok_after_fail);
     CHECK(M.nwarn > 0);                               /* C6730 */
     /* size 0: lua_newstate gets nothing */
