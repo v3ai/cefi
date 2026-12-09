@@ -347,9 +347,12 @@ static void test_settings(void)
     EQ(ce_con_line(&con, "set trigger_offset -12.5"), 0);   /* scale 0.1, S16 */
     CHECK(ce_con_get_value(&con, "trigger_offset", &v));
     CHECK(v < -12.4f && v > -12.6f);
-    EQ(ce_con_line(&con, "set cylinders 300"), 0);          /* U08: clamped to 255 */
+    EQ(ce_con_line(&con, "set cylinders 300"), 0);          /* the field's limit 1..12 */
     CHECK(ce_con_get_value(&con, "cylinders", &v));
-    NEAR((long)v, 255, 0);
+    NEAR((long)v, 12, 0);
+    EQ(ce_con_line(&con, "set cylinders -4"), 0);
+    CHECK(ce_con_get_value(&con, "cylinders", &v));
+    NEAR((long)v, 1, 0);
     nlines = 0;
     EQ(ce_con_line(&con, "get no_such_field"), 0);
     CHECK(has_line("Invalid Parameter: no_such_field"));
@@ -373,18 +376,43 @@ static void test_settings(void)
     NEAR((long)v, 5, 0);
     (void)ce_snprintf(want, sizeof(want), "%s[%d]", fld->name, fld->rows * fld->cols);
     CHECK(!ce_con_get_value(&con, want, &v));               /* past the end */
-    (void)ce_snprintf(want, sizeof(want), "set_table %s 7", fld->name);
+    (void)ce_snprintf(want, sizeof(want), "set_table %s 4", fld->name);
     EQ(ce_con_line(&con, want), 0);
     for (i = 0; i < fld->rows * fld->cols; i++) {
         (void)ce_snprintf(want, sizeof(want), "%s[%d]", fld->name, i);
         CHECK(ce_con_get_value(&con, want, &v));
-        NEAR((long)v, 7, 0);
+        NEAR((long)v, 4, 0);
     }
 
     /* showconfig lists the scalars */
     nlines = 0;
     EQ(ce_con_line(&con, "showconfig"), 0);
     CHECK(nlines >= 30);                                    /* the sink keeps the first 40 lines */
+
+    /* a table with types the console does not decode, a zero scale and a U32 */
+    {
+        static const ce_field fake[] = {
+            { "s32f", "S32", 0, 0, 0, "", "1", "-100", "100", 0, "" },
+            { "f32f", "F32", 4, 0, 0, "", "1", "0", "100", 0, "" },
+            { "zerosc", "U08", 8, 0, 0, "", "0", "0", "200", 0, "" },
+            { "big32", "U32", 12, 0, 0, "", "1", "0", "4000000000", 0, "" },
+            { NULL, NULL, 0, 0, 0, NULL, NULL, NULL, NULL, 0, NULL }
+        };
+        static unsigned char fp[16];
+        ce_con c2;
+        memset(fp, 0xFF, sizeof(fp));
+        ce_con_init(&c2, &lg, sink, NULL);
+        CHECK(ce_con_add_page(&c2, "fake", fake, fp, sizeof(fp)));
+        CHECK(!ce_con_get_value(&c2, "s32f", &v));
+        CHECK(!ce_con_get_value(&c2, "f32f", &v));
+        CHECK(!ce_con_set_value(&c2, "s32f", 5.0f));
+        CHECK(!ce_con_set_value(&c2, "f32f", 5.0f));
+        EQ(fp[0], 0xFF);                                    /* nothing was written */
+        CHECK(ce_con_set_value(&c2, "zerosc", 7.0f));       /* scale 0 counts as 1 */
+        EQ(fp[8], 7);
+        CHECK(ce_con_get_value(&c2, "big32", &v));          /* 0xFFFFFFFF, read unsigned */
+        CHECK(v > 4.0e9f);
+    }
 
     /* the other standard commands */
     nlines = 0;

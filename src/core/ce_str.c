@@ -339,9 +339,18 @@ int ce_fmt_fixed(char *buf, size_t size, float v, int dec)
     if (v > 2000000.0f || v < -2000000.0f)
         return ce_snprintf(buf, size, v < 0.0f ? "-big" : "big");
     neg = v < 0.0f ? P_TRUE : P_FALSE;
-    scaled = (long)ce_f2i_round((neg ? -v : v) * (float)scale);
-    ip = scaled / scale;
-    fp = scaled % scale;
+    /* the integer part and the fraction are formed separately: scaling the whole value by
+       10^dec would saturate ce_f2i_round at 2^31 (3000.0 with 6 decimals) */
+    {
+        float a = neg ? -v : v;
+        ip = (long)ce_f2i(a);                    /* |v| <= 2e6, truncated */
+        fp = (long)ce_f2i_round((a - (float)ip) * (float)scale);
+        if (fp >= scale) {
+            ip++;
+            fp -= scale;
+        }
+        scaled = ip * scale + fp;                /* zero test below */
+    }
     {
         char tmp[32];
         int k, p = 0;

@@ -7,6 +7,7 @@
 #include "usb.h"
 #include "ce_engine.h"
 #include "ce_can.h"
+#include "ce_err.h"
 #include "ce_mlg.h"
 #include "ce_ts.h"
 #include "ce_wbf.h"
@@ -32,6 +33,7 @@ static uint32_t sys_at;
 static uint32_t ms_now, us_last;
 static unsigned comm_blink;
 static int usb_on;
+static int fault_seen;              /* the last run ended in a fault / watchdog reset: warning LED */
 
 static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
 {
@@ -388,7 +390,7 @@ static void tick_1ms(void)
     st = eng.status;
     hw_leds(eng.rpm ? 1 : (int)((ms_now / 500u) & 1u),
             comm_blink > 0u,
-            (st & (CE_ST_MAP_FAIL | CE_ST_CLT_FAIL | CE_ST_IAT_FAIL | CE_ST_TPS_FAIL |
+            fault_seen || (st & (CE_ST_MAP_FAIL | CE_ST_CLT_FAIL | CE_ST_IAT_FAIL | CE_ST_TPS_FAIL |
                    CE_ST_DEFAULTS | CE_ST_KNOCK)) != 0u,
             (st & (CE_ST_HSE_FAIL | CE_ST_TUNE_BAD | CE_ST_LAM_CUT | CE_ST_OVERBOOST)) != 0u);
     if (comm_blink)
@@ -413,7 +415,15 @@ int main(void)
     int hse, load;
 
     hse = hw_clock_init();
-    (void)hw_fault_init(0);          /* the last fault, if any, is now in hw_fault_state()->last */
+    /* The record of the last fault stays in hw_fault_state()->last (the backup copy is cleared
+       here, so the next boot reports only a new one). It is shown by the warning LED for this
+       whole run; no report file is written (ce_fat only makes LOGnnnnn.MLG) and
+       ce_err_raise_watchdog() is not called: its critical error would only run the shutdown
+       callback once, and nothing in cefi latches on it. */
+    {
+        const ce_err *fe = hw_fault_init(0);
+        fault_seen = (ce_err_start_from_error(fe) || fe->watchdog_detected) ? 1 : 0;
+    }
     hw_init();
     hw_periph_init();
     /* the stored tune, or the factory tune for this board (and the refused tune's car) */

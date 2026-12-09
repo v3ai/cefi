@@ -90,7 +90,13 @@ p_bool ce_hist_init(ce_hist *h, const char *name)
 void ce_hist_add(const ce_hist_ctx *x, ce_hist *h, p_s64 value)
 {
     int index = ce_hist_index(x, value);
-    h->total_value += value;
+    /* deviation: saturate (rusEFI overflows a signed value here) */
+    if (value > 0 && h->total_value > s64_max() - value)
+        h->total_value = s64_max();
+    else if (value < 0 && h->total_value < -s64_max() - value)
+        h->total_value = -s64_max();
+    else
+        h->total_value += value;
     h->total_count += 1;
     if (index >= CE_HIST_BOUND_LENGTH)
         return;                                  /* rusEFI: efiAssertVoid "histogram issue" */
@@ -116,6 +122,16 @@ static p_s64 f2s64(float f)
     return (p_s64)f;
 }
 
+/* the middle of bucket j. Deviation: rusEFI's (b[j] + b[j+1]) / 2 overflows int64 for high
+   buckets and reads one past the array for the last one; here lo + (hi - lo) / 2, and the
+   last bucket (open on top) is represented by its lower bound. */
+static p_s64 mid(const ce_hist_ctx *x, int j)
+{
+    if (j >= CE_HIST_BOUND_LENGTH - 1)
+        return x->bounds[CE_HIST_BOUND_LENGTH - 1];
+    return x->bounds[j] + (x->bounds[j + 1] - x->bounds[j]) / 2;
+}
+
 int ce_hist_report(const ce_hist_ctx *x, const ce_hist *h, p_s32 *report)
 {
     int index = 0, j, k2;
@@ -125,7 +141,7 @@ int ce_hist_report(const ce_hist_ctx *x, const ce_hist *h, p_s32 *report)
     if (h->total_count <= 5) {
         for (j = 0; j < CE_HIST_BOUND_LENGTH; j++)
             for (k2 = 0; k2 < h->values[j]; k2++)
-                report[index++] = clamp32((x->bounds[j] + x->bounds[j + 1]) / 2);
+                report[index++] = clamp32(mid(x, j));
         return index;
     }
 
@@ -149,9 +165,13 @@ int ce_hist_report(const ce_hist_ctx *x, const ce_hist *h, p_s32 *report)
                 acc += h->values[min_index++];
         /* now acc <= k <= acc + values[min]; the wanted sample is within [min, min + 1) */
         d = (float)x->bounds[min_index];
-        if (acc != k)
-            d += (float)((x->bounds[min_index + 1] - 1 - x->bounds[min_index]) * (k - acc) /
-                         h->values[min_index]);
+        if (acc != k && min_index + 1 < CE_HIST_BOUND_LENGTH) {
+            p_s64 w = x->bounds[min_index + 1] - 1 - x->bounds[min_index];
+            if (w != 0 && k - acc > s64_max() / w)   /* deviation: product would overflow */
+                d += (float)w * ((float)(k - acc) / (float)h->values[min_index]);
+            else
+                d += (float)(w * (k - acc) / h->values[min_index]);
+        }
         report[index++] = ce_f2i(d);
     }
 

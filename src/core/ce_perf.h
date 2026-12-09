@@ -27,8 +27,8 @@ P_BEGIN_DECLS
 #define CE_PERF_ENTRY_SIZE      8
 
 /* PE, in rusEFI's order: the Java tool reads the names by position, so cefi keeps the
-   numbers (events cefi does not have stay in the list). Add new events before
-   CE_PE_TEMP_FIRST only if the tool is changed as well. */
+   numbers (events cefi does not have stay in the list). New events go after
+   CE_PE_TEMPORARY_16, before CE_PE_COUNT, and the tool must be changed as well. */
 enum {
     CE_PE_INVALID,
     CE_PE_ISR,
@@ -130,7 +130,7 @@ void ce_perf_instant_global(ce_perf *p, int event, unsigned isr, unsigned thread
 unsigned char *ce_perf_get_buffer(ce_perf *p, size_t *size);
 /* entries written so far (cefi addition: rusEFI sends the whole buffer) */
 size_t ce_perf_count(const ce_perf *p);
-/* one entry decoded, for the tests and a console dump; returns P_FALSE past the end */
+/* one entry decoded, for the tests and a console dump; the caller keeps index below the size it knows (always P_TRUE) */
 p_bool ce_perf_entry(const unsigned char *buf, size_t index, int *event, int *phase,
                      unsigned *isr, unsigned *thread, p_u32 *timestamp);
 

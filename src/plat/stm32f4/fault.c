@@ -69,17 +69,28 @@ void hw_fault_note_reboot(int dfu)
     ce_err_log_reboot(backup(), dfu ? CE_REBOOT_DFU : CE_REBOOT_COMMAND);
 }
 
-/* The common part, on the stacked frame: evidence first, then outputs off and reset. The
-   MPU does not exist on the F4, so rusEFI's mpuDisable() has no counterpart. */
+/* The common part, on the stacked frame. Deviation from rusEFI's evidence-first order:
+   interrupts off and the outputs safe come first (they only write GPIO registers from
+   constant tables, so they cannot fault), because the stack is read next and cefi's stack
+   (MSP, no RTOS) sits at the end of SRAM: a copy past _estack is a bus fault inside the
+   handler = lockup, with coils and injectors left as they were. Only the words below
+   _estack are read. The MPU does not exist on the F4, so rusEFI's mpuDisable() has no
+   counterpart. CFSR is stored in full (rusEFI logs CFSR >> 8 for a HardFault). */
+extern uint32_t _estack;
+
 void hw_fault_c(uint32_t *sp)
 {
-    uint32_t ipsr, addr;
+    uint32_t ipsr, addr, top = (uint32_t)(uintptr_t)&_estack, s = (uint32_t)(uintptr_t)sp;
+    size_t words = 0;
+    irq_disable();
+    hw_outputs_safe();
     __asm__ volatile ("mrs %0, ipsr" : "=r" (ipsr));
     ipsr &= 0x1FFu;
     addr = ipsr == 4u ? SCB_MMFAR : (ipsr == 5u || ipsr == 3u ? SCB_BFAR : 0u);
+    if ((s & 3u) == 0u && s >= 0x20000000u && s < top)
+        words = (size_t)((top - s) / 4u);
     ce_err_log_hard_fault(backup(), ipsr, addr, (const volatile p_u32 *)(void *)sp,
-                          (p_u32)(uintptr_t)sp, SCB_CFSR);
-    hw_outputs_safe();
+                          (p_u32)s, words, SCB_CFSR);
     SCB_AIRCR = 0x05FA0004u;                /* SYSRESETREQ */
     for (;;)
         ;

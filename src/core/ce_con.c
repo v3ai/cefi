@@ -8,6 +8,10 @@
  * '\n' like isspace in the C locale), a parameter that is not an integer or a float is
  * refused (rusEFI's libc atoi gives 0), set/get address the tune's named fields instead of
  * rusEFI's generated config struct, and get prints the field's own number of decimals.
+ * set also differs from rusEFI's setValue in three ways: an unknown name prints "Invalid
+ * Parameter: name" (rusEFI prints nothing), the echoed value uses the field's decimals
+ * (rusEFI %f), and the value is clamped to the field's lo/hi limits (rusEFI: none).
+ * Fields whose type is not U08/S08/U16/S16/U32 are refused by set/get.
  * Duplicate, upper case and overflow errors count in add_errors where rusEFI raises
  * firmwareError. */
 #include <stdarg.h>
@@ -481,7 +485,25 @@ static long field_raw(const ce_field *f, const unsigned char *p)
         return (long)ce_rd16le(p);
     if (f->type[0] == 'S')
         return (long)ce_rd16le_s(p);
-    return (long)p_load_u32le(p);              /* U32: printed as a float, may lose bits */
+    return 0L;                                 /* U32 goes through field_rawf */
+}
+
+/* the raw value as a float; U32 is converted from the unsigned word (a cast to long is
+   implementation-defined from 2^31 on ILP32) */
+static float field_rawf(const ce_field *f, const unsigned char *p)
+{
+    if (f->type[0] == 'U' && f->type[1] == '3')
+        return (float)p_load_u32le(p);
+    return (float)field_raw(f, p);
+}
+
+/* only these five types are decoded; others (S32, F32, ...) are refused rather than
+   misread */
+static p_bool type_ok(const ce_field *f)
+{
+    return (ce_str_equal(f->type, "U08") || ce_str_equal(f->type, "S08") ||
+            ce_str_equal(f->type, "U16") || ce_str_equal(f->type, "S16") ||
+            ce_str_equal(f->type, "U32")) ? P_TRUE : P_FALSE;
 }
 
 static float field_scale(const ce_field *f)
@@ -489,6 +511,8 @@ static float field_scale(const ce_field *f)
     float s = 1.0f;
     if (f->scale[0] != '\0' && !ce_atof(f->scale, &s, NULL))
         s = 1.0f;
+    if (s > -1e-30f && s < 1e-30f)
+        s = 1.0f;                              /* a zero scale would divide by zero */
     return s;
 }
 
@@ -519,6 +543,8 @@ static p_bool find_field(ce_con *c, const char *name, const ce_field **fout, uns
             int sz = ce_type_size(f->type), nel = f->rows * f->cols;
             if (!ce_str_equal_ci(base, f->name))
                 continue;
+            if (sz <= 0 || !type_ok(f))
+                return P_FALSE;
             if (nel == 0 && idx >= 0)
                 return P_FALSE;
             if (nel > 0 && (idx < 0 || idx >= nel))
@@ -543,7 +569,7 @@ p_bool ce_con_get_value(ce_con *c, const char *name, float *out)
     ce_con_page *pg;
     if (!find_field(c, name, &f, &p, &pg))
         return P_FALSE;
-    *out = (float)field_raw(f, p) * field_scale(f);
+    *out = field_rawf(f, p) * field_scale(f);
     return P_TRUE;
 }
 
@@ -582,6 +608,15 @@ p_bool ce_con_set_value(ce_con *c, const char *name, float value)
         return P_FALSE;
     if (ce_fisnan(value))
         return P_FALSE;
+    /* Deviation: the field's TunerStudio limits are applied (clamped); rusEFI only has the
+       storage type's range. Limits that are not plain numbers are ignored. */
+    {
+        float lim;
+        if (ce_atof(f->lo, &lim, NULL) && value < lim)
+            value = lim;
+        if (ce_atof(f->hi, &lim, NULL) && value > lim)
+            value = lim;
+    }
     scaled = value / field_scale(f);
     raw = (long)ce_f2i_round(scaled);
     (void)raw_range(f, &lo, &hi);
@@ -676,10 +711,11 @@ static void cmd_showconfig(ce_con *c)
         const ce_field *f;
         for (f = c->pages[k].fields; f->name != NULL; f++) {
             char num[24];
-            if (f->rows * f->cols != 0 || (size_t)(f->offset + ce_type_size(f->type)) > c->pages[k].size)
+            if (f->rows * f->cols != 0 || !type_ok(f) ||
+                (size_t)(f->offset + ce_type_size(f->type)) > c->pages[k].size)
                 continue;
             (void)ce_fmt_fixed(num, sizeof(num),
-                               (float)field_raw(f, c->pages[k].page + f->offset) * field_scale(f),
+                               field_rawf(f, c->pages[k].page + f->offset) * field_scale(f),
                                f->digits);
             ce_con_printf(c, "%s=%s %s", f->name, num, f->units);
         }

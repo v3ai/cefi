@@ -51,7 +51,7 @@ typedef struct ce_err_state {
     p_u32 ctx[CE_ERR_CTX_WORDS];   /* FaultCtx */
     p_u32 fault_type;              /* IPSR: 3 HardFault, 4 MemManage, 5 BusFault, 6 UsageFault */
     p_u32 fault_addr;
-    p_u32 csfr;                    /* SCB->CFSR */
+    p_u32 csfr;                    /* SCB->CFSR in full (rusEFI logs CFSR >> 8 for a HardFault) */
     p_u32 sp;
     p_u32 stack[CE_ERR_STACK_DEPTH];
 } ce_err_state;
@@ -82,9 +82,11 @@ const char *ce_err_reboot_reason_name(p_u32 reason);     /* rebootReasonToName *
 /* ---- the writers: safe in a fault handler (stores only, no calls but the stack copy) ---- */
 /* logHardFault: type, address, the stacked frame at sp (>= 8 words), CFSR. First writer
    wins: a record already there is kept. The cookie is set before sp is touched, so a bad sp
-   loses the frame but not the report. */
+   loses the frame but not the report. Deviation: `words` is the number of words readable
+   from sp (to the end of RAM); the frame and the stack copy never read beyond it (0: sp is
+   only recorded). rusEFI always reads the full depth. */
 void ce_err_log_hard_fault(ce_err_backup *b, p_u32 type, p_u32 addr, const volatile p_u32 *sp,
-                           p_u32 sp_value, p_u32 csfr);
+                           p_u32 sp_value, size_t words, p_u32 csfr);
 /* chDbgPanic3: an assert/panic with its message, file and line */
 void ce_err_log_panic(ce_err_backup *b, const char *msg, const char *file, int line,
                       const volatile p_u32 *sp, p_u32 sp_value);

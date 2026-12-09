@@ -106,18 +106,23 @@ static void copy_str(char *dst, const char *src, size_t size)
 }
 
 /* errorHandlerSaveStack: volatile reads, so the compiler does not turn them into a memcpy */
-static void save_stack(ce_err_state *s, const volatile p_u32 *sp, p_u32 sp_value)
+/* Deviation: `words` limits the copy to what is readable at sp (rusEFI copies the full
+   depth: on ChibiOS thread stacks lie in the middle of RAM, here the stack is at the end
+   of SRAM and a copy past it is a bus fault). */
+static void save_stack(ce_err_state *s, const volatile p_u32 *sp, p_u32 sp_value, size_t words)
 {
     size_t i;
     s->sp = sp_value;
     if (sp == NULL)
         return;
-    for (i = 0; i < CE_ERR_STACK_DEPTH; i++)
+    if (words > CE_ERR_STACK_DEPTH)
+        words = CE_ERR_STACK_DEPTH;
+    for (i = 0; i < words; i++)
         s->stack[i] = sp[i];
 }
 
 void ce_err_log_hard_fault(ce_err_backup *b, p_u32 type, p_u32 addr, const volatile p_u32 *sp,
-                           p_u32 sp_value, p_u32 csfr)
+                           p_u32 sp_value, size_t words, p_u32 csfr)
 {
     ce_err_state *s;
     size_t i;
@@ -138,9 +143,10 @@ void ce_err_log_hard_fault(ce_err_backup *b, p_u32 type, p_u32 addr, const volat
     s->cookie = CE_ERR_COOKIE_HARDFAULT;
     if (sp == NULL)
         return;
-    for (i = 0; i < CE_ERR_CTX_WORDS; i++)          /* the exception frame: r0-r3, r12, lr, pc, xpsr */
+    /* deviation: only words that lie inside RAM are read (see save_stack) */
+    for (i = 0; i < CE_ERR_CTX_WORDS && i < words; i++)   /* the exception frame: r0-r3, r12, lr, pc, xpsr */
         s->ctx[i] = sp[i];
-    save_stack(s, sp, sp_value);                    /* last: it can be corrupted */
+    save_stack(s, sp, sp_value, words);             /* last: it can be corrupted */
 }
 
 void ce_err_log_panic(ce_err_backup *b, const char *msg, const char *file, int line,
@@ -156,7 +162,7 @@ void ce_err_log_panic(ce_err_backup *b, const char *msg, const char *file, int l
     s->line = (p_s32)line;
     copy_str(s->msg, msg, sizeof(s->msg));
     s->cookie = CE_ERR_COOKIE_PANIC;
-    save_stack(s, sp, sp_value);
+    save_stack(s, sp, sp_value, CE_ERR_STACK_DEPTH);
 }
 
 void ce_err_log_reboot(ce_err_backup *b, p_u32 reason)
@@ -226,6 +232,9 @@ void ce_err_init(ce_err *e, ce_err_backup *backup, int reset_cause, p_bool rethr
         /* copy the state out of backup RAM and clear it there, so the next boot does not
            report it again and nobody else has to clear it */
         e->last = backup->err;
+        /* battery-backed SRAM can be damaged: the strings are printed with %s */
+        e->last.msg[CE_ERR_MSG_SIZE - 1] = '\0';
+        e->last.file[CE_ERR_MSG_SIZE - 1] = '\0';
         zero_state(&backup->err);
         /* the cookie is random memory on the first power-up: not a report */
         if (!known_cookie(e->last.cookie))
@@ -283,7 +292,7 @@ void ce_err_critical(ce_err *e, const volatile p_u32 *sp, p_u32 sp_value, const 
     if (e->backup != NULL && e->backup->err.cookie == CE_ERR_COOKIE_NONE) {
         copy_str(e->backup->err.msg, e->critical_msg, sizeof(e->backup->err.msg));
         e->backup->err.cookie = CE_ERR_COOKIE_FIRMWARE;
-        save_stack(&e->backup->err, sp, sp_value);
+        save_stack(&e->backup->err, sp, sp_value, CE_ERR_STACK_DEPTH);
     }
     if (e->shutdown != NULL)
         e->shutdown(e->shutdown_ctx);

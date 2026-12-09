@@ -7,6 +7,7 @@
  *   test_configuration_wizard.cpp                   test_config_error_refresh.cpp
  * The BEAN capture and the DynoView data are rusEFI's files (tests/fixtures). */
 #include <string.h>
+#include <stdlib.h>
 #include "t.h"
 #include "ce_hist.h"
 #include "ce_dyno.h"
@@ -28,6 +29,7 @@ static ce_hist hist;
 static void test_hist(void)
 {
     p_s32 result[5];
+    int i;
 
     ce_hist_ctx_init(&hctx);
     /* util.histogram */
@@ -70,6 +72,18 @@ static void test_hist(void)
     EQ(result[4], 1011);               /* "not expected to be exactly the same, the shape matters" */
     EQ(hist.total_count, 7);
     EQ(hist.total_value, 1150);
+
+    /* extremes (no signed overflow, no read past the bounds; run by the sanitizer pass) */
+    CHECK(ce_hist_init(&hist, "big"));
+    ce_hist_add(&hctx, &hist, (p_s64)(P_U64_C(6000000000000000000)));
+    ce_hist_add(&hctx, &hist, hctx.bounds[CE_HIST_BOUND_LENGTH - 1]);   /* INT64_MAX */
+    EQ(ce_hist_report(&hctx, &hist, result), 2);
+    EQ(result[1], 2147483647L);
+    CHECK(hist.total_value == hctx.bounds[CE_HIST_BOUND_LENGTH - 1]);   /* saturated */
+    for (i = 0; i < 6; i++)
+        ce_hist_add(&hctx, &hist, hctx.bounds[CE_HIST_BOUND_LENGTH - 1]);
+    EQ(ce_hist_report(&hctx, &hist, result), 5);
+    EQ(result[4], 2147483647L);
 
     CHECK(!ce_hist_init(&hist, "a name longer than fifteen"));
     CHECK(strcmp(hist.name, "a name longer t") == 0);
@@ -645,6 +659,36 @@ static void test_config_errors(void)
     CHECK(!ce_err_add_producer(&err, prod_first, NULL));    /* the table is full */
 }
 
+/* the fault writer reads only the words it is told are there (the stack ends at the end of
+   SRAM on the target); an exactly sized heap block lets the sanitizer catch any read past it */
+static void test_fault_window(void)
+{
+    static ce_err_backup b2;
+    size_t sizes[3];
+    size_t n, i;
+    sizes[0] = 0;
+    sizes[1] = 5;               /* shorter than the 8-word frame */
+    sizes[2] = 20;              /* frame plus part of the stack copy */
+    for (n = 0; n < 3; n++) {
+        p_u32 *w = (p_u32 *)malloc((sizes[n] ? sizes[n] : 1) * sizeof(p_u32));
+        size_t k;
+        CHECK(w != NULL);
+        if (w == NULL)
+            return;
+        for (i = 0; i < sizes[n]; i++)
+            w[i] = 0x100u + (p_u32)i;
+        memset(&b2, 0, sizeof(b2));
+        ce_err_log_hard_fault(&b2, 3, 0, w, 0x20000000u, sizes[n], 0x8200u);
+        EQ(b2.err.cookie, CE_ERR_COOKIE_HARDFAULT);
+        for (i = 0; i < CE_ERR_CTX_WORDS; i++)
+            EQ(b2.err.ctx[i], i < sizes[n] ? 0x100u + (p_u32)i : 0u);
+        k = sizes[n] < CE_ERR_STACK_DEPTH ? sizes[n] : CE_ERR_STACK_DEPTH;
+        for (i = 0; i < CE_ERR_STACK_DEPTH; i++)
+            EQ(b2.err.stack[i], i < k ? 0x100u + (p_u32)i : 0u);
+        free(w);
+    }
+}
+
 static void test_backup_ram(void)
 {
     static p_u32 stack_words[CE_ERR_STACK_DEPTH + 8];
@@ -674,12 +718,22 @@ static void test_backup_ram(void)
     EQ(nrep, 2);
 
     /* a hard fault: the writer, then the next boot reports it */
-    ce_err_log_hard_fault(&backup, 3, 0x20001000u, stack_words, 0x20000F00u, 0x00008200u);
+    ce_err_log_hard_fault(&backup, 3, 0x20001000u, stack_words, 0x20000F00u, CE_ERR_STACK_DEPTH + 8, 0x00008200u);
     EQ(backup.err.cookie, CE_ERR_COOKIE_HARDFAULT);
-    ce_err_log_hard_fault(&backup, 4, 0, stack_words, 0, 0);          /* first writer wins */
+    ce_err_log_hard_fault(&backup, 4, 0, stack_words, 0, CE_ERR_STACK_DEPTH, 0);          /* first writer wins */
     EQ(backup.err.fault_type, 3);
     ce_err_log_reboot(&backup, CE_REBOOT_COMMAND);                    /* never hides a crash */
     EQ(backup.err.cookie, CE_ERR_COOKIE_HARDFAULT);
+    {   /* a damaged record: strings without a NUL are terminated when read back */
+        memset(backup.err.msg, 'x', sizeof(backup.err.msg));
+        memset(backup.err.file, 'y', sizeof(backup.err.file));
+        ce_err_clear(&err, &backup);
+        ce_err_init(&err, &backup, CE_RESET_IWDG, P_FALSE);
+        CHECK(strlen(err.last.msg) == CE_ERR_MSG_SIZE - 1);
+        CHECK(strlen(err.last.file) == CE_ERR_MSG_SIZE - 1);
+        backup.err = err.last;                                        /* put it back for the next block */
+        backup.boot_count = 1;
+    }
     ce_err_clear(&err, &backup);
     ce_err_init(&err, &backup, CE_RESET_IWDG, P_FALSE);
     CHECK(ce_err_start_from_error(&err));
@@ -743,7 +797,7 @@ static void test_backup_ram(void)
     CHECK(strcmp(name, "00003_fail_FWerror.txt") == 0);
 
     /* rethrowHardFault: the old fault becomes a critical error of this run */
-    ce_err_log_hard_fault(&backup, 5, 0x40000000u, stack_words, 0x20000F00u, 0x00000400u);
+    ce_err_log_hard_fault(&backup, 5, 0x40000000u, stack_words, 0x20000F00u, CE_ERR_STACK_DEPTH + 8, 0x00000400u);
     ce_err_clear(&err, &backup);
     ce_err_init(&err, &backup, CE_RESET_SOFT, P_TRUE);
     CHECK(err.has_critical);
@@ -851,5 +905,6 @@ void test_diag(void)
     test_wiz();
     test_config_errors();
     test_backup_ram();
+    test_fault_window();
     test_perf();
 }
