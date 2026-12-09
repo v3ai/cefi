@@ -131,6 +131,12 @@ static p_u32 lua_clock(void)
     return (p_u32)hw_us();                /* the script's time limits and cycle times */
 }
 
+static void lua_alarm(void *ctx, p_u32 at_us)
+{
+    (void)ctx;
+    hw_alarm(at_us);
+}
+
 static void lua_tick_isr(void)
 {
     ce_lua_timer_isr(&lua.rt);            /* arms the count hook once a poll's slice is over */
@@ -486,6 +492,8 @@ int main(void)
     lua.cfg_applied = apply_live;
     lua.lcfg.script = ce_lua_script;
     ce_lua_use_timer(&lua.rt, 1);          /* the count hook costs +66% run time: arm it only when due */
+    lua.rt.host.alarm = lua_alarm;         /* the slice ends at its limit: a one-shot TIM2 compare */
+    hw_alarm_cb(lua_tick_isr);
     hw_systick_start(lua_tick_isr);
 #endif
     ce_wbf_init(&wbf);

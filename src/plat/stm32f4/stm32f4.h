@@ -99,6 +99,7 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define TIM2_ARR        REG(TIM2_BASE + 0x2Cu)
 #define TIM2_CCR1       REG(TIM2_BASE + 0x34u)
 #define TIM2_CCR2       REG(TIM2_BASE + 0x38u)
+#define TIM2_CCR3       REG(TIM2_BASE + 0x3Cu)
 
 /* ---- ADC1 + DMA2 ---- */
 #define ADC1_BASE       0x40012000u

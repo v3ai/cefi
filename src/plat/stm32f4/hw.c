@@ -235,6 +235,26 @@ void hw_timer_arm(void)
         TIM2_EGR = 1u << 1;
 }
 
+/* One-shot compare on TIM2 CC3 for the Lua time slice: hw_alarm(t) calls the callback from
+   the TIM2 interrupt when hw_us() reaches t, so a poll ends at its limit and not at the
+   next SysTick (which can be up to a tick late, ~10 ms on the HSI). */
+static void (*alarm_cb)(void);
+
+void hw_alarm_cb(void (*cb)(void))
+{
+    alarm_cb = cb;
+}
+
+void hw_alarm(uint32_t at)
+{
+    TIM2_DIER &= ~(1u << 3);
+    TIM2_CCR3 = at;
+    TIM2_SR = ~(1u << 3);
+    TIM2_DIER |= 1u << 3;                          /* CC3IE */
+    if (!ce_time_before(TIM2_CNT, at))             /* already due: fire now */
+        TIM2_EGR = 1u << 3;
+}
+
 void TIM2_IRQHandler(void);
 void TIM2_IRQHandler(void)
 {
@@ -244,6 +264,12 @@ void TIM2_IRQHandler(void)
     if (sr & (1u << 2)) {                          /* CC2: auxiliary PWM edges */
         TIM2_SR = ~(1u << 2);
         hw_pwm_irq();
+    }
+    if (sr & (1u << 3)) {                          /* CC3: the Lua slice alarm (one shot) */
+        TIM2_SR = ~(1u << 3);
+        TIM2_DIER &= ~(1u << 3);
+        if (alarm_cb != NULL)
+            alarm_cb();
     }
     if (sr & (1u << 1)) {                          /* CC1: the engine output queue */
         TIM2_SR = ~(1u << 1);
@@ -483,7 +509,7 @@ int hw_tune_save(const uint8_t *page, size_t n)
 /* A 1 ms interrupt for the Lua time slice (ce_lua_timer_isr): SysTick at the lowest
    priority, so it never delays the trigger or the output timers. Without the crystal the
    core runs on the 16 MHz HSI and the tick is 10 times slower, which only makes the
-   slice check coarser. */
+   slice check coarser; it is only the fallback of the CC3 alarm (hw_alarm). */
 #define SYST_CSR  REG(0xE000E010u)
 #define SYST_RVR  REG(0xE000E014u)
 #define SYST_CVR  REG(0xE000E018u)

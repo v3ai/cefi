@@ -613,8 +613,10 @@ void ce_lua_eng_poll(ce_lua_eng *g, p_u32 now_us, p_u32 ms)
        a poll's time limit. With the engine turning the 1 ms loop must not stall, so a
        start (the first one, or a luareset) waits until rpm is 0; the running VM, if any,
        keeps running meanwhile. */
-    if (g->e->rpm > 0u && (g->rt.needs_reset || (!g->rt.started && !g->rt.failed)))
+    if (g->e->rpm > 0u && (g->rt.needs_reset || (!g->rt.started && !g->rt.failed))) {
+        ce_lua_poll_running(&g->rt, now_us);   /* the old VM (onTick, CAN) goes on meanwhile */
         return;
+    }
     ce_lua_poll(&g->rt, now_us);
 }
 
@@ -691,13 +693,13 @@ void ce_lua_eng_apply(ce_lua_eng *g)
         e->next.spark_cut = 1;
     /* stopEngine(): rusEFI ShutdownController (doScheduleStopEngine, StopRequestedReason::Lua)
        holds a time window of engineShutDownPeriod (default 3 s) in which limp_manager.cpp
-       cuts the fuel (allowFuel.clear(StopRequested)); a new starter engagement cancels it.
+       cuts the fuel (allowFuel.clear(StopRequested)); a new starter engagement cancels it (cancelStop() in doStartCranking: here
+       startCrankingEngine(), ce_lua_stop_cancel() for a start button or starter path; NOT
+       an edge of next.cranking, which cefi derives from rpm and which rises while the
+       engine coasts down inside the window).
        Fuel only, as rusEFI (its todo notes the spark is not cut). Deviation: only while the
        engine turns (rpm > 0), as before: cefi's cut applies to injections, and nothing is
        to cut at rpm 0. */
-    if (e->next.cranking && !g->was_cranking)       /* the starter engages: an edge, as rusEFI */
-        ce_lua_stop_cancel(&g->rt);
-    g->was_cranking = e->next.cranking;
     if (ce_lua_stop_window(&g->rt) && e->rpm > 0u)
         e->next.fuel_cut = 1;
 }

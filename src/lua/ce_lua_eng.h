@@ -33,7 +33,6 @@ typedef struct ce_lua_eng {
     ce_engine *e;
     ce_cfg *cfg;                     /* the running tune: getCalibration / setCalibration */
     p_u32 now_us, ms;
-    int was_cranking;                /* ce_lua_eng_apply: starter engagement edge (cancels stopEngine) */
     char log_ring[4][100];           /* the last script messages (print(), errors), newest last */
     unsigned long log_n;             /* messages in all */
     p_u32 (*clock_us)(void);         /* real clock, see ce_lua_eng_init */

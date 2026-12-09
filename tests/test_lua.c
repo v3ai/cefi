@@ -40,6 +40,8 @@ typedef struct mk {
     int nprint;
     void (*isr)(void);          /* called after each clock advance of getSensor() */
     p_u32 cost;                 /* what a getSensor() call takes on the clock, us */
+    int alarm_on;               /* host.alarm: a one-shot interrupt asked for */
+    p_u32 alarm_at;
 } mk;
 
 static mk M;
@@ -51,6 +53,14 @@ static union {
 
 static ce_lua RT;
 static ce_lua_cfg CFG;
+
+static void k_alarm(void *c, p_u32 at)
+{
+    mk *m = (mk *)c;
+
+    m->alarm_on = 1;
+    m->alarm_at = at;
+}
 
 static p_u32 k_now(void *c)
 {
@@ -158,6 +168,7 @@ static void setup(void)
     h.config_get = k_cget;
     h.config_set = k_cset;
     h.advance_us = k_adv;
+    h.alarm = k_alarm;
     h.print = k_print;
     h.warning = k_warn;
     h.can_tx = k_tx;
@@ -1506,7 +1517,7 @@ static void test_engine_safety(void)
     EQ(milli(GL.lcfg.engine_shutdown_s), 3000L);
     egl_tick("function onTick() if not done then stopEngine() done = true end "
              "setLuaGauge(1, isEngineStopRequested() and 1 or 0) end", 1000000UL);
-    EQ(GL.rt.env.stop_requested, 1);
+    EQ(GL.rt.stop_requested, 1);
     EQ(milli(GL.rt.env.gauge[0]), 1000L);
     EENG.rpm = 3000;
     next_set(4000UL, 2000L);
@@ -1526,7 +1537,7 @@ static void test_engine_safety(void)
     next_set(4000UL, 2000L);
     ce_lua_eng_apply(&GL);
     EQ(EENG.next.fuel_cut, 0);
-    EQ(GL.rt.env.stop_requested, 0);
+    EQ(GL.rt.stop_requested, 0);
     /* nothing to cut at rpm 0 */
     egl_tick("function onTick() stopEngine() end", 5000000UL);
     EENG.rpm = 0;
@@ -1548,24 +1559,56 @@ static void test_engine_safety(void)
         }
         EQ(held, 1);
     }
-    /* the starter engaging cancels the request (rusEFI cancelStop()), once */
+    /* The window is cancelled by the starter engaging (rusEFI cancelStop() from
+       doStartCranking: startCrankingEngine()), NOT by next.cranking: cefi derives that from
+       rpm (rpm < crank_rpm), so it rises while the engine coasts down inside the window. */
     egl_tick("function onTick() if not done then stopEngine() done = true end end", 30000000UL);
+    EENG.rpm = 3000;
+    {
+        p_u32 t, r;
+        int held = 1;
+
+        /* the coast-down: 3000 rpm falling 1500 rpm/s through crank_rpm; next.cranking = 1
+           as ce_engine sets it below it; the cut holds until 3.0 s after the call */
+        for (t = 30000000UL; t < 33000000UL; t += 50000UL) {
+            r = 3000u - (p_u32)((t - 30000000UL) / 1000u) * 3u / 2u;
+            EENG.rpm = r > 0u ? r : 1u;
+            ce_lua_eng_poll(&GL, t, t / 1000u);
+            next_set(4000UL, 2000L);
+            EENG.next.cranking = EENG.rpm < 400u && EENG.rpm > 0u;
+            ce_lua_eng_apply(&GL);
+            if (!EENG.next.fuel_cut)
+                held = 0;
+        }
+        EQ(held, 1);
+        EQ(GL.rt.stop_requested, 1);
+    }
+    EENG.rpm = 1;
+    ce_lua_eng_poll(&GL, 33100000UL, 33100);
+    next_set(4000UL, 2000L);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_cut, 0);              /* over after 3 s */
+    /* startCrankingEngine() inside the window cancels it, once */
+    egl_tick("function onTick() if not done then stopEngine() done = true end end", 40000000UL);
+    EENG.rpm = 3000;
     next_set(4000UL, 2000L);
     ce_lua_eng_apply(&GL);
     EQ(EENG.next.fuel_cut, 1);
+    egl_tick("function onTick() startCrankingEngine() end", 41000000UL);   /* a restart: the window survives it */
+    ce_lua_eng_poll(&GL, 41100000UL, 41100);
+    EQ(GL.rt.stop_requested, 0);
     next_set(4000UL, 2000L);
-    EENG.next.cranking = 1;
     ce_lua_eng_apply(&GL);
     EQ(EENG.next.fuel_cut, 0);
-    EQ(GL.rt.env.stop_requested, 0);
+    /* a Lua restart inside the window keeps it (rusEFI: ShutdownController is not Lua's) */
+    egl_tick("function onTick() if not done then stopEngine() done = true end end", 50000000UL);
+    EQ(GL.rt.stop_requested, 1);
+    egl_tick("function onTick() end", 51000000UL);
+    EQ(GL.rt.stop_requested, 1);
     next_set(4000UL, 2000L);
-    ce_lua_eng_apply(&GL);                  /* cranking over: the engine runs */
-    EQ(EENG.next.fuel_cut, 0);
-    /* the request goes with the VM: a reset clears it */
-    egl_tick("function onTick() stopEngine() end", 40000000UL);
-    EQ(GL.rt.env.stop_requested, 1);
-    egl_tick("function onTick() end", 41000000UL);
-    EQ(GL.rt.env.stop_requested, 0);
+    ce_lua_eng_apply(&GL);
+    EQ(EENG.next.fuel_cut, 1);
+    ce_lua_eng_poll(&GL, 53100000UL, 53100);
     next_set(4000UL, 2000L);
     ce_lua_eng_apply(&GL);
     EQ(EENG.next.fuel_cut, 0);
@@ -1809,6 +1852,112 @@ static void test_resumable(void)
     ce_lua_stop(&RT);
 }
 
+/* ---- the timer mode ends a slice at its limit; a CAN burst cannot starve the tick ---- */
+static p_u32 PT_next, PT_period;
+
+/* the interrupts after each clock advance: a periodic one (period PT_period, 0 = none) and
+   the one-shot alarm the library asks for (host.alarm) */
+static void timer_model(void)
+{
+    if (M.alarm_on && (p_u32)(M.now - M.alarm_at) <= 0x7FFFFFFFUL) {
+        M.alarm_on = 0;
+        ce_lua_timer_isr(&RT);
+    }
+    while (PT_period != 0u && (p_u32)(M.now - PT_next) <= 0x7FFFFFFFUL) {
+        PT_next += PT_period;
+        ce_lua_timer_isr(&RT);
+    }
+}
+
+/* polls of a many-slice onTick; the longest poll in us */
+static p_u32 slice_run(int use_alarm, p_u32 period, p_u32 phase)
+{
+    p_u32 now = 1000000UL, worst = 0u, len;
+    int polls;
+
+    setup();
+    ce_lua_use_timer(&RT, 1);
+    if (!use_alarm)
+        RT.host.alarm = NULL;
+    M.isr = timer_model;
+    M.cost = 20;
+    PT_period = period;
+    PT_next = now + phase;
+    CFG.job_limit_us = 100000;
+    CFG.script = "function onTick() for i = 1, 8 do for j = 1, 30 do getSensor('Rpm') end end end";
+    M.now = now;
+    ce_lua_poll(&RT, now);                          /* the start; the first tick begins */
+    for (polls = 0; polls < 60 && RT.env.invocations == 0; polls++) {
+        M.now += 1000;
+        timer_model();
+        now = M.now;
+        ce_lua_poll(&RT, now);
+        len = M.now - now;
+        if (len > worst)
+            worst = len;
+    }
+    EQ(RT.env.invocations, 1);
+    EQ(M.nwarn, 0);
+    M.isr = NULL;
+    PT_period = 0u;
+    ce_lua_stop(&RT);
+    return worst;
+}
+
+static void test_slice_timer(void)
+{
+    static const p_u32 phase[4] = { 0u, 300u, 700u, 999u };
+    int i;
+    p_u32 w;
+
+    for (i = 0; i < 4; i++) {
+        /* with the alarm: no later than the limit (400 us) and one getSensor() (20 us) */
+        w = slice_run(1, 1000u, phase[i]);
+        CHECK(w >= 400u);
+        CHECK(w <= 400u + 2u * 20u);
+        t_mix_u32(w);
+        /* without it (a periodic interrupt only): within one period more */
+        w = slice_run(0, 1000u, phase[i]);
+        CHECK(w <= 400u + 1000u + 2u * 20u);
+        /* a 10 ms period (SysTick on the HSI), alarm still exact */
+        w = slice_run(1, 10000u, phase[i] * 10u);
+        CHECK(w <= 400u + 2u * 20u);
+    }
+}
+
+static void test_can_starve(void)
+{
+    ce_lua_frame f;
+    p_u32 now = 1000000UL;
+    int i, k;
+
+    /* a callback longer than a slice, frames arriving faster than they are worked off: the
+       tick (10 ms) still runs */
+    setup();
+    M.cost = 100;
+    CFG.script = "n = 0 canRxAdd(0x100, function() for j = 1, 6 do getSensor('Rpm') end n = n + 1 end) "
+                 "setTickRate(100) function onTick() end";
+    M.now = now;
+    ce_lua_poll(&RT, now);
+    EQ(RT.env.invocations, 1);
+    for (i = 0; i < 80; i++) {
+        for (k = 0; k < 2; k++) {
+            memset(&f, 0, sizeof f);
+            f.id = 0x100u;
+            f.len = 1;
+            ce_lua_can_rx(&RT, 0, &f);
+        }
+        M.now += 1000;
+        now = M.now;
+        ce_lua_poll(&RT, now);
+    }
+    CHECK(RT.env.invocations >= 4);                 /* 80 ms: one tick per 10 ms, late at most a little */
+    CHECK(RT.rx_count > 0);                         /* the burst was still going */
+    EQ(M.nwarn, 0);
+    t_mix_u32(RT.env.invocations);
+    ce_lua_stop(&RT);
+}
+
 void test_lua(void)
 {
     test_basic();
@@ -1828,6 +1977,8 @@ void test_lua(void)
     test_time_limit();
     test_defaults();
     test_resumable();
+    test_slice_timer();
+    test_can_starve();
     test_reseed_and_misc();
     test_table3d();
     test_rf_classes();

@@ -117,8 +117,7 @@ typedef struct ce_lua_env {
     int   clutch_up, clutch_down, brake, ac_request, ac_disabled;
     int   launch_trigger, rolling_launch, rolling_idle;
     int   torque_reduction, park_neutral;
-    int   stop_requested, start_cranking, etb_restart;
-    p_u32 stop_t_us;                   /* when stopEngine() was last called (valid if stop_requested) */
+    int   start_cranking, etb_restart;
     int   dash[5];                     /* setDashLight 0..4 */
     float gauge[CE_LUA_NGAUGE];        /* setLuaGauge */
     unsigned char gauge_valid[CE_LUA_NGAUGE];
@@ -194,6 +193,9 @@ typedef struct ce_lua_host {
     void  (*burn)(void *ctx);
     void  (*advance_us)(void *ctx, int us);            /* advanceTimeUs(): unit tests only */
     void  (*standby)(void *ctx);
+    /* optional, for the timer mode: call ce_lua_timer_isr(rt) from an interrupt at (or just
+       after) the given time on now_us, once; a new call replaces the previous one */
+    void  (*alarm)(void *ctx, p_u32 at_us);
 } ce_lua_host;
 
 /* ---- the fixed heap (lua_heap.cpp: ChibiOS chHeap; here a first-fit list with merging) */
@@ -245,7 +247,12 @@ typedef struct ce_lua {
     int in_panic_scope;
     long budget;                            /* VM instructions one job (onTick, CAN callback) may use (0: no limit) */
     long steps;
-    p_u32 t_start, limit_us;                /* the slice limit running now (see budget_hook) */
+    volatile p_u32 t_start, limit_us;       /* the slice limit running now (see budget_hook); volatile: read by the timer interrupt */
+    /* stopEngine() window. Deviation: kept here and not in the script env, so a VM restart
+       does not clear it (rusEFI: ShutdownController belongs to LimpManager, not to Lua) */
+    int   stop_requested;
+    p_u32 stop_t_us;                        /* when stopEngine() was last called (valid if stop_requested) */
+    int   tick_starved;                     /* polls that ended before a due tick (CAN or slice) */
     /* resumable jobs: onTick and the CAN callbacks run on a coroutine (co, kept in the
        registry as co_ref) and yield from the count hook when the slice is over */
     struct lua_State *co;
@@ -271,6 +278,8 @@ void  ce_lua_reset(ce_lua *rt);                      /* reload at the next poll 
    ends. Only a job over job_limit_us (or the instruction budget) in all is stopped with an
    error. Received CAN frames wait in the ring while a job is suspended. */
 void  ce_lua_poll(ce_lua *rt, p_u32 now_us);
+/* poll the running VM only: never (re)starts, so a pending reset or first start waits */
+void  ce_lua_poll_running(ce_lua *rt, p_u32 now_us);
 /* Cost: Lua calls its count hook for every VM instruction as soon as one is installed
    (about +66% run time on the Cortex-M4). With ce_lua_use_timer(rt, 1) the hook is only
    installed when the time is up: call ce_lua_timer_isr() from a periodic interrupt (1 ms)
