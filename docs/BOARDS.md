@@ -3,7 +3,7 @@
 A board is one header, `src/boards/<name>/board.h`. Build it with
 `BOARD=<name> ./build.sh fw`. The output goes to `build/fw/<name>/`. All boards share the
 STM32F4 platform code in `src/plat/stm32f4/`, except boards with a `plat` file naming
-another platform (`proteus-h7`, `atlas`, `uaefi-h7`: `src/plat/stm32h7/`, docs/STM32H7.md). `board_cfg.h` lists what a header must
+another platform (`proteus-h7`, `atlas`, `uaefi-h7`, `hellen81`: `src/plat/stm32h7/`, docs/STM32H7.md). `board_cfg.h` lists what a header must
 define and what it may leave out.
 
 As in rusEFI, outputs are assigned in the tune, not in the firmware. The board lists its
@@ -133,6 +133,25 @@ PB15, PA10), the MAX31855 EGT chip on SPI3 (SCK PC10, MISO PC11, CS PA15), CAN2 
 CAN3 (PD12/PD13, shared with INJ8 and OUT_PWM1), the VR threshold output (PD14), HALL2 (PE13),
 the LPS25 I2C (PB10/PB11), USART2 (TX PD5, RX PD6 by silicon function; rusEFI's setHellenUart2 has them swapped), the 5 V diagnostic input (PC12), the knock input
 (PA2, ADC2: not usable by cefi's ADC3 knock). **Not run on a chip.**
+
+## Hellen81 (`BOARD=hellen81`, STM32H743)
+
+rusEFI's `hellen/hellen81` (disabled in its CI: `meta-info.disabled_env` names `PROJECT_CPU=ARCH_STM32H7`, as Atlas
+is disabled) on the original Hellen MCU module, plain H743 (no linker override, crystal measured). Pins from
+`board_configuration.cpp`, `connectors/main.yaml`, `hellen_meta.h`, `hellen_original_mcu_meta.h`.
+
+| Output | Pin | Default job |
+|---|---|---|
+| 1-8 | INJ1-8 (G7 G8 D11 D10 D9 F12 F13 F14) | injectors 1-4 |
+| 9-16 | IGN1-8 (I8 E5 E4 E3 E2 B8 B9 E6) | coils 1-4 |
+| 17-20 | G2, D12, I2, D14 | fuel pump, fan, main relay, tach (rusEFI defaults) |
+| 21-30 | H15 G4 D15 G3 A9 H14 I1 I0 D13 H13 | free (A/C relay, CEL, fuel consumption, purge, O2 heaters, canister heater, starter, reserved) |
+
+Inputs: trigger B1, cam A6, VSS F11; cefi's choices: A/C switch C4, clutch A7. Analog: TPS PA4, MAP PC0,
+CLT PC2, IAT PC3, battery PA5 (divider 5.853), AFR PA0, AUX1..3 on MAP2 PC1, MAP3 PA2, PPS PA3; sensors
+divide by 2.0 and CLT/IAT use the 4.7k pull-up NTC table. SD on SPI2 (PB13/PB14/PB15, CS PB12), CAN1 PD0/PD1,
+LEDs (inverted) comms H10, warning H11, error H8, no running LED. Wiring as data: the idle-stepper H-bridge pins C6 C7 C8 C9
+(`useHbridgesToDriveIdleStepper`). **Not run on a chip.**
 
 ## Adding a board
 

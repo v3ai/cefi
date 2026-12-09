@@ -1,4 +1,6 @@
 /* board.h - rusEFI Proteus on an STM32H743 (LQFP176 or BGA with the same pin names).
+ * Translated from the rusEFI files named below (config/boards/proteus) at 4185dc5,
+ * (C) rusEFI contributors, GPL v3.
  * rusEFI builds the Proteus for the H7 too: firmware/config/boards/proteus/board.mk has an
  * ARCH_STM32H7 branch (STATIC_BOARD_ID_PROTEUS_H7, prepend_proteus_h7.txt, ADC3 knock and
  * software knock off "doesn't work on H7 yet"), though it has no meta-info env, so rusEFI's

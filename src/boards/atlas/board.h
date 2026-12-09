@@ -1,5 +1,6 @@
 /* board.h - rusEFI Atlas, an STM32H743 board (firmware/config/boards/atlas: board.mk,
  * board_configuration.cpp, prepend.txt; rusEFI keeps it disabled: meta-info.env-disabled).
+ * Translated from those rusEFI files at 4185dc5, (C) rusEFI contributors, GPL v3.
  *
  * What rusEFI says about Atlas, and nothing more (it has no connector files and no default
  * pin assignments: every injector, coil, trigger and sensor pin is left Unassigned):

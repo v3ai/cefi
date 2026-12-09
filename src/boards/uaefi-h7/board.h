@@ -1,4 +1,5 @@
-/* board.h - rusEFI uaEFI, the STM32H723 build (firmware/config/boards/hellen/uaefi: board.mk
+/* board.h - rusEFI uaEFI, the STM32H723 build. Translated from the rusEFI files named
+ * below at 4185dc5, (C) rusEFI contributors, GPL v3. (firmware/config/boards/hellen/uaefi: board.mk
  * ARCH_STM32H7 branch, board_configuration.cpp, knock_config.h; the pin names are the Hellen
  * MM100 module's: config/boards/hellen_mm100_meta.h, hellen_meta.h, hellen_logic.h,
  * hellen/hellen_common.cpp, hellen/hellen_leds_100.cpp, and the connectors in

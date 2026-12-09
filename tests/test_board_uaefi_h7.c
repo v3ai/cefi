@@ -99,7 +99,7 @@ void test_board_uaefi_h7(void)
         BOARD_TUNE_DEFAULTS(&c);
         /* every grid point: rusEFI's ThermistorFunc (Steinhart-Hart from the three points
            above, float) then ResistanceFunc, V = 5000 R / (R + 4700), in mV rounded; computed
-           independently of the committed table and checked here at 150 .. -40 C (221.5 at 90 C: committed as 221) */
+           independently of the committed table and checked here at 150 .. -40 C (221.495 mV at 90 C: committed as 221) */
         {
             static const int mv[16] = { 54, 83, 117, 170, 221, 291, 387, 520, 703, 954, 1290,
                                         1725, 2255, 2847, 3965, 4649 };

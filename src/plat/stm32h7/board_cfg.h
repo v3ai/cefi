@@ -31,7 +31,8 @@
  *                       ENABLE_AUTO_DETECT_HSE=FALSE with STM32_HSECLK, uaEFI H7)
  * Optional wiring data, not used by the platform yet (what a smart chip or peripheral
  * driver needs, see docs/BOARDS.md): PIN_ETBn_PWM/DIR/DIS (TLE9201 bridges),
- * PIN_CANn_RX/TX, PIN_SPIn_SCK/MISO/MOSI, PIN_I2C_SCL/SDA, PIN_KNOCK2, BOARD_WIRING_PINS
+ * PIN_CANn_RX/TX, PIN_SPIn_SCK/MISO/MOSI, PIN_I2C_SCL/SDA with BOARD_I2C n (the I2C
+ * instance of those two pins), PIN_KNOCK2, BOARD_WIRING_PINS
  * (every such pin as a list, for the host pin-conflict test).
  * The STM32H743 (2 MB flash in two banks, LDO supply) and, with -DSTM32H723xx (the `plat`
  * file of the board names h723, build.sh), the STM32H723 (1 MB flash in one bank, one USB
