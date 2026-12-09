@@ -16,6 +16,7 @@
 #include "ce_tw.h"
 #include "ce_tdec.h"
 #include "ce_tcam.h"
+#include "ce_trignf.h"
 
 P_BEGIN_DECLS
 
@@ -32,6 +33,7 @@ typedef struct ce_trigrf {
                                       TDC 1 (eventAngles - tdcPosition), before the offset */
     p_s32 nx[2 * CE_TW_MAX_PHASE]; /* cdeg from that event to the next reported one */
     ce_tcam cam;                   /* rusEFI TriggerCentral's cam side and engine phase */
+    ce_trignf nf;                  /* noiseless decoder filter (ce_trignf.c), off by default */
     int ok;                        /* the shape is usable */
     int size, len, div;            /* events in the shape, in the cycle; div = len / size */
     int wait_phase;                /* no position until the cam gives the engine phase */
@@ -118,6 +120,7 @@ typedef struct ce_trig {
     p_u32 tt_gd;           /* last gap, us, and the table's angle for it, cdeg */
     p_s32 tt_gn;
     ce_trigrf rf;          /* rusEFI trigger (ce_trigrf.c) */
+    ce_trignf nf;          /* noiseless decoder filter for rf (ce_trignf.c), off by default */
 } ce_trig;
 
 void ce_trig_init(ce_trig *t, int type, p_s32 offset_cdeg, p_s32 cam_sync_cdeg,

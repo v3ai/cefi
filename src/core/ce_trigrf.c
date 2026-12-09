@@ -117,6 +117,7 @@ int ce_trig_rusefi(ce_trig *t, int type, int on_cam, int total, int skipped)
     r->expect = 0;
     r->last_nx = 0;
     r->ok = 1;
+    ce_trignf_reset(&t->nf);
     /* no cam inputs until ce_trigrf_cams says otherwise (and the live ticks) */
     ce_trigrf_cams(t, 0, 0);
     return 0;
@@ -176,6 +177,7 @@ void ce_trigrf_reset(ce_trig *t)
     ce_tdec_reset(&r->d);
     ce_tcam_reset_phase(&r->cam);
     r->expect = 0;
+    ce_trignf_reset(&t->nf);          /* rusEFI: resetAccumSignalData when the engine stops */
 }
 
 /* Channel 1 when the crank shape does not use it: rusEFI's cam input 1
@@ -209,6 +211,10 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
         cam_edge(t, lv, now);             /* rusEFI: the cam inputs, not the trigger */
         return CE_TRIG_NOTHING;
     }
+    /* rusEFI: useNoiselessTriggerDecoder: the primary edges, both of them, go through the
+       noise filter first (ce_trignf.c); a dropped edge is not an error */
+    if (t->nf.cfg.enabled && !ce_trignf_pass(&t->nf, &r->s, &r->d, lv, now))
+        return CE_TRIG_NOTHING;
     /* rusEFI: isUsefulSignal: with useOnlyRisingEdges a fall is not decoded at all.
        trigger_invert has already turned an inverted input's edges round, as rusEFI's
        invertPrimaryTriggerSignal / invertSecondaryTriggerSignal do. */
