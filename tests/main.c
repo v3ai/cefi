@@ -77,6 +77,8 @@ int main(void)
     test_board_f429d();
     test_board_at32();
     test_board_m74();
+    test_adc();
+    test_hwmisc();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);
     return t_fail ? 1 : 0;
