@@ -1,0 +1,160 @@
+#!/bin/sh
+# ini_test.sh - checks the TunerStudio project definition (run by ./build.sh test).
+#
+# 1. ini/cefi.ini is exactly what tools/mkini makes from tools/cefi.ini.in and the tune
+#    layout (nobody edited the generated file, or forgot to regenerate it).
+# 2. Every name the .ini refers to exists: the channel of every gauge, indicator,
+#    readout, graph line, datalog entry, VE Analyze / warm-up analyze channel and filter;
+#    the tables and curves of the analyzers and tools; the constants of curves, tables,
+#    dialogs, the restart list and the help text; the panels and sub-menus.
+# 3. The status-bit masks the analyzers filter on are the bits they name.
+# The checker is POSIX awk; it knows no TunerStudio built-ins but timeNow.
+cd "$(dirname "$0")/.." || exit 1
+
+T=build/ini_test
+CORE=$(ls src/core/*.c)
+mkdir -p "$T"
+fail=0
+
+${CC:-cc} -std=c89 -O1 -Isrc/core tools/mkini.c $CORE -o "$T/mkini" || { echo "FAIL ini: mkini does not build"; exit 1; }
+"$T/mkini" tools/cefi.ini.in > "$T/cefi.ini" || { echo "FAIL ini: mkini failed"; exit 1; }
+if cmp -s "$T/cefi.ini" ini/cefi.ini; then :; else
+    echo "FAIL ini: ini/cefi.ini is not what tools/mkini makes (run ./build.sh ini)"
+    fail=$((fail + 1))
+fi
+
+awk '
+function strip(s,    i, c, q, r) {   # drop a ; comment that is outside quotes
+    q = 0; r = ""
+    for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == "\"") q = !q
+        if (c == ";" && !q) break
+        r = r c
+    }
+    return r
+}
+function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+function bad(m) { print "FAIL ini line " NR ": " m; nbad++ }
+function need(set, name, what) {
+    if (!(name in set)) bad(what " \"" name "\" does not exist")
+}
+# every identifier of an expression must be a channel or constant
+function expr(e, what,    t, id) {
+    gsub(/"[^"]*"/, " ", e)
+    gsub(/[0-9]+\.[0-9]+|0x[0-9A-Fa-f]+/, " ", e)
+    while (match(e, /[A-Za-z_][A-Za-z0-9_]*/)) {
+        id = substr(e, RSTART, RLENGTH)
+        e = substr(e, RSTART + RLENGTH)
+        if (id == "timeNow") continue
+        if (!(id in och) && !(id in con)) bad(what ": \"" id "\" is no channel or constant")
+    }
+}
+function ref(set, name, what) { pend[++np] = name; pwhat[np] = what; pset[np] = set; pline[np] = NR }
+{
+    line = trim(strip($0))
+    if (line == "") next
+    if (line ~ /^\[/) { sec = line; next }
+    key = line; sub(/[ \t]*=.*/, "", key)
+    val = line; sub(/^[^=]*=[ \t]*/, "", val)
+    n = split(val, f, /,/)
+    for (i = 1; i <= n; i++) f[i] = trim(f[i])
+}
+sec == "[Constants]" && line ~ /= *(scalar|array|bits) *,/ { con[key] = 1; next }
+sec == "[PcVariables]" && line ~ /= *(scalar|array|bits) *,/ { con[key] = 1; pcv[key] = 1; next }
+sec == "[OutputChannels]" {
+    if (line ~ /^(ochGetCommand|ochBlockSize)/) next
+    och[key] = 1
+    if (line ~ /= *bits *,/) {
+        b = val; sub(/.*\[/, "", b); sub(/:.*/, "", b); bitidx[key] = b + 0
+    } else if (val ~ /^\{/) { exprs[++ne] = val; eline[ne] = NR }
+    next
+}
+sec == "[TableEditor]" || sec == "[CurveEditor]" {
+    if (key == "table") { tab[f[1]] = 1; tabs[++nt] = f[1] }
+    if (key == "curve") cur[f[1]] = 1
+    if (key == "xBins" || key == "yBins" || key == "zBins") {
+        ref("con", f[1], key)
+        if (f[2] != "" && sec == "[TableEditor]") ref("och", f[2], key " channel")
+        if (f[2] != "" && sec == "[CurveEditor]" && key != "yBins") ref("och", f[2], key " channel")
+    }
+    if (key == "gauge") ref("gauge", f[1], "curve gauge")
+    next
+}
+sec == "[UserDefined]" {
+    if (key == "dialog" || key == "indicatorPanel" || key == "readoutPanel") dlg[f[1]] = 1
+    if (key == "field" && n >= 2) ref("con", f[2], "dialog field")
+    if (key == "panel") ref("panel", f[1], "panel")
+    if (key == "commandButton") ref("cmd", f[n], "command button")
+    if (key == "readout") ref("gauge", f[1], "readout")
+    if (key == "graphLine") ref("och", f[1], "graph line")
+    if (key == "indicator") { sub(/^[^{]*/, "", val); ind = val; sub(/\}.*/, "}", ind); expr(ind, "indicator") }
+    next
+}
+sec == "[ControllerCommands]" { cmd[key] = 1; next }
+sec == "[GaugeConfigurations]" {
+    if (key == "gaugeCategory") next
+    gau[key] = 1
+    # gaugeName = channel, "title", "units", lo, hi, ... (expressions in braces are checked as such)
+    ref("och", f[1], "gauge " key " channel")
+    rest = val; sub(/^[^,]*,/, "", rest); gsub(/"[^"]*"/, " ", rest)
+    if (rest ~ /\{/) expr(rest, "gauge " key)
+    if (n != 11) bad("gauge " key " has " n " fields, want 11")
+    next
+}
+sec == "[FrontPage]" {
+    if (key ~ /^gauge[0-9]+$/) ref("gauge", f[1], "front page gauge")
+    if (key == "indicator") { ind = val; sub(/\}.*/, "}", ind); expr(ind, "front page indicator") }
+    next
+}
+sec == "[Datalog]" { if (key == "entry") ref("och", f[1], "datalog entry"); next }
+sec == "[Menu]" {
+    if (key == "subMenu" && f[1] != "std_separator") ref("menu", f[1], "sub-menu")
+    next
+}
+sec == "[VeAnalyze]" || sec == "[WueAnalyze]" {
+    if (key == "veAnalyzeMap") { ref("tab", f[1], "VE analyze table"); ref("tab", f[2], "VE analyze target"); ref("och", f[3], "VE analyze lambda channel"); ref("och", f[4], "VE analyze ego channel"); expr(f[5], "VE analyze condition") }
+    if (key == "wueAnalyzeMap") { ref("cur", f[1], "WUE curve"); ref("cur", f[2], "WUE offset curve"); ref("tab", f[3], "WUE target"); ref("och", f[4], "WUE measured channel"); ref("och", f[5], "WUE coolant channel"); ref("och", f[6], "WUE channel"); ref("och", f[7], "WUE ego channel"); expr(f[8], "WUE condition") }
+    if (key == "lambdaTargetTables") ref("tab", f[1], "lambda target table")
+    if (key == "filter" && f[1] != "std_Custom" && f[1] != "std_DeadLambda") {
+        ref("och", f[3], "filter " f[1] " channel")
+        if (f[3] == "status" && f[4] == "&") { mask[f[1]] = f[5] + 0 }
+    }
+    next
+}
+sec == "[Tools]" { if (key == "addTool") ref("tab", f[3], "tool table"); next }
+sec == "[KeyActions]" { if (key == "showPanel") ref("panel", f[2], "key action panel"); next }
+sec == "[EventTriggers]" { if (key == "triggeredPageRefresh") expr(f[2], "page refresh"); next }
+sec == "[ConstantsExtensions]" {
+    if (key == "requiresPowerCycle") ref("con", val, "requiresPowerCycle")
+    if (key == "defaultValue") ref("con", f[1], "defaultValue")
+    next
+}
+sec == "[SettingContextHelp]" { ref("con", key, "help text"); nhelp++; next }
+END {
+    for (i = 1; i <= ne; i++) { NR = eline[i]; expr(exprs[i], "output channel expression") }
+    for (i = 1; i <= np; i++) {
+        NR = pline[i]; s = pset[i]; nm = pend[i]
+        if (s == "con") need(con, nm, pwhat[i])
+        else if (s == "och") need(och, nm, pwhat[i])
+        else if (s == "gauge") need(gau, nm, pwhat[i])
+        else if (s == "tab") need(tab, nm, pwhat[i])
+        else if (s == "cur") need(cur, nm, pwhat[i])
+        else if (s == "cmd") need(cmd, nm, pwhat[i])
+        else if (s == "panel") { if (!(nm in dlg) && !(nm in tab) && !(nm in cur)) bad(pwhat[i] " \"" nm "\" is no dialog, table or curve") }
+        else if (s == "menu") { if (!(nm in dlg) && !(nm in tab) && !(nm in cur) && nm != "main") bad(pwhat[i] " \"" nm "\" is no dialog, table or curve") }
+    }
+    # the analyzer filters name a status bit by its mask
+    if (!("accelEnr" in bitidx) || !("dfcoOn" in bitidx)) { print "FAIL ini: status bits accelEnr / dfcoOn missing"; nbad++ }
+    else {
+        if (("accelFilter" in mask) && mask["accelFilter"] != 2 ^ bitidx["accelEnr"]) { print "FAIL ini: accelFilter mask " mask["accelFilter"] " is not bit accelEnr"; nbad++ }
+        if (("overrunFilter" in mask) && mask["overrunFilter"] != 2 ^ bitidx["dfcoOn"]) { print "FAIL ini: overrunFilter mask " mask["overrunFilter"] " is not bit dfcoOn"; nbad++ }
+    }
+    if (!("accelFilter" in mask) || !("overrunFilter" in mask)) { print "FAIL ini: analyzer status filters missing"; nbad++ }
+    if (nhelp < 10) { print "FAIL ini: help text missing"; nbad++ }
+    if (length(gau) < 30) { print "FAIL ini: too few gauges"; nbad++ }
+    printf "ini: %d gauges, %d references checked, %d help texts, %d problems\n", length(gau), np, nhelp, nbad + 0
+    exit nbad > 0
+}' "$T/cefi.ini" || fail=$((fail + 1))
+
+if [ "$fail" -eq 0 ]; then echo "ini_test: all passed"; else echo "ini_test: FAILED"; exit 1; fi

@@ -10,6 +10,7 @@
 #   ./build.sh stimboot  boot the stim image in QEMU (netduinoplus2) and check it runs
 #   ./build.sh test      engine core + tests on this computer (cc), run them, then
 #                        build the tools and run their tests (tests/msq2cefi_test.sh,
+#                        tests/ini_test.sh: the .ini is current and every name in it exists;
 #                        tests/triggers_test.sh: every trigger shape against rusEFI's;
 #                        tests/captures_test.sh: rusEFI's real-engine capture tests)
 #   ./build.sh strict    the universal-C check: core + tests under gcc and clang,
@@ -307,6 +308,7 @@ tools() {
 tools_test() {
     tools
     CC=$CC sh tests/msq2cefi_test.sh
+    CC=$CC sh tests/ini_test.sh
     sh tests/triggers_test.sh
     sh tests/captures_test.sh
 }
