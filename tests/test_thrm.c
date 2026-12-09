@@ -1,9 +1,12 @@
 /* test_thrm.c - throttle airflow model, biquad and modeled-flow idle (ce_thrm).
- * unit_tests/tests/test_throttle_model.cpp (5 tests) and the Biquad tests of
- * unit_tests/tests/util/test_biquad.cpp are translated with rusEFI's numbers (the rusEFI
- * binary was run first: all 10 pass). rusEFI has no unit test for modeledFlowIdle: its
- * numbers here come from running rusEFI's own formulas (idle_thread.cpp lines 506-530,
- * biquad.cpp, tanf_taylor) as a C++ program with libm, listed in the comments. */
+ * Translated from rusEFI unit_tests/tests/test_throttle_model.cpp and
+ * unit_tests/tests/util/test_biquad.cpp at 4185dc5, (C) rusEFI contributors, GPL v3.
+ * The tests keep rusEFI's numbers (the rusEFI binary was run first: all 10 pass). rusEFI
+ * has no unit test for modeledFlowIdle: its numbers here come from the scratch program
+ * mfi.cpp, which copies idle_thread.cpp lines 506-530, biquad.cpp and tanf_taylor
+ * (interpolate2d reimplemented, no libm function used), listed in the comments. The
+ * bandpass coefficients come from a double precision evaluation of biquad.cpp's formulas.
+ * The divide-by-zero cases are cefi additions (rusEFI gives inf/NaN there). */
 #include <string.h>
 #include "t.h"
 #include "ce_thrm.h"
@@ -369,8 +372,95 @@ static void modeled_idle(void)
     }
 }
 
+/* Newton: a function with no root */
+static float nr_fx(const void *ctx, float x)
+{
+    (void)ctx;
+    return x * x + 1.0f;
+}
+
+static float nr_dfx(const void *ctx, float x)
+{
+    (void)ctx;
+    return 2.0f * x + 0.001f;
+}
+
+static float nr_zero(const void *ctx, float x)
+{
+    (void)ctx;
+    (void)x;
+    return 0.0f;
+}
+
+/* area table flat below 70 % and above 80 % */
+static float flat_area(const void *ctx, float tps)
+{
+    (void)ctx;
+    return 100.0f * (tps < 70.0f ? 0.0f : (tps < 80.0f ? tps - 70.0f : 10.0f));
+}
+
+static void zero_division(void)
+{
+    ce_thr m;
+    float r = 0.0f;
+    ce_bq bq;
+
+    /* no convergence in max_iter steps */
+    CHECK(!ce_newton(nr_fx, nr_dfx, 0, 5.0f, 0.001f, 3u, &r));
+    /* a zero derivative is a failure, not 0/0 */
+    CHECK(!ce_newton(nr_fx, nr_zero, 0, 5.0f, 0.1f, 20u, &r));
+
+    /* engine stopped: max flow 0 everywhere, a table that starts at 0 */
+    mock(&m, &K500);
+    FN(ce_thr_position_for_flow(&m, 0.0f, 0.5f, 100.0f, 20.0f), 0.0f, 1e-6f);
+    mock(&m, &K500);
+    m.max_ctx = 0;
+    m.max_flow = 0;
+    FN(ce_thr_estimate(&m, 100.0f, 10.0f, 45.0f, 20.0f), 0.0f, 1e-6f);
+    CHECK(ce_fisfinite(m.crossover_angle));
+    FN(m.crossover_angle, 0.0f, 1e-6f);
+    {
+        float k0 = 0.0f;
+
+        mock(&m, &k0);
+        CHECK(ce_fisfinite(ce_thr_estimate(&m, 100.0f, 0.0f, 45.0f, 20.0f)));
+        CHECK(ce_fisfinite(ce_thr_estimate(&m, 100.0f, 50.0f, 45.0f, 20.0f)));
+        FN(m.crossover_angle, 0.0f, 1e-6f);
+    }
+
+    /* flat start (the solver starts at 50 %, derivative 0): 0 and not NaN */
+    mock(&m, &K500);
+    m.area = flat_area;
+    r = ce_thr_position_for_flow(&m, 10.0f, 0.5f, 100.0f, 20.0f);
+    CHECK(ce_fisfinite(r));
+    FN(r, 0.0f, 1e-6f);
+
+    /* a pressure of 0 is a missing reading */
+    mock(&m, &K500);
+    FN(ce_thr_estimate(&m, 0.0f, 20.0f, 45.0f, 0.0f), 0.0f, 1e-6f);
+    FN(ce_thr_pressure_ratio(45.0f, 0.0f), 0.0f, 1e-6f);
+    FN(ce_thr_pressure_ratio(45.0f, 100.0f), 0.45f, 1e-6f);
+    CHECK(!ce_thr_estimate_sensors(&m, 45.0f, 20.0f, P_TRUE, 0.0f, P_TRUE, 0.0f, &r));
+    /* an IAT at absolute zero gives a finite flow */
+    CHECK(ce_fisfinite(ce_thr_estimate(&m, 100.0f, 20.0f, 45.0f, -273.15f)));
+
+    /* biquad: fs 0 / f 0 rejected */
+    ce_bq_init(&bq);
+    CHECK(!ce_bq_lowpass(&bq, 0.0f, 0.0f, 0.54f));
+    CHECK(!ce_bq_bandpass(&bq, 0.0f, 0.0f, 3.0f));
+    FN(bq.a0, 1.0f, 1e-9f);
+    /* bandpass(1000, 10, 3), double precision evaluation of biquad.cpp */
+    CHECK(ce_bq_bandpass(&bq, 1000.0f, 10.0f, 3.0f));
+    FN(bq.a0, 0.0103567028f, 1e-6f);
+    FN(bq.a1, 0.0f, 1e-9f);
+    FN(bq.a2, -0.0103567028f, 1e-6f);
+    FN(bq.b1, -1.97538092f, 1e-5f);
+    FN(bq.b2, 0.979286594f, 1e-5f);
+}
+
 void test_thrm(void)
 {
+    zero_division();
     part_throttle();
     inverse_low_pr();
     inverse_high_pr();

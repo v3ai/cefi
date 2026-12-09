@@ -25,12 +25,16 @@
  *     (rusEFI onSlowCallback) or ce_thr_estimate() directly.
  *   - ce_mfi with the idle library ce_idlex: when modeledFlowIdle is on, ce_idlex's
  *     ce_ix_position() must (a) use a cranking taper of 1, (b) treat phase Running as
- *     coasting for the iac-table choice, (c) force closed loop (CE_IX_MODE_AUTO) and reset
+ *     coasting for the iac-table choice (the taper of 1 also goes to ce_ix_phase's
+ *     determinePhase, not only to the open loop), (c) force closed loop (CE_IX_MODE_AUTO)
+ *     and, only when the TPS is valid (rusEFI: tps.Valid && idleMode == IM_AUTO), reset
  *     the idle PID when the phase is not Idling, and then (d) for every phase but
  *     Cranking replace its final position by ce_mfi_position(&mfi, iac, phase == Idling,
  *     rpm); ce_ix_timing_adjust() returns ce_mfi_timing(&mfi) after its phase and
  *     soft-entry checks instead of the timing PID. The result position is what the idle
- *     valve / ETB idle position (ce_etb_set_idle_position) gets.
+ *     valve / ETB idle position (ce_etb_set_idle_position) gets. The high-pass is designed
+ *     for 20 Hz sampling: call ce_mfi_position once per idle tick, at the rate rusEFI's
+ *     fast callback calls getIdlePosition, so the timing split stays the same.
  * Single context; no state beyond the structs. */
 #ifndef CE_THRM_H
 #define CE_THRM_H

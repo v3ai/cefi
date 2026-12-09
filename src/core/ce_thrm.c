@@ -18,7 +18,7 @@
 p_bool ce_newton(ce_newton_fn fx, ce_newton_fn dfx, const void *ctx, float x0, float delta_x,
                  unsigned max_iter, float *out)
 {
-    float xcur, xnext;
+    float xcur, xnext, fv, d;
 
     xnext = x0;
     do {
@@ -27,10 +27,20 @@ p_bool ce_newton(ce_newton_fn fx, ce_newton_fn dfx, const void *ctx, float x0, f
         }
         max_iter--;
         xcur = xnext;
-        xnext = xcur - fx(ctx, xcur) / dfx(ctx, xcur);
-    } while (ce_fisnan(xnext) ? P_FALSE : ce_fabs(xnext - xcur) > delta_x);
-    /* deviation: a NaN step ends the loop in rusEFI too (the comparison is false) and
-     * returns the NaN; kept, the caller sees it as a result */
+        fv = fx(ctx, xcur);
+        d = dfx(ctx, xcur);
+        /* deviation: where the derivative is 0 (a flat part of the area table) rusEFI
+         * divides by zero and gets inf or NaN, and a NaN ends its loop as "converged"; a
+         * float division by zero is undefined behaviour here, so a zero or non-finite
+         * derivative or value is a failure (the callers then give value_or(0)) */
+        if (!ce_fisfinite(fv) || !ce_fisfinite(d) || ce_fabs(d) <= 0.0f) {
+            return P_FALSE;
+        }
+        xnext = xcur - fv / d;
+    } while (ce_fabs(xnext - xcur) > delta_x);
+    if (!ce_fisfinite(xnext)) {
+        return P_FALSE;                      /* overflow of a huge step */
+    }
     *out = xnext;
     return P_TRUE;
 }
@@ -77,7 +87,9 @@ static float bq_norm(float k, float q)
 
 static p_bool bq_check(float fs, float f)
 {
-    return fs >= 2.5f * f && fs <= 1000.0f * f;
+    /* deviation: fs > 0 and f > 0 are also required (rusEFI accepts 0 and 0, then
+     * divides 0 by 0) */
+    return fs > 0.0f && f > 0.0f && fs >= 2.5f * f && fs <= 1000.0f * f;
 }
 
 p_bool ce_bq_bandpass(ce_bq *b, float fs, float center, float q)
@@ -179,7 +191,10 @@ static float pressure_ratio_flow_correction(float pr)
 static float flow_corrections(float pressure_ratio, float p_up, float iat)
 {
     float pr_corr = pressure_ratio_flow_correction(pressure_ratio);
-    float temp_corr = ce_fsqrt(CE_THR_C_K_OFFSET / (iat + CE_THR_C_K_OFFSET));
+    /* deviation: an IAT at or below absolute zero gives a correction of 0 (rusEFI divides
+     * by 0 or takes the root of a negative) */
+    float temp_corr = (iat + CE_THR_C_K_OFFSET > 0.0f) ?
+        ce_fsqrt(CE_THR_C_K_OFFSET / (iat + CE_THR_C_K_OFFSET)) : 0.0f;
     float press_corr = p_up / CE_THR_STD_ATMOSPHERE;
     float density_corr = temp_corr * press_corr;
 
@@ -284,9 +299,18 @@ float ce_thr_estimate(ce_thr *m, float tip, float tps, float map, float iat)
 {
     /* the flow the engine would pull at 0.95 PR */
     const float crossover_pr = 0.95f;
-    float p95_flow = max_engine_flow(m, tip * crossover_pr);
-    float angle95 = ce_thr_position_for_flow(m, p95_flow, crossover_pr, tip, iat);
+    float p95_flow, angle95;
     p_bool use_wot;
+
+    /* deviation: a reading of 0 kPa or less is not a usable inlet pressure (rusEFI would
+     * divide by it): no flow, the model is off */
+    if (!(tip > 0.0f)) {
+        m->crossover_angle = 0.0f;
+        m->use_wot_model = P_FALSE;
+        return 0.0f;
+    }
+    p95_flow = max_engine_flow(m, tip * crossover_pr);
+    angle95 = ce_thr_position_for_flow(m, p95_flow, crossover_pr, tip, iat);
 
     m->crossover_angle = angle95;
     use_wot = tps > angle95;
@@ -307,7 +331,8 @@ float ce_thr_estimate(ce_thr *m, float tip, float tps, float map, float iat)
 p_bool ce_thr_estimate_sensors(ce_thr *m, float map, float tps, p_bool iat_ok, float iat,
                                p_bool tip_ok, float tip, float *flow)
 {
-    if (!tip_ok || !iat_ok) {
+    /* deviation: tip <= 0 counts as a missing reading (see ce_thr_estimate) */
+    if (!tip_ok || !iat_ok || !(tip > 0.0f)) {
         return P_FALSE;
     }
     *flow = ce_thr_estimate(m, tip, tps, map, iat);
@@ -342,6 +367,10 @@ p_bool ce_thr_inlet_pressure(p_bool has_tip, p_bool tip_ok, float tip, p_bool ha
 
 float ce_thr_pressure_ratio(float map, float inlet_pressure)
 {
+    /* deviation: no division by a pressure of 0 or less (rusEFI gets inf or NaN) */
+    if (!(inlet_pressure > 0.0f)) {
+        return 0.0f;
+    }
     return map / inlet_pressure;
 }
 
