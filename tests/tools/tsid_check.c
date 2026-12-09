@@ -19,6 +19,19 @@ static void och(void *c, unsigned char *b, size_t o, size_t n)
     memset(b, 0, n);
 }
 
+static void page_rd(void *c, int p, size_t o, unsigned char *out, size_t n)
+{
+    (void)c;
+    memcpy(out, pg[p] + o, n);
+}
+
+static int page_wr(void *c, int p, size_t o, const unsigned char *in, size_t n)
+{
+    (void)c;
+    memcpy(pg[p] + o, in, n);
+    return CE_TS_OK;
+}
+
 static int burn(void *c, int p)
 {
     (void)c;
@@ -31,10 +44,14 @@ static int ask(ce_ts *s, const unsigned char *cmd, size_t n, unsigned char *out,
     unsigned char buf[100];
     size_t len;
 
+    int i;
+
     ce_wr16be(buf, (p_u32)n);
     memcpy(buf + 2, cmd, n);
     p_store_u32be(buf + 2 + n, ce_crc32(0, cmd, n));
     ce_ts_rx(s, buf, n + 6, 1000u);
+    for (i = 0; i < 100 && s->txn == 0 && s->k_on; i++)     /* a 'k' is worked on per tick */
+        ce_ts_tick(s, 1000u);
     if (s->txn < 7)
         return -1;
     len = (size_t)ce_rd16be(s->tx);
@@ -81,12 +98,11 @@ int main(int argc, char **argv)
         return 2;
     }
     memset(&h, 0, sizeof h);
-    h.page[0] = pg[0];
     h.page_size[0] = sizeof pg[0];
-    h.page[1] = pg[1];
     h.page_size[1] = sizeof pg[1];
-    h.page[2] = pg[2];
     h.page_size[2] = sizeof pg[2];
+    h.page_read = page_rd;
+    h.page_write = page_wr;
     h.signature = "x";
     h.och = och;
     h.burn = burn;

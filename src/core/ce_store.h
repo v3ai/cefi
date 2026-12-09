@@ -53,21 +53,38 @@ size_t ce_store_trim(const unsigned char *page, size_t n);
    records (garbage from a torn write is stepped over), or `size` if there is no room. */
 size_t ce_store_free(const unsigned char *img, size_t size);
 
-/* Append page `id` (pages[id], sizes[id] bytes) and read it back; with no room, erase and
-   write the other page first, then this one. Returns 1 if the record is stored and
-   valid. A failed erase or program returns 0 (the older records may be gone after an
-   erase).
-   pages[] and sizes[] must each have CE_STORE_NPAGES entries (all of them are read, also
-   for the pages not being saved): a platform still passing two-element arrays reads past
-   their end.
-   Note for the caller: the other pages are rewritten from pages[], the caller's RAM
-   copies, not from flash (flash is gone after the erase). Edits in that buffer that were
-   never burned are therefore burned along with it, so pass a copy that holds what you
-   want kept. A null pages[o] drops that page (its next load gives the
-   defaults). If the other pages cannot all fit beside this page, nothing is erased and 0 is
-   returned. */
+/* Where a page's bytes come from when a record is written: nothing is copied to RAM first,
+   the record is programmed from a 256-byte stack buffer, a chunk at a time.
+   len(): the bytes to store for page `id`, a multiple of 4 (0: the page is not kept; its
+   next load gives the defaults). Pages 2 and 3 are stored without trailing zero words (see
+   ce_store_trim_src), page 1 whole. read(): bytes [off, off+n) of the page, off and n
+   multiples of 4. The source must not change during a save (it is read twice: once for the
+   length and CRC, once for the words). */
+typedef struct ce_store_src {
+    void *ctx;
+    size_t (*len)(void *ctx, int id);
+    void (*read)(void *ctx, int id, size_t off, unsigned char *buf, size_t n);
+} ce_store_src;
+
+/* ce_store_trim for a source that cannot be addressed as one array: n, rounded down to a
+   multiple of 4 and cut before any run of trailing zero words (at least 4), judged by reading
+   the page backwards through src->read (src->len is not called). */
+size_t ce_store_trim_src(const ce_store_src *src, int id, size_t n);
+
+/* The newest valid record of page `id` in the mapped sector image: a pointer to its bytes
+   and *len their count, or NULL when there is none. The pointer is into img (no copy);
+   valid until the next save. */
+const unsigned char *ce_store_find(const unsigned char *img, size_t size, int id, size_t *len);
+
+/* Append page `id` (src, len(id) bytes) and read it back; with no room, erase and write the
+   other pages first, then this one. Returns 1 if the record is stored and valid. A failed
+   erase or program returns 0 (the older records may be gone after an erase).
+   Note for the caller: the other pages are rewritten from src, not from flash (flash is gone
+   after the erase), so src must give what you want kept, and edits in it that were never
+   burned are burned along with it. If the other pages cannot all fit beside this page,
+   nothing is erased and 0 is returned. */
 int ce_store_save(const unsigned char *img, size_t size, const ce_store_io *io, int id,
-                  const unsigned char *const *pages, const size_t *sizes);
+                  const ce_store_src *src);
 
 P_END_DECLS
 

@@ -23,6 +23,7 @@ P_BEGIN_DECLS
 #define CE_P2_LUA_OCH_SIZE 64
 
 #define CE_P2_LUA_SCALARS(X)
+#define CE_P2_LUA_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_LUA_ARRAYS(X)
 #define CE_P2_LUA_OCH(X)
 

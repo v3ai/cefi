@@ -109,66 +109,114 @@ size_t ce_store_free(const unsigned char *img, size_t size)
     return scan(img, size, last, len);
 }
 
-/* one record at byte offset `off`: length, page, CRC, then the magic */
-static int put(const ce_store_io *io, size_t off, int id, const unsigned char *page, size_t n)
-{
-    size_t i;
-    p_u32 w;
+#define CHUNK 256u
 
+size_t ce_store_trim_src(const ce_store_src *src, int id, size_t n)
+{
+    unsigned char b[CHUNK];
+    size_t end, k, take;
+
+    n &= ~(size_t)3u;
+    end = n;
+    /* the page backwards, a chunk at a time, to its last non-zero word */
+    while (end > 4u) {
+        take = end % CHUNK;
+        if (take == 0u)
+            take = CHUNK;
+        take = take < end ? take : end;
+        src->read(src->ctx, id, end - take, b, take);
+        for (k = take; k > 0u; k -= 4u)
+            if (b[k - 1] != 0u || b[k - 2] != 0u || b[k - 3] != 0u || b[k - 4] != 0u)
+                return end - take + k;
+        end -= take;
+    }
+    return n < 4u ? n : 4u;
+}
+
+const unsigned char *ce_store_find(const unsigned char *img, size_t size, int id, size_t *len)
+{
+    size_t last[CE_STORE_NPAGES], l[CE_STORE_NPAGES];
+
+    if (id < 0 || id >= CE_STORE_NPAGES)
+        return 0;
+    (void)scan(img, size, last, l);
+    if (last[id] >= size)
+        return 0;
+    *len = l[id];
+    return img + last[id] + CE_STORE_HEAD;
+}
+
+/* one record at byte offset `off`: length, page, CRC, then the magic */
+static int put(const ce_store_io *io, size_t off, int id, const ce_store_src *src, size_t n)
+{
+    unsigned char b[CHUNK];
+    size_t i, k, take;
+    p_u32 crc = 0;
+
+    for (i = 0; i < n; i += take) {                   /* pass 1: the CRC */
+        take = n - i < CHUNK ? n - i : CHUNK;
+        src->read(src->ctx, id, i, b, take);
+        crc = ce_crc32(crc, b, take);
+    }
     if (!io->word(io->ctx, off + 4, (p_u32)n))
         return 0;
-    for (i = 0; i < n; i += 4) {
-        w = p_load_u32le(page + i);
-        if (!io->word(io->ctx, off + CE_STORE_HEAD + i, w))
-            return 0;
+    for (i = 0; i < n; i += take) {                   /* pass 2: the words */
+        take = n - i < CHUNK ? n - i : CHUNK;
+        src->read(src->ctx, id, i, b, take);
+        for (k = 0; k < take; k += 4)
+            if (!io->word(io->ctx, off + CE_STORE_HEAD + i + k, p_load_u32le(b + k)))
+                return 0;
     }
-    if (!io->word(io->ctx, off + CE_STORE_HEAD + n, ce_crc32(0, page, n)))
+    if (!io->word(io->ctx, off + CE_STORE_HEAD + n, crc))
         return 0;
     return io->word(io->ctx, off, magic_of(id));      /* last: a torn write stays invalid */
 }
 
 int ce_store_save(const unsigned char *img, size_t size, const ce_store_io *io, int id,
-                  const unsigned char *const *pages, const size_t *sizes)
+                  const ce_store_src *src)
 {
-    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES], off, need;
+    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES], sz[CE_STORE_NPAGES], off, need;
     int o, ok = 1;
 
-    if (id < 0 || id >= CE_STORE_NPAGES || pages[id] == 0 || (sizes[id] & 3u) != 0u ||
-        sizes[id] + CE_STORE_OVERHEAD > size)
+    if (id < 0 || id >= CE_STORE_NPAGES)
+        return 0;
+    for (o = 0; o < CE_STORE_NPAGES; o++) {
+        sz[o] = src->len(src->ctx, o);
+        if ((sz[o] & 3u) != 0u && (o == id || sz[o] != 0u))
+            return 0;
+    }
+    if (sz[id] == 0u || sz[id] + CE_STORE_OVERHEAD > size)
         return 0;
     if (io->begin)
         io->begin(io->ctx);
     off = scan(img, size, last, len);
-    if (off + CE_STORE_OVERHEAD + sizes[id] > size) {
-        /* full: erase, and write the other pages again from the caller's copies (flash
-           is gone after the erase). Copies that cannot all be kept refuse the save
-           before anything is erased. */
-        need = CE_STORE_OVERHEAD + sizes[id];
+    if (off + CE_STORE_OVERHEAD + sz[id] > size) {
+        /* full: erase, and write the other pages again from the source (flash is gone
+           after the erase). Pages that cannot all be kept refuse the save before anything
+           is erased. */
+        need = CE_STORE_OVERHEAD + sz[id];
         for (o = 0; o < CE_STORE_NPAGES; o++)
-            if (o != id && pages[o] != 0) {
-                if ((sizes[o] & 3u) != 0u)
-                    ok = 0;
-                need += CE_STORE_OVERHEAD + sizes[o];
-            }
+            if (o != id && sz[o] != 0u)
+                need += CE_STORE_OVERHEAD + sz[o];
         if (need > size)
             ok = 0;
         if (ok) {
             ok = io->erase(io->ctx);
             off = 0;
             for (o = 0; ok && o < CE_STORE_NPAGES; o++)
-                if (o != id && pages[o] != 0) {
-                    ok = put(io, off, o, pages[o], sizes[o]);
-                    off += CE_STORE_OVERHEAD + sizes[o];
+                if (o != id && sz[o] != 0u) {
+                    ok = put(io, off, o, src, sz[o]);
+                    off += CE_STORE_OVERHEAD + sz[o];
                 }
         }
     }
     if (ok)
-        ok = put(io, off, id, pages[id], sizes[id]);
+        ok = put(io, off, id, src, sz[id]);
     if (io->end)
         io->end(io->ctx);
     if (ok) {
         (void)scan(img, size, last, len);
-        ok = last[id] == off && len[id] == sizes[id];   /* read back: this record is valid */
+        ok = last[id] == off && len[id] == sz[id];   /* read back: this record is valid */
     }
     return ok;
 }

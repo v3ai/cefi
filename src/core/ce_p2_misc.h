@@ -22,6 +22,7 @@ P_BEGIN_DECLS
 #define CE_P2_MISC_OCH_SIZE 16
 
 #define CE_P2_MISC_SCALARS(X)
+#define CE_P2_MISC_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_MISC_ARRAYS(X)
 #define CE_P2_MISC_OCH(X)
 

@@ -23,6 +23,7 @@ P_BEGIN_DECLS
 #define CE_P2_GDI_OCH_SIZE 48
 
 #define CE_P2_GDI_SCALARS(X)
+#define CE_P2_GDI_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_GDI_ARRAYS(X)
 #define CE_P2_GDI_OCH(X)
 

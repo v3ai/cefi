@@ -8,13 +8,13 @@
 #include "p_util.h"
 
 #define CE_X_SFIELD(name, type, off, u, sc, lo, hi, dg, opts) \
-    { #name, #type, off, 0, 0, u, sc, lo, hi, dg, opts, 0 },
+    { #name, #type, off, 0, 0, u, sc, lo, hi, dg, opts, 0, (p_u16)offsetof(ce_cfg, name), CE_T_##type },
 #define CE_X_AFIELD(name, type, off, rows, cols, u, sc, lo, hi, dg) \
-    { #name, #type, off, rows, cols, u, sc, lo, hi, dg, "", 0 },
+    { #name, #type, off, rows, cols, u, sc, lo, hi, dg, "", 0, (p_u16)offsetof(ce_cfg, name), CE_T_##type },
 #define CE_X_SFIELD2(name, type, off, u, sc, lo, hi, dg, opts) \
-    { #name, #type, off, 0, 0, u, sc, lo, hi, dg, opts, 1 },
+    { #name, #type, off, 0, 0, u, sc, lo, hi, dg, opts, 1, (p_u16)offsetof(ce_cfg, name), CE_T_##type },
 #define CE_X_AFIELD2(name, type, off, rows, cols, u, sc, lo, hi, dg) \
-    { #name, #type, off, rows, cols, u, sc, lo, hi, dg, "", 1 },
+    { #name, #type, off, rows, cols, u, sc, lo, hi, dg, "", 1, (p_u16)offsetof(ce_cfg, name), CE_T_##type },
 
 /* page 1's fields, then page 2's */
 const ce_field ce_cfg_fields[] = {
@@ -22,7 +22,7 @@ const ce_field ce_cfg_fields[] = {
     CE_CFG_ARRAYS(CE_X_AFIELD)
     CE_CFG2_SCALARS(CE_X_SFIELD2)
     CE_CFG2_ARRAYS(CE_X_AFIELD2)
-    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
 };
 const int ce_cfg_nfields = (int)(sizeof(ce_cfg_fields) / sizeof(ce_cfg_fields[0])) - 1;
 const int ce_cfg_nfields1 = (int)(0
@@ -247,14 +247,9 @@ static p_s64 pow10i(int n)
 }
 
 /* the limits of one field, as raw values compare: raw * sm / 10^sd in [lo, hi] */
-typedef struct {
-    int on, sd, ld, hd, dd;
-    p_s64 sm, lm, hm;
-} range;
-
-static void range_of(range *r, const char *sc, const char *lo, const char *hi)
+void ce_field_range(const ce_field *f, ce_range *r)
 {
-    r->on = dec(sc, &r->sm, &r->sd) && dec(lo, &r->lm, &r->ld) && dec(hi, &r->hm, &r->hd);
+    r->on = dec(f->scale, &r->sm, &r->sd) && dec(f->lo, &r->lm, &r->ld) && dec(f->hi, &r->hm, &r->hd);
     if (r->on) {
         r->dd = r->sd;
         if (r->ld > r->dd)
@@ -267,73 +262,146 @@ static void range_of(range *r, const char *sc, const char *lo, const char *hi)
     }
 }
 
-static int outside(const range *r, p_s32 raw)
+int ce_range_outside(const ce_range *r, p_s32 raw)
 {
     p_s64 v = (p_s64)raw * r->sm;
     return r->on && (v < r->lm || v > r->hm);
 }
 
-/* every number in the tune within the limits TunerStudio shows for it: a page written
-   by hand or damaged in storage must not reach the engine (a fuel trim of -110 % used
-   to wrap to an injector pulse of seconds). One table row per field, from the layout. */
-#define RT_U08 0
-#define RT_S08 1
-#define RT_U16 2
-#define RT_S16 3
-#define RT_U32 4
+int ce_ty_size(int ty)
+{
+    return ty == CE_T_U08 || ty == CE_T_S08 ? 1 : (ty == CE_T_U32 ? 4 : 2);
+}
 
-typedef struct {
-    const char *name, *sc, *lo, *hi;
-    p_u16 off, n;
-    p_u8 ty;
-} limit;
+int ce_field_count(const ce_field *f)
+{
+    return f->rows > 0 ? f->rows * f->cols : 1;
+}
 
-static const limit limits[] = {
-#define LIM_S(name, type, off, u, sc, lo, hi, dg, opts) \
-    { #name, sc, lo, hi, (p_u16)offsetof(ce_cfg, name), 1, RT_##type },
-#define LIM_A(name, type, off, rows, cols, u, sc, lo, hi, dg) \
-    { #name, sc, lo, hi, (p_u16)offsetof(ce_cfg, name), (rows) * (cols), RT_##type },
-    CE_CFG_SCALARS(LIM_S)
-    CE_CFG_ARRAYS(LIM_A)
-    CE_CFG2_SCALARS(LIM_S)
-    CE_CFG2_ARRAYS(LIM_A)
-#undef LIM_S
-#undef LIM_A
+/* the member offsets of the restart fields (CE_CFG_RESTART, CE_P2_<AREA>_RESTART) */
+static const p_u16 restart_members[] = {
+#define CE_X_RS(name) (p_u16)offsetof(ce_cfg, name),
+    CE_CFG_RESTART(CE_X_RS)
+    CE_CFG2_RESTART(CE_X_RS)
+#undef CE_X_RS
+    0xFFFFu
 };
 
-static p_s32 field_at(const ce_cfg *c, const limit *l, int k)
+int ce_field_restart(int field)
 {
-    const unsigned char *b = (const unsigned char *)c + l->off;
+    p_u16 m;
+    int i;
+
+    if (field < 0 || field >= ce_cfg_nfields)
+        return 0;
+    m = ce_cfg_fields[field].member;
+    for (i = 0; restart_members[i] != 0xFFFFu; i++)
+        if (restart_members[i] == m)
+            return 1;
+    return 0;
+}
+
+p_s32 ce_field_get(const ce_cfg *c, const ce_field *f, int k)
+{
+    const unsigned char *b = (const unsigned char *)c + f->member;
     p_u8 u8;
     p_s8 s8;
     p_u16 u16;
     p_s16 s16;
     p_u32 u32;
 
-    switch (l->ty) {
-    case RT_U08: memcpy(&u8, b + k, 1); return (p_s32)u8;
-    case RT_S08: memcpy(&s8, b + k, 1); return (p_s32)s8;
-    case RT_U16: memcpy(&u16, b + 2 * k, 2); return (p_s32)u16;
-    case RT_S16: memcpy(&s16, b + 2 * k, 2); return (p_s32)s16;
-    default:     memcpy(&u32, b + 4 * k, 4); return (p_s32)u32;
+    switch (f->ty) {
+    case CE_T_U08: memcpy(&u8, b + k, 1); return (p_s32)u8;
+    case CE_T_S08: memcpy(&s8, b + k, 1); return (p_s32)s8;
+    case CE_T_U16: memcpy(&u16, b + 2 * k, 2); return (p_s32)u16;
+    case CE_T_S16: memcpy(&s16, b + 2 * k, 2); return (p_s32)s16;
+    default:       memcpy(&u32, b + 4 * k, 4); return u32 > 2147483647UL ? -1 : (p_s32)u32;
     }
 }
 
+void ce_field_enc(const ce_cfg *c, const ce_field *f, int k, unsigned char *out)
+{
+    const unsigned char *b = (const unsigned char *)c + f->member;
+    p_u8 u8;
+    p_s8 s8;
+    p_u16 u16;
+    p_s16 s16;
+    p_u32 u32;
+
+    switch (f->ty) {
+    case CE_T_U08: memcpy(&u8, b + k, 1); wr_U08(out, u8); break;
+    case CE_T_S08: memcpy(&s8, b + k, 1); wr_S08(out, s8); break;
+    case CE_T_U16: memcpy(&u16, b + 2 * k, 2); wr_U16(out, u16); break;
+    case CE_T_S16: memcpy(&s16, b + 2 * k, 2); wr_S16(out, s16); break;
+    default:       memcpy(&u32, b + 4 * k, 4); wr_U32(out, u32); break;
+    }
+}
+
+void ce_field_dec(ce_cfg *c, const ce_field *f, int k, const unsigned char *in)
+{
+    unsigned char *b = (unsigned char *)c + f->member;
+    p_u8 u8;
+    p_s8 s8;
+    p_u16 u16;
+    p_s16 s16;
+    p_u32 u32;
+
+    switch (f->ty) {
+    case CE_T_U08: u8 = rd_U08(in); memcpy(b + k, &u8, 1); break;
+    case CE_T_S08: s8 = rd_S08(in); memcpy(b + k, &s8, 1); break;
+    case CE_T_U16: u16 = rd_U16(in); memcpy(b + 2 * k, &u16, 2); break;
+    case CE_T_S16: s16 = rd_S16(in); memcpy(b + 2 * k, &s16, 2); break;
+    default:       u32 = rd_U32(in); memcpy(b + 4 * k, &u32, 4); break;
+    }
+}
+
+int ce_field_bytes_raw(const ce_field *f, const unsigned char *in, p_s32 *raw)
+{
+    switch (f->ty) {
+    case CE_T_U08: *raw = (p_s32)rd_U08(in); return 1;
+    case CE_T_S08: *raw = (p_s32)rd_S08(in); return 1;
+    case CE_T_U16: *raw = (p_s32)rd_U16(in); return 1;
+    case CE_T_S16: *raw = (p_s32)rd_S16(in); return 1;
+    default:
+        if (rd_U32(in) > 2147483647UL)
+            return 0;
+        *raw = (p_s32)rd_U32(in);
+        return 1;
+    }
+}
+
+void ce_field_raw_bytes(const ce_field *f, p_s32 raw, unsigned char *out)
+{
+    switch (f->ty) {
+    case CE_T_U08: wr_U08(out, (p_u8)raw); break;
+    case CE_T_S08: wr_S08(out, (p_s8)raw); break;
+    case CE_T_U16: wr_U16(out, (p_u16)raw); break;
+    case CE_T_S16: wr_S16(out, (p_s16)raw); break;
+    default:       wr_U32(out, (p_u32)raw); break;
+    }
+}
+
+/* every number in the tune within the limits TunerStudio shows for it: a page written
+   by hand or damaged in storage must not reach the engine (a fuel trim of -110 % used
+   to wrap to an injector pulse of seconds). One table row per field, from the layout. */
 static const char *check_ranges(const ce_cfg *c)
 {
     static char why[48];
-    range r;
-    int i, k, j;
+    ce_range r;
+    int i, k, j, n;
+    const ce_field *f;
 
-    for (i = 0; i < (int)P_ARRAY_LEN(limits); i++) {
-        range_of(&r, limits[i].sc, limits[i].lo, limits[i].hi);
+    for (i = 0; i < ce_cfg_nfields; i++) {
+        f = &ce_cfg_fields[i];
+        ce_field_range(f, &r);
         if (!r.on)
             continue;
-        for (k = 0; k < (int)limits[i].n; k++)
-            if (outside(&r, field_at(c, &limits[i], k))) {
+        n = ce_field_count(f);
+        for (k = 0; k < n; k++)
+            if (ce_range_outside(&r, ce_field_get(c, f, k))) {
                 const char *tail = " is out of range";
-                for (j = 0; limits[i].name[j] != '\0' && j < 30; j++)
-                    why[j] = limits[i].name[j];
+                for (j = 0; f->name[j] != '\0' && j < 30; j++)
+                    why[j] = f->name[j];
                 for (k = 0; tail[k] != '\0'; k++)
                     why[j++] = tail[k];
                 why[j] = '\0';
@@ -481,75 +549,4 @@ const char *ce_cfg_check(const ce_cfg *c)
     if (why != 0)
         return why;
     return ce_cfg2_check(c);
-}
-
-/* the factory tune for this board, with the year preset of a refused tune (0: none);
-   returns 1 if the preset applied. Page 2 gets the defaults and the preset's changes. */
-static int factory(ce_cfg *c, void (*board)(ce_cfg *), int year)
-{
-    ce_cfg_defaults(c);
-    if (board)
-        board(c);
-    if (year >= 1 && year <= CE_NPRESETS && ce_cfg_preset(c, year)) {
-        /* the preset keeps page 1's board settings but restarts page 2 from its defaults:
-           the board's hook (pins, scaling: nothing about the car) goes on again */
-        if (board)
-            board(c);
-        return 1;
-    }
-    return 0;
-}
-
-/* the factory page 2 for this board and year, taken from a factory tune built in
-   scratch; c's page 1 is left as it is */
-static void factory2(ce_cfg *c, ce_cfg *scratch, void (*board)(ce_cfg *), int year)
-{
-    (void)factory(scratch, board, year);
-    ce_cfg2_copy(c, scratch);
-}
-
-int ce_cfg_load(ce_cfg *c, ce_cfg *scratch, unsigned char *page, unsigned char *page2, int have,
-                void (*board)(ce_cfg *))
-{
-    int flags = CE_LOAD_DEFAULTS, year = 0, p2 = 0;
-
-    if (have & CE_HAVE_P1) {
-        ce_cfg_decode(c, page);
-        if (c->tune_layout == 0u)
-            c->tune_layout = 1u;          /* saved before the layout was recorded */
-        /* page 1 alone is judged with the factory page 2 beside it: the board's and,
-           for the car page 1 names, the year preset's */
-        year = c->year_preset;            /* its offset is the same in every layout */
-        factory2(c, scratch, board, year);
-        if (c->tune_layout == CE_CFG_LAYOUT && ce_cfg_check(c) == 0) {
-            flags = 0;
-        } else {
-            flags |= CE_LOAD_BAD;
-        }
-    }
-    if (flags != 0 && factory(c, board, year))
-        flags |= CE_LOAD_PRESET;
-    /* page 2 on its own: the stored one if it is this layout and the whole tune passes.
-       It is decoded into c; page 2 is self-contained, so when it is refused c gets back
-       the page 2 it had (the factory's, with the year preset's changes if page 1 was
-       refused), and page 1 is untouched either way. */
-    if (have & CE_HAVE_P2) {
-        ce_cfg2_decode(c, page2);
-        if (c->tune2_layout == CE_CFG2_LAYOUT && ce_cfg_check(c) == 0) {
-            p2 = 1;
-        } else {
-            flags |= CE_LOAD_P2_BAD;
-            if (flags & CE_LOAD_DEFAULTS)
-                (void)factory(c, board, year);
-            else
-                factory2(c, scratch, board, year);
-        }
-    }
-    if (!p2)
-        flags |= CE_LOAD_P2_DEFAULTS;
-    memset(page, 0, CE_PAGE_SIZE);
-    ce_cfg_encode(c, page);
-    memset(page2, 0, CE_PAGE2_SIZE);
-    ce_cfg2_encode(c, page2);
-    return flags;
 }

@@ -383,6 +383,12 @@ int hw_tune_load(int id, uint8_t *page, size_t n)
     return ce_store_load(tune_img(), TUNE_SIZE, id, page, n);
 }
 
+/* the newest valid record of a page, as mapped flash (no copy), NULL if none */
+const uint8_t *hw_tune_find(int id, size_t *len)
+{
+    return ce_store_find(tune_img(), TUNE_SIZE, id, len);
+}
+
 /* the ART accelerator may hold stale flash contents after an erase or program */
 static void flush_caches(void)
 {
@@ -447,7 +453,7 @@ static int tune_word(void *ctx, size_t off, p_u32 v)
     return flash_word(TUNE_ADDR + (uint32_t)off, (uint32_t)v);
 }
 
-int hw_tune_save(int id, const uint8_t *const *pages, const size_t *sizes)
+int hw_tune_save(int id, const ce_store_src *src)
 {
     ce_store_io io;
 
@@ -456,5 +462,5 @@ int hw_tune_save(int id, const uint8_t *const *pages, const size_t *sizes)
     io.end = tune_end;
     io.erase = tune_erase;
     io.word = tune_word;
-    return ce_store_save(tune_img(), TUNE_SIZE, &io, id, pages, sizes);
+    return ce_store_save(tune_img(), TUNE_SIZE, &io, id, src);
 }

@@ -56,7 +56,7 @@ static int get_page(const ce_ts *s, const unsigned char *p)
     if ((id & 0xFFu) != 0u)                  /* ids are 0x0000, 0x0100, ... (as rusEFI) */
         return -1;
     pg = id >> 8;
-    if (pg >= (p_u32)CE_TS_NPAGES || s->h.page[pg] == 0)
+    if (pg >= (p_u32)CE_TS_NPAGES || s->h.page_size[pg] == 0)
         return -1;
     return (int)pg;
 }
@@ -115,7 +115,8 @@ static void command(ce_ts *s, const unsigned char *p, size_t n)
             return;
         }
         tx_begin(s, CE_TS_OK);
-        tx_bytes(s, s->h.page[pg] + off, cnt);
+        s->h.page_read(s->h.ctx, pg, off, s->tx + s->txn, cnt);
+        s->txn += cnt;
         tx_end(s);
         return;
     case 'C':
@@ -123,10 +124,7 @@ static void command(ce_ts *s, const unsigned char *p, size_t n)
             tx_status(s, CE_TS_RANGE);
             return;
         }
-        memcpy(s->h.page[pg] + off, p + 7, cnt);
-        if (s->h.changed)
-            s->h.changed(s->h.ctx, pg, off, cnt);
-        tx_status(s, CE_TS_OK);
+        tx_status(s, s->h.page_write(s->h.ctx, pg, off, p + 7, cnt));
         return;
     case 'B':
         if (n < 3 || (pg = get_page(s, p)) < 0) {
@@ -140,10 +138,11 @@ static void command(ce_ts *s, const unsigned char *p, size_t n)
             tx_status(s, CE_TS_RANGE);
             return;
         }
-        tx_begin(s, CE_TS_OK);
-        p_store_u32be(buf, ce_crc32(0, s->h.page[pg] + off, cnt));
-        tx_bytes(s, buf, 4);
-        tx_end(s);
+        s->k_on = 1;                     /* ce_ts_tick works through it, then replies */
+        s->k_pg = (unsigned char)pg;
+        s->k_off = off;
+        s->k_end = off + cnt;
+        s->k_crc = 0;
         return;
     case 'Z':
         if (n < 5 || !s->h.command) {
@@ -169,7 +168,7 @@ static p_bool parse(ce_ts *s)
 {
     size_t len;
 
-    if (s->rxn == 0 || s->txn != 0)
+    if (s->rxn == 0 || s->txn != 0 || s->k_on)
         return P_FALSE;
     /* frame lengths are < 0x0200, so a first byte of 'Q' (0x51) etc. is a plain probe */
     if (s->rx[0] >= 2u) {
@@ -204,9 +203,9 @@ size_t ce_ts_rx(ce_ts *s, const unsigned char *data, size_t n, p_u32 ms)
 {
     size_t used = 0, k;
 
-    while (s->txn == 0 && parse(s))      /* a command still buffered from before */
+    while (s->txn == 0 && !s->k_on && parse(s))      /* a command still buffered from before */
         ;
-    while (used < n && s->txn == 0) {
+    while (used < n && s->txn == 0 && !s->k_on) {
         k = CE_TS_RXMAX - s->rxn;
         if (k > n - used)
             k = n - used;
@@ -218,16 +217,40 @@ size_t ce_ts_rx(ce_ts *s, const unsigned char *data, size_t n, p_u32 ms)
         s->rxn += k;
         used += k;
         s->rx_ms = ms;
-        while (s->txn == 0 && parse(s))
+        while (s->txn == 0 && !s->k_on && parse(s))
             ;
     }
     return used;
 }
 
+/* a pending 'k': the next CE_TS_KCHUNK bytes of the range into the CRC; the reply when done */
+static void k_step(ce_ts *s)
+{
+    unsigned char buf[CE_TS_KCHUNK];
+    size_t n = s->k_end - s->k_off;
+
+    if (n > CE_TS_KCHUNK)
+        n = CE_TS_KCHUNK;
+    if (n > 0) {
+        s->h.page_read(s->h.ctx, s->k_pg, s->k_off, buf, n);
+        s->k_crc = ce_crc32(s->k_crc, buf, n);
+        s->k_off += n;
+    }
+    if (s->k_off >= s->k_end) {
+        s->k_on = 0;
+        tx_begin(s, CE_TS_OK);
+        p_store_u32be(buf, s->k_crc);
+        tx_bytes(s, buf, 4);
+        tx_end(s);
+    }
+}
+
 void ce_ts_tick(ce_ts *s, p_u32 ms)
 {
-    if (s->rxn != 0 && ce_time_since(ms, s->rx_ms) > 200u)
+    if (s->k_on && s->txn == 0)
+        k_step(s);
+    if (s->rxn != 0 && !s->k_on && ce_time_since(ms, s->rx_ms) > 200u)
         s->rxn = 0;
-    while (s->txn == 0 && parse(s))
+    while (s->txn == 0 && !s->k_on && parse(s))
         ;
 }

@@ -60,6 +60,8 @@ void     hw_dfu_check(void);
    one per page, because a sector erase rewrites the other pages from them (fewer entries
    are read past their end). */
 int      hw_tune_load(int id, uint8_t *page, size_t n);
-int      hw_tune_save(int id, const uint8_t *const *pages, const size_t *sizes);
+const uint8_t *hw_tune_find(int id, size_t *len);
+struct ce_store_src;
+int      hw_tune_save(int id, const struct ce_store_src *src);
 
 #endif

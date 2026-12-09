@@ -42,11 +42,13 @@ P_BEGIN_DECLS
 #define CE_PAGE2_SIZE 20480
 
 /* The RAM budget for the decoded tune (docs/TUNE_LAYOUT.md, "RAM"): sizeof(ce_cfg), page-2
-   members included, must stay at or below this, because the STM32F405 firmware holds two
-   copies (cfg and cand) in the 128 KB SRAM beside the other ports' RAM and the Lua port's
-   36 KB stack reserve. A test checks it and build.sh links the firmware with both copies
-   grown to this size; do not raise it without redoing that budget. */
-#define CE_CFG_MAX_BYTES 11264
+   members included, must stay at or below this. The tune exists once in RAM (the STM32F405
+   keeps it in the CCM, as rusEFI does persistentState; rusEFI's is 17680 bytes); the
+   TunerStudio pages and the flash records are encoded from it on the way (ce_tune.h). A field
+   costs its declared bytes once. Per platform; the STM32F405 value is this one. A test checks it
+   and build.sh links the firmware with the struct grown to this size; do not raise it
+   without redoing that budget. */
+#define CE_CFG_RAM_MAX 18432
 
 /* Bump when a page-2 field moves or changes meaning (a field added in free space needs
    no bump: an older tune reads it as 0). A page 2 whose tune2_layout is not this is
@@ -69,6 +71,15 @@ P_BEGIN_DECLS
     CE_P2_LUA_ARRAYS(X) CE_P2_BOARDS_ARRAYS(X) CE_P2_GDI_ARRAYS(X) CE_P2_VVT_ARRAYS(X) \
     CE_P2_IGN2_ARRAYS(X) CE_P2_IDLE2_ARRAYS(X) CE_P2_BOOST2_ARRAYS(X) CE_P2_SPARE_ARRAYS(X)
 
+/* the restart fields of every area (X(name)), see CE_CFG_RESTART */
+#define CE_CFG2_RESTART(X) \
+    CE_P2_KNOCK_RESTART(X) CE_P2_IGN_RESTART(X) CE_P2_IDLE_RESTART(X) CE_P2_PROT_RESTART(X) \
+    CE_P2_SENS_RESTART(X) CE_P2_FUEL2_RESTART(X) CE_P2_BOOST_RESTART(X) CE_P2_LOG_RESTART(X) \
+    CE_P2_MISC_RESTART(X) CE_P2_SYS_RESTART(X) \
+    CE_P2_ETB_RESTART(X) CE_P2_CAN_RESTART(X) CE_P2_CANDASH_RESTART(X) CE_P2_CHIPS_RESTART(X) \
+    CE_P2_LUA_RESTART(X) CE_P2_BOARDS_RESTART(X) CE_P2_GDI_RESTART(X) CE_P2_VVT_RESTART(X) \
+    CE_P2_IGN2_RESTART(X) CE_P2_IDLE2_RESTART(X) CE_P2_BOOST2_RESTART(X) CE_P2_SPARE_RESTART(X)
+
 /* the output channels of every area (appended to CE_OCH_FIELDS in ce_engine.h) */
 #define CE_P2_OCH(X) \
     CE_P2_KNOCK_OCH(X) CE_P2_IGN_OCH(X) CE_P2_IDLE_OCH(X) CE_P2_PROT_OCH(X) \
@@ -84,6 +95,9 @@ typedef struct ce_p2_area {
     const char *title;     /* dialog title */
     int off, size;         /* its bytes of page 2 */
     int och_off, och_size; /* its output channel bytes (0, 0: none) */
+    /* its fields in ce_cfg_fields: the scalars f_first..f_end-1 and the arrays a_first..a_end-1
+       (the table lists every area's scalars, then every area's arrays, in area order) */
+    int f_first, f_end, a_first, a_end;
 } ce_p2_area;
 
 #define CE_P2_NAREAS 22

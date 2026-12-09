@@ -60,6 +60,7 @@ int main(void)
     test_tcam();
     test_cfg();
     test_page2();
+    test_tune();
     test_fuel();
     test_trig();
     test_engine();

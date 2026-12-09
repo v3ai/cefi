@@ -22,6 +22,7 @@ P_BEGIN_DECLS
 #define CE_P2_IDLE_OCH_SIZE 48
 
 #define CE_P2_IDLE_SCALARS(X)
+#define CE_P2_IDLE_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_IDLE_ARRAYS(X)
 #define CE_P2_IDLE_OCH(X)
 

@@ -191,8 +191,8 @@ unsigned char sa_diag_sram[5000];    /* port-diag: ce_trig grows by 5000 */
 unsigned char sa_plan_sram[8192];    /* etb + can + candash + chips run-time state (estimate) */
 #include "ce_cfg.h"
 #include "ce_cfg2.h"
-/* cfg and cand grown to CE_CFG_MAX_BYTES (the worst case a tune may declare) */
-unsigned char sa_cfg_growth[2 * (CE_CFG_MAX_BYTES - sizeof(ce_cfg))];
+/* the one tune (cfg, in the CCM) grown to CE_CFG_RAM_MAX (the worst case a tune may declare) */
+unsigned char sa_cfg_growth[CE_CFG_RAM_MAX - sizeof(ce_cfg)] __attribute__((section(".ccm"), aligned(4)));
 EOF
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"

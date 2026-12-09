@@ -31,6 +31,7 @@ P_BEGIN_DECLS
  X(demo_gain,       S16, 8064, "%",     "0.1",   "0",    "200",   1, "") \
  X(demo_mode,       U08, 8066, "",      "",      "",     "",      0, "\"off\", \"on\"") \
  X(tune2_layout,    U16, 8190, "",      "1",     "0",    "65535", 0, "")
+#define CE_P2_SYS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_SYS_ARRAYS(X) \
  X(demo_bins,       S16, 8068,   4,  1, "C",   "0.1",   "-40",  "150",   1) \
  X(demo_tab,        U08, 8076,   4,  4, "%",   "1",     "0",    "100",   0)

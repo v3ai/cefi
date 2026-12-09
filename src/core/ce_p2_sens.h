@@ -210,6 +210,7 @@ P_BEGIN_DECLS
  X(driveWheelRevPerKm, U16, 4770, "rev/km", "1", "0", "65535", 0, "") \
  X(vssGearRatio, U16, 4772, "", "0.001", "0", "65", 3, "") \
  X(vssToothCount, U08, 4774, "", "1", "0", "255", 0, "")
+#define CE_P2_SENS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_SENS_ARRAYS(X) \
  X(fuelLevelBins, U16, 4686, 8, 1, "V", "0.001", "0", "5", 3) \
  X(fuelLevelValues, U08, 4702, 8, 1, "%", "1", "0", "100", 0) \

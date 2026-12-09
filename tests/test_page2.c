@@ -9,6 +9,7 @@
 #include "ce_engine.h"
 #include "ce_store.h"
 #include "ce_ts.h"
+#include "ce_tune.h"
 #include "p_util.h"
 
 /* ---------------------------------------------------------------- layout */
@@ -92,7 +93,7 @@ static void test_layout(void)
         EQ(CE_PAGE2_SIZE, 20480);
         EQ(CE_PAGE3_SIZE, 8192);
         EQ(CE_NPAGES, 3);
-        CHECK(sizeof(ce_cfg) <= CE_CFG_MAX_BYTES);      /* two copies must fit the SRAM budget */
+        CHECK(sizeof(ce_cfg) <= CE_CFG_RAM_MAX);        /* the one copy must fit the CCM budget */
         EQ(CE_STORE_NPAGES, CE_NPAGES);
         EQ(CE_TS_NPAGES, CE_NPAGES);
         CHECK(CE_TS_TXMAX >= CE_OCH_SIZE + 6);
@@ -105,6 +106,17 @@ static void test_layout(void)
 }
 
 /* ---------------------------------------------------------------- defaults, check, codec */
+
+int t_load(ce_cfg *c, unsigned char *page, unsigned char *page2, int have, void (*board)(ce_cfg *))
+{
+    int fl = ce_tune_load(c, (have & T_HAVE_P1) ? page : 0, CE_PAGE_SIZE,
+                          (have & T_HAVE_P2) ? page2 : 0, CE_PAGE2_SIZE, board);
+    memset(page, 0, CE_PAGE_SIZE);
+    ce_cfg_encode(c, page);
+    memset(page2, 0, CE_PAGE2_SIZE);
+    ce_cfg2_encode(c, page2);
+    return fl;
+}
 
 static unsigned char pg1[CE_PAGE_SIZE], pg2[CE_PAGE2_SIZE];
 
@@ -175,11 +187,10 @@ static void board_adj2(ce_cfg *c)
     c->demo_gain = 777;               /* a board's page-2 default */
 }
 
-static unsigned char ref2[CE_PAGE2_SIZE];
 
 static void test_load(void)
 {
-    static ce_cfg c, r, sc;
+    static ce_cfg c, r;
     int fl;
 
     /* both pages stored and good: both used as they are */
@@ -191,7 +202,7 @@ static void test_load(void)
     memset(pg2, 0, sizeof(pg2));
     ce_cfg_encode(&r, pg1);
     ce_cfg2_encode(&r, pg2);
-    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
+    fl = t_load(&c, pg1, pg2, T_HAVE_P1 | T_HAVE_P2, board_adj);
     EQ(fl, 0);
     EQ(c.rev_limit, 6900);
     EQ(c.demo_gain, 1234);
@@ -200,7 +211,7 @@ static void test_load(void)
 
     /* an old tune, page 1 alone: it loads; page 2 is the factory page 2, reported */
     memset(pg2, 0xA5, sizeof(pg2));
-    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1, board_adj);
+    fl = t_load(&c, pg1, pg2, T_HAVE_P1, board_adj);
     EQ(fl, CE_LOAD_P2_DEFAULTS);
     EQ(c.rev_limit, 6900);
     EQ(c.demo_gain, 1000);
@@ -216,7 +227,7 @@ static void test_load(void)
     memset(pg2, 0, sizeof(pg2));
     ce_cfg2_encode(&r, pg2);
     pg2[8190] = 9;
-    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
+    fl = t_load(&c, pg1, pg2, T_HAVE_P1 | T_HAVE_P2, board_adj);
     EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
     EQ(c.rev_limit, 6900);
     EQ(c.demo_gain, 1000);
@@ -224,12 +235,12 @@ static void test_load(void)
     ce_cfg2_encode(&r, pg2);
     pg2[8064] = 0xFF;                               /* demo_gain 0x04FF = 1279: fine... */
     pg2[8065] = 0x7F;                               /* ... 0x7FFF = 32767: out of range */
-    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
+    fl = t_load(&c, pg1, pg2, T_HAVE_P1 | T_HAVE_P2, board_adj);
     EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
     EQ(c.rev_limit, 6900);
     EQ(c.demo_gain, 1000);
     memset(pg2, 0, sizeof(pg2));                    /* an all-zero page: layout 0 */
-    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
+    fl = t_load(&c, pg1, pg2, T_HAVE_P1 | T_HAVE_P2, board_adj);
     EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
     EQ(c.rev_limit, 6900);
 
@@ -240,7 +251,7 @@ static void test_load(void)
     ce_cfg_encode(&r, pg1);
     memset(pg2, 0, sizeof(pg2));
     ce_cfg2_encode(&r, pg2);
-    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj);
+    fl = t_load(&c, pg1, pg2, T_HAVE_P1 | T_HAVE_P2, board_adj);
     EQ(fl, CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_PRESET);
     EQ(c.trigger_type, CE_TRIG_NB);
     EQ(c.demo_gain, 1234);
@@ -252,22 +263,22 @@ static void test_load(void)
     memset(pg1, 0, sizeof(pg1));
     ce_cfg_encode(&r, pg1);
     pg2[8190] = 9;
-    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj2);
+    fl = t_load(&c, pg1, pg2, T_HAVE_P1 | T_HAVE_P2, board_adj2);
     EQ(fl, CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
     EQ(c.demo_gain, 777);
     EQ(pg2[8064], 777 & 0xFF);
-    fl = ce_cfg_load(&c, &sc, pg1, pg2, 0, board_adj2);
+    fl = t_load(&c, pg1, pg2, 0, board_adj2);
     EQ(c.demo_gain, 777);
     /* a good page 1 and a corrupt page 2: the factory page 2 as the board makes it */
     ce_cfg_defaults(&r);
     memset(pg1, 0, sizeof(pg1));
     ce_cfg_encode(&r, pg1);
     pg2[8190] = 9;
-    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1 | CE_HAVE_P2, board_adj2);
+    fl = t_load(&c, pg1, pg2, T_HAVE_P1 | T_HAVE_P2, board_adj2);
     EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
     EQ(c.demo_gain, 777);
     /* a good page 1 and no page 2 (a tune from before page 2): the board reaches page 2 */
-    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1, board_adj2);
+    fl = t_load(&c, pg1, pg2, T_HAVE_P1, board_adj2);
     EQ(fl, CE_LOAD_P2_DEFAULTS);
     EQ(c.demo_gain, 777);
     EQ(pg2[8064], 777 & 0xFF);
@@ -276,28 +287,25 @@ static void test_load(void)
     r.year_preset = CE_PRESET_NB1;
     memset(pg1, 0, sizeof(pg1));
     ce_cfg_encode(&r, pg1);
-    fl = ce_cfg_load(&c, &sc, pg1, pg2, CE_HAVE_P1, board_adj2);
+    fl = t_load(&c, pg1, pg2, T_HAVE_P1, board_adj2);
     EQ(fl, CE_LOAD_P2_DEFAULTS);
-    EQ(sc.trigger_type, CE_TRIG_NB);
     EQ(c.trigger_type, r.trigger_type);
     EQ(c.demo_gain, 777);
     ce_cfg_defaults(&r);
 
     /* the year button: both pages are encoded from the preset */
-    memset(pg1, 0xA5, sizeof(pg1));
-    memset(pg2, 0xA5, sizeof(pg2));
     c.demo_gain = 55;
-    CHECK(ce_cfg_preset_pages(&c, CE_PRESET_NB1, pg1, pg2));
+    CHECK(ce_cfg_preset(&c, CE_PRESET_NB1));
     EQ(c.trigger_type, CE_TRIG_NB);
-    memset(ref2, 0, sizeof(ref2));
-    ce_cfg2_encode(&c, ref2);
-    CHECK(memcmp(pg2, ref2, sizeof(ref2)) == 0);
-    EQ(pg2[8064], 1000 & 0xFF);                     /* the preset's page 2, not the stale buffer */
+    memset(pg2, 0xA5, sizeof(pg2));
+    memset(pg2, 0, sizeof(pg2));
+    ce_cfg2_encode(&c, pg2);
+    EQ(pg2[8064], 1000 & 0xFF);                     /* the preset's page 2, not the stale value */
     EQ(pg2[CE_PAGE2_SIZE - 3], 0);
-    CHECK(!ce_cfg_preset_pages(&c, 99, pg1, pg2));
+    CHECK(!ce_cfg_preset(&c, 99));
 
     /* nothing stored */
-    fl = ce_cfg_load(&c, &sc, pg1, pg2, 0, board_adj);
+    fl = t_load(&c, pg1, pg2, 0, board_adj);
     EQ(fl, CE_LOAD_DEFAULTS | CE_LOAD_P2_DEFAULTS);
     EQ(c.demo_gain, 1000);
     EQ(c.vref, 3310);
@@ -359,6 +367,34 @@ static int sim_word(void *ctx, size_t off, p_u32 v)
 
 static ce_store_io sim_io = { 0, sim_begin, 0, sim_erase, sim_word };
 
+/* ce_store_save from arrays and lengths (the tests' pages are plain arrays) */
+typedef struct { const unsigned char *const *pages; const size_t *sizes; } arr_src;
+
+static size_t arr_len(void *ctx, int id)
+{
+    const arr_src *a = (const arr_src *)ctx;
+    return a->pages[id] != 0 ? a->sizes[id] : 0u;
+}
+
+static void arr_read(void *ctx, int id, size_t off, unsigned char *buf, size_t n)
+{
+    const arr_src *a = (const arr_src *)ctx;
+    memcpy(buf, a->pages[id] + off, n);
+}
+
+static int t_store_save(const unsigned char *img, size_t size, const ce_store_io *io, int id,
+                        const unsigned char *const *pages, const size_t *sizes)
+{
+    arr_src a;
+    ce_store_src src;
+    a.pages = pages;
+    a.sizes = sizes;
+    src.ctx = &a;
+    src.len = arr_len;
+    src.read = arr_read;
+    return ce_store_save(img, size, io, id, &src);
+}
+
 static unsigned char sa[CE_PAGE_SIZE], sb[CE_PAGE2_SIZE], la[CE_PAGE_SIZE], lb[CE_PAGE2_SIZE];
 static unsigned char sc[CE_PAGE3_SIZE], lc[CE_PAGE3_SIZE];
 
@@ -373,7 +409,7 @@ static int save(int id)
     size_t sizes[3] = { 0, 0, 0 };
     sizes[0] = sizeof(sa);
     sizes[1] = P2REC;
-    return ce_store_save(sim, sizeof(sim), &sim_io, id, pages, sizes);
+    return t_store_save(sim, sizeof(sim), &sim_io, id, pages, sizes);
 }
 
 static void fill(unsigned char *p, size_t n, unsigned seed)
@@ -560,9 +596,9 @@ static void test_store(void)
         sizes[0] = sizeof(sa);
         sizes[1] = P2REC;
         sim_erases = 0;
-        EQ(ce_store_save(sim, 8300, &sim_io, 0, pages, sizes), 1);
-        EQ(ce_store_save(sim, 8300, &sim_io, 0, pages, sizes), 1);
-        EQ(ce_store_save(sim, 8300, &sim_io, 0, pages, sizes), 0);   /* full, page 2 too big */
+        EQ(t_store_save(sim, 8300, &sim_io, 0, pages, sizes), 1);
+        EQ(t_store_save(sim, 8300, &sim_io, 0, pages, sizes), 1);
+        EQ(t_store_save(sim, 8300, &sim_io, 0, pages, sizes), 0);   /* full, page 2 too big */
         EQ(sim_erases, 0);
     }
     sim_erase(0);
@@ -599,8 +635,8 @@ static void test_store(void)
         size_t sizes[3] = { 0, 0, 0 };
         sizes[0] = sizeof(sa);
         sizes[1] = 0;
-        EQ(ce_store_save(sim, sizeof(sim), &sim_io, 1, pages, sizes), 0);
-        EQ(ce_store_save(sim, sizeof(sim), &sim_io, 2, pages, sizes), 0);
+        EQ(t_store_save(sim, sizeof(sim), &sim_io, 1, pages, sizes), 0);
+        EQ(t_store_save(sim, sizeof(sim), &sim_io, 2, pages, sizes), 0);
         EQ(ce_store_load(sim, sizeof(sim), 2, la, sizeof(la)), 0);
     }
 }
@@ -615,7 +651,7 @@ static int save3(int id, int trim)
     sizes[0] = sizeof(sa);
     sizes[1] = trim ? ce_store_trim(s3, sizeof(s3)) : sizeof(s3);
     sizes[2] = trim ? ce_store_trim(sc, sizeof(sc)) : sizeof(sc);
-    return ce_store_save(sim, sizeof(sim), &sim_io, id, pages, sizes);
+    return t_store_save(sim, sizeof(sim), &sim_io, id, pages, sizes);
 }
 
 static void test_store3(void)
@@ -714,7 +750,7 @@ static void test_store3(void)
         sizes[1] = sizeof(s3);
         sizes[2] = sizeof(sc);
         sim_erases = 0;
-        EQ(ce_store_save(sim, CE_PAGE_SIZE + CE_PAGE2_SIZE + CE_PAGE3_SIZE + 3 * 12 - 4, &sim_io, 2, pages, sizes), 0);
+        EQ(t_store_save(sim, CE_PAGE_SIZE + CE_PAGE2_SIZE + CE_PAGE3_SIZE + 3 * 12 - 4, &sim_io, 2, pages, sizes), 0);
         EQ(sim_erases, 0);
     }
 }
@@ -732,13 +768,19 @@ static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
         buf[i] = (unsigned char)((off + i) & 0xFFu);
 }
 
-static void ts_chg(void *ctx, int pg, size_t off, size_t n)
+static void ts_rd(void *ctx, int pg, size_t off, unsigned char *out, size_t n)
 {
     P_UNUSED(ctx);
-    P_UNUSED(off);
-    P_UNUSED(n);
+    memcpy(out, tsp[pg] + off, n);
+}
+
+static int ts_wr(void *ctx, int pg, size_t off, const unsigned char *in, size_t n)
+{
+    P_UNUSED(ctx);
+    memcpy(tsp[pg] + off, in, n);
     ts_chg_page = pg;
     ts_chg_n++;
+    return CE_TS_OK;
 }
 
 static int ts_burn(void *ctx, int pg)
@@ -780,7 +822,10 @@ static int ask(ce_ts *s, const unsigned char *cmd, size_t n, unsigned char *out,
 {
     unsigned char buf[400];
     size_t k = frame(buf, cmd, n);
+    int i;
     ce_ts_rx(s, buf, k, 1000u);
+    for (i = 0; i < 200 && s->txn == 0 && s->k_on; i++)      /* a 'k' is worked on per tick */
+        ce_ts_tick(s, 1000u);
     return reply(s, out, outn);
 }
 
@@ -802,15 +847,13 @@ static void test_ts_pages(void)
     int i;
 
     memset(&h, 0, sizeof(h));
-    h.page[0] = tsp[0];
     h.page_size[0] = CE_PAGE_SIZE;
-    h.page[1] = tsp[1];
     h.page_size[1] = CE_PAGE2_SIZE;
-    h.page[2] = tsp[2];
     h.page_size[2] = CE_PAGE3_SIZE;
     h.signature = "cefi test";
     h.och = ts_och;
-    h.changed = ts_chg;
+    h.page_read = ts_rd;
+    h.page_write = ts_wr;
     h.burn = ts_burn;
     ce_ts_init(&s, &h);
     memset(tsp, 0, sizeof(tsp));
@@ -914,7 +957,6 @@ static void test_ts_pages(void)
     EQ(ts_burn_page, 1);
 
     /* a page that is not there (page_size 0, no buffer) answers out of range */
-    h.page[1] = 0;
     h.page_size[1] = 0;
     ce_ts_init(&s, &h);
     n = rw(cmd, 'R', 1, 0, 4);

@@ -22,6 +22,7 @@ P_BEGIN_DECLS
 #define CE_P2_BOOST_OCH_SIZE 32
 
 #define CE_P2_BOOST_SCALARS(X)
+#define CE_P2_BOOST_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_BOOST_ARRAYS(X)
 #define CE_P2_BOOST_OCH(X)
 

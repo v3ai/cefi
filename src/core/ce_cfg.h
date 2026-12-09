@@ -459,6 +459,24 @@ P_BEGIN_DECLS
  X(baro_corr_rpm,   U08, 4047,   4,  1, "rpm", "50",    "0",    "12750", 0) \
  X(baro_corr,       U16, 4052,   4,  4, "",    "0.001", "0",    "2",     3)
 
+/* The restart fields of page 1 (X(name)): the trigger, cam inputs, cylinder count and the
+   output assignment. They change the structure the engine runs on (decoder, scheduler,
+   output map), so ce_tune applies an edit to one only when the engine has stopped, then
+   restarts the engine core (docs/TUNE_LAYOUT.md). Page 2's are CE_P2_<AREA>_RESTART. */
+#define CE_CFG_RESTART(X) \
+    X(trigger_type) X(trigger_invert) X(cam_sync_angle) \
+    X(trig_teeth) X(trig_missing) X(trig_on_cam) X(trig_cam) X(trig_shape) \
+    X(trig_rusefi) X(trig_rf_cam) X(trig_rf_teeth) X(trig_rf_skip) \
+    X(vvt_cam_mode1) X(vvt_cam_mode2) X(vvt_cam_sync) X(vvt_cam_inv) \
+    X(vvt_cam_in1) X(vvt_cam_in2) X(vvt_cam_in3) X(vvt_cam_in4) \
+    X(vvt_cam_maxrpm) X(vvt_cam_2jz_pos) X(vvt_cam_2jz_prec) \
+    X(vvt_cam_gap_on) X(vvt_cam_gap_n) \
+    X(vvt_cam_gfrom1) X(vvt_cam_gfrom2) X(vvt_cam_gfrom3) X(vvt_cam_gfrom4) \
+    X(vvt_cam_gto1) X(vvt_cam_gto2) X(vvt_cam_gto3) X(vvt_cam_gto4) \
+    X(cylinders) X(pin_tach) X(pin_iacv) X(pin_vvt) X(pin_boost) X(pin_alt) X(pin_fp) \
+    X(pin_mainrly) X(pin_ac) X(pin_fan) X(pin_cel) X(pin_ls7) \
+    X(inj_pin) X(ign_pin) X(firing_order)
+
 /* C types per page type */
 typedef p_u8  ce_t_U08;
 typedef p_s8  ce_t_S08;
@@ -476,7 +494,15 @@ typedef struct ce_cfg {
     CE_CFG2_ARRAYS(CE_X_AMEMBER)
 } ce_cfg;
 
-/* Field descriptions, for the .ini generator and the layout test. */
+/* the stored types of the decoded struct (ce_field.ty) */
+#define CE_T_U08 0
+#define CE_T_S08 1
+#define CE_T_U16 2
+#define CE_T_S16 3
+#define CE_T_U32 4
+
+/* Field descriptions, for the .ini generator, the layout test and the tune codec
+   (ce_tune.c): where the member sits in ce_cfg, its stored type and its limits. */
 typedef struct ce_field {
     const char *name;
     const char *type;      /* "U08" ... */
@@ -486,6 +512,8 @@ typedef struct ce_field {
     int digits;
     const char *opts;      /* bit options, "" for a number */
     int page;              /* 0: page 1, 1: page 2 (the offset is within that page) */
+    p_u16 member;          /* offsetof(ce_cfg, name) */
+    p_u8 ty;               /* CE_T_U08 ... */
 } ce_field;
 
 /* every field: page 1's first, then page 2's, each in declaration order */
@@ -496,6 +524,33 @@ extern const int ce_cfg_nfields1;     /* how many of them are page 1's */
 int ce_cfg_page_size(int page);
 
 int  ce_type_size(const char *type);
+/* bytes of one element of stored type ty (CE_T_*) */
+int  ce_ty_size(int ty);
+/* 1 if the field is a restart field (CE_CFG_RESTART, CE_P2_<AREA>_RESTART: ce_tune.h), by
+   its index in ce_cfg_fields */
+int  ce_field_restart(int field);
+/* number of elements of a field: rows * cols, 1 for a scalar */
+int  ce_field_count(const ce_field *f);
+
+/* A field's limits as raw counts compare: raw * sm / 10^sd must lie in [lm, hm] / 10^dd. */
+typedef struct ce_range {
+    int on, sd, ld, hd, dd;
+    p_s64 sm, lm, hm;
+} ce_range;
+void ce_field_range(const ce_field *f, ce_range *r);
+/* 1 if the raw count is outside the limits (a field without limits: never) */
+int  ce_range_outside(const ce_range *r, p_s32 raw);
+/* element k of field f of the tune, as a raw count (a U32 above 2147483647 is -1 - that
+   does not occur in a tune that passes the range check) */
+p_s32 ce_field_get(const ce_cfg *c, const ce_field *f, int k);
+/* element k of f, little-endian, to / from its stored bytes (ce_type_size bytes), no range check */
+void ce_field_enc(const ce_cfg *c, const ce_field *f, int k, unsigned char *out);
+void ce_field_dec(ce_cfg *c, const ce_field *f, int k, const unsigned char *in);
+/* the raw count the stored bytes of one element of f stand for; 0 if it cannot be one (a U32
+   above 2147483647) */
+int  ce_field_bytes_raw(const ce_field *f, const unsigned char *in, p_s32 *raw);
+/* the raw count as the stored bytes of one element of f (wrapped to the type) */
+void ce_field_raw_bytes(const ce_field *f, p_s32 raw, unsigned char *out);
 /* page -> struct. Never fails; values are taken as stored. */
 void ce_cfg_decode(ce_cfg *c, const unsigned char *page);
 /* struct -> page (bytes outside any field are left as they are) */
@@ -522,25 +577,13 @@ const char *ce_cfg_check(const ce_cfg *c);
    reads 0, taken as layout 1. year_preset records the last year button pressed. */
 #define CE_CFG_LAYOUT 1
 
-/* The tune to run at power-up. `page` and `page2` hold the stored pages when the bits of
-   `have` say so (CE_HAVE_P1, CE_HAVE_P2); c and both pages come back holding the tune to
-   run. Page 1 is used when its layout is this firmware's and the tune passes ce_cfg_check.
-   Otherwise (or with nothing stored) it is the factory tune, adjusted for the board by
-   `board` (may be 0), and for the car by the refused tune's year_preset if it names one.
-   `scratch` is a second ce_cfg used to build the factory tune for page 2 (no state kept).
-   Page 2 is judged on its own: used when its tune2_layout is this firmware's and the whole
-   tune passes ce_cfg_check; otherwise (or with nothing stored) page 2 is the factory page 2
-   for this board and year (`board` and the year preset reach page 2 too) and page 1 is not touched. A tune stored before page 2 existed is a page 1 alone.
-   Returns CE_LOAD_* flags. */
-#define CE_HAVE_P1       1   /* `have` bits */
-#define CE_HAVE_P2       2
+/* The tune to run at power-up is built by ce_tune_load (ce_tune.h): in place, from the
+   stored records, with these flags. */
 #define CE_LOAD_DEFAULTS 1   /* page 1 is not the stored one */
 #define CE_LOAD_BAD      2   /* a stored page 1 was refused (layout or checks) */
 #define CE_LOAD_PRESET   4   /* the factory tune got the refused tune's year preset */
 #define CE_LOAD_P2_DEFAULTS 8   /* page 2 is not the stored one (none, or refused) */
 #define CE_LOAD_P2_BAD   16  /* a stored page 2 was refused (layout or checks) */
-int ce_cfg_load(ce_cfg *c, ce_cfg *scratch, unsigned char *page, unsigned char *page2, int have,
-                void (*board)(ce_cfg *));
 
 /* The board output number (1..32, 0 = none) of each auxiliary slot, in CE_AUX_* order
    (ce_engine.h): pin_iacv .. pin_ls7. */
@@ -555,10 +598,9 @@ void ce_cfg_aux_pins(const ce_cfg *c, p_u8 *pins);
 #define CE_PRESET_NB2_EARLY 5 /* 2001-02 VVT, key-switched main relay */
 #define CE_PRESET_NB2     6   /* 2003-05 VVT, ECU-held main relay, key sense */
 #define CE_NPRESETS       6
-/* returns 0 if `preset` is unknown (the tune is left unchanged) */
+/* The preset applied to c in place (the engine stopped, and restarted after it, see
+   ce_tune_replaced). Returns 0 if `preset` is unknown (the tune is left unchanged). */
 int  ce_cfg_preset(ce_cfg *c, int preset);
-/* the same, then encode page 1 and page 2 (CE_PAGE_SIZE, CE_PAGE2_SIZE bytes) from it */
-int  ce_cfg_preset_pages(ce_cfg *c, int preset, unsigned char *page, unsigned char *page2);
 
 P_END_DECLS
 

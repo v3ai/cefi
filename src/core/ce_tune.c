@@ -1,0 +1,676 @@
+/* ce_tune.c - the one decoded tune, and the codec to and from the tuner's pages (universal C).
+   See ce_tune.h for the rules this implements. */
+#include <string.h>
+#include "ce_tune.h"
+#include "p_util.h"
+
+/* ---------------------------------------------------------------- field search */
+
+typedef void (*field_cb)(void *st, int fi, const ce_field *f);
+
+/* Call cb for every field of page pg that may overlap bytes [off, off+n): page 1 scans its
+   fields; page 2 scans the fields of the areas whose byte range overlaps the window. */
+static void scan_fields(int pg, size_t off, size_t n, field_cb cb, void *st)
+{
+    int i, a;
+
+    if (pg == 0) {
+        for (i = 0; i < ce_cfg_nfields1; i++)
+            cb(st, i, &ce_cfg_fields[i]);
+        return;
+    }
+    for (a = 0; a < CE_P2_NAREAS; a++) {
+        if ((size_t)ce_p2_areas[a].off >= off + n || (size_t)(ce_p2_areas[a].off + ce_p2_areas[a].size) <= off)
+            continue;
+        for (i = ce_p2_areas[a].f_first; i < ce_p2_areas[a].f_end; i++)
+            cb(st, i, &ce_cfg_fields[i]);
+        for (i = ce_p2_areas[a].a_first; i < ce_p2_areas[a].a_end; i++)
+            cb(st, i, &ce_cfg_fields[i]);
+    }
+}
+
+/* the elements k0..k1 of f that overlap [off, off+n); 0 if none */
+static int elems(const ce_field *f, size_t off, size_t n, int *k0, int *k1)
+{
+    size_t sz = (size_t)ce_ty_size(f->ty), fo = (size_t)f->offset, cnt = (size_t)ce_field_count(f);
+    size_t a, b;
+
+    if (off + n <= fo || off >= fo + cnt * sz)
+        return 0;
+    a = off > fo ? (off - fo) / sz : 0;
+    b = (off + n - 1 - fo) / sz;
+    if (b >= cnt)
+        b = cnt - 1;
+    *k0 = (int)a;
+    *k1 = (int)b;
+    return 1;
+}
+
+typedef struct {
+    size_t pos;
+    int fi, k;
+} loc_st;
+
+static void loc_cb(void *st, int fi, const ce_field *f)
+{
+    loc_st *l = (loc_st *)st;
+    int k0, k1;
+
+    if (l->fi < 0 && elems(f, l->pos, 1, &k0, &k1)) {
+        l->fi = fi;
+        l->k = k0;
+    }
+}
+
+/* the field and element covering byte pos of page pg; -1 if no field does */
+static int locate(int pg, size_t pos, int *k)
+{
+    loc_st l;
+
+    l.pos = pos;
+    l.fi = -1;
+    l.k = 0;
+    scan_fields(pg, pos, 1, loc_cb, &l);
+    *k = l.k;
+    return l.fi;
+}
+
+/* ---------------------------------------------------------------- the hold */
+
+/* the range holding byte `off` of page pg, or -1 */
+static int hold_at(const ce_tune_hold *h, int pg, unsigned off)
+{
+    int i;
+
+    for (i = 0; i < h->nr; i++)
+        if (h->r[i].pg == pg && off >= h->r[i].off && off < (unsigned)h->r[i].off + h->r[i].n)
+            return i;
+    return -1;
+}
+
+/* the held bytes [off, off+n) of page pg if one range holds all of them; 1 if so */
+static int hold_get(const ce_tune_hold *h, int pg, unsigned off, unsigned n, unsigned char *out)
+{
+    int i = hold_at(h, pg, off);
+
+    if (i < 0 || off + n > (unsigned)h->r[i].off + h->r[i].n)
+        return 0;
+    memcpy(out, h->b + h->r[i].at + (off - h->r[i].off), n);
+    return 1;
+}
+
+/* Take bytes [off, off+n) out of the hold (they lie in one range). 0 if that would split a
+   range and all slots are taken (nothing is changed then). */
+static int hold_remove(ce_tune_hold *h, int pg, unsigned off, unsigned n)
+{
+    int i = hold_at(h, pg, off), j;
+    unsigned pos, left;
+
+    if (i < 0)
+        return 1;
+    left = off - h->r[i].off;
+    if (left != 0u && off + n < (unsigned)h->r[i].off + h->r[i].n && h->nr >= CE_HOLD_RANGES)
+        return 0;
+    pos = (unsigned)h->r[i].at + left;
+    memmove(h->b + pos, h->b + pos + n, (size_t)h->used - pos - n);
+    h->used = (p_u16)(h->used - n);
+    for (j = 0; j < h->nr; j++)
+        if (j != i && h->r[j].at > h->r[i].at)
+            h->r[j].at = (p_u16)(h->r[j].at - n);
+    if (left == 0u && n == h->r[i].n) {
+        for (j = i; j + 1 < h->nr; j++)
+            h->r[j] = h->r[j + 1];
+        h->nr--;
+    } else if (left == 0u) {
+        h->r[i].off = (p_u16)(h->r[i].off + n);
+        h->r[i].n = (p_u16)(h->r[i].n - n);
+    } else if (off + n == (unsigned)h->r[i].off + h->r[i].n) {
+        h->r[i].n = (p_u16)left;
+    } else {
+        j = h->nr++;
+        h->r[j].pg = h->r[i].pg;
+        h->r[j].why = h->r[i].why;
+        h->r[j].off = (p_u16)(off + n);
+        h->r[j].n = (p_u16)((unsigned)h->r[i].off + h->r[i].n - (off + n));
+        h->r[j].at = (p_u16)pos;
+        h->r[i].n = (p_u16)left;
+    }
+    return 1;
+}
+
+/* Hold bytes [off, off+n) of page pg (not held yet): appended to the range before them when
+   that is the last in b, else a new range. 0 if there is no room. */
+static int hold_add(ce_tune_hold *h, int pg, unsigned off, unsigned n, const unsigned char *b, int why)
+{
+    int i, j;
+
+    if ((unsigned)h->used + n > CE_HOLD_BYTES)
+        return 0;
+    for (i = 0; i < h->nr; i++)
+        if (h->r[i].pg == pg && h->r[i].why == why && (unsigned)h->r[i].off + h->r[i].n == off &&
+            (unsigned)h->r[i].at + h->r[i].n == h->used) {
+            memcpy(h->b + h->used, b, n);
+            h->used = (p_u16)(h->used + n);
+            h->r[i].n = (p_u16)(h->r[i].n + n);
+            return 1;
+        }
+    if (h->nr >= CE_HOLD_RANGES)
+        return 0;
+    j = h->nr++;
+    h->r[j].pg = (p_u8)pg;
+    h->r[j].why = (p_u8)why;
+    h->r[j].off = (p_u16)off;
+    h->r[j].n = (p_u16)n;
+    h->r[j].at = h->used;
+    memcpy(h->b + h->used, b, n);
+    h->used = (p_u16)(h->used + n);
+    return 1;
+}
+
+/* hold the element bytes (replacing what was held for them); 0 if there is no room */
+static int hold_set(ce_tune_hold *h, int pg, unsigned off, unsigned n, const unsigned char *b, int why)
+{
+    int i = hold_at(h, pg, off);
+
+    if (i >= 0 && h->r[i].why == why) {
+        memcpy(h->b + h->r[i].at + (off - h->r[i].off), b, n);
+        return 1;
+    }
+    if (!hold_remove(h, pg, off, n))
+        return 0;
+    return hold_add(h, pg, off, n, b, why);
+}
+
+static int hold_any(const ce_tune_hold *h, int why)
+{
+    int i;
+
+    for (i = 0; i < h->nr; i++)
+        if (h->r[i].why == why)
+            return 1;
+    return 0;
+}
+
+/* ---------------------------------------------------------------- init, read */
+
+void ce_tune_init(ce_tune *t, ce_cfg *c)
+{
+    memset(t, 0, sizeof(*t));
+    t->c = c;
+}
+
+typedef struct {
+    const ce_tune *t;
+    size_t off, n;
+    unsigned char *out;
+} read_st;
+
+static void read_cb(void *st, int fi, const ce_field *f)
+{
+    read_st *r = (read_st *)st;
+    unsigned char e[4];
+    size_t sz = (size_t)ce_ty_size(f->ty), eo, b, p;
+    int k, k0, k1;
+
+    (void)fi;
+    if (!elems(f, r->off, r->n, &k0, &k1))
+        return;
+    for (k = k0; k <= k1; k++) {
+        ce_field_enc(r->t->c, f, k, e);
+        eo = (size_t)f->offset + (size_t)k * sz;
+        for (b = 0; b < sz; b++) {
+            p = eo + b;
+            if (p >= r->off && p < r->off + r->n)
+                r->out[p - r->off] = e[b];
+        }
+    }
+}
+
+void ce_tune_read(const ce_tune *t, int pg, size_t off, unsigned char *out, size_t n)
+{
+    read_st r;
+    const ce_tune_hold *h = &t->hold;
+    size_t lo, hi;
+    int i;
+
+    memset(out, 0, n);
+    if (pg < 0 || pg > 1 || off >= (size_t)ce_cfg_page_size(pg))
+        return;
+    if (n > (size_t)ce_cfg_page_size(pg) - off)
+        n = (size_t)ce_cfg_page_size(pg) - off;
+    r.t = t;
+    r.off = off;
+    r.n = n;
+    r.out = out;
+    scan_fields(pg, off, n, read_cb, &r);
+    for (i = 0; i < h->nr; i++) {
+        if (h->r[i].pg != pg)
+            continue;
+        lo = h->r[i].off > off ? h->r[i].off : off;
+        hi = (size_t)h->r[i].off + h->r[i].n;
+        if (hi > off + n)
+            hi = off + n;
+        if (lo < hi)
+            memcpy(out + (lo - off), h->b + h->r[i].at + (lo - h->r[i].off), hi - lo);
+    }
+}
+
+/* ---------------------------------------------------------------- write */
+
+#define ELEM_REFUSED 2     /* no room to hold it */
+
+/* One element of page pg: its stored bytes e (the whole element, already merged with what
+   was there). r is f's limits, rs says f is a restart field. Returns CE_TUNE_APPLIED,
+   CE_TUNE_HELD or ELEM_REFUSED. */
+static int apply_elem(ce_tune *t, int pg, const ce_field *f, int k, const unsigned char *e,
+                      const ce_range *r, int rs, p_u32 ms)
+{
+    ce_tune_hold *h = &t->hold;
+    unsigned char cur[4];
+    unsigned sz = (unsigned)ce_ty_size(f->ty), eo = (unsigned)f->offset + (unsigned)k * sz;
+    int held = hold_at(h, pg, eo) >= 0, same;
+    p_s32 raw;
+
+    ce_field_enc(t->c, f, k, cur);
+    same = memcmp(cur, e, sz) == 0;
+    if (!ce_field_bytes_raw(f, e, &raw) || ce_range_outside(r, raw)) {
+        /* (I1): out of range is held, never stored */
+        if (!hold_set(h, pg, eo, sz, e, CE_HOLD_RANGE)) {
+            t->holds_full++;
+            return ELEM_REFUSED;
+        }
+        t->bad = 1;
+        t->dirty = 1;
+        t->dirty_ms = ms;
+        return CE_TUNE_HELD;
+    }
+    if (rs) {
+        /* (I2): a restart field changes only when the engine has stopped (ce_tune_tick) */
+        if (same) {
+            if (held && !hold_remove(h, pg, eo, sz))
+                return ELEM_REFUSED;
+            if (held) {
+                t->dirty = 1;
+                t->dirty_ms = ms;
+            }
+            return CE_TUNE_APPLIED;
+        }
+        if (!hold_set(h, pg, eo, sz, e, CE_HOLD_RESTART)) {
+            t->holds_full++;
+            return ELEM_REFUSED;
+        }
+        t->rs_try = 1;
+        t->dirty = 1;
+        t->dirty_ms = ms;
+        return CE_TUNE_HELD;
+    }
+    if (held) {
+        if (!hold_remove(h, pg, eo, sz)) {
+            t->holds_full++;
+            return ELEM_REFUSED;
+        }
+        t->dirty = 1;               /* the tune may be good again */
+        t->dirty_ms = ms;
+    }
+    if (!same) {
+        ce_field_dec(t->c, f, k, e);
+        t->live_ver++;
+        t->dirty = 1;
+        t->dirty_ms = ms;
+    }
+    return CE_TUNE_APPLIED;
+}
+
+typedef struct {
+    ce_tune *t;
+    int pg;
+    size_t off, n;
+    const unsigned char *in;
+    p_u32 ms;
+    int busy;
+} write_st;
+
+static void write_cb(void *st, int fi, const ce_field *f)
+{
+    write_st *w = (write_st *)st;
+    ce_range r;
+    unsigned char e[4];
+    size_t sz = (size_t)ce_ty_size(f->ty), eo, b, p;
+    int k, k0, k1, rs;
+
+    if (w->busy || !elems(f, w->off, w->n, &k0, &k1))
+        return;
+    ce_field_range(f, &r);
+    rs = ce_field_restart(fi);
+    for (k = k0; k <= k1; k++) {
+        eo = (size_t)f->offset + (size_t)k * sz;
+        /* what the element is now: held bytes, else the live value; then the bytes written */
+        if (!hold_get(&w->t->hold, w->pg, (unsigned)eo, (unsigned)sz, e))
+            ce_field_enc(w->t->c, f, k, e);
+        for (b = 0; b < sz; b++) {
+            p = eo + b;
+            if (p >= w->off && p < w->off + w->n)
+                e[b] = w->in[p - w->off];
+        }
+        if (apply_elem(w->t, w->pg, f, k, e, &r, rs, w->ms) == ELEM_REFUSED) {
+            w->busy = 1;
+            return;
+        }
+    }
+}
+
+int ce_tune_write(ce_tune *t, int pg, size_t off, const unsigned char *in, size_t n, p_u32 ms)
+{
+    write_st w;
+
+    if (pg < 0 || pg > 1 || off >= (size_t)ce_cfg_page_size(pg))
+        return CE_TS_OK;
+    if (n > (size_t)ce_cfg_page_size(pg) - off)
+        n = (size_t)ce_cfg_page_size(pg) - off;
+    w.t = t;
+    w.pg = pg;
+    w.off = off;
+    w.n = n;
+    w.in = in;
+    w.ms = ms;
+    w.busy = 0;
+    scan_fields(pg, off, n, write_cb, &w);
+    return w.busy ? CE_TS_BUSY : CE_TS_OK;
+}
+
+/* ---------------------------------------------------------------- by name */
+
+int ce_tune_find(const char *name)
+{
+    int i;
+
+    for (i = 0; i < ce_cfg_nfields; i++)
+        if (strcmp(ce_cfg_fields[i].name, name) == 0)
+            return i;
+    return -1;
+}
+
+/* limits and scale: value = raw * sm / 10^dd (ce_field_range scales sm to dd digits) */
+static float scale_of(const ce_range *r)
+{
+    float d = 1.0f;
+    int i;
+
+    for (i = 0; i < r->dd; i++)
+        d *= 10.0f;
+    return (float)r->sm / d;
+}
+
+int ce_tune_get(const ce_tune *t, int field, int idx, float *v)
+{
+    const ce_field *f;
+    ce_range r;
+
+    if (field < 0 || field >= ce_cfg_nfields)
+        return 0;
+    f = &ce_cfg_fields[field];
+    if (idx < 0 || idx >= ce_field_count(f))
+        return 0;
+    ce_field_range(f, &r);
+    if (!r.on)
+        return 0;
+    *v = (float)ce_field_get(t->c, f, idx) * scale_of(&r);
+    return 1;
+}
+
+int ce_tune_set(ce_tune *t, int field, int idx, float v, p_u32 ms)
+{
+    const ce_field *f;
+    ce_range r;
+    unsigned char e[4];
+    float x;
+    p_s32 raw;
+    int res;
+
+    if (field < 0 || field >= ce_cfg_nfields)
+        return CE_TUNE_REFUSED;
+    f = &ce_cfg_fields[field];
+    if (idx < 0 || idx >= ce_field_count(f))
+        return CE_TUNE_REFUSED;
+    ce_field_range(f, &r);
+    if (!r.on)
+        return CE_TUNE_REFUSED;
+    x = v / scale_of(&r);
+    if (!(x > -2000000000.0f && x < 2000000000.0f))      /* also refuses NaN */
+        return CE_TUNE_REFUSED;
+    raw = (p_s32)(x < 0.0f ? x - 0.5f : x + 0.5f);
+    /* a count the stored type cannot hold is no value at all (it must not wrap into range) */
+    switch (f->ty) {
+    case CE_T_U08: if (raw < 0 || raw > 255) return CE_TUNE_REFUSED; break;
+    case CE_T_S08: if (raw < -128 || raw > 127) return CE_TUNE_REFUSED; break;
+    case CE_T_U16: if (raw < 0 || raw > 65535L) return CE_TUNE_REFUSED; break;
+    case CE_T_S16: if (raw < -32768L || raw > 32767L) return CE_TUNE_REFUSED; break;
+    default: if (raw < 0) return CE_TUNE_REFUSED; break;
+    }
+    ce_field_raw_bytes(f, raw, e);
+    res = apply_elem(t, f->page, f, idx, e, &r, ce_field_restart(field), ms);
+    return res == ELEM_REFUSED ? CE_TUNE_REFUSED : res;
+}
+
+/* ---------------------------------------------------------------- tick, burn */
+
+/* swap the held restart elements with the live ones (a second call undoes it) */
+static void swap_restart(ce_tune *t)
+{
+    ce_tune_hold *h = &t->hold;
+    unsigned char cur[4];
+    int i, fi, k;
+    size_t p, sz;
+    const ce_field *f;
+
+    for (i = 0; i < h->nr; i++) {
+        if (h->r[i].why != CE_HOLD_RESTART)
+            continue;
+        p = h->r[i].off;
+        while (p < (size_t)h->r[i].off + h->r[i].n) {
+            fi = locate(h->r[i].pg, p, &k);
+            if (fi < 0) {
+                p++;
+                continue;
+            }
+            f = &ce_cfg_fields[fi];
+            sz = (size_t)ce_ty_size(f->ty);
+            if (p + sz > (size_t)h->r[i].off + h->r[i].n)
+                break;
+            ce_field_enc(t->c, f, k, cur);
+            ce_field_dec(t->c, f, k, h->b + h->r[i].at + (p - h->r[i].off));
+            memcpy(h->b + h->r[i].at + (p - h->r[i].off), cur, sz);
+            p += sz;
+        }
+    }
+}
+
+static void drop_holds(ce_tune_hold *h, int why)
+{
+    int i;
+
+    for (i = 0; i < h->nr;)
+        if (h->r[i].why == why)
+            (void)hold_remove(h, h->r[i].pg, h->r[i].off, h->r[i].n);
+        else
+            i++;
+}
+
+int ce_tune_tick(ce_tune *t, p_u32 ms, int engine_stopped)
+{
+    int ret = CE_TUNE_IDLE;
+
+    if (t->dirty && ce_time_since(ms, t->dirty_ms) >= 2u) {
+        t->dirty = 0;
+        if (ce_cfg_check(t->c) == 0) {
+            t->bad = hold_any(&t->hold, CE_HOLD_RANGE) ? 1 : 0;
+            t->ok_ver++;
+        } else {
+            t->bad = 1;
+        }
+    }
+    if (engine_stopped && t->rs_try) {
+        t->rs_try = 0;
+        if (hold_any(&t->hold, CE_HOLD_RESTART)) {
+            swap_restart(t);
+            if (ce_cfg_check(t->c) == 0) {
+                drop_holds(&t->hold, CE_HOLD_RESTART);
+                t->bad = hold_any(&t->hold, CE_HOLD_RANGE) ? 1 : 0;
+                t->act_ver++;
+                t->ok_ver++;
+                t->live_ver++;
+                ret = CE_TUNE_RESTART;
+            } else {
+                swap_restart(t);           /* back: the held values stay, the tune is bad */
+                t->bad = 1;
+            }
+        }
+    }
+    return ret;
+}
+
+const char *ce_tune_burn_check(const ce_tune *t)
+{
+    if (hold_any(&t->hold, CE_HOLD_RANGE))
+        return "a value is out of range";
+    if (hold_any(&t->hold, CE_HOLD_RESTART))
+        return "a restart setting waits for the engine to stop";
+    return ce_cfg_check(t->c);
+}
+
+void ce_tune_replaced(ce_tune *t)
+{
+    t->hold.used = 0;
+    t->hold.nr = 0;
+    t->live_ver++;
+    t->act_ver++;
+    t->rs_try = 0;
+    t->dirty = 1;
+    t->dirty_ms = 0;
+}
+
+/* ---------------------------------------------------------------- load */
+
+/* decode the fields of page pg from a stored record of n bytes (short: the rest is zero) */
+static void decode_record(ce_cfg *c, int pg, const unsigned char *rec, size_t n)
+{
+    int i, k, end = pg == 0 ? ce_cfg_nfields1 : ce_cfg_nfields;
+    unsigned char e[4];
+    size_t sz, eo;
+    const ce_field *f;
+
+    for (i = pg == 0 ? 0 : ce_cfg_nfields1; i < end; i++) {
+        f = &ce_cfg_fields[i];
+        sz = (size_t)ce_ty_size(f->ty);
+        for (k = 0; k < ce_field_count(f); k++) {
+            eo = (size_t)f->offset + (size_t)k * sz;
+            if (eo + sz <= n) {
+                ce_field_dec(c, f, k, rec + eo);
+            } else {
+                memset(e, 0, sizeof(e));
+                if (eo < n)
+                    memcpy(e, rec + eo, n - eo);
+                ce_field_dec(c, f, k, e);
+            }
+        }
+    }
+}
+
+/* the stored page 1 into c (a tune saved before the layout was recorded reads layout 1) */
+static void decode_p1(ce_cfg *c, const unsigned char *r1)
+{
+    decode_record(c, 0, r1, CE_PAGE_SIZE);
+    if (c->tune_layout == 0u)
+        c->tune_layout = 1u;
+}
+
+/* the factory tune for this board, with the year preset of a refused tune (0: none);
+   returns 1 if the preset applied. Page 2 gets the defaults and the preset's changes. */
+static int factory(ce_cfg *c, void (*board)(ce_cfg *), int year)
+{
+    ce_cfg_defaults(c);
+    if (board)
+        board(c);
+    if (year >= 1 && year <= CE_NPRESETS && ce_cfg_preset(c, year)) {
+        /* the preset keeps page 1's board settings but restarts page 2 from its defaults:
+           the board's hook (pins, scaling: nothing about the car) goes on again */
+        if (board)
+            board(c);
+        return 1;
+    }
+    return 0;
+}
+
+int ce_tune_load(ce_cfg *c, const unsigned char *r1, size_t n1, const unsigned char *r2, size_t n2,
+                 void (*board)(ce_cfg *))
+{
+    int flags = CE_LOAD_DEFAULTS, year = 0, p2 = 0;
+    int have1 = r1 != 0 && n1 == (size_t)CE_PAGE_SIZE;
+    int have2 = r2 != 0 && n2 > 0u && n2 <= (size_t)CE_PAGE2_SIZE;
+
+    if (have1) {
+        decode_p1(c, r1);
+        year = c->year_preset;            /* its offset is the same in every layout */
+        /* page 1 alone is judged with the factory page 2 beside it: the board's and,
+           for the car page 1 names, the year preset's */
+        (void)factory(c, board, year);
+        decode_p1(c, r1);
+        if (c->tune_layout == CE_CFG_LAYOUT && ce_cfg_check(c) == 0)
+            flags = 0;
+        else
+            flags |= CE_LOAD_BAD;
+    }
+    if (flags != 0 && factory(c, board, year))
+        flags |= CE_LOAD_PRESET;
+    /* page 2 on its own: the stored one if it is this layout and the whole tune passes.
+       When it is refused c gets back the page 2 it had (the factory's, with the year
+       preset's changes), and page 1 is the stored one again if that was used. */
+    if (have2) {
+        decode_record(c, 1, r2, n2);
+        if (c->tune2_layout == CE_CFG2_LAYOUT && ce_cfg_check(c) == 0) {
+            p2 = 1;
+        } else {
+            flags |= CE_LOAD_P2_BAD;
+            (void)factory(c, board, year);
+            if (!(flags & CE_LOAD_DEFAULTS))
+                decode_p1(c, r1);
+        }
+    }
+    if (!p2)
+        flags |= CE_LOAD_P2_DEFAULTS;
+    return flags;
+}
+
+/* ---------------------------------------------------------------- flash source */
+
+static size_t src_len(void *ctx, int id)
+{
+    ce_tune_src *s = (ce_tune_src *)ctx;
+
+    if (id == 0)
+        return (size_t)CE_PAGE_SIZE;
+    if (id == 1)
+        return ce_store_trim_src(&s->src, 1, (size_t)CE_PAGE2_SIZE);
+    return s->p3 != 0 ? ce_store_trim(s->p3, (size_t)CE_PAGE3_SIZE) : 0u;
+}
+
+static void src_read(void *ctx, int id, size_t off, unsigned char *buf, size_t n)
+{
+    ce_tune_src *s = (ce_tune_src *)ctx;
+
+    if (id < 2)
+        ce_tune_read(s->t, id, off, buf, n);
+    else if (s->p3 != 0)
+        memcpy(buf, s->p3 + off, n);
+    else
+        memset(buf, 0, n);
+}
+
+void ce_tune_src_init(ce_tune_src *s, const ce_tune *t, const unsigned char *p3)
+{
+    s->t = t;
+    s->p3 = p3;
+    s->src.ctx = s;
+    s->src.len = src_len;
+    s->src.read = src_read;
+}

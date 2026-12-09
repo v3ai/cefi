@@ -10,6 +10,7 @@
 #include "ce_mlg.h"
 #include "ce_ts.h"
 #include "ce_store.h"
+#include "ce_tune.h"
 #include "ce_wbf.h"
 #include "ce_version.h"
 
@@ -18,22 +19,22 @@ extern const unsigned char wbo_image[];
 extern const unsigned long wbo_image_len;
 
 ce_engine eng;                      /* shared with the interrupt handlers in hw.c */
-static ce_cfg cfg;                  /* the tune the engine runs on */
-static ce_cfg cand;                 /* an edited tune being checked */
-static unsigned char page[CE_PAGE_SIZE];     /* tune page 1 */
-/* Pages 2 and 3 (28 KB) live in the CCM RAM (stm32f405vg.ld, section .ccm: no DMA touches
-   them; the CCM is CPU-only, interrupts may use it), which leaves SRAM for the Lua port's stack.
-   Not zeroed by the start-up code: main() clears them. docs/TUNE_LAYOUT.md has the budget. */
+/* The tune exists once, decoded (ce_tune.h): pages 1 and 2 for TunerStudio and flash are encoded
+   from it on the way, and edits go into it as they come. It lives in the CCM RAM
+   (stm32f405vg.ld, section .ccm: no DMA touches it; the CCM is CPU-only, interrupts do not read the
+   tune, see ce_tune.h), with page 3 (the Lua script text). Not zeroed by the start-up code:
+   main() initialises them. docs/TUNE_LAYOUT.md has the budget. */
 #define CCM __attribute__((section(".ccm")))
-static unsigned char page2[CE_PAGE2_SIZE] CCM;   /* tune page 2 */
+static ce_cfg cfg CCM;                           /* the tune the engine runs on */
+static ce_tune tune CCM;                         /* its edit state: versions, the hold overlay */
 static unsigned char page3[CE_PAGE3_SIZE] CCM;   /* tune page 3: the Lua script text */
 static ce_sensrt sens_rt CCM;                    /* the rusEFI sensor layer (sens_en): about 8 KB, no DMA */
 static ce_ts ts;
 static ce_can can;
 static ce_log logger;
 static ce_wbf wbf;
-static int page_dirty, sd_card, log_tried, wbf_on, can_up;
-static int restart_wait;          /* a layout change waits for the engine to stop */
+static int sd_card, log_tried, wbf_on, can_up;
+static p_u32 live_seen, ok_seen;   /* tune.live_ver / ok_ver as last acted on */
 static unsigned char wbf_status;    /* shown as benchStatus: 2 flashing, 3 done, 4 failed */
 static unsigned sys_cmd;            /* reboot / DFU, done once the reply has gone */
 static uint32_t sys_at;
@@ -52,18 +53,28 @@ static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
         buf[i] = off + i < CE_OCH_SIZE ? all[off + i] : 0;
 }
 
-static void ts_changed(void *ctx, int pg, size_t off, size_t n)
+/* the tuner's pages: 1 and 2 are the decoded tune, encoded and applied on the way (ce_tune.h);
+   3, the Lua script, is bytes */
+static void ts_page_read(void *ctx, int pg, size_t off, unsigned char *out, size_t n)
 {
     (void)ctx;
-    (void)off;
-    (void)n;
     if (pg < 2)
-        page_dirty = 1;
+        ce_tune_read(&tune, pg, off, out, n);
+    else
+        memcpy(out, page3 + off, n);
+}
+
+static int ts_page_write(void *ctx, int pg, size_t off, const unsigned char *in, size_t n)
+{
+    (void)ctx;
+    if (pg < 2)
+        return ce_tune_write(&tune, pg, off, in, n, ms_now);
+    memcpy(page3 + off, in, n);
     /* page 3 (the Lua script) is not a ce_cfg page. The .ini string is one byte shorter than
        the page, but a raw write from another client can reach the last byte: keep the text
        terminated (the Lua port also reads at most CE_PAGE3_SIZE - 1 bytes) */
-    if (pg == 2)
-        page3[CE_PAGE3_SIZE - 1] = 0;
+    page3[CE_PAGE3_SIZE - 1] = 0;
+    return CE_TS_OK;
 }
 
 /* stopped, and no output pulse (a bench test, a priming squirt) still to end */
@@ -72,27 +83,26 @@ static int engine_stopped(void)
     return eng.rpm == 0u && eng.trig.sync == CE_SYNC_NONE && eng.q.n == 0;
 }
 
+static void restart_engine(void);
+static void tune_service(uint32_t ms);
+
 /* Writing flash stalls the CPU (an erase for a second or two), so only with the
    engine stopped. */
 static int ts_burn(void *ctx, int pg)
 {
-    const unsigned char *const pages[CE_STORE_NPAGES] = { page, page2, page3 };
-    size_t sizes[CE_STORE_NPAGES];
+    ce_tune_src src;
 
     (void)ctx;
     if (!engine_stopped())
         return CE_TS_BUSY;
-    /* a full sector rewrites the other page from RAM too: never store a pair that
-       fails the checks (the next boot would refuse it) */
-    ce_cfg_decode(&cand, page);
-    ce_cfg2_decode(&cand, page2);
-    if (ce_cfg_check(&cand) != 0)
+    /* edits still waiting for the quiet check or for a stopped engine take effect now */
+    tune_service(ms_now + 2u);
+    /* never store a tune that fails the checks or has a value waiting (the next boot would
+       refuse it); a full sector rewrites the other pages from the tune too */
+    if (ce_tune_burn_check(&tune) != 0)
         return CE_TS_BUSY;
-    /* page 1 whole; pages 2 and 3 without their trailing zeros (read back zero-filled) */
-    sizes[0] = sizeof(page);
-    sizes[1] = ce_store_trim(page2, sizeof(page2));
-    sizes[2] = ce_store_trim(page3, sizeof(page3));
-    return hw_tune_save(pg, pages, sizes) ? CE_TS_BURN_OK : CE_TS_BUSY;
+    ce_tune_src_init(&src, &tune, page3);
+    return hw_tune_save(pg, &src.src) ? CE_TS_BURN_OK : CE_TS_BUSY;
 }
 
 /* Re-initialise the engine core with every engine output off first. */
@@ -112,137 +122,38 @@ static void restart_engine(void)
     irq_enable();
 }
 
-/* the output assignment differs: the outputs are remapped with the engine restarted */
-static int outputs_changed(const ce_cfg *a, const ce_cfg *b)
+/* what the interrupts need from the tune and that may change while the engine runs: set
+   timing with a light, the cam offsets (the interrupts only read eng.cur and eng.trig, not cfg) */
+static void tune_live(void)
 {
-    p_u8 x[CE_NAUX_PINS], y[CE_NAUX_PINS];
-
-    ce_cfg_aux_pins(a, x);
-    ce_cfg_aux_pins(b, y);
-    return a->cylinders != b->cylinders || a->pin_tach != b->pin_tach ||
-           memcmp(a->inj_pin, b->inj_pin, sizeof(a->inj_pin)) != 0 ||
-           memcmp(a->ign_pin, b->ign_pin, sizeof(a->ign_pin)) != 0 ||
-           memcmp(x, y, sizeof(x)) != 0;
-}
-
-/* the trigger, cylinder count and output assignment: changing these restarts the
-   engine core */
-/* the cam inputs of the rusEFI trigger (ce_tcam), all but the offsets, which are live */
-static int cams_changed(const ce_cfg *a, const ce_cfg *b)
-{
-    return a->vvt_cam_mode1 != b->vvt_cam_mode1 || a->vvt_cam_mode2 != b->vvt_cam_mode2 ||
-           a->vvt_cam_sync != b->vvt_cam_sync || a->vvt_cam_inv != b->vvt_cam_inv ||
-           a->vvt_cam_in1 != b->vvt_cam_in1 || a->vvt_cam_in2 != b->vvt_cam_in2 ||
-           a->vvt_cam_in3 != b->vvt_cam_in3 || a->vvt_cam_in4 != b->vvt_cam_in4 ||
-           a->vvt_cam_maxrpm != b->vvt_cam_maxrpm || a->vvt_cam_2jz_pos != b->vvt_cam_2jz_pos ||
-           a->vvt_cam_2jz_prec != b->vvt_cam_2jz_prec || a->vvt_cam_gap_on != b->vvt_cam_gap_on ||
-           a->vvt_cam_gap_n != b->vvt_cam_gap_n ||
-           a->vvt_cam_gfrom1 != b->vvt_cam_gfrom1 || a->vvt_cam_gto1 != b->vvt_cam_gto1 ||
-           a->vvt_cam_gfrom2 != b->vvt_cam_gfrom2 || a->vvt_cam_gto2 != b->vvt_cam_gto2 ||
-           a->vvt_cam_gfrom3 != b->vvt_cam_gfrom3 || a->vvt_cam_gto3 != b->vvt_cam_gto3 ||
-           a->vvt_cam_gfrom4 != b->vvt_cam_gfrom4 || a->vvt_cam_gto4 != b->vvt_cam_gto4;
-}
-
-static int layout_changed(const ce_cfg *a, const ce_cfg *b)
-{
-    return a->trigger_type != b->trigger_type || a->trigger_invert != b->trigger_invert ||
-           a->cam_sync_angle != b->cam_sync_angle || a->trig_teeth != b->trig_teeth ||
-           a->trig_missing != b->trig_missing || a->trig_on_cam != b->trig_on_cam ||
-           a->trig_cam != b->trig_cam || a->trig_shape != b->trig_shape ||
-           a->trig_rusefi != b->trig_rusefi || a->trig_rf_cam != b->trig_rf_cam ||
-           a->trig_rf_teeth != b->trig_rf_teeth || a->trig_rf_skip != b->trig_rf_skip ||
-           cams_changed(a, b) || outputs_changed(a, b);
-}
-
-/* those settings, and the firing order that goes with the cylinder count, from b */
-static void keep_layout(ce_cfg *a, const ce_cfg *b)
-{
-    a->trigger_type = b->trigger_type;
-    a->trigger_invert = b->trigger_invert;
-    a->cam_sync_angle = b->cam_sync_angle;
-    a->trig_teeth = b->trig_teeth;
-    a->trig_missing = b->trig_missing;
-    a->trig_on_cam = b->trig_on_cam;
-    a->trig_cam = b->trig_cam;
-    a->trig_shape = b->trig_shape;
-    a->trig_rusefi = b->trig_rusefi;
-    a->trig_rf_cam = b->trig_rf_cam;
-    a->trig_rf_teeth = b->trig_rf_teeth;
-    a->trig_rf_skip = b->trig_rf_skip;
-    a->vvt_cam_mode1 = b->vvt_cam_mode1;
-    a->vvt_cam_mode2 = b->vvt_cam_mode2;
-    a->vvt_cam_sync = b->vvt_cam_sync;
-    a->vvt_cam_inv = b->vvt_cam_inv;
-    a->vvt_cam_in1 = b->vvt_cam_in1;
-    a->vvt_cam_in2 = b->vvt_cam_in2;
-    a->vvt_cam_in3 = b->vvt_cam_in3;
-    a->vvt_cam_in4 = b->vvt_cam_in4;
-    a->vvt_cam_maxrpm = b->vvt_cam_maxrpm;
-    a->vvt_cam_2jz_pos = b->vvt_cam_2jz_pos;
-    a->vvt_cam_2jz_prec = b->vvt_cam_2jz_prec;
-    a->vvt_cam_gap_on = b->vvt_cam_gap_on;
-    a->vvt_cam_gap_n = b->vvt_cam_gap_n;
-    a->vvt_cam_gfrom1 = b->vvt_cam_gfrom1;
-    a->vvt_cam_gto1 = b->vvt_cam_gto1;
-    a->vvt_cam_gfrom2 = b->vvt_cam_gfrom2;
-    a->vvt_cam_gto2 = b->vvt_cam_gto2;
-    a->vvt_cam_gfrom3 = b->vvt_cam_gfrom3;
-    a->vvt_cam_gto3 = b->vvt_cam_gto3;
-    a->vvt_cam_gfrom4 = b->vvt_cam_gfrom4;
-    a->vvt_cam_gto4 = b->vvt_cam_gto4;
-    a->cylinders = b->cylinders;
-    a->pin_tach = b->pin_tach;
-    a->pin_iacv = b->pin_iacv;
-    a->pin_vvt = b->pin_vvt;
-    a->pin_boost = b->pin_boost;
-    a->pin_alt = b->pin_alt;
-    a->pin_fp = b->pin_fp;
-    a->pin_mainrly = b->pin_mainrly;
-    a->pin_ac = b->pin_ac;
-    a->pin_fan = b->pin_fan;
-    a->pin_cel = b->pin_cel;
-    a->pin_ls7 = b->pin_ls7;
-    memcpy(a->inj_pin, b->inj_pin, sizeof(a->inj_pin));
-    memcpy(a->ign_pin, b->ign_pin, sizeof(a->ign_pin));
-    memcpy(a->firing_order, b->firing_order, sizeof(a->firing_order));
-}
-
-/* An edit from the tuner: applied only if the whole tune is valid (TunerStudio
-   writes tables in pieces; a half-written bin axis must not stop the engine).
-   A layout change restarts the engine core, which cuts every coil mid-dwell and
-   drops sync, so with the engine running it waits until the engine stops; the rest
-   of the edit applies now. */
-static void apply_page(void)
-{
-    page_dirty = 0;
-    ce_cfg_decode(&cand, page);
-    ce_cfg2_decode(&cand, page2);
-    if (ce_cfg_check(&cand) != 0) {
-        eng.ext_status |= CE_ST_TUNE_BAD;
-        return;
-    }
-    eng.ext_status &= ~(uint32_t)CE_ST_TUNE_BAD;
-    restart_wait = 0;
-    if (layout_changed(&cand, &cfg)) {
-        if (engine_stopped()) {
-            cfg = cand;
-            restart_engine();             /* the decoder has to start over */
-            return;
-        }
-        restart_wait = 1;
-        keep_layout(&cand, &cfg);
-        if (ce_cfg_check(&cand) != 0)
-            return;                       /* the rest needs the new layout too */
-    }
-    cfg = cand;                           /* the interrupts only read eng.cur, not cfg */
     irq_disable();
-    eng.trig.offset = (p_s32)cfg.trigger_offset * 10;   /* live: set timing with a light */
+    eng.trig.offset = (p_s32)cfg.trigger_offset * 10;
     eng.trig.rf.cam.cfg.offset[0] = (float)cfg.vvt_cam_off1 * 0.1f;   /* rusEFI vvtOffsets */
     eng.trig.rf.cam.cfg.offset[1] = (float)cfg.vvt_cam_off2 * 0.1f;
     eng.trig.rf.cam.cfg.offset[2] = (float)cfg.vvt_cam_off3 * 0.1f;
     eng.trig.rf.cam.cfg.offset[3] = (float)cfg.vvt_cam_off4 * 0.1f;
-    eng.tune_ok = 1;
     irq_enable();
+}
+
+/* The tune's edit state, every main-loop pass: the quiet check, held restart fields applied with
+   the engine stopped (ce_tune.h; the engine core restarts in the same pass, so no slow-loop code
+   sees the new structure with the old engine), and what follows from a change. */
+static void tune_service(uint32_t ms)
+{
+    if (ce_tune_tick(&tune, ms, engine_stopped()) == CE_TUNE_RESTART)
+        restart_engine();
+    if (tune.live_ver != live_seen) {
+        live_seen = tune.live_ver;
+        tune_live();
+    }
+    if (tune.ok_ver != ok_seen) {          /* the whole tune passed the checks after a change */
+        ok_seen = tune.ok_ver;
+        eng.tune_ok = 1;
+        if (!tune.bad)
+            eng.ext_status &= ~(uint32_t)CE_ST_TUNE_BAD;
+    }
+    if (tune.bad)
+        eng.ext_status |= CE_ST_TUNE_BAD;
 }
 
 /* 'Z' sub idx from TunerStudio's buttons */
@@ -254,9 +165,10 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
     if (sub == CE_CMD_PRESET) {
         if (!engine_stopped())
             return CE_TS_BUSY;
-        if (!ce_cfg_preset_pages(&cand, (int)idx, page, page2))
-            return CE_TS_RANGE;           /* both pages, in RAM; "burn" keeps them */
-        page_dirty = 1;
+        if (!ce_cfg_preset(&cfg, (int)idx))
+            return CE_TS_RANGE;           /* the tune, in RAM; "burn" keeps it */
+        ce_tune_replaced(&tune);
+        restart_engine();
         return CE_TS_OK;
     }
     if (sub == CE_CMD_SYS) {
@@ -401,10 +313,7 @@ static void tick_1ms(void)
     hw_aux(eng.aux_duty, eng.aux_hz);
     hw_drivers(eng.drivers);
     hw_knock_poll();
-    if (restart_wait && engine_stopped())
-        page_dirty = 1;
-    if (page_dirty)
-        apply_page();
+    tune_service(ms_now);
     ce_ts_tick(&ts, ms_now);
     if (can_up && cfg.can_on)
         can_service();
@@ -437,23 +346,22 @@ int main(void)
 {
     ce_ts_hooks h;
     uint32_t ext = 0;
-    int hse, load, have = 0;
+    int hse, load;
+    const uint8_t *r1, *r2;
+    size_t n1 = 0, n2 = 0;
 
     hse = hw_clock_init();
     hw_init();
     hw_periph_init();
-    memset(page, 0, sizeof(page));
-    memset(page2, 0, sizeof(page2));    /* .ccm is not cleared by the start-up code */
-    memset(page3, 0, sizeof(page3));
+    memset(page3, 0, sizeof(page3));    /* .ccm is not cleared by the start-up code */
     memset(&sens_rt, 0, sizeof(sens_rt));
     /* the stored tune, or the factory tune for this board (and the refused tune's car) */
-    if (hw_tune_load(0, page, sizeof(page)))
-        have |= CE_HAVE_P1;
-    if (hw_tune_load(1, page2, sizeof(page2)))
-        have |= CE_HAVE_P2;
+    r1 = hw_tune_find(0, &n1);
+    r2 = hw_tune_find(1, &n2);
     (void)hw_tune_load(2, page3, sizeof(page3));   /* none stored: no script */
     page3[sizeof(page3) - 1] = 0;                 /* always zero-terminated */
-    load = ce_cfg_load(&cfg, &cand, page, page2, have, board_defaults);
+    load = ce_tune_load(&cfg, r1, n1, r2, n2, board_defaults);
+    ce_tune_init(&tune, &cfg);
     if (load & CE_LOAD_DEFAULTS)
         ext |= CE_ST_DEFAULTS;
     if (load & (CE_LOAD_BAD | CE_LOAD_P2_BAD))
@@ -468,15 +376,13 @@ int main(void)
         can_up = hw_can_init();       /* no transceiver or bus: CAN stays off */
 
     memset(&h, 0, sizeof(h));
-    h.page[0] = page;
-    h.page_size[0] = sizeof(page);
-    h.page[1] = page2;
-    h.page_size[1] = sizeof(page2);
-    h.page[2] = page3;
+    h.page_size[0] = CE_PAGE_SIZE;
+    h.page_size[1] = CE_PAGE2_SIZE;
     h.page_size[2] = sizeof(page3);
+    h.page_read = ts_page_read;
+    h.page_write = ts_page_write;
     h.signature = CE_SIGNATURE;
     h.och = ts_och;
-    h.changed = ts_changed;
     h.burn = ts_burn;
     h.command = ts_command;
     ce_ts_init(&ts, &h);

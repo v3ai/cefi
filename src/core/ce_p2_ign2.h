@@ -23,6 +23,7 @@ P_BEGIN_DECLS
 #define CE_P2_IGN2_OCH_SIZE 0
 
 #define CE_P2_IGN2_SCALARS(X)
+#define CE_P2_IGN2_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_IGN2_ARRAYS(X)
 #define CE_P2_IGN2_OCH(X)
 

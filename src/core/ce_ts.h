@@ -25,6 +25,7 @@ P_BEGIN_DECLS
 #define CE_TS_RXMAX 300
 #define CE_TS_TXMAX 1100      /* a whole output channel block (CE_OCH_SIZE) fits in a reply */
 #define CE_TS_BLOCK 256       /* largest read/write chunk (the .ini's blockingFactor) */
+#define CE_TS_KCHUNK 256      /* bytes of a page CRC worked on per ce_ts_tick */
 #define CE_TS_OCHMAX 1024     /* largest output channel read: CE_OCH_SIZE (ochBlockSize) */
 #define CE_TS_PAGE_ID(i) ((p_u32)(i) << 8)   /* wire page identifier of page index i */
 #define CE_TS_NPAGES 3        /* tune pages (CE_NPAGES in ce_cfg.h) */
@@ -38,13 +39,15 @@ P_BEGIN_DECLS
 
 typedef struct ce_ts_hooks {
     void *ctx;
-    unsigned char *page[CE_TS_NPAGES];   /* the tune pages in RAM */
-    size_t page_size[CE_TS_NPAGES];
+    size_t page_size[CE_TS_NPAGES];      /* bytes of each tune page; 0: no such page */
     const char *signature;
     /* fill `n` bytes of output channels starting at `off` (n <= CE_TS_OCHMAX) */
     void (*och)(void *ctx, unsigned char *buf, size_t off, size_t n);
-    /* page `pg` changed at [off, off+n) */
-    void (*changed)(void *ctx, int pg, size_t off, size_t n);
+    /* The tune pages are not in RAM as bytes (ce_tune.h): a window of page `pg` is produced
+       on demand and a write is applied as it comes. page_read fills out[0..n); page_write
+       returns CE_TS_OK, or CE_TS_BUSY (the tuner retries). */
+    void (*page_read)(void *ctx, int pg, size_t off, unsigned char *out, size_t n);
+    int (*page_write)(void *ctx, int pg, size_t off, const unsigned char *in, size_t n);
     /* write page `pg` to flash: returns CE_TS_BURN_OK or CE_TS_BUSY */
     int (*burn)(void *ctx, int pg);
     /* a controller command: returns CE_TS_OK, CE_TS_RANGE or CE_TS_BUSY */
@@ -59,6 +62,12 @@ typedef struct ce_ts {
     unsigned char tx[CE_TS_TXMAX];
     size_t txn;
     p_u32 frames, crc_errors;
+    /* a 'k' (page CRC) in progress: it is computed CE_TS_KCHUNK bytes per ce_ts_tick, the reply
+       follows when the range is done, and no input is taken meanwhile */
+    unsigned char k_on;
+    unsigned char k_pg;
+    size_t k_off, k_end;
+    p_u32 k_crc;
 } ce_ts;
 
 void   ce_ts_init(ce_ts *s, const ce_ts_hooks *h);
@@ -66,7 +75,8 @@ void   ce_ts_init(ce_ts *s, const ce_ts_hooks *h);
    the caller sends it and sets s->txn = 0. Returns how many bytes were taken: input
    stops being taken while a response is pending, so keep the rest and feed it again. */
 size_t ce_ts_rx(ce_ts *s, const unsigned char *data, size_t n, p_u32 ms);
-/* drop a partial frame after 200 ms of silence */
+/* drop a partial frame after 200 ms of silence; work on a pending 'k' (CE_TS_KCHUNK bytes
+   per call: call it every main-loop pass); run a command that was waiting */
 void   ce_ts_tick(ce_ts *s, p_u32 ms);
 
 P_END_DECLS
