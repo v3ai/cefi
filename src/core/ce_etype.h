@@ -45,17 +45,22 @@ const char *ce_etype_norow_why(int engine_type);
    whose rusEFI board configuration calls a preset function (the GM e67's setGmLs4) does.
    Only the fields rusEFI's function assigns are touched (see ce_etype.c). Returns 0 if
    cefi has no preset for the type. board_pullup as below. */
-int         ce_etype_preset(ce_cfg *c, int engine_type, unsigned board_pullup);
+int         ce_etype_preset(ce_cfg *c, int engine_type, unsigned board_pullup,
+                           unsigned board_vsup_mv);
 /* board_pullup: the CLT/IAT pull-up resistor of the board in ohm where rusEFI's board forces one
    after every load (Hellen and uaEFI boards 4700, hellen88bmw/hellen128 and Proteus 2700), 0 if
-   the board forces none (Frankenso, miata-ecus: the preset's own pull-up, else 2700). A
+   the board forces none (Frankenso: the preset's own pull-up, else 2700). A
    preset's thermistor curve (its three temperature/resistance points) is turned into the
    voltage table with that pull-up, as rusEFI's converter does.
-   Apply the preset of rusEFI engine_type `engine_type` (0..105) on the board's tune:
+   board_vsup_mv: the open-circuit voltage (mV) the pull-up is fed from, 0 = 5000. A board
+   whose front end is loaded (miata-ecus: 2.7k to 5 V with the 15.6k input divider, seen from
+   the thermistor 4262 mV behind 2302 ohm) gives that Thevenin source: board_pullup 2302,
+   board_vsup_mv 4262. Used only with a board_pullup. cefi addition (rusEFI has no such). */
+/* Apply the preset of rusEFI engine_type `engine_type` (0..105) on the board's tune:
    `board` (may be 0) is called on the reset tune first, as ce_cfg_load does. Returns 0 and
    leaves the tune unchanged if cefi has no preset for it (see ce_etype_norow_why). */
 int         ce_etype_apply(ce_cfg *c, int engine_type, void (*board)(ce_cfg *),
-                           unsigned board_pullup);
+                           unsigned board_pullup, unsigned board_vsup_mv);
 
 P_END_DECLS
 

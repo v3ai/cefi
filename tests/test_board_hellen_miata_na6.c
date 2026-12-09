@@ -83,7 +83,7 @@ void test_board_hellen_miata_na6(void)
 
         /* an engine type picked on this board gets the board, not the car preset: rusEFI's board
            configuration sets no car (injectors 200 cc/min, no VVT output, no ignition sense) */
-        CHECK(ce_etype_apply(&c, 13, board_only, BOARD_NTC_PULLUP));
+        CHECK(ce_etype_apply(&c, 13, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
         EQ(c.inj_flow, 200);
         EQ(c.vvt_on, 0);
         EQ(c.ign_sense, 0);
@@ -98,7 +98,7 @@ void test_board_hellen_miata_na6(void)
         /* type 34's thermistor curve (16150/1150/330 ohm at -20/40/80 C) runs on the board's
            4700 ohm pull-up, as rusEFI's forced pull-up does: a 40 C sensor is 983 mV (2700 ohm
            would give 1494) and a -20 C sensor 3873 mV */
-        CHECK(ce_etype_apply(&c, 34, board_only, BOARD_NTC_PULLUP));
+        CHECK(ce_etype_apply(&c, 34, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
         EQ(c.clt_t[9], 400);
         EQ(c.clt_mv[9], 983);
         EQ(c.clt_t[14], -200);

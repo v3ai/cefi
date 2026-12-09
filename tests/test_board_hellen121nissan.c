@@ -78,7 +78,7 @@ void test_board_hellen121nissan(void)
         EQ(c.inj_mode, CE_INJ_SEQ);
 
         /* an engine type that sets none of these (1NZ-FE) keeps the board's */
-        CHECK(ce_etype_apply(&c, 13, board_only, BOARD_NTC_PULLUP));
+        CHECK(ce_etype_apply(&c, 13, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
         EQ(c.knock_on, 1);
         EQ(c.load_mode, CE_LOAD_ALPHAN);
         EQ(c.crank_rpm, 400);
@@ -94,12 +94,12 @@ void test_board_hellen121nissan(void)
             int k;
 
             for (k = 0; k < 4; k++) {
-                CHECK(ce_etype_apply(&c, sdt[k], board_only, BOARD_NTC_PULLUP));
+                CHECK(ce_etype_apply(&c, sdt[k], board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
                 EQ(c.load_mode, CE_LOAD_SD);
-                CHECK(ce_etype_apply(&c, onec[k], board_only, BOARD_NTC_PULLUP));
+                CHECK(ce_etype_apply(&c, onec[k], board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
                 EQ(c.ign_mode, CE_IGN_SINGLE);
             }
-            CHECK(ce_etype_apply(&c, 46, board_only, BOARD_NTC_PULLUP));
+            CHECK(ce_etype_apply(&c, 46, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
             EQ(c.fan_on, 920);
             EQ(c.fan_off, 890);
         }

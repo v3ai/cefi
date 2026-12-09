@@ -524,10 +524,6 @@ void ce_cfg_aux_pins(const ce_cfg *c, p_u8 *pins);
 #define CE_NPRESETS       6
 /* returns 0 if `preset` is unknown (the tune is left unchanged) */
 int  ce_cfg_preset(ce_cfg *c, int preset);
-/* the factory tune with the board's choices kept: output pins, analog scaling, the
-   CLT/IAT tables and the MAP and TPS calibration (what ce_cfg_preset and
-   ce_etype_apply start from) */
-void ce_cfg_defaults_keep_board(ce_cfg *c);
 
 P_END_DECLS
 

@@ -76,7 +76,7 @@ void test_board_uaefi121(void)
         /* board_configuration_uaefi121.cpp:58 enableSoftwareKnock */
         EQ(c.knock_on, 1);
 
-        CHECK(ce_etype_apply(&c, 22, board_only, BOARD_NTC_PULLUP));
+        CHECK(ce_etype_apply(&c, 22, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
         EQ(c.knock_on, 1);
     }
 }

@@ -72,17 +72,17 @@ void test_board_proteus(void)
 
         /* proteus_boardDefaultConfiguration sets enableSoftwareKnock; engine types that do not
            set it (BMW M52, Miata NA6, Toyota 1NZ) leave it on */
-        CHECK(ce_etype_apply(&c, 22, board_only, BOARD_NTC_PULLUP));
+        CHECK(ce_etype_apply(&c, 22, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
         EQ(c.knock_on, 1);
-        CHECK(ce_etype_apply(&c, 34, board_only, BOARD_NTC_PULLUP));
+        CHECK(ce_etype_apply(&c, 34, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
         EQ(c.knock_on, 1);
-        CHECK(ce_etype_apply(&c, 13, board_only, BOARD_NTC_PULLUP));
+        CHECK(ce_etype_apply(&c, 13, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
         EQ(c.knock_on, 1);
         EQ(c.vbat_div, 9200);
 
         /* Proteus forces 2700 ohm (PROTEUS_DEFAULT_AT_PULLUP): type 46's setDodgeSensor 10000 ohm
            pull-up is not used, its curve runs with 2700 */
-        CHECK(ce_etype_apply(&c, 46, board_only, BOARD_NTC_PULLUP));
+        CHECK(ce_etype_apply(&c, 46, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
         EQ(BOARD_NTC_PULLUP, 2700);
         EQ(c.clt_mv[0], 330);
         EQ(c.clt_t[10], 300);

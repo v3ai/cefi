@@ -51,6 +51,11 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #ifndef BOARD_NTC_PULLUP
 #define BOARD_NTC_PULLUP 0
 #endif
+/* BOARD_NTC_VSUP_MV: the open-circuit voltage (mV) that pull-up is fed from (default 5000):
+   with BOARD_NTC_PULLUP the Thevenin source of a loaded front end (see ce_etype.h) */
+#ifndef BOARD_NTC_VSUP_MV
+#define BOARD_NTC_VSUP_MV 5000
+#endif
 #ifndef BOARD_LEDS_INVERTED
 #define BOARD_LEDS_INVERTED 0
 #endif

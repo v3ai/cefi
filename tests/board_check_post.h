@@ -62,3 +62,6 @@
 #ifndef BOARD_NTC_PULLUP
 #define BOARD_NTC_PULLUP 0
 #endif
+#ifndef BOARD_NTC_VSUP_MV
+#define BOARD_NTC_VSUP_MV 5000
+#endif

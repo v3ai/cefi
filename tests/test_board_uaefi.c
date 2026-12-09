@@ -87,7 +87,7 @@ void test_board_uaefi(void)
 
             for (k = 0; k < 2; k++) {
                 id = k ? 13 : 22;
-                CHECK(ce_etype_apply(&e, id, uaefi_board, BOARD_NTC_PULLUP));
+                CHECK(ce_etype_apply(&e, id, uaefi_board, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
                 BOARD_CHECK_CAL(&e, ntc, 204, 200, 4896, 2500);
                 EQ(e.tps_v0, 500);
                 EQ(e.tps_v1, 3250);
@@ -106,10 +106,10 @@ void test_board_uaefi(void)
         EQ(c.fps_rail, 3000);
 
         /* engine types that do not set them leave the board's knock and rail compensation alone */
-        CHECK(ce_etype_apply(&c, 22, board_only, BOARD_NTC_PULLUP));
+        CHECK(ce_etype_apply(&c, 22, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
         EQ(c.knock_on, 1);
         EQ(c.fps_comp, 1);
-        CHECK(ce_etype_apply(&c, 13, board_only, BOARD_NTC_PULLUP));
+        CHECK(ce_etype_apply(&c, 13, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
         EQ(c.knock_on, 1);
         EQ(c.fps_ref, 3000);
 
@@ -119,8 +119,8 @@ void test_board_uaefi(void)
         {
             static ce_cfg d, v;
 
-            CHECK(ce_etype_apply(&d, 91, board_only, BOARD_NTC_PULLUP));   /* the board alone */
-            CHECK(ce_etype_apply(&v, 77, board_only, BOARD_NTC_PULLUP));
+            CHECK(ce_etype_apply(&d, 91, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));   /* the board alone */
+            CHECK(ce_etype_apply(&v, 77, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
             EQ(v.cylinders, 5);
             EQ(v.displacement_cc, 2500);
             EQ(v.firing_order[0], 1);

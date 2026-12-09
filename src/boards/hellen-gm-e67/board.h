@@ -98,7 +98,7 @@
         /* hellen_gm_e67_boardDefaultConfiguration() calls setGmLs4(): the LS4 V8 (rusEFI engine \
            type 27, GM_SBC_GEN4) is this board's factory engine (after the sensor inputs, \
            as in rusEFI: its MAP and TPS win); the board's own settings follow */ \
-        (void)ce_etype_preset((c), 27, BOARD_NTC_PULLUP); \
+        (void)ce_etype_preset((c), 27, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV); \
         (c)->knock_on = 1;            /* enableSoftwareKnock = true */ \
         (c)->ign_mode = CE_IGN_COP;   /* ignitionMode = IM_INDIVIDUAL_COILS */ \
         (c)->inj_mode = CE_INJ_SEQ;   /* injectionMode = IM_SEQUENTIAL */ \

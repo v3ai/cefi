@@ -54,6 +54,13 @@
  *     cam signal for 720 degree sync in cefi; HONDA_K syncs on the exhaust cam in rusEFI
  *     (engineSyncCam), which cefi has no input for;
  *   - rusEFI's IM_TWO_COILS (BMW M73) becomes wasted spark;
+ *   - DODGE_NEON_1995, FORD_ASPIRE_1996, MRE_SUBARU_EJ18 and SUBARU_2011 (S_CYL rows 2, 3, 37,
+ *     56): rusEFI's functions assign only the firing order and leave cylindersCount alone, so
+ *     on a base 4-cylinder engine they are consistent, on an 8-cylinder board they give an
+ *     invalid tune (8 cylinders, firing order 1-3-4-2). cefi sets 4 cylinders to match the
+ *     4-cylinder firing order, so the result is always a valid tune. (The poison runs that
+ *     derived the sets poisoned cylindersCount = 4, which hides this; the other rows' sets
+ *     are unaffected.)
  *   - values outside the range of cefi's field are clamped and the row says so:
  *     GY6 72 cc -> 100 cc, cranking 1100 rpm -> 1000 rpm; cranking timing angles outside
  *     -10..30 degrees (Ford Aspire -37, Neon 2003 -710) are not applied; injector flow is
@@ -65,10 +72,11 @@
  *   - thermistors: a preset that names the sensor's three resistance points gets the
  *     voltage table of that curve (ntc_r[]: the resistance at the 16 temperatures of hellen.h's
  *     tables, 150 C down to -40 C, from the Steinhart-Hart fit through the three points,
- *     committed) computed with the BOARD's pull-up, not the preset's: rusEFI forces the
+ *     committed) computed with the BOARD's front end (pull-up, and for a loaded one a Thevenin source:
+ *     BOARD_NTC_PULLUP / BOARD_NTC_VSUP_MV), not the preset's: rusEFI forces the
  *     board's pull-up after the load (Hellen/uaEFI 4700 via setDefaultHellenAtPullUps,
  *     hellen88bmw/hellen128 2700, Proteus 2700), so the curve runs with that. A board that
- *     forces none (Frankenso, miata-ecus) takes the pull-up the preset's function sets
+ *     forces none (Frankenso) takes the pull-up the preset's function sets
  *     (Miata NA family, Neon 1995, Ford inline 6, Toyota JZ 2700; setDodgeSensor 10000 for
  *     the Neon 2003 and 2700 for the Dodge Ram), else 2700. The curves are the Miata NA
  *     family, DODGE_NEON_1995 (CLT only), FORD_INLINE_6_1995, TOYOTA_2JZ_GTE_VVTi,
@@ -224,12 +232,12 @@ static const row rows[] = {
       S_CYL|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_LOAD|S_CADV|S_CLT,
       B_CYL, B_CC, fo_1342, CE_TT_DODGE_NEON_1995, 0, 0, 0, 137, I_WASTED, J_SEQ, 200, 7000,
       550, L_ALPHA, 0, 0, 0, 0, 0, M_NONE, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2700, NOCM,
-      "crankingInjectionMode simultaneous (cefi has one injection mode), whole timing table 12 deg, Frankenso pins" },
+      "rusEFI leaves cylindersCount alone; cefi sets 4 to match the 4-cylinder firing order. crankingInjectionMode simultaneous (cefi has one injection mode), whole timing table 12 deg, Frankenso pins" },
     { 3, "FORD_ASPIRE_1996", "setFordAspireEngineConfiguration",
       S_CYL|S_FO|S_TRIG|S_OFF|S_IGN|S_CADV,
       B_CYL, B_CC, fo_1342, CE_TT_FORD_ASPIRE, 0, 0, 0, 175, I_SINGLE, J_SEQ, 200, 7000, 550,
       L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
-      "crankingTimingAngle -37 (outside cefi's -10..30 degrees), Frankenso pins" },
+      "rusEFI leaves cylindersCount alone; cefi sets 4 to match the 4-cylinder firing order. crankingTimingAngle -37 (outside cefi's -10..30 degrees), Frankenso pins" },
     { 5, "GM_SBC_GEN3", "setGmLs4",
       S_CYL|S_CC|S_FO|S_OFF|S_IGN|S_INJ|S_FLOW|S_REV|S_CRANK|S_V1|S_INV|S_MAP|S_RAIL|S_TPS|S_CLT,
       8, 6200, fo_18726543, B_TT, 0, 0, 0, 86, I_WASTED, J_BATCH, 400, 6000, 400, L_SD, V_BOSCH,
@@ -336,7 +344,7 @@ S_CYL|S_CC|S_FO|S_TRIG|S_IGN|S_INJ|S_FLOW|S_REV|S_CRANK|S_MAP|S_CADV|S_DWELL|S_T
       S_CYL|S_CC|S_FO|S_TRIG|S_IGN|S_INJ,
       B_CYL, 1800, fo_1324, CE_TT_VVT_SUBARU_7_WITHOUT_6, 0, 0, 0, 0, I_WASTED, J_SEQ, 200,
       7000, 550, L_SD, 0, 0, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 0, 0, 0, 0, 0, NOCM,
-      "microRusEFI MIL pin" },
+      "rusEFI leaves cylindersCount alone; cefi sets 4 to match the 4-cylinder firing order. microRusEFI MIL pin" },
     { 39, "PROTEUS_VW_B6", "setProteusVwPassatB6",
       S_CYL|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_FLOW|S_V1|S_VO1|S_INVC|S_MAP|S_RAIL|S_TPS,
       B_CYL, B_CC, fo_1342, B_TT, 0, 0, 0, 90, I_COP, J_SEQ, 1200, 7000, 550, L_SD, V_BOSCH, 0,
@@ -401,7 +409,7 @@ S_CYL|S_CC|S_TRIG|S_OFF|S_IGN|S_INJ|S_FLOW|S_LOAD|S_MAP|S_CADV|S_FANON|S_FANOFF|
       S_CYL|S_CC|S_FO|S_TRIG|S_INJ|S_V1|S_TPS,
       B_CYL, 2500, fo_1324, CE_TT_36_2_2_2, 0, 0, 0, 0, I_SINGLE, J_SEQ, 200, 7000, 550, L_SD,
       V_BOSCH, V_BOSCH, 0, 0, 0, M_NONE, NS, 0, 0, 0, 0, 680, 3960, 0, 0, 0, NOCM,
-      "PPS calibration, secondary TPS, Proteus ETB inputs; cams 2..4" },
+      "rusEFI leaves cylindersCount alone; cefi sets 4 to match the 4-cylinder firing order. PPS calibration, secondary TPS, Proteus ETB inputs; cams 2..4" },
     { 62, "MRE_VW_B6", "setMreVwPassatB6",
       S_CYL|S_FO|S_TRIG|S_OFF|S_IGN|S_INJ|S_FLOW|S_V1|S_VO1|S_INVC|S_MAP|S_RAIL|S_TPS,
       B_CYL, B_CC, fo_1342, B_TT, 0, 0, 0, 90, I_COP, J_SEQ, 1200, 7000, 550, L_SD, V_BOSCH, 0,
@@ -741,15 +749,18 @@ static const p_u32 ntc_r[NTC_N][16] = {
       24761UL, 38606UL, 62154UL, 180000UL, 623329UL }
 };
 
-/* the voltage at the pin (mV) for 5 V through a pull-up of `pu` ohm to a thermistor of
-   `r10` (0.1 ohm); no float, no overflow: 5000 * pu * 10 <= 5.0e8 for pu <= 10000 */
-static p_s16 ntc_mv(p_u32 r10, p_u32 pu)
+/* the voltage at the pin (mV) of a thermistor of `r10` (0.1 ohm) fed from a Thevenin source of
+   `vth` mV behind `pu` ohm: vth * R / (R + pu), computed as vth - vth * pu / (R + pu). No
+   float, no overflow in 32 bits (unsigned long): vth * pu * 10 <= 5000 * 80000 * 10 = 4.0e9
+   < 4.29e9 for vth <= 5000 and pu <= 80000 (the base pull-ups are 2700..4700). Plain 5 V
+   and a pull-up is vth 5000. */
+static p_s16 ntc_mv(p_u32 r10, p_u32 pu, p_u32 vth)
 {
     unsigned long p10 = (unsigned long)pu * 10UL;
     unsigned long den = (unsigned long)r10 + p10;
-    unsigned long drop = (5000UL * p10 + den / 2UL) / den;
+    unsigned long drop = ((unsigned long)vth * p10 + den / 2UL) / den;
 
-    return (p_s16)(5000UL - drop);
+    return (p_s16)((unsigned long)vth - drop);
 }
 
 /* rusEFI's base engine: setDefaultEngineConfiguration() and what it calls
@@ -800,28 +811,37 @@ static void base_engine(ce_cfg *c)
     c->trig_cam = 0;
 }
 
-/* the pull-up a curve runs with: the board's forced one, else the preset's own, else 2700
-   (rusEFI's Frankenso/MRE default and the one cefi's own tune assumes) */
-static p_u32 pullup_of(const row *r, unsigned board_pullup)
+/* the thermistor front end a curve runs with: the board's (Thevenin source board_vsup_mv
+   behind board_pullup ohm; 0 volts = 5000), else the preset's own pull-up, else 2700
+   (rusEFI's Frankenso/MRE default and the one cefi's own tune assumes), at 5 V.
+   Deviation: rusEFI's converter knows only a pull-up to 5 V; a board with a loaded
+   front end (miata-ecus: 2.7k to 5 V loaded by the 15.6k input divider) needs the source. */
+static void front_end(const row *r, unsigned board_pullup, unsigned board_vsup_mv,
+                      p_u32 *pu, p_u32 *vth)
 {
-    if (board_pullup)
-        return board_pullup;
-    return r->pu ? r->pu : 2700u;
+    if (board_pullup) {
+        *pu = board_pullup;
+        *vth = board_vsup_mv ? board_vsup_mv : 5000u;
+    } else {
+        *pu = r->pu ? r->pu : 2700u;
+        *vth = 5000u;
+    }
 }
 
-static void apply_curve(p_s16 *mv, p_s16 *t, int curve, p_u32 pu)
+static void apply_curve(p_s16 *mv, p_s16 *t, int curve, p_u32 pu, p_u32 vth)
 {
     int i;
 
     for (i = 0; i < 16; i++) {
-        mv[i] = ntc_mv(ntc_r[curve - 1][i], pu);
+        mv[i] = ntc_mv(ntc_r[curve - 1][i], pu, vth);
         t[i] = ntc_t[i];
     }
 }
 
-int ce_etype_preset(ce_cfg *c, int engine_type, unsigned board_pullup)
+int ce_etype_preset(ce_cfg *c, int engine_type, unsigned board_pullup, unsigned board_vsup_mv)
 {
     const row *r = find(engine_type);
+    p_u32 pu, vth;
     p_u32 s;
     int i;
 
@@ -898,14 +918,21 @@ int ce_etype_preset(ce_cfg *c, int engine_type, unsigned board_pullup)
         c->tps_v1 = r->tps1;
     }
     if ((s & S_CLT) && r->clt_c)
-        apply_curve(c->clt_mv, c->clt_t, r->clt_c, pullup_of(r, board_pullup));
+        {
+        front_end(r, board_pullup, board_vsup_mv, &pu, &vth);
+        apply_curve(c->clt_mv, c->clt_t, r->clt_c, pu, vth);
+    }
     if ((s & S_IAT) && r->iat_c)
-        apply_curve(c->iat_mv, c->iat_t, r->iat_c, pullup_of(r, board_pullup));
+        {
+        front_end(r, board_pullup, board_vsup_mv, &pu, &vth);
+        apply_curve(c->iat_mv, c->iat_t, r->iat_c, pu, vth);
+    }
     c->year_preset = 0;
     return 1;
 }
 
-int ce_etype_apply(ce_cfg *c, int engine_type, void (*board)(ce_cfg *), unsigned board_pullup)
+int ce_etype_apply(ce_cfg *c, int engine_type, void (*board)(ce_cfg *), unsigned board_pullup,
+                   unsigned board_vsup_mv)
 {
     if (!find(engine_type))
         return 0;
@@ -916,5 +943,5 @@ int ce_etype_apply(ce_cfg *c, int engine_type, void (*board)(ce_cfg *), unsigned
     base_engine(c);
     if (board)
         board(c);
-    return ce_etype_preset(c, engine_type, board_pullup);
+    return ce_etype_preset(c, engine_type, board_pullup, board_vsup_mv);
 }

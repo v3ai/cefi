@@ -11,7 +11,9 @@
  * copied. The last column of each row is the set of fields the preset function assigns
  * (the fields of rusEFI's `engineConfiguration` that the harness poisoned between
  * setDefaultEngineConfiguration and applyEngineType, twice with different values, and that
- * came out the same both times); test_etype_set() runs every preset over a board that
+ * came out the same both times; except "cyl" of types 2, 3, 37 and 56: the harness poisoned
+ * cylindersCount with 4 in both runs, which hid that rusEFI's functions leave it alone; cefi sets
+ * 4 there on purpose, see ce_etype.c); test_etype_set() runs every preset over a board that
  * poisons the same fields and asserts that exactly those change. rusEFI's own tests
  * (unit_tests/tests/test_change_engine_type.cpp MiataNcPreset, EngineType.*) were run too;
  * they only exercise the NC. Each row also checks what cefi cannot hold (see ce_etype.c).
@@ -184,7 +186,7 @@ static void board_none(ce_cfg *b)
 static int fresh_pu(int id, unsigned pu)
 {
     ce_cfg_defaults(&c);
-    return ce_etype_apply(&c, id, board_none, pu);
+    return ce_etype_apply(&c, id, board_none, pu, 0);
 }
 
 static int fresh(int id)
@@ -594,7 +596,7 @@ static void check_set(const xr *x, int which)
     int m[4], e, a, fo[12], n, k;
 
     pz = which;
-    CHECK(ce_etype_apply(&c, x->id, brd_poison, 0));
+    CHECK(ce_etype_apply(&c, x->id, brd_poison, 0, 0));
     if (has(s, "cyl"))
         EQ(c.cylinders, x->cyl);
     else
@@ -778,29 +780,29 @@ static void test_etype_explicit(void)
         const xr *x = &rx[i];
 
         if (has(x->set, "ign") && x->ign == 0 && x->id != 5 && x->id != 27) {
-            CHECK(ce_etype_apply(&c, x->id, brd_cop_alpha, 0));
+            CHECK(ce_etype_apply(&c, x->id, brd_cop_alpha, 0, 0));
             EQ(c.ign_mode, CE_IGN_SINGLE);
         }
         if (has(x->set, "load") && x->load == 0) {
-            CHECK(ce_etype_apply(&c, x->id, brd_cop_alpha, 0));
+            CHECK(ce_etype_apply(&c, x->id, brd_cop_alpha, 0, 0));
             EQ(c.load_mode, CE_LOAD_SD);
         }
     }
-    CHECK(ce_etype_apply(&c, 66, brd_cop_alpha, 0));   /* HONDA_OBD1 on a coil-on-plug board */
+    CHECK(ce_etype_apply(&c, 66, brd_cop_alpha, 0, 0));   /* HONDA_OBD1 on a coil-on-plug board */
     EQ(c.ign_mode, CE_IGN_SINGLE);
-    CHECK(ce_etype_apply(&c, 3, brd_cop_alpha, 0));
+    CHECK(ce_etype_apply(&c, 3, brd_cop_alpha, 0, 0));
     EQ(c.ign_mode, CE_IGN_SINGLE);
-    CHECK(ce_etype_apply(&c, 20, brd_cop_alpha, 0));   /* the NC on an alpha-N board */
+    CHECK(ce_etype_apply(&c, 20, brd_cop_alpha, 0, 0));   /* the NC on an alpha-N board */
     EQ(c.load_mode, CE_LOAD_SD);
-    CHECK(ce_etype_apply(&c, 32, brd_cop_alpha, 0));
+    CHECK(ce_etype_apply(&c, 32, brd_cop_alpha, 0, 0));
     EQ(c.load_mode, CE_LOAD_SD);
     EQ(c.ign_mode, CE_IGN_SINGLE);
     /* the Neon 2003 sets fanOnTemperature 92 as well as the off temperature 89 */
-    CHECK(ce_etype_apply(&c, 46, brd_cop_alpha, 0));
+    CHECK(ce_etype_apply(&c, 46, brd_cop_alpha, 0, 0));
     EQ(c.fan_on, 920);
     EQ(c.fan_off, 890);
     /* a type that sets none of these keeps the board's */
-    CHECK(ce_etype_apply(&c, 91, brd_cop_alpha, 0));
+    CHECK(ce_etype_apply(&c, 91, brd_cop_alpha, 0, 0));
     EQ(c.ign_mode, CE_IGN_COP);
     EQ(c.load_mode, CE_LOAD_ALPHAN);
     EQ(c.fan_on, 850);
@@ -812,17 +814,17 @@ static void test_etype_explicit(void)
     EQ(c.rev_limit, 6000);
     EQ(c.inj_flow, 400);
     EQ(c.inj_mode, CE_INJ_BATCH);
-    CHECK(ce_etype_apply(&c, 79, brd_cop_alpha, 0));   /* setHellen121Vag_vr6_cyl: 6 cyl, 1-5-3-6-2-4 */
+    CHECK(ce_etype_apply(&c, 79, brd_cop_alpha, 0, 0));   /* setHellen121Vag_vr6_cyl: 6 cyl, 1-5-3-6-2-4 */
     EQ(c.cylinders, 6);
     EQ(c.displacement_cc, 6200);
     EQ(c.firing_order[1], 5);
     /* the trigger and the cam of a type that sets neither are the base's */
-    CHECK(ce_etype_apply(&c, 91, brd_cop_alpha, 0));
+    CHECK(ce_etype_apply(&c, 91, brd_cop_alpha, 0, 0));
     EQ(c.trig_rusefi, CE_TT_TOOTHED_WHEEL_60_2);
     EQ(c.trigger_offset, 0);
     EQ(c.vvt_cam_mode1, 0);
     /* the type without a row: rusEFI applies nothing for HELLEN_121_VAG_4_CYL (71) */
-    CHECK(!ce_etype_apply(&c, 71, brd_cop_alpha, 0));
+    CHECK(!ce_etype_apply(&c, 71, brd_cop_alpha, 0, 0));
     CHECK(ce_etype_norow_name(71) != 0);
     /* 31 UNUSED31 is the M73 MRE function in rusEFI's unit-test build: as 50 */
     CHECK(ce_etype_name(31) != 0 && ce_etype_norow_name(31) == 0);
@@ -847,7 +849,7 @@ static void test_etype_board(void)
     brd_crank = 0;
     /* engine types that name no MAP sensor, TPS or thermistor curve (22 BMW M52): the board's
        tables stay */
-    CHECK(ce_etype_apply(&c, 22, brd_cb, 4700));
+    CHECK(ce_etype_apply(&c, 22, brd_cb, 4700, 0));
     EQ(c.inj_pin[0], 20);
     EQ(c.ign_pin[3], 21);
     EQ(c.pin_fp, 24);
@@ -868,7 +870,7 @@ static void test_etype_board(void)
     /* a type that names its MAP and TPS (46 Neon 2003): it wins over the board, as in rusEFI; its
        thermistor curve (setDodgeSensor's three points) runs with the board's 4700 ohm pull-up,
        not the preset's 10000: rusEFI's board forces the pull-up after the load */
-    CHECK(ce_etype_apply(&c, 46, brd_cb, 4700));
+    CHECK(ce_etype_apply(&c, 46, brd_cb, 4700, 0));
     EQ(c.map_v0, 400);
     EQ(c.map_p1, 1000);
     EQ(c.tps_v0, 625);
@@ -878,22 +880,22 @@ static void test_etype_board(void)
     EQ(c.inj_pin[0], 20);
     /* GM LS (5): TPS 880/129 counts; MAP GM 1 bar; setGmCltSensor's CLT curve (4700 ohm), the IAT
        stays the board's */
-    CHECK(ce_etype_apply(&c, 5, brd_cb, 4700));
+    CHECK(ce_etype_apply(&c, 5, brd_cb, 4700, 0));
     EQ(c.map_v1, 5000);
     EQ(c.tps_v0, 4400);
     EQ(c.clt_mv[15], 4776);
     EQ(c.iat_mv[15], 4649);
     /* the NA family: its curve through the board's 4700 ohm, as rusEFI's forced pull-up does
        (a 40 C sensor, 1150 ohm, is 983 mV; the 2700 ohm table of the preset would say 1494) */
-    CHECK(ce_etype_apply(&c, 34, brd_cb, 4700));
+    CHECK(ce_etype_apply(&c, 34, brd_cb, 4700, 0));
     EQ(c.clt_mv[0], 69);
     EQ(c.clt_mv[9], 983);
     EQ(c.clt_mv[15], 4597);
     /* injector flow: a type that keeps rusEFI's 200 keeps the board's flow */
     brd_flow = 296;
-    CHECK(ce_etype_apply(&c, 22, brd_cb, 4700));
+    CHECK(ce_etype_apply(&c, 22, brd_cb, 4700, 0));
     EQ(c.inj_flow, 296);
-    CHECK(ce_etype_apply(&c, 69, brd_cb, 4700));
+    CHECK(ce_etype_apply(&c, 69, brd_cb, 4700, 0));
     EQ(c.inj_flow, 265);
 
     /* rusEFI's order: base engine, board, preset. What the board set among knock, fan,
@@ -903,32 +905,32 @@ static void test_etype_board(void)
     brd_flow = 0;
     brd_knock = 1;
     brd_crank = 400;
-    CHECK(ce_etype_apply(&c, 22, brd_cb, 4700));
+    CHECK(ce_etype_apply(&c, 22, brd_cb, 4700, 0));
     EQ(c.knock_on, 1);
     EQ(c.fan_on, 850);
     EQ(c.fan_off, 810);
     EQ(c.fps_comp, 1);
     EQ(c.fps_ref, 3000);
     EQ(c.crank_rpm, 400);
-    CHECK(ce_etype_apply(&c, 13, brd_cb, 4700));
+    CHECK(ce_etype_apply(&c, 13, brd_cb, 4700, 0));
     EQ(c.knock_on, 1);
     EQ(c.crank_rpm, 400);
-    CHECK(ce_etype_apply(&c, 34, brd_cb, 4700));      /* a type that names its cranking rpm (400) */
+    CHECK(ce_etype_apply(&c, 34, brd_cb, 4700, 0));      /* a type that names its cranking rpm (400) */
     EQ(c.knock_on, 1);
     EQ(c.crank_rpm, 400);
-    CHECK(ce_etype_apply(&c, 50, brd_cb, 4700));      /* BMW M73 MRE: cranking 350, own value wins */
+    CHECK(ce_etype_apply(&c, 50, brd_cb, 4700, 0));      /* BMW M73 MRE: cranking 350, own value wins */
     EQ(c.crank_rpm, 350);
     EQ(c.knock_on, 1);
-    CHECK(ce_etype_apply(&c, 46, brd_cb, 4700));      /* sets fanOn 92 and fanOff 89: both its own */
+    CHECK(ce_etype_apply(&c, 46, brd_cb, 4700, 0));      /* sets fanOn 92 and fanOff 89: both its own */
     EQ(c.fan_on, 920);
     EQ(c.fan_off, 890);
     EQ(c.knock_on, 1);
-    CHECK(ce_etype_apply(&c, 82, brd_cb, 4700));      /* sets knock, a rail pressure and a fan: its own */
+    CHECK(ce_etype_apply(&c, 82, brd_cb, 4700, 0));      /* sets knock, a rail pressure and a fan: its own */
     EQ(c.fps_ref, 3792);
     EQ(c.fan_on, 800);
     brd_knock = 0;
     brd_crank = 0;
-    CHECK(ce_etype_apply(&c, 22, brd_cb, 4700));      /* nothing set by the board: the base engine */
+    CHECK(ce_etype_apply(&c, 22, brd_cb, 4700, 0));      /* nothing set by the board: the base engine */
     EQ(c.knock_on, 0);
     EQ(c.fan_on, 920);
     EQ(c.fps_comp, 0);
@@ -937,7 +939,7 @@ static void test_etype_board(void)
     EQ(c.ign_mode, CE_IGN_WASTED);              /* BMW M52 sets wasted spark */
 
     /* the year presets (CE_CMD_PRESET, the ce_cfg_load fallback) keep the board's calibration too */
-    CHECK(ce_etype_apply(&c, 22, brd_cb, 4700));
+    CHECK(ce_etype_apply(&c, 22, brd_cb, 4700, 0));
     CHECK(ce_cfg_preset(&c, CE_PRESET_NB2));
     EQ(c.map_v0, 204);
     EQ(c.map_p1, 2500);
@@ -951,15 +953,12 @@ static void test_etype_board(void)
     EQ(c.inj_pin[0], 20);
     EQ(c.inj_flow, 265);
     /* the year preset button resets the knock enable as it always did (a board's tune sets it
-       again after the preset); the keep-board reset keeps it */
+       again after the preset) */
     brd_knock = 1;
-    CHECK(ce_etype_apply(&c, 22, brd_cb, 4700));
+    CHECK(ce_etype_apply(&c, 22, brd_cb, 4700, 0));
     EQ(c.knock_on, 1);
     CHECK(ce_cfg_preset(&c, CE_PRESET_NA6));
     EQ(c.knock_on, 0);
-    CHECK(ce_etype_apply(&c, 22, brd_cb, 4700));
-    ce_cfg_defaults_keep_board(&c);
-    EQ(c.knock_on, 1);
     brd_knock = 0;
 
     /* the tune survives the page: encode, decode, same */
@@ -969,7 +968,7 @@ static void test_etype_board(void)
         const char *why;
         int k;
 
-        CHECK(ce_etype_apply(&c, 34, brd_cb, 4700));
+        CHECK(ce_etype_apply(&c, 34, brd_cb, 4700, 0));
         memset(page, 0, sizeof(page));
         ce_cfg_encode(&c, page);
         ce_cfg_decode(&d, page);
@@ -1000,7 +999,7 @@ static void test_etype_coverage(void)
         if (no) {
             CHECK(ce_etype_norow_why(id) != 0 && ce_etype_norow_why(id)[0] != '\0');
             ce_cfg_defaults(&d);
-            CHECK(!ce_etype_apply(&d, id, 0, 0));
+            CHECK(!ce_etype_apply(&d, id, 0, 0, 0));
         } else {
             CHECK(ce_etype_fn(id) != 0);
         }
@@ -1024,7 +1023,7 @@ void test_etype(void)
            odd cylinder count comes from the board (hellen121vag's Bosch quick start cam) */
         if (id == 77) {
             ce_cfg_defaults(&c);
-            CHECK(ce_etype_apply(&c, id, brd_vag_cam, 4700));
+            CHECK(ce_etype_apply(&c, id, brd_vag_cam, 4700, 0));
         } else {
             CHECK(fresh(id));
         }
@@ -1079,10 +1078,10 @@ void test_etype(void)
 
     /* types without a preset leave the tune alone */
     ce_cfg_defaults(&c);
-    CHECK(!ce_etype_apply(&c, 15, board_none, 0));       /* FUEL_BENCH */
-    CHECK(!ce_etype_apply(&c, 26, board_none, 0));       /* TEST_ENGINE */
-    CHECK(!ce_etype_apply(&c, -1, board_none, 0));
-    CHECK(!ce_etype_apply(&c, 106, board_none, 0));
+    CHECK(!ce_etype_apply(&c, 15, board_none, 0, 0));       /* FUEL_BENCH */
+    CHECK(!ce_etype_apply(&c, 26, board_none, 0, 0));       /* TEST_ENGINE */
+    CHECK(!ce_etype_apply(&c, -1, board_none, 0, 0));
+    CHECK(!ce_etype_apply(&c, 106, board_none, 0, 0));
     EQ(c.cylinders, 4);
     EQ(c.trigger_type, CE_TRIG_NA_CAS);
 

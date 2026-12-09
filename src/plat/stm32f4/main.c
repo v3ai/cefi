@@ -238,10 +238,12 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
     if (sub == CE_CMD_ETYPE) {            /* idx: a rusEFI engine_type (ce_etype.h) */
         if (!engine_stopped())
             return CE_TS_BUSY;
-        if (!ce_etype_apply(&cand, (int)idx, board_only, BOARD_NTC_PULLUP))
+        if (!ce_etype_apply(&cand, (int)idx, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV))
             return CE_TS_RANGE;
-        if (ce_cfg_check(&cand) != 0)     /* a preset cefi's decoder refuses (see ce_etype.c): */
-            return CE_TS_RANGE;           /* the page stays as it was, nothing to burn */
+        if (ce_cfg_check(&cand) != 0) {   /* a preset cefi's decoder refuses (see ce_etype.c): */
+            ce_cfg_decode(&cand, page);   /* the page stays as it was, and so does cand */
+            return CE_TS_RANGE;
+        }
         ce_cfg_encode(&cand, page);       /* in RAM; "burn" keeps it */
         page_dirty = 1;
         return CE_TS_OK;
