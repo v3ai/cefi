@@ -63,7 +63,11 @@ void cea_tach_fast(cea_tach *t, const cea_tach_cfg *c, float rpm)
         else
             duty = c->pulse_duration_ms / period_ms;    /* constant high time */
     }
-    t->paused = freq < 1.0f;            /* below 1 Hz the PWM is stopped (NAN) */
+    /* below 1 Hz the PWM is stopped (rusEFI sets NAN). cefi: a NaN rpm or frequency also
+       pauses, and the frequency then reads 0 so that "paused" is the whole contract */
+    t->paused = !(freq >= 1.0f);
+    if (t->paused)
+        freq = 0.0f;
     t->freq_hz = freq;
     t->duty = duty;
 }
@@ -587,7 +591,18 @@ void cea_gp_update_channel(cea_gp *g, int idx, const cea_gp_cfg *c, const cea_va
     g->ch[idx].result = r.result;
     g->ch[idx].x = r.x;
     g->ch[idx].y = r.y;
-    g->out[idx] = r.result;
+    /* rusEFI keeps the result in outputChannels.gppwmOutput[], a scaled_channel<uint8_t, 2>
+     * (0.5 steps, 0..255 raw): the next channel reads that rounded value back as an axis
+     * (GPPWM_GppwmOutput1..4). ch.result stays unrounded, as rusEFI's pin and PWM use it. */
+    {
+        p_s32 raw = ce_f2i_round(r.result * 2.0f);
+
+        if (raw < 0L)
+            raw = 0L;
+        if (raw > 255L)
+            raw = 255L;
+        g->out[idx] = (float)raw * 0.5f;
+    }
 }
 
 void cea_gp_update(cea_gp *g, const cea_gp_cfg c[CEA_GP_CHANNELS], const cea_val *axes)

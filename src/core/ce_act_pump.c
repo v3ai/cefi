@@ -67,7 +67,7 @@ void cea_fp_init(cea_fp *f)
     f->ignition_on = f->is_prime = f->engine_turned_recently = f->pump_on = 0;
     f->secondary_on = f->pid_active = f->relief_active = 0;
     f->relay1 = f->relay2 = 0;
-    f->duty = 0.0f;
+    f->duty = f->duty_cmd = 0.0f;
     f->pressure_target = 0.0f;
     f->hw_init = 0;
     f->mode = CEA_FP_SINGLE;
@@ -88,7 +88,7 @@ void cea_fp_stop(cea_fp *f)
     f->relay2 = 0;
     f->hw_init = 0;
     f->secondary_on = 0;
-    f->duty = 0.0f;
+    f->duty = f->duty_cmd = 0.0f;
     f->pressure_target = 0.0f;
     cea_fp_reset_feedback(f);
 }
@@ -258,6 +258,7 @@ static void fp_set_output(cea_fp *f, const cea_fp_cfg *c, const cea_fp_in *in, i
         cea_pid_reset(&f->pid);
         f->pid_active = 0;
     }
+    f->duty_cmd = duty;                 /* rusEFI drives the PWM with the unrounded duty */
     f->duty = scaled10(duty);
 }
 
@@ -311,11 +312,26 @@ void cea_alt_defaults(cea_alt_cfg *c)
     c->cranking_rpm = 550;              /* cefi: rusEFI's cranking.rpm default for a base engine */
     c->ac_adder = 0;
     for (i = 0; i < CEA_ALT_TBL; i++) {
-        c->target_load_bins[i] = (p_u16)(i * 100);     /* the table is rusEFI's 0 bins unless set; */
-        c->target_rpm_bins[i] = (p_u16)(i * 2000);     /* cefi: a usable ascending default */
+        c->target_load_bins[i] = 0;                    /* rusEFI's bins are all zero */
+        c->target_rpm_bins[i] = 0;
         for (j = 0; j < CEA_ALT_TBL; j++)
             c->target_table[i][j] = 140;               /* setTable(..., 14) V */
     }
+}
+
+void cea_alt_preset_bins(cea_alt_cfg *c)
+{
+    int i;
+
+    for (i = 0; i < CEA_ALT_TBL; i++) {
+        c->target_load_bins[i] = (p_u16)(i * 100);
+        c->target_rpm_bins[i] = (p_u16)(i * 2000);
+    }
+}
+
+void cea_alt_config_changed(cea_alt *a)
+{
+    cea_pid_reset(&a->pid);
 }
 
 void cea_alt_init(cea_alt *a)

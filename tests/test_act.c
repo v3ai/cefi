@@ -698,11 +698,20 @@ static void fp_running(fpfix *x)
     CHECK(!x->f.is_prime);
 }
 
+static int fp_cmd_differs;              /* steps where the PWM duty is finer than the channel's */
+
 static void fp_pressure(fpfix *x, float kpa)
 {
+    float d;
+
     x->in.pressure = val(kpa);
     cea_fp_fast(&x->f, &x->c, &x->in, 0.005f);
     mixf(x->f.duty);
+    /* the output channel is rounded to 0.1, the pump PWM gets rusEFI's unrounded duty */
+    d = x->f.duty_cmd - x->f.duty;
+    CHECK(d <= 0.05001f && d >= -0.05001f);
+    if (d > 0.00001f || d < -0.00001f)
+        fp_cmd_differs++;
 }
 
 #define DUTY(x, pct) FN((x)->f.duty, (pct), 0.11f)
@@ -968,6 +977,17 @@ static void fuel_pump(void)
     fp_running(&x);
     EQ(x.f.relay1, 1);
     EQ(x.f.relay2, 1);
+
+    /* the pump PWM gets the unrounded duty, the output channel the 0.1 rounded one */
+    fp_setup(&x);
+    x.c.pid.p_factor = 0.337f;
+    x.c.mode = CEA_FP_PWM;
+    cea_fp_start(&x.f, &x.c);
+    fp_running(&x);
+    fp_pressure(&x, 281.3f);
+    CHECK(x.f.duty_cmd > 50.0f);
+    CHECK(fp_cmd_differs > 0);
+    FN(x.f.duty_cmd - x.f.duty, 0.0f, 0.05001f);
 }
 
 /* ================================================================ alternator */
@@ -1077,6 +1097,18 @@ static void alternator(void)
     cea_alt_fast(&a, &c, &in);
     FN(a.duty, 0.0f, 0.0f);
     mixf(a.duty);
+
+    /* rusEFI's defaults have all-zero target bins, the cefi preset gives usable ones;
+       a changed PID config resets the integrator (AlternatorController::onConfigurationChange) */
+    cea_alt_defaults(&c);
+    for (i = 0; i < 4; i++)
+        EQ(c.target_load_bins[i] + c.target_rpm_bins[i], 0);
+    cea_alt_preset_bins(&c);
+    EQ(c.target_load_bins[3], 300);
+    EQ(c.target_rpm_bins[3], 6000);
+    a.pid.iterm = 5.0f;
+    cea_alt_config_changed(&a);
+    FN(a.pid.iterm, 0.0f, 0.0f);
 }
 
 /* ================================================================ tach, speedo, aux valves */
@@ -1088,6 +1120,7 @@ static void tach_speedo_aux(void)
     cea_speedo_cfg sc;
     cea_aux a;
     cea_aux_cfg ac;
+    float aux_sb[CEA_AUX_CURVE], aux_sv[CEA_AUX_CURVE], aux_eb[CEA_AUX_CURVE], aux_ev[CEA_AUX_CURVE];
     int i;
 
     /* Actuators.Tachometer: 4 pulses per rev, duty 0.5, 1500 rpm */
@@ -1117,6 +1150,9 @@ static void tach_speedo_aux(void)
     EQ(t.paused, 1);
     cea_tach_fast(&t, &tc, 0.0f);
     EQ(t.paused, 1);
+    cea_tach_fast(&t, &tc, from_bits(0x7FC00000UL));                  /* a NaN rpm is paused too, with a zero frequency */
+    EQ(t.paused, 1);
+    FN(t.freq_hz, 0.0f, 0.0f);
     /* a bad pulse count stops the tach until the next init */
     tc.pulse_per_rev_x1000 = 11000;
     cea_tach_fast(&t, &tc, 3000.0f);
@@ -1180,10 +1216,14 @@ static void tach_speedo_aux(void)
 
     /* AuxValves: the four open events, the close angle, the out of order error */
     for (i = 0; i < CEA_AUX_CURVE; i++) {
-        ac.start_bins[i] = ac.end_bins[i] = (float)i * 10.0f;
-        ac.start_vals[i] = 0.0f;
-        ac.end_vals[i] = 30.0f;
+        aux_sb[i] = aux_eb[i] = (float)i * 10.0f;
+        aux_sv[i] = 0.0f;
+        aux_ev[i] = 30.0f;
     }
+    ac.start_bins = aux_sb;             /* the config points into the tune's float curves */
+    ac.start_vals = aux_sv;
+    ac.end_bins = aux_eb;
+    ac.end_vals = aux_ev;
     cea_aux_init(&a);
     cea_aux_recalc(&a, &ac, bad());
     FN(a.end, 0.0f, 0.0f);                          /* no TPS: unchanged */
@@ -1197,7 +1237,7 @@ static void tach_speedo_aux(void)
     FN(cea_aux_open_angle(&a, 1, 1), 540.0f, 0.0f);
     FN(cea_aux_close_angle(&a, 0, 0), 30.0f, 0.0f);
     FN(cea_aux_close_angle(&a, 1, 1), 570.0f, 0.0f);
-    ac.start_vals[0] = 40.0f;
+    aux_sv[0] = 40.0f;
     cea_aux_recalc(&a, &ac, val(0.0f));
     EQ(a.error, 1);
 }
@@ -1362,6 +1402,34 @@ static void gppwm(void)
     FN(g.out[3], 100.0f, 0.0f);         /* on/off: the actual output */
     EQ(g.ch[3].pin, 1);
     mixf(g.out[1]);
+
+    /* gppwmOutput is a uint8 autoscaled by 0.5 in rusEFI: channel 1 reads channel 0's
+       37.28 % back as 37.5, so its load axis (row = value / 10) differs from the raw float */
+    for (i = 0; i < CEA_GP_N; i++)
+        for (j = 0; j < CEA_GP_N; j++)
+            tab[i * CEA_GP_N + j] = (p_u8)(i * 20);     /* duty = row index * 10 */
+    for (k = 0; k < CEA_GP_CHANNELS; k++)
+        all[k] = c;
+    all[1].load_axis = CEA_GP_OUT1;
+    all[2].pin_assigned = 0;
+    all[3].pin_assigned = 0;
+    cea_gp_init(&g);
+    for (i = 0; i < CEA_GP_AXES; i++)
+        axes[i] = val(0.0f);
+    axes[CEA_GP_TPS] = val(37.28f);
+    axes[CEA_GP_RPM] = val(1000.0f);
+    cea_gp_update(&g, all, axes);
+    FN(g.ch[0].result, 37.28f, 0.001f);            /* the pin and PWM keep the unrounded value */
+    FN(g.out[0], 37.5f, 0.0f);
+    FN(g.ch[1].result, 37.5f, 0.0001f);
+    FN(g.out[1], 37.5f, 0.0f);
+    axes[CEA_GP_TPS] = val(37.2f);                  /* 74.4 half-steps rounds to 74: 37.0 */
+    cea_gp_update(&g, all, axes);
+    FN(g.out[0], 37.0f, 0.0f);
+    for (i = 0; i < CEA_GP_N * CEA_GP_N; i++)
+        tab[i] = 255;                               /* 127.5: 2 * 127.5 = 255, the raw maximum */
+    cea_gp_update(&g, all, axes);
+    FN(g.out[0], 127.5f, 0.0f);
 }
 
 /* ================================================================ check engine light and MIL */
@@ -1890,17 +1958,38 @@ static void ltit(void)
     cea_ltit_smooth(&x.l, &x.c, 180.0f);
     EQ(x.l.pending_save, 0);
     cea_ltit_smooth(&x.l, &x.c, 45.0f);
-    FN(x.l.helper[0], 101.125f, 0.00001f);
-    FN(x.l.helper[1], 105.0f, 0.00001f);
-    FN(x.l.helper[3], 115.0f, 0.00001f);
+    FN(x.l.helper[0], 101.125f, 0.0f);
+    FN(x.l.helper[1], 105.0f, 0.0f);
+    FN(x.l.helper[3], 115.0f, 0.0f);
     EQ(x.l.pending_save, 1);
 }
 
 /* ================================================================ advanced VVT */
-static void vvt_setup(cea_vvt_adv_cfg *a, cea_pid_cfg *p, cea_vvt_adv *v, int adv)
+/* the curves live in arrays of the test, as they would in the tune: the config only points */
+typedef struct vvtfix {
+    cea_vvt_adv_cfg c;
+    float dist_bins[CEA_VVT_ADV_DIST], pfactor[CEA_VVT_ADV_DIST];
+    float oil_bins[CEA_VVT_ADV_OILP], duty[CEA_VVT_ADV_OILP];
+} vvtfix;
+
+static void vvt_setup(vvtfix *a, cea_pid_cfg *p, cea_vvt_adv *v, int adv)
 {
-    cea_vvt_adv_defaults(a);
-    a->enabled = (p_u8)adv;
+    int k;
+
+    cea_vvt_adv_defaults(&a->c);
+    for (k = 0; k < CEA_VVT_ADV_DIST; k++) {
+        a->dist_bins[k] = a->c.dist_bins[k];
+        a->pfactor[k] = a->c.pfactor[k];
+    }
+    for (k = 0; k < CEA_VVT_ADV_OILP; k++) {
+        a->oil_bins[k] = a->c.oil_bins[k];
+        a->duty[k] = a->c.duty[k];
+    }
+    a->c.dist_bins = a->dist_bins;
+    a->c.pfactor = a->pfactor;
+    a->c.oil_bins = a->oil_bins;
+    a->c.duty = a->duty;
+    a->c.enabled = (p_u8)adv;
     memset(p, 0, sizeof *p);
     p->period_ms = 10;
     p->min_value = -1000;
@@ -1910,28 +1999,29 @@ static void vvt_setup(cea_vvt_adv_cfg *a, cea_pid_cfg *p, cea_vvt_adv *v, int ad
 
 static void vvt_adv(void)
 {
-    cea_vvt_adv_cfg a, ex;
+    vvtfix a, ex;
+    cea_vvt_adv_cfg d;
     cea_pid_cfg p;
     cea_vvt_adv v;
     int adv, cam, i;
     float o;
 
     /* defaults: AdvancedModeDefaultsAndOldTuneMigration */
-    cea_vvt_adv_defaults(&a);
-    EQ(a.enabled, 0);
-    FN(a.dist_bins[0], -40.0f, 0.0f);
-    FN(a.dist_bins[4], 0.0f, 0.0f);
-    FN(a.dist_bins[8], 40.0f, 0.0f);
-    FN(a.oil_bins[5], 1000.0f, 0.0f);
-    FN(a.duty[3], 0.0f, 0.0f);
-    FN(a.pfactor[5], 0.0f, 0.0f);
-    EQ(a.iterm_min, -1000);
-    EQ(a.iterm_max, 1000);
+    cea_vvt_adv_defaults(&d);
+    EQ(d.enabled, 0);
+    FN(d.dist_bins[0], -40.0f, 0.0f);
+    FN(d.dist_bins[4], 0.0f, 0.0f);
+    FN(d.dist_bins[8], 40.0f, 0.0f);
+    FN(d.oil_bins[5], 1000.0f, 0.0f);
+    FN(d.duty[3], 0.0f, 0.0f);
+    FN(d.pfactor[5], 0.0f, 0.0f);
+    EQ(d.iterm_min, -1000);
+    EQ(d.iterm_max, 1000);
 
     /* AdvancedModeDisabledMatchesLegacyBehavior */
     vvt_setup(&a, &p, &v, 0);
     p.p_factor = 1.5f;
-    FN(cea_vvt_adv_closed_loop(&v, &a, &p, 0, 30.0f, 20.0f, 0.0f), 15.0f, 0.0f);
+    FN(cea_vvt_adv_closed_loop(&v, &a.c, &p, 0, 30.0f, 20.0f, 0.0f), 15.0f, 0.0f);
 
     /* FeedforwardTracksOilPressureNotHoldDuty: Hold Duty (offset 999) must never leak in */
     vvt_setup(&a, &p, &v, 1);
@@ -1941,23 +2031,23 @@ static void vvt_adv(void)
     a.oil_bins[3] = 300.0f;
     for (i = 0; i < CEA_VVT_ADV_OILP; i++)
         a.oil_bins[i] = (float)i * 100.0f;
-    FN(cea_vvt_adv_closed_loop(&v, &a, &p, 0, 20.0f, 20.0f, 0.0f), 7.0f, 0.01f);
-    FN(cea_vvt_adv_closed_loop(&v, &a, &p, 0, 20.0f, 20.0f, 300.0f), 42.0f, 0.01f);
+    FN(cea_vvt_adv_closed_loop(&v, &a.c, &p, 0, 20.0f, 20.0f, 0.0f), 7.0f, 0.01f);
+    FN(cea_vvt_adv_closed_loop(&v, &a.c, &p, 0, 20.0f, 20.0f, 300.0f), 42.0f, 0.01f);
 
     /* AdvancedModeUsesCurvePFactor: the fixed P factor (999) must never leak in */
     vvt_setup(&a, &p, &v, 1);
     p.p_factor = 999.0f;
     p.offset = 999;
     a.pfactor[5] = 1.0f;
-    FN(cea_vvt_adv_closed_loop(&v, &a, &p, 0, 30.0f, 20.0f, 0.0f), 10.0f, 0.01f);
+    FN(cea_vvt_adv_closed_loop(&v, &a.c, &p, 0, 30.0f, 20.0f, 0.0f), 10.0f, 0.01f);
 
     /* DistanceLiveDataOnlyTrackedInAdvancedMode */
     vvt_setup(&a, &p, &v, 0);
     v.distance = 0.0f;
-    cea_vvt_adv_closed_loop(&v, &a, &p, 0, 30.0f, 20.0f, 0.0f);
+    cea_vvt_adv_closed_loop(&v, &a.c, &p, 0, 30.0f, 20.0f, 0.0f);
     FN(v.distance, 0.0f, 0.0f);
-    a.enabled = 1;
-    cea_vvt_adv_closed_loop(&v, &a, &p, 0, 30.0f, 20.0f, 0.0f);
+    a.c.enabled = 1;
+    cea_vvt_adv_closed_loop(&v, &a.c, &p, 0, 30.0f, 20.0f, 0.0f);
     FN(v.distance, 10.0f, 0.5f);
 
     /* oil pressure curve, invalid oil pressure reads as 0 */
@@ -1966,24 +2056,24 @@ static void vvt_adv(void)
         a.oil_bins[i] = (float)i * 100.0f;
         a.duty[i] = 10.0f + (float)i * 10.0f;
     }
-    FN(cea_vvt_adv_closed_loop(&v, &a, &p, 0, 20.0f, 20.0f, 250.0f), 35.0f, 0.0001f);
-    FN(cea_vvt_adv_closed_loop(&v, &a, &p, 0, 20.0f, 20.0f, 0.0f), 10.0f, 0.0001f);
+    FN(cea_vvt_adv_closed_loop(&v, &a.c, &p, 0, 20.0f, 20.0f, 250.0f), 35.0f, 0.0001f);
+    FN(cea_vvt_adv_closed_loop(&v, &a.c, &p, 0, 20.0f, 20.0f, 0.0f), 10.0f, 0.0001f);
 
     /* IntegralBoundsApplyInBothModesAndResetOnBurn */
     for (adv = 0; adv < 2; adv++) {
         for (cam = 0; cam < 2; cam++) {
             vvt_setup(&a, &p, &v, adv);
             p.i_factor = 100.0f;
-            a.iterm_min = (p_s16)(cam == 0 ? -2 : -4);
-            a.iterm_max = (p_s16)(cam == 0 ? 3 : 5);
+            a.c.iterm_min = (p_s16)(cam == 0 ? -2 : -4);
+            a.c.iterm_max = (p_s16)(cam == 0 ? 3 : 5);
             for (i = 0; i < 10; i++)
-                cea_vvt_adv_closed_loop(&v, &a, &p, 0, 20.0f, 10.0f, 0.0f);
-            FN(cea_vvt_adv_closed_loop(&v, &a, &p, 0, 20.0f, 20.0f, 0.0f), cam == 0 ? 3.0f : 5.0f, 0.0001f);
+                cea_vvt_adv_closed_loop(&v, &a.c, &p, 0, 20.0f, 10.0f, 0.0f);
+            FN(cea_vvt_adv_closed_loop(&v, &a.c, &p, 0, 20.0f, 20.0f, 0.0f), cam == 0 ? 3.0f : 5.0f, 0.0001f);
             for (i = 0; i < 10; i++)
-                cea_vvt_adv_closed_loop(&v, &a, &p, 0, 10.0f, 20.0f, 0.0f);
-            FN(cea_vvt_adv_closed_loop(&v, &a, &p, 0, 20.0f, 20.0f, 0.0f), cam == 0 ? -2.0f : -4.0f, 0.0001f);
+                cea_vvt_adv_closed_loop(&v, &a.c, &p, 0, 10.0f, 20.0f, 0.0f);
+            FN(cea_vvt_adv_closed_loop(&v, &a.c, &p, 0, 20.0f, 20.0f, 0.0f), cam == 0 ? -2.0f : -4.0f, 0.0001f);
             cea_vvt_adv_reset(&v);
-            FN(cea_vvt_adv_closed_loop(&v, &a, &p, 0, 20.0f, 20.0f, 0.0f), 0.0f, 0.0001f);
+            FN(cea_vvt_adv_closed_loop(&v, &a.c, &p, 0, 20.0f, 20.0f, 0.0f), 0.0f, 0.0001f);
         }
     }
 
@@ -1995,10 +2085,10 @@ static void vvt_adv(void)
         a.duty[i] = 50.0f;
     for (i = 0; i < CEA_VVT_ADV_DIST; i++)
         a.pfactor[i] = 10.0f;
-    o = cea_vvt_adv_closed_loop(&v, &a, &p, 0, 30.0f, 20.0f, 0.0f);
+    o = cea_vvt_adv_closed_loop(&v, &a.c, &p, 0, 30.0f, 20.0f, 0.0f);
     FN(o, 90.0f, 0.0f);
     FN(v.output, 90.0f, 0.0f);
-    o = cea_vvt_adv_closed_loop(&v, &a, &p, 0, 20.0f, 30.0f, 0.0f);
+    o = cea_vvt_adv_closed_loop(&v, &a.c, &p, 0, 20.0f, 30.0f, 0.0f);
     FN(o, 10.0f, 0.0f);
 
     /* AdvancedModeCamDirectionCurvesAndTelemetry: intake plain, exhaust inverted */
@@ -2012,30 +2102,30 @@ static void vvt_adv(void)
             ex.pfactor[3] = 1.0f;       /* -10 degrees */
             ex.pfactor[5] = 3.0f;       /* +10 degrees */
         }
-        FN(cea_vvt_adv_closed_loop(&v, &ex, &p, cam, 30.0f, 20.0f, 0.0f), 40.0f, 0.0001f);
+        FN(cea_vvt_adv_closed_loop(&v, &ex.c, &p, cam, 30.0f, 20.0f, 0.0f), 40.0f, 0.0001f);
         FN(v.distance, cam == 0 ? 10.0f : -10.0f, 0.0001f);
-        FN(cea_vvt_adv_closed_loop(&v, &ex, &p, cam, 20.0f, 30.0f, 0.0f), cam == 0 ? 0.0f : 80.0f, 0.0001f);
+        FN(cea_vvt_adv_closed_loop(&v, &ex.c, &p, cam, 20.0f, 30.0f, 0.0f), cam == 0 ? 0.0f : 80.0f, 0.0001f);
         FN(v.distance, cam == 0 ? -10.0f : 10.0f, 0.0001f);
         mixf(v.output);
     }
 
     /* SetpointHysteresisSkippedInAdvancedMode, and the gate in basic mode */
     vvt_setup(&a, &p, &v, 1);
-    CHECK(cea_vvt_adv_allow(&v, &a, 0, 0.0f));
-    CHECK(cea_vvt_adv_allow(&v, &a, 0, 0.5f));
+    CHECK(cea_vvt_adv_allow(&v, &a.c, 0, 0.0f));
+    CHECK(cea_vvt_adv_allow(&v, &a.c, 0, 0.5f));
     FN(v.target, 0.5f, 0.0f);
-    CHECK(cea_vvt_adv_allow(&v, &a, 0, -0.5f));
-    a.enabled = 0;
+    CHECK(cea_vvt_adv_allow(&v, &a.c, 0, -0.5f));
+    a.c.enabled = 0;
     cea_vvt_adv_reset(&v);
-    CHECK(!cea_vvt_adv_allow(&v, &a, 0, 2.0f));
-    CHECK(cea_vvt_adv_allow(&v, &a, 0, 4.0f));
-    CHECK(cea_vvt_adv_allow(&v, &a, 0, 2.0f));
-    CHECK(!cea_vvt_adv_allow(&v, &a, 0, 0.5f));
+    CHECK(!cea_vvt_adv_allow(&v, &a.c, 0, 2.0f));
+    CHECK(cea_vvt_adv_allow(&v, &a.c, 0, 4.0f));
+    CHECK(cea_vvt_adv_allow(&v, &a.c, 0, 2.0f));
+    CHECK(!cea_vvt_adv_allow(&v, &a.c, 0, 0.5f));
     cea_vvt_adv_reset(&v);
-    CHECK(!cea_vvt_adv_allow(&v, &a, 1, -2.0f));
-    CHECK(cea_vvt_adv_allow(&v, &a, 1, -4.0f));
-    CHECK(cea_vvt_adv_allow(&v, &a, 1, -2.0f));
-    CHECK(!cea_vvt_adv_allow(&v, &a, 1, -0.5f));
+    CHECK(!cea_vvt_adv_allow(&v, &a.c, 1, -2.0f));
+    CHECK(cea_vvt_adv_allow(&v, &a.c, 1, -4.0f));
+    CHECK(cea_vvt_adv_allow(&v, &a.c, 1, -2.0f));
+    CHECK(!cea_vvt_adv_allow(&v, &a.c, 1, -0.5f));
 }
 
 /* ================================================================ bench test */
@@ -2168,6 +2258,49 @@ static void bench(void)
     EQ(b.x14_pending, 1);
     EQ(b.x14_cmd, 0xFFFF);
 
+    /* wideband, ping, flash, restart, DFU and reboot reach the caller without a warning */
+    {
+        unsigned w0 = b.warnings;
+
+        cea_bench_ts(&b, &c, CEA_TS_WIDEBAND, 0x0105u, 0);
+        EQ(b.wb_pending, 1);
+        EQ(b.wb_subsystem, CEA_TS_WIDEBAND);
+        EQ(b.wb_hw_index, 0xFF);                    /* setWidebandOffset(0xff, index) */
+        EQ(b.wb_value, 5);
+        b.wb_pending = 0;
+        cea_bench_ts(&b, &c, CEA_TS_WIDEBAND_SET_IDX_BY_ID, 0x0307u, 0);
+        EQ(b.wb_pending, 1);
+        EQ(b.wb_hw_index, 3);
+        EQ(b.wb_value, 7);
+        b.wb_pending = 0;
+        cea_bench_ts(&b, &c, CEA_TS_WIDEBAND_SET_IDX_BY_ID, 0x0807u, 0);
+        EQ(b.wb_hw_index, 0xFF);                    /* hwIndex >= 8 means broadcast */
+        cea_bench_ts(&b, &c, CEA_TS_WIDEBAND_SET_SENS_BY_ID, 0x0201u, 0);
+        EQ(b.wb_subsystem, CEA_TS_WIDEBAND_SET_SENS_BY_ID);
+        EQ(b.wb_hw_index, 2);
+        EQ(b.wb_value, 1);
+        cea_bench_ts(&b, &c, CEA_TS_WIDEBAND_PING_BY_ID, 0x0900u, 0);
+        EQ(b.wb_subsystem, CEA_TS_WIDEBAND_PING_BY_ID);
+        EQ(b.wb_hw_index, 9);                       /* ping passes index >> 8 unchanged */
+        cea_bench_ts(&b, &c, CEA_TS_WIDEBAND_FLASH_BY_ID, 0x0100u, 0);
+        EQ(b.wb_hw_index, 1);
+        EQ(b.wb_file, 0);
+        cea_bench_ts(&b, &c, CEA_TS_WIDEBAND_FLASH_BY_ID_FILE, 0x0A00u, 0);
+        EQ(b.wb_hw_index, 0xFF);
+        EQ(b.wb_file, 1);
+        cea_bench_ts(&b, &c, CEA_TS_WIDEBAND_RESTART, 0u, 0);
+        EQ(b.wb_subsystem, CEA_TS_WIDEBAND_RESTART);
+        EQ(b.dfu_pending, 0);
+        EQ(b.reboot_pending, 0);
+        cea_bench_ts(&b, &c, CEA_TS_JUMP_DFU, 0u, 0);
+        EQ(b.dfu_pending, 1);
+        EQ(b.reboot_pending, 0);
+        cea_bench_ts(&b, &c, CEA_TS_REBOOT, 0u, 0);
+        EQ(b.reboot_pending, 1);
+        EQ(b.warnings, w0);
+        b.wb_pending = b.dfu_pending = b.reboot_pending = 0;
+    }
+
     /* injector, coil, solenoid and Lua output benches: only a stopped engine, 1-based index */
     c.cylinders = 4;
     cea_bench_ts(&b, &c, CEA_TS_INJECTOR, 2u, 1);
@@ -2228,6 +2361,20 @@ static void bench(void)
     EQ(r.index, 3);
     EQ(cea_bench_can(&b, &c, 0x77000FUL, fr, 0), 0);   /* dash alive */
     EQ(b.dash_alive, 1);
+    /* wideband re-index and reboot over CAN: 0x77000C, subsystem 33, index 0x0204 */
+    {
+        unsigned w0 = b.warnings;
+
+        fr[2] = CEA_TS_WIDEBAND_SET_IDX_BY_ID; fr[3] = 0; fr[4] = 0x04; fr[5] = 0x02;
+        EQ(cea_bench_can(&b, &c, 0x77000CUL, fr, 0), 1);
+        EQ(b.wb_pending, 1);
+        EQ(b.wb_hw_index, 2);
+        EQ(b.wb_value, 4);
+        fr[2] = CEA_TS_REBOOT; fr[4] = fr[5] = 0;
+        EQ(cea_bench_can(&b, &c, 0x77000CUL, fr, 0), 1);
+        EQ(b.reboot_pending, 1);
+        EQ(b.warnings, w0);
+    }
     mixf(r.on_ms);
     t_mix_u32((p_u32)b.warnings);
 }

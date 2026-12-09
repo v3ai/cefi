@@ -9,7 +9,8 @@
  * touches hardware.
  *
  * Time is in milliseconds (the caller's 1 kHz clock, wrap-safe); rusEFI uses
- * nanosecond ticks. The reference is rusefi/rusefi 4185dc5. Single-precision float
+ * nanosecond ticks (deviation: a timer that is not reset for 2^32 ms = 49.7 days can wrap
+ * and look "not elapsed" again; see cea_timer_elapsed_ms). The reference is rusefi/rusefi 4185dc5. Single-precision float
  * only, rusEFI's operation order, so rusEFI's unit tests give the same numbers.
  */
 #ifndef CE_ACT_H
@@ -266,7 +267,8 @@ typedef struct cea_fp {
     int ignition_on, is_prime, engine_turned_recently, pump_on, secondary_on, pid_active,
         relief_active;
     int relay1, relay2;                 /* output logic states */
-    float duty;                         /* fuelPumpDuty, %, 0.1 steps in rusEFI's channel */
+    float duty;                         /* fuelPumpDuty output channel, %, rounded to 0.1 as in rusEFI */
+    float duty_cmd;                     /* % the platform applies to the pump PWM: rusEFI's unrounded duty */
     float pressure_target;              /* kPa */
     int hw_init;                        /* m_hardwareInitialized */
     p_u8 mode;                          /* m_mode: fuelPumpMode latched at start */
@@ -287,13 +289,16 @@ typedef struct cea_alt_cfg {
     p_u8 enabled;                       /* isAlternatorControlEnabled */
     cea_pid_cfg pid;                    /* alternatorControl */
     p_s16 iterm_min, iterm_max;         /* alternator_iTermMin / Max */
-    p_u16 pwm_frequency;                /* alternatorPwmFrequency, Hz */
-    p_u16 cranking_rpm;                 /* cranking.rpm */
+    p_s32 pwm_frequency;                /* alternatorPwmFrequency (int in rusEFI), Hz */
+    p_s16 cranking_rpm;                 /* cranking.rpm (int16_t in rusEFI) */
     p_u8 ac_adder;                      /* acRelayAlternatorDutyAdder, % */
     p_s16 target_table[CEA_ALT_TBL][CEA_ALT_TBL];   /* alternatorVoltageTargetTable, x0.1 V, [load][rpm] */
     p_u16 target_load_bins[CEA_ALT_TBL], target_rpm_bins[CEA_ALT_TBL];
 } cea_alt_cfg;
+/* rusEFI's defaults, including its all-zero target bins (the default table is a flat 14 V) */
 void cea_alt_defaults(cea_alt_cfg *c);
+/* cefi preset on top of the defaults: usable ascending bins (load 0..300, rpm 0..6000) */
+void cea_alt_preset_bins(cea_alt_cfg *c);
 
 typedef struct cea_alt_in {
     float rpm, load;
@@ -309,6 +314,10 @@ typedef struct cea_alt {
     float duty;                         /* % to the pin PWM */
 } cea_alt;
 void cea_alt_init(cea_alt *a);
+/* onConfigurationChange: call after a burn that changed the alternatorControl PID settings
+   (rusEFI compares the old and new pid_s and resets the PID when they differ; cefi has no
+   copy of the old settings, so the caller decides, e.g. by comparing the tune bytes) */
+void cea_alt_config_changed(cea_alt *a);
 /* one fast-callback step (ClosedLoopController::update) */
 void cea_alt_fast(cea_alt *a, const cea_alt_cfg *c, const cea_alt_in *in);
 /* the pieces, for tests: getSetpoint (1 when there is one), getOpenLoop, getClosedLoop */
@@ -355,8 +364,10 @@ void cea_speedo_update(cea_speedo *s, const cea_speedo_cfg *c, float kph, p_u32 
 /* ================================================================ aux valves */
 #define CEA_AUX_CURVE 16
 typedef struct cea_aux_cfg {
-    float start_bins[CEA_AUX_CURVE], start_vals[CEA_AUX_CURVE];     /* scriptCurve1 */
-    float end_bins[CEA_AUX_CURVE], end_vals[CEA_AUX_CURVE];         /* scriptCurve2 */
+    /* pointers into the tune (rusEFI's float scriptCurve1Bins/scriptCurve1 and
+       scriptCurve2Bins/scriptCurve2, [CEA_AUX_CURVE] each): read in place, no copies */
+    const float *start_bins, *start_vals;
+    const float *end_bins, *end_vals;
 } cea_aux_cfg;
 typedef struct cea_aux {
     float start, end;                   /* auxValveStart / End, deg */
@@ -567,8 +578,11 @@ void  cea_ltit_smooth(cea_ltit *l, const cea_ltit_cfg *c, float intensity);
 /* one cam type's curves (intake or exhaust) */
 typedef struct cea_vvt_adv_cfg {
     p_u8 enabled;                       /* vvtAdvancedModeEnabled */
-    float dist_bins[CEA_VVT_ADV_DIST], pfactor[CEA_VVT_ADV_DIST];
-    float oil_bins[CEA_VVT_ADV_OILP], duty[CEA_VVT_ADV_OILP];
+    /* pointers into the tune (all float in rusEFI: vvtAdvDistanceBins, vvtAdvPFactor*,
+       vvtAdvOilPressureBins, vvtAdvDuty*): read in place. cea_vvt_adv_defaults points them at
+       constant tables with rusEFI's defaults, so a tune that has not been filled in works. */
+    const float *dist_bins, *pfactor;
+    const float *oil_bins, *duty;
     p_s16 iterm_min, iterm_max;         /* vvtIntake_iTermMin ... */
 } cea_vvt_adv_cfg;
 typedef struct cea_vvt_adv {
@@ -662,7 +676,15 @@ void cea_acr_slow(cea_acr *a, const cea_acr_cfg *c, const cea_acr_in *in);
 #define CEA_TS_SET_ENGINE_TYPE 30
 #define CEA_TS_SET_DEFAULT_ENGINE 31
 #define CEA_TS_LUA_OUTPUT 32
+#define CEA_TS_WIDEBAND_SET_IDX_BY_ID 33
+#define CEA_TS_WIDEBAND_PING_BY_ID 34
+#define CEA_TS_WIDEBAND_FLASH_BY_ID 35
 #define CEA_TS_STOP_ENGINE 36
+#define CEA_TS_WIDEBAND_SET_SENS_BY_ID 37
+#define CEA_TS_WIDEBAND_FLASH_BY_ID_FILE 38
+#define CEA_TS_WIDEBAND_RESTART 39
+#define CEA_TS_JUMP_DFU 0xBA            /* JUMP_DFU_COMMAND */
+#define CEA_TS_REBOOT 0xBB              /* REBOOT_COMMAND */
 /* what a request drives (the pin the bench thread toggles) */
 #define CEA_BP_NONE 0
 #define CEA_BP_INJECTOR 1       /* index = 1-based */
@@ -721,6 +743,19 @@ typedef struct cea_bench {
     float speedo_bench_hz;              /* BENCH_SPEEDO requested (the configured frequency); -1 = none */
     unsigned x14_cmd;                   /* last TS_X14 index (the caller dispatches it) */
     int x14_pending;
+    /* wideband requests (rusEFI: setWidebandOffset, setWidebandSensorType, pingWideband,
+       requestWidebandUpdate, restartWideband; the CAN wideband code is the caller's). The
+       caller takes it and clears wb_pending. wb_subsystem is the CEA_TS_WIDEBAND* command,
+       wb_hw_index the target (0xff = broadcast; rusEFI maps index >> 8 >= 8 to 0xff, except
+       for ping, which passes index >> 8 as is), wb_value the new CAN index / sensor type
+       (low byte of the index; TS_WIDEBAND passes the low byte of the whole index), wb_file
+       set for FLASH_BY_ID_FILE */
+    int wb_pending;
+    unsigned wb_subsystem, wb_hw_index, wb_value;
+    int wb_file;
+    /* JUMP_DFU_COMMAND and REBOOT_COMMAND: the platform jumps to the bootloader or resets
+       (rusEFI does that under EFI_PROD_CODE only); the caller clears the flag when it acts */
+    int dfu_pending, reboot_pending;
     unsigned board_action, set_engine_type;
     int stop_engine, set_default_engine;
     int dash_alive;                     /* DASH_ALIVE frames seen */

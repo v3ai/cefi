@@ -43,6 +43,11 @@ void cea_timer_reset(cea_timer *t, p_u32 now_ms)
     t->set = 1;
 }
 
+/* Deviation: the timer keeps a 32-bit millisecond stamp; rusEFI's Timer uses 64-bit ticks.
+ * A timer left unreset for 2^32 ms (49.7 days) looks "not elapsed" again once the
+ * difference wraps below the limit, so a long-lived timer (fuel pump prime, A/C delay) can
+ * re-arm once. Every user resets its timer on the events that matter, so this needs the
+ * power to stay on for 49.7 days without one. */
 int cea_timer_elapsed_ms(const cea_timer *t, p_u32 now_ms, float ms)
 {
     p_u32 d;

@@ -36,5 +36,6 @@ void test_stim(void);
 void test_board_miata(void);
 void test_board_proteus(void);
 void test_act(void);
+void test_dsputil(void);
 
 #endif

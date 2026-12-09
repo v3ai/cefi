@@ -265,19 +265,22 @@ void cea_ltit_smooth(cea_ltit *l, const cea_ltit_cfg *c, float intensity)
 }
 
 /* ---- advanced VVT mode */
+/* rusEFI's defaults as constant tables (the config only holds pointers) */
+static const float vvt_def_dist[CEA_VVT_ADV_DIST] = {   /* setLinearCurve(-40, 40, 1) */
+    -40.0f, -30.0f, -20.0f, -10.0f, 0.0f, 10.0f, 20.0f, 30.0f, 40.0f };
+static const float vvt_def_zero_d[CEA_VVT_ADV_DIST] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                         0.0f, 0.0f };
+static const float vvt_def_oil[CEA_VVT_ADV_OILP] = {    /* setLinearCurve(0, 1000, 1) */
+    0.0f, 200.0f, 400.0f, 600.0f, 800.0f, 1000.0f };
+static const float vvt_def_zero_o[CEA_VVT_ADV_OILP] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+
 void cea_vvt_adv_defaults(cea_vvt_adv_cfg *c)
 {
-    int i;
-
     c->enabled = 0;
-    for (i = 0; i < CEA_VVT_ADV_DIST; i++) {
-        c->dist_bins[i] = -40.0f + (float)i * 10.0f;    /* setLinearCurve(-40, 40, 1) */
-        c->pfactor[i] = 0.0f;
-    }
-    for (i = 0; i < CEA_VVT_ADV_OILP; i++) {
-        c->oil_bins[i] = (float)i * 200.0f;             /* setLinearCurve(0, 1000, 1) */
-        c->duty[i] = 0.0f;
-    }
+    c->dist_bins = vvt_def_dist;
+    c->pfactor = vvt_def_zero_d;
+    c->oil_bins = vvt_def_oil;
+    c->duty = vvt_def_zero_o;
     c->iterm_min = -1000;
     c->iterm_max = 1000;
 }
@@ -380,6 +383,10 @@ void cea_bench_init(cea_bench *b)
     b->speedo_bench_hz = -1.0f;
     b->x14_cmd = 0;
     b->x14_pending = 0;
+    b->wb_pending = 0;
+    b->wb_subsystem = b->wb_hw_index = b->wb_value = 0;
+    b->wb_file = 0;
+    b->dfu_pending = b->reboot_pending = 0;
     b->board_action = 0;
     b->set_engine_type = 0;
     b->stop_engine = 0;
@@ -481,6 +488,11 @@ void cea_bench_category(cea_bench *b, const cea_bench_cfg *c, unsigned index)
 void cea_bench_ts(cea_bench *b, const cea_bench_cfg *c, unsigned subsystem, unsigned index,
                   int engine_running)
 {
+    unsigned hw;
+
+    subsystem &= 0xFFFFu;               /* rusEFI's arguments are uint16_t */
+    index &= 0xFFFFu;
+    hw = (index >> 8) < 8u ? (index >> 8) : 0xFFu;  /* "Hack until we fix canReWidebandHwIndex" */
     switch (subsystem) {
     case CEA_TS_UNUSED_0:
     case CEA_TS_CLEAR_WARNINGS:
@@ -517,6 +529,49 @@ void cea_bench_ts(cea_bench *b, const cea_bench_cfg *c, unsigned subsystem, unsi
     case CEA_TS_X14:
         b->x14_cmd = index;             /* ETB, stimulator, SD, wideband: the caller's */
         b->x14_pending = 1;
+        break;
+    case CEA_TS_WIDEBAND:
+        b->wb_subsystem = subsystem;
+        b->wb_hw_index = 0xFFu;
+        b->wb_value = index & 0xFFu;    /* setWidebandOffset(uint8_t, uint8_t) */
+        b->wb_file = 0;
+        b->wb_pending = 1;
+        break;
+    case CEA_TS_WIDEBAND_SET_IDX_BY_ID:
+    case CEA_TS_WIDEBAND_SET_SENS_BY_ID:
+        b->wb_subsystem = subsystem;
+        b->wb_hw_index = hw;
+        b->wb_value = index & 0xFFu;
+        b->wb_file = 0;
+        b->wb_pending = 1;
+        break;
+    case CEA_TS_WIDEBAND_PING_BY_ID:
+        b->wb_subsystem = subsystem;
+        b->wb_hw_index = index >> 8;
+        b->wb_value = 0;
+        b->wb_file = 0;
+        b->wb_pending = 1;
+        break;
+    case CEA_TS_WIDEBAND_FLASH_BY_ID:
+    case CEA_TS_WIDEBAND_FLASH_BY_ID_FILE:
+        b->wb_subsystem = subsystem;
+        b->wb_hw_index = hw;
+        b->wb_value = 0;
+        b->wb_file = subsystem == CEA_TS_WIDEBAND_FLASH_BY_ID_FILE;
+        b->wb_pending = 1;
+        break;
+    case CEA_TS_WIDEBAND_RESTART:
+        b->wb_subsystem = subsystem;
+        b->wb_hw_index = 0xFFu;
+        b->wb_value = 0;
+        b->wb_file = 0;
+        b->wb_pending = 1;
+        break;
+    case CEA_TS_JUMP_DFU:
+        b->dfu_pending = 1;
+        break;
+    case CEA_TS_REBOOT:
+        b->reboot_pending = 1;
         break;
     case CEA_TS_BENCH:
         cea_bench_category(b, c, index);
