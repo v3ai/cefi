@@ -4,7 +4,7 @@ MEMORY
 {
     FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 896K
     RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 128K
-    CCM   (rwx) : ORIGIN = 0x10000000, LENGTH = 64K     /* core-coupled RAM: no DMA, Lua's heap */
+    CCM   (rwx) : ORIGIN = 0x10000000, LENGTH = 64K     /* core-coupled RAM: CPU-only (no DMA; interrupts may use it) */
 }
 ENTRY(Reset_Handler)
 SECTIONS
@@ -25,7 +25,7 @@ SECTIONS
     end = .;
     _end = .;
     _estack = ORIGIN(RAM) + LENGTH(RAM);
-    /* the stack reserve: 4 KB; the Lua firmware (build.sh LUA_FW=1) asks for 48 KB with
+    /* the stack reserve: 4 KB; the Lua firmware (build.sh LUA_FW=1) asks for 36 KB with
        --defsym, as Lua's parser and GC recurse on the main stack (src/lua/README.md) */
     PROVIDE(ce_stack_min = 4096);
     ASSERT(end + ce_stack_min <= _estack, "less than the stack reserve left for the stack")

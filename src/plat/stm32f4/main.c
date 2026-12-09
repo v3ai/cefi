@@ -21,8 +21,8 @@ ce_engine eng;                      /* shared with the interrupt handlers in hw.
 static ce_cfg cfg;                  /* the tune the engine runs on */
 static ce_cfg cand;                 /* an edited tune being checked */
 static unsigned char page[CE_PAGE_SIZE];     /* tune page 1 */
-/* Pages 2 and 3 (28 KB) live in the CCM RAM (stm32f405vg.ld, section .ccm: no DMA, nothing in
-   an interrupt or DMA touches them), which leaves SRAM for the Lua port's 48 KB stack reserve.
+/* Pages 2 and 3 (28 KB) live in the CCM RAM (stm32f405vg.ld, section .ccm: no DMA touches
+   them; the CCM is CPU-only, interrupts may use it), which leaves SRAM for the Lua port's stack.
    Not zeroed by the start-up code: main() clears them. docs/TUNE_LAYOUT.md has the budget. */
 #define CCM __attribute__((section(".ccm")))
 static unsigned char page2[CE_PAGE2_SIZE] CCM;   /* tune page 2 */
@@ -58,8 +58,11 @@ static void ts_changed(void *ctx, int pg, size_t off, size_t n)
     (void)n;
     if (pg < 2)
         page_dirty = 1;
-    /* page 3 (the Lua script) is not a ce_cfg page; its text is terminated where the Lua
-       port reads it (the .ini string is one byte shorter than the page) */
+    /* page 3 (the Lua script) is not a ce_cfg page. The .ini string is one byte shorter than
+       the page, but a raw write from another client can reach the last byte: keep the text
+       terminated (the Lua port also reads at most CE_PAGE3_SIZE - 1 bytes) */
+    if (pg == 2)
+        page3[CE_PAGE3_SIZE - 1] = 0;
 }
 
 /* stopped, and no output pulse (a bench test, a priming squirt) still to end */

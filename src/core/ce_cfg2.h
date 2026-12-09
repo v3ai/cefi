@@ -43,9 +43,10 @@ P_BEGIN_DECLS
 
 /* The RAM budget for the decoded tune (docs/TUNE_LAYOUT.md, "RAM"): sizeof(ce_cfg), page-2
    members included, must stay at or below this, because the STM32F405 firmware holds two
-   copies (cfg and cand) in the 128 KB SRAM beside the Lua port's 48 KB stack reserve.
-   A test checks it; do not raise it without redoing that budget. */
-#define CE_CFG_MAX_BYTES 16900
+   copies (cfg and cand) in the 128 KB SRAM beside the other ports' RAM and the Lua port's
+   36 KB stack reserve. A test checks it and build.sh links the firmware with both copies
+   grown to this size; do not raise it without redoing that budget. */
+#define CE_CFG_MAX_BYTES 11264
 
 /* Bump when a page-2 field moves or changes meaning (a field added in free space needs
    no bump: an older tune reads it as 0). A page 2 whose tune2_layout is not this is

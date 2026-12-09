@@ -424,7 +424,7 @@ eq "lua entity" "$(grep -c "if 1 &lt; 2 then print('x') end" $T/lua.out)" 1
 report_has lua "$T/lua.rep" 'luaScript.*page 3'
 eq "lua default empty" "$(grep -c 'name="luaScript"></constant>' $T/p2.out)" 1
 
-# a script longer than page 3 (8191 bytes) is cut at a line end; one without a line break is refused
+# a script longer than page 3 (8191 bytes) is not carried over: page 3 stays empty and the report warns
 {
     printf '<msq><page><constant name="luaScript">'
     i=0
@@ -433,10 +433,8 @@ eq "lua default empty" "$(grep -c 'name="luaScript"></constant>' $T/p2.out)" 1
 } > $T/lualong.msq
 run $T/lualong.msq $T/lualong.out $T/lualong.rep
 eq "lua long status" "$rc" 0
-report_has lualong "$T/lualong.rep" 'luaScript.*cut at a line end'
-ll=$(sed -n '/<page number="2"/,/<\/page>/p' $T/lualong.out | grep -c '^local a* = [0-9]*$')
-eq "lua long kept whole lines" "$((ll > 100 && ll < 600))" 1
-eq "lua long cut line is whole" "$(sed -n '/<page number="2"/,/<\/page>/p' $T/lualong.out | grep -c '^local a* = [0-9]*</constant>$')" 1
+report_has lualong "$T/lualong.rep" 'WARNING luaScript.*NOT carried over'
+eq "lua long empty" "$(grep -c 'name="luaScript"></constant>' $T/lualong.out)" 1
 {
     printf '<msq><page><constant name="luaScript">'
     i=0
@@ -444,7 +442,7 @@ eq "lua long cut line is whole" "$(sed -n '/<page number="2"/,/<\/page>/p' $T/lu
     printf '</constant></page></msq>\n'
 } > $T/lualong2.msq
 run $T/lualong2.msq $T/lualong2.out $T/lualong2.rep
-report_has lualong2 "$T/lualong2.rep" 'page 3 left empty'
+report_has lualong2 "$T/lualong2.rep" 'NOT carried over'
 eq "lua long2 empty" "$(grep -c 'name="luaScript"></constant>' $T/lualong2.out)" 1
 
 # the output never overwrites the input

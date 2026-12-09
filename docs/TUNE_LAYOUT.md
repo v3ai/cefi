@@ -34,9 +34,13 @@ curves about 2 KB, the Lua script 8000 bytes.
   of text in each of the two `ce_cfg` copies would waste 16 KB, and the Lua port wants the text
   as one string in one place anyway. It is a plain byte buffer (`page3` in `main.c`) the port
   reads. The `.ini` string is `CE_PAGE3_SIZE - 1` bytes, so TunerStudio never writes the last
-  byte: it stays the terminator (zeroed at start-up), TunerStudio's copy and the controller's
-  agree (same CRC), and no write hook is needed. `msq2cefi` keeps up to 8191 bytes of script, cut
-  at the last line end if longer, and reports it. rusEFI made the same split (`config_page_5.txt`, `luaScript` on its own page).
+  byte. A raw `W`/`C` write from another client can still reach byte 8191 (`ce_ts` bounds writes
+  by the page size), so `ts_changed` in `main.c` forces it back to 0 after every page-3 write,
+  and **the Lua port must read at most `CE_PAGE3_SIZE - 1` bytes** of `page3`. `msq2cefi`
+  carries a script of up to 8191 bytes; a longer one is **not carried** (page 3 stays empty and
+  the report warns), because a script cut at a line end can compile and then run without its
+  later functions (a protection or fuel-cut handler), a silent change on the car.
+  rusEFI made the same split (`config_page_5.txt`, `luaScript` on its own page).
 - Flash: the tune log is one 128 KB sector (`src/plat/stm32f4`, `ce_store.c`). A record is
   `12 + n` bytes: page 1 is 4108. Pages 2 and 3 are stored **without their trailing zero
   words** (`ce_store_trim`; a shorter record reads back zero-filled, as `ce_store_load` always
@@ -47,39 +51,54 @@ curves about 2 KB, the Lua script 8000 bytes.
   is erased (1-2 s with the CPU stalled, engine stopped) and the other two pages are written
   again from RAM: worst case 4108 + 20492 + 8204 = 32.8 KB, so the sector still holds about
   three full rewrites of everything. Erase wear is no concern (10,000 cycles guaranteed).
-- RAM (STM32F405: 128 KB SRAM + 64 KB CCM). The numbers come from the port branches' own
-  builds (port-lua dc89f36, `LUA_FW=1`), not from guesses: the Lua firmware has a **48 KB heap in
-  the CCM** (`.ccm` section, `LUA_HEAP` 49152), asks the linker for a **48 KB stack reserve in
-  SRAM** (`--defsym=ce_stack_min=49152`: Lua's parser and GC recurse on the main stack) and
-  uses about **6880 bytes more SRAM bss** (miata-ecus-lua 53316 against 46436 on its base).
-  Page 2 and 3 buffers do not fit beside that in SRAM, so this layout does the following.
-  - `page2` (20 KB) and `page3` (8 KB) are in the CCM (`stm32f405vg.ld` has the `CCM` region and
-    the `.ccm` NOLOAD section, the same lines as port-lua's; `main.c` marks the two buffers
-    `__attribute__((section(".ccm")))` and clears them at start-up, because NOLOAD is not
-    zeroed). They are CPU-only (the tuner link, flash programming and the decoder read them;
-    no DMA or interrupt does), which is what the CCM allows.
-  - **The Lua heap is capped at 32 KB (`LUA_HEAP=32768`) when the Lua port is merged**: the CCM
-    is 64 KB, the pages take 28 KB, and 36 KB is left (port-lua's default of 49152 fails to link:
-    "region CCM overflowed"). 32-36 KB is inside the 32-48 KB the Lua port was planned for.
-    The merge must change `LUA_HEAP`'s default in `build.sh` and port-lua's docs.
-  - SRAM today (miata-ecus, measured): 48996 bytes to `end` (bss 77660 minus the 28672 in the
-    CCM, plus data). With the Lua port: 48996 + 6880 + 49152 (stack) = **105028**, leaving
-    **26044 bytes** of the 131072 for growth of `cfg` and `cand` (the two decoded copies;
-    `cand` doubles as the load-time scratch tune), 13022 each. `sizeof(ce_cfg)` is 3932 now,
-    so each page-2 field that is declared adds its bytes twice. The ceiling is
-    `CE_CFG_MAX_BYTES` = 16900 (`ce_cfg2.h`): a test fails when the page-2 members of the
-    ports push `ce_cfg` past it. With 20480 bytes in page 2 and some of it ranges that stay
-    undeclared (the spare area, space between fields), that is enough; if an area really needs
-    more, the next lever is `cand` into the 8 KB (not enough alone) or a smaller Lua stack
-    reserve, not another page-2 buffer in SRAM.
-  - CCM: 28 KB (pages 2 and 3) + 32 KB (Lua heap) = 60 KB of 64 KB. Page 1 (4 KB) stays in
-    SRAM; the 4 KB left in the CCM is the last reserve.
-  - It is checked: `./build.sh fw` links every firmware a second time with
-    `--defsym=ce_stack_min=49152`, a 6880-byte bss stand-in and a 32 KB `.ccm` heap stand-in
-    (`build/fw/<board>/budget/`), and fails if that does not fit.
-  - Worst case, everything declared: `cfg` + `cand` at `CE_CFG_MAX_BYTES` is 33.8 KB, so SRAM
-    is 48996 - 2 x 3932 + 33800 + 6880 + 49152 = 130964 of 131072: it links, with 108 bytes to
-    spare. That is the ceiling, so `CE_CFG_MAX_BYTES` is not raised casually.
+- RAM (STM32F405: 128 KB SRAM = 131072 + 64 KB CCM = 65536). The CCM is **CPU-only: no DMA
+  can reach it, but interrupts may use it**, so interrupt-filled buffers (the tooth log) belong
+  there; DMA buffers (ADC, SPI, UART, SD) stay in SRAM. Numbers are measured firmware builds of
+  the in-flight branches against their own bases, not guesses:
+
+  | Item | SRAM | CCM | Source |
+  |---|---|---|---|
+  | miata-ecus today, to `end` (data + bss, with `cfg` and `cand` at 3932 each, page 1 buffer) | 48996 | | measured on this branch |
+  | `page2` 20480 + `page3` 8192 | | 28672 | `main.c`, `.ccm` |
+  | port-lua: bss | +6880 | | miata-ecus-lua 53316 against 46436 |
+  | port-lua: heap `LUA_HEAP` | | 18432 | **cut from its planned 32-48 KB**, see below |
+  | port-lua: stack reserve (`ce_stack_min`) | 36864 | | src/lua/README.md: 30-40 KB estimated on the M4, 48 KB asked for before |
+  | port-tslog a02bbfa: bss 68736 against 46436 = +22300 (`tlog` 0x3f70 = 16240, `chk_s` 0x0d30 = 3376, rest 2684) | +6060 | +16240 | `tlog` moves to the CCM (interrupts fill it, nothing DMAs it) |
+  | port-diag: bss 51436 against 46436 (`eng` 0x6614 against 0x528c) | +5000 | | measured |
+  | etb + can + candash + chips run-time state (none is in a firmware yet) | +8192 | | estimate: 2 KB + 3 KB + 1 KB + 2 KB; replace by the measured number at each merge |
+  | `cfg` + `cand` grown from 3932 to `CE_CFG_MAX_BYTES` 11264 each | +14664 | | `ce_cfg2.h` |
+  | **Total** | **126656** of 131072 (stack included), 4416 spare | **63344** of 65536, 2192 spare | |
+
+  - **Where the space comes from.** The whole machine is 192 KB and these items do not all fit
+    at their first-planned sizes (with the old 48 KB stack, 49152 + 48996 + 22300 + 5000 + 6880 =
+    132328 > 131072 before one page-2 field). The cuts, in order: `tlog` to the CCM (16 KB
+    moved out of SRAM); the Lua stack reserve from 48 to 36 KB; `CE_CFG_MAX_BYTES` from 16900
+    to 11264 (the declared part of page 2 is at most about 7 KB; the 20 KB page is mostly
+    reserved range that is not a `ce_cfg` member); the Lua heap from 32 to 18 KB, because the
+    CCM holds pages 2 and 3, `tlog` and the heap and nothing else. 18 KB runs small scripts
+    (rusEFI's own examples are 1-3 KB of text). If a script needs more heap, the levers are:
+    halve the tooth log (8 KB), or `cand` into the CCM (needs 11 KB of CCM: only when `tlog`
+    is halved), or the stack reserve down toward 30 KB once the real depth is measured on
+    the M4. The software-knock FFT and window buffers (port-diag: 8 KB + 4 KB, not wired)
+    are **not budgeted**: the ADC sample window is DMA and needs SRAM; it will have to take
+    the 4416 spare plus whatever the ETB/CAN estimate leaves.
+  - `page2` and `page3` are in the CCM (`stm32f405vg.ld` has the `CCM` region and the `.ccm`
+    NOLOAD section; `main.c` marks the buffers `__attribute__((section(".ccm")))` and clears
+    them at start-up, because NOLOAD is not zeroed). No DMA touches them (the tuner link,
+    flash programming and the decoder read them with the CPU). The tslog merge marks `tlog`
+    the same way; port-lua's default of `LUA_HEAP=49152` fails to link ("region CCM
+    overflowed") and its merge must set 18432 in `build.sh` and its docs.
+  - `sizeof(ce_cfg)` is 3932 now; every declared page-2 field adds its bytes twice (`cfg` and
+    `cand`). `CE_CFG_MAX_BYTES` is checked by a test.
+  - It is checked at link time: `./build.sh fw` links every firmware a second time with
+    `--defsym=ce_stack_min=36864` and a stand-in object (`build/fw/<board>/budget/`) holding
+    each branch's measured bss above (named `sa_<branch>_*`), the `tlog` in the CCM, the Lua
+    heap, and `cfg` + `cand` grown to `CE_CFG_MAX_BYTES`; it fails if that does not fit. It is
+    the real merged total, not only the Lua part. **When a branch merges, its real bss replaces
+    its stand-in: delete that branch's lines in `build.sh`** (and set the real number in
+    the table). The Lua merge builds with `LUA_FW=1`, which links the real Lua and drops the
+    two Lua stand-ins (`sa_lua_*`) from the budget link, so Lua is not counted twice;
+    `LUA_HEAP` must be 18432 there.
 - A bigger page 2 is a one-number change (`CE_PAGE2_SIZE`) and needs no layout bump: a stored page
   2 that is shorter reads with the rest zero. The `spare` area is the headroom: 1024 bytes
   unassigned. Another 4096 bytes beyond it costs 4 KB of RAM.

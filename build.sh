@@ -167,23 +167,41 @@ firmware() {
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
         -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
         "$FW"/*.o -o "$FW/cefi.elf"
-    # The Lua port's firmware (48 KB stack reserve, 6880 bytes more SRAM bss, a 32 KB heap in
-    # the CCM beside pages 2 and 3) must still link: link this firmware once more with those
-    # as stand-ins (docs/TUNE_LAYOUT.md, "RAM"). Needs the "less than the stack reserve"
-    # ASSERT and the 64 KB CCM region of the linker script to hold.
+    # The merged firmware must still link: link this one once more with the measured RAM of
+    # every in-flight branch as stand-ins (docs/TUNE_LAYOUT.md, "RAM", has the table). Needs
+    # the "less than the stack reserve" ASSERT and the 64 KB CCM region of the linker script.
+    # When a branch merges, its real bss replaces its stand-in: delete that line. The Lua
+    # merge links the real Lua with LUA_FW=1 (LUA_HEAP=18432, ce_stack_min=36864), which
+    # drops the two Lua stand-ins here and keeps the rest of the check.
     mkdir -p "$FW/budget"
-    cat > "$FW/budget/lua_standin.c" <<'EOF'
-unsigned char lua_standin_sram[6880];
-unsigned char lua_standin_heap[32768] __attribute__((section(".ccm"), aligned(8)));
+    : > "$FW/budget/standin.c"
+    KEEP=sa_cfg_growth,sa_diag_sram,sa_plan_sram,sa_tslog_sram,sa_tslog_tlog
+    if [ "${LUA_FW:-0}" != 1 ]; then
+        KEEP=$KEEP,sa_lua_sram,sa_lua_heap
+        cat >> "$FW/budget/standin.c" <<'EOF'
+unsigned char sa_lua_sram[6880];     /* port-lua: SRAM bss above its base */
+unsigned char sa_lua_heap[18432] __attribute__((section(".ccm"), aligned(8)));   /* LUA_HEAP */
+EOF
+    fi
+    cat >> "$FW/budget/standin.c" <<'EOF'
+unsigned char sa_tslog_sram[6060];   /* port-tslog: +22300 bss; the tooth log (16240) goes to the CCM */
+unsigned char sa_tslog_tlog[16240] __attribute__((section(".ccm"), aligned(8)));
+unsigned char sa_diag_sram[5000];    /* port-diag: ce_trig grows by 5000 */
+unsigned char sa_plan_sram[8192];    /* etb + can + candash + chips run-time state (estimate) */
+#include "ce_cfg.h"
+#include "ce_cfg2.h"
+/* cfg and cand grown to CE_CFG_MAX_BYTES (the worst case a tune may declare) */
+unsigned char sa_cfg_growth[2 * (CE_CFG_MAX_BYTES - sizeof(ce_cfg))];
 EOF
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/budget/lua_standin.c" -o "$FW/budget/lua_standin.o"
+    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
+    U=
+    for sym in $(echo "$KEEP" | tr , ' '); do U="$U -Wl,-u,$sym"; done
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
-        -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,--defsym=ce_stack_min=49152 \
-        -Wl,-u,lua_standin_sram -Wl,-u,lua_standin_heap \
-        "$FW"/*.o "$FW/budget/lua_standin.o" -o "$FW/budget/lua_budget.elf" || {
-        echo "build.sh: the firmware does not fit with the Lua port's RAM (docs/TUNE_LAYOUT.md)" >&2
+        -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,--defsym=ce_stack_min=36864 $U \
+        "$FW"/*.o "$FW/budget/standin.o" -o "$FW/budget/budget.elf" || {
+        echo "build.sh: the merged firmware does not fit the RAM (docs/TUNE_LAYOUT.md, \"RAM\")" >&2
         exit 1
     }
     # startup.c gives these handlers weak defaults (the stim firmware needs none of
