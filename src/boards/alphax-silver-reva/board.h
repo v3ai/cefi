@@ -22,7 +22,10 @@
 #ifndef BOARD_H
 #define BOARD_H
 
+/* the chip tables need the platform's pin type; clock.c includes this header without it */
+#ifdef PIN_NONE
 #include "../shared/smart.h"
+#endif
 #include "../../plat/stm32f4/hellen.h"
 
 #define BOARD_NAME   "alphax-silver-reva"

@@ -30,7 +30,10 @@
 #ifndef MRE_H
 #define MRE_H
 
+/* the chip tables need the platform's pin type; clock.c includes this header without it */
+#ifdef PIN_NONE
 #include "../shared/smart.h"
+#endif
 #include "../../plat/stm32f4/hellen.h"   /* only its NTC curves: the MRE has 2.7k pull-ups too */
 
 #define BOARD_HSE_HZ 8000000u
