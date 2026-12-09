@@ -4,7 +4,10 @@
  * use per ST RM0410 (F76x/F77x) and RM0385 (F74x/F75x) chapter 3, as rusEFI's flash_int.cpp
  * does it (PSIZE x32, SER with SNB, PG, STRT; sector number registers as intFlashSectorErase)
  * and the same sequence as the tune storage in the F7 platform's hw.c. Platform code (C99).
- * Depends on: stm32f7.h (FLASH_*, IWDG_KR, FLASHSIZE_KB), src/core/ce_bltgeom.h. */
+ * As rusEFI the programmable voltage detector (level 5, PLS = 0b101) is armed and checked
+ * before the erase and before every word: nothing is written at a low supply voltage.
+ * Depends on: stm32f7.h (FLASH_*, PWR_CR1, PWR_CSR1, IWDG_KR, FLASHSIZE_KB), blt_port.h
+ * (blt_mcu_us), src/core/ce_bltgeom.h. */
 #include <string.h>
 #include "stm32f7.h"
 #include "blt_port.h"
@@ -45,24 +48,45 @@ static int wait_done(void)
     return 1;
 }
 
-static void unlock(void)
+/* intFlashSetPVD / intFlashGetPVDStatus (F7: PWR_CR PLS bits 7:5, PVDE bit 4; PWR_CSR PVDO
+   bit 2): level 5, enabled; 1 if the supply is above it */
+static void pvd_arm(void)
 {
+    uint32_t t = blt_mcu_us();
+
+    PWR_CR1 = (PWR_CR1 & ~(7u << 5)) | (5u << 5) | (1u << 4);
+    while (blt_mcu_us() - t < 20u)              /* (not in rusEFI) let the comparator settle */
+        ;
+}
+
+static int pvd_ok(void)
+{
+    return (PWR_CSR1 & (1u << 2)) == 0u;
+}
+
+static int unlock(void)
+{
+    pvd_arm();
+    if (!pvd_ok())
+        return 0;                                /* low voltage: refuse */
     if (FLASH_CR & (1u << 31)) {
         FLASH_KEYR = 0x45670123u;
         FLASH_KEYR = 0xCDEF89ABu;
     }
     FLASH_SR = SR_CLR;
+    return 1;
 }
 
 static int f_erase(void *ctx, const ce_bltg_sector *s)
 {
-    int ok;
+    int ok = unlock();
 
     (void)ctx;
-    unlock();
-    FLASH_CR = (2u << 8) | (s->reg << 3) | (1u << 1);            /* PSIZE x32, SNB, SER */
-    FLASH_CR |= 1u << 16;                                        /* STRT */
-    ok = wait_done();
+    if (ok) {
+        FLASH_CR = (2u << 8) | (s->reg << 3) | (1u << 1);        /* PSIZE x32, SNB, SER */
+        FLASH_CR |= 1u << 16;                                    /* STRT */
+        ok = wait_done();
+    }
     FLASH_CR = 1u << 31;                                         /* LOCK */
     flush_art();
     return ok;
@@ -71,11 +95,14 @@ static int f_erase(void *ctx, const ce_bltg_sector *s)
 static int f_program(void *ctx, p_u32 addr, const unsigned char *d, p_u32 len)
 {
     uint32_t i, w;
-    int ok = 1;
+    int ok = unlock();
 
     (void)ctx;
-    unlock();
     for (i = 0; ok && i < len; i += 4u) {
+        if (!pvd_ok()) {                                         /* as rusEFI: before every word */
+            ok = 0;
+            break;
+        }
         w = (uint32_t)d[i] | ((uint32_t)d[i + 1u] << 8) | ((uint32_t)d[i + 2u] << 16) |
             ((uint32_t)d[i + 3u] << 24);
         FLASH_CR = (2u << 8) | 1u;                               /* PSIZE x32, PG */

@@ -181,9 +181,8 @@ typedef struct gcase {
    0x10 | last in dual bank), H743 TUNE_ADDR 0x081E0000 bank 2 sector 7, AT32
    ce_at32_tune_region (the last 128 KB) */
 static const gcase gcases[] = {
-    { CE_BLTG_F4,   512u, 0,  8u, 0x08008000UL, 0x08060000UL, 0x20000UL, 0x00007u, 4u },
     { CE_BLTG_F4,  1024u, 0, 12u, 0x08008000UL, 0x080E0000UL, 0x20000UL, 0x0000Bu, 4u },
-    { CE_BLTG_F4,  2048u, 0, 24u, 0x08008000UL, 0x081E0000UL, 0x20000UL, 0x0001Bu, 4u },
+    { CE_BLTG_F4,  2048u, 0, 24u, 0x08008000UL, 0x080E0000UL, 0x20000UL, 0x0000Bu, 4u },
     { CE_BLTG_F7,  1024u, 0,  8u, 0x08008000UL, 0x080C0000UL, 0x40000UL, 0x00007u, 4u },
     { CE_BLTG_F7,  2048u, 0, 12u, 0x08008000UL, 0x081C0000UL, 0x40000UL, 0x0000Bu, 4u },
     { CE_BLTG_F7,  1024u, 1, 16u, 0x08008000UL, 0x080E0000UL, 0x20000UL, 0x00017u, 4u },
@@ -221,8 +220,12 @@ static void test_geometry(void)
             sum += g.run[r].count * g.run[r].size;
         }
         EQ(sum, g.size);
-        /* the tune is the last bytes of the flash */
-        EQ(g.tune_addr + g.tune_size, g.base + g.size);
+        /* the tune is the last bytes of the flash, except on the F4, where it is sector 11
+           at 0x080E0000 on 1 MB and 2 MB parts alike */
+        if (c->mcu == CE_BLTG_F4)
+            EQ(g.tune_addr, 0x080E0000UL);
+        else
+            EQ(g.tune_addr + g.tune_size, g.base + g.size);
         EQ(ce_bltg_locate(&g, g.tune_addr + g.tune_size - 1u, &s), 0);
         EQ((s.bank << 16) | s.reg, c->tune_reg);
         /* the bootloader ends and the application starts on a sector border */
@@ -249,6 +252,10 @@ static void test_geometry(void)
 
     /* unsupported parts */
     EQ(ce_bltg_init(&g, CE_BLTG_F4, 768u, 0), -1);
+    EQ(ce_bltg_init(&g, CE_BLTG_F4, 512u, 0), -1);          /* no sector 11 for the tune */
+    EQ(ce_bltg_vtor_align(0x1FFFFFF0UL), 0);                /* absurd interrupt counts end */
+    EQ(ce_bltg_vtor_align(497u), 0);
+    EQ(ce_bltg_vtor_align(496u), 2048);
     EQ(ce_bltg_init(&g, CE_BLTG_F7, 512u, 0), -1);
     EQ(ce_bltg_init(&g, CE_BLTG_H7, 128u, 0), -1);
     EQ(ce_bltg_init(&g, CE_BLTG_AT32, 512u, 0), -1);
@@ -360,7 +367,8 @@ static void test_vt(void)
     EQ(ce_bltg_init(&g, CE_BLTG_AT32, 4032u, 0), 0);
     CHECK(ce_bltg_vt_ok(&g, 0x20020000UL, g.app_base + 0x101UL));
     CHECK(ce_bltg_vt_ok(&g, 0x20060000UL, g.app_base + 0x101UL));
-    CHECK(!ce_bltg_vt_ok(&g, 0x20060004UL, g.app_base + 0x101UL));
+    CHECK(ce_bltg_vt_ok(&g, 0x20080000UL, g.app_base + 0x101UL));   /* 512 KB SRAM (EOPB0) */
+    CHECK(!ce_bltg_vt_ok(&g, 0x20080004UL, g.app_base + 0x101UL));
     EQ(ce_bltg_init(&g, CE_BLTG_F4, 1024u, 0), 0);
     CHECK(ce_bltg_vt_ok(&g, 0x20020000UL, g.app_base + 0x101UL));
     CHECK(ce_bltg_vt_ok(&g, 0x10010000UL, g.app_base + 0x101UL));   /* CCM */
@@ -592,6 +600,51 @@ static void test_update(void)
 
 /* ================================================================ protection and failures */
 
+/* the bank a sector belongs to is the geometry's: that is what flash.c programs with
+   (rusEFI test_driver.cpp: a write at 0x08100000 goes to bank 2, one before it to bank 1) */
+static void test_banks(void)
+{
+    ce_bltgeom g;
+    ce_bltg_sector s;
+
+    EQ(ce_bltg_init(&g, CE_BLTG_H7, 2048u, 0), 0);
+    EQ(ce_bltg_locate(&g, 0x08100000UL - 32u, &s), 0);
+    EQ(s.bank, 0);
+    EQ(s.reg, 7);
+    EQ(ce_bltg_locate(&g, 0x08100000UL, &s), 0);
+    EQ(s.bank, 1);
+    EQ(s.reg, 0);
+    /* a write across the border is split at the sector, and the tune is in bank 2 */
+    EQ(ce_bltg_locate(&g, g.tune_addr, &s), 0);
+    EQ(s.bank, 1);
+    EQ(ce_bltg_init(&g, CE_BLTG_H7, 1024u, 0), 0);
+    EQ(ce_bltg_locate(&g, 0x08100000UL, &s), -1);
+    /* F4 2 MB: bank 2 starts at 0x08100000 with SNB 0x10 */
+    EQ(ce_bltg_init(&g, CE_BLTG_F4, 2048u, 0), 0);
+    EQ(ce_bltg_locate(&g, 0x08100000UL, &s), 0);
+    EQ(s.reg, 0x10);
+}
+
+/* the F4's tune is sector 11 at 0x080E0000 also on a 2 MB part: nothing may write or
+   erase it, and the update stops before it */
+static void test_f4_tune(void)
+{
+    unsigned char w[4] = { 1, 2, 3, 4 };
+
+    CHECK(setup(CE_BLTG_F4, 2048u, 0, 0x33, 0));
+    EQ(F.g.app_end, 0x080E0000UL);
+    EQ(ce_bltf_write(&F, 0x080E0000UL, w, 4u), 0);
+    EQ(ce_bltf_write(&F, 0x080DFFFCUL, w, 8u), 0);
+    EQ(ce_bltf_erase(&F, 0x080E0000UL, 4u), 0);
+    EQ(ce_bltf_erase(&F, 0x080DFFFCUL, 8u), 0);
+    EQ(ce_bltf_erase(&F, 0x080E0000UL, 128u * 1024u), 0);
+    EQ(M.nprog, 0);
+    EQ(M.nlog, 0);
+    CHECK(!is_ok(set_mta(CE_BLT_IF_CAN, 0x080E0000UL)) || !is_ok(prog_clear(CE_BLT_IF_CAN, 16u)));
+    EQ(M.nlog, 0);
+    EQ(mem(0x080E0000UL, 1)[0], 0xA5);
+}
+
 static void test_protect(void)
 {
     unsigned char w[32];
@@ -738,5 +791,7 @@ void test_bltmcu(void)
     test_vt();
     test_update();
     test_protect();
+    test_banks();
+    test_f4_tune();
     test_boot_checks();
 }

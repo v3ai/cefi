@@ -5,7 +5,7 @@
  * the tables and the update protocol against a model of each flash; the register code that
  * erases and programs lives in src/plat/blt/<mcu>/flash.c.
  *
- * Supported: STM32F4 (F405/407/427/429: 512 KB, 1 MB, 2 MB), STM32F7 (F74x/F75x/F76x/F77x:
+ * Supported: STM32F4 (F405/407/427/429: 1 MB, 2 MB; the tune stays in sector 11), STM32F7 (F74x/F75x/F76x/F77x:
  * 1 MB, 2 MB, single and dual bank), STM32H7 (H743 2 MB in two banks, H723-class 1 MB in one),
  * Artery AT32F435/437 (256 KB, 448 KB, 1024 KB, 4032 KB).
  *

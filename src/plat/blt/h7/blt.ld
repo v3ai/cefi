@@ -24,11 +24,12 @@ SECTIONS
     _sidata = LOADADDR(.data);
     .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > DTCM AT > FLASH
     .bss (NOLOAD) : { _sbss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > DTCM
-    .noinit (NOLOAD) : { *(.noinit*) . = ALIGN(4); } > DTCM
+    .noinit (NOLOAD) : { *(.noinit*) . = ALIGN(4); _enoinit = .; } > DTCM
     .shared (NOLOAD) : { *(.shared*) } > SHARED
     end = .;
     _end = .;
     _estack = ORIGIN(DTCM) + LENGTH(DTCM);
-    ASSERT(end + 4096 <= _estack, "less than 4 KB left for the stack")
+    ASSERT(_enoinit + 4096 <= _estack, "less than 4 KB left for the stack")   /* _ebss: end is in SHARED here */
+    /* the stack stays within these 4 KB: the application's .noinit ends 4 KB below the same top (its linker script asserts it) */
     .dma (NOLOAD) : { . = ALIGN(32); _sdma = .; *(.dma*) . = ALIGN(32); _edma = .; } > SRAM1
 }

@@ -99,13 +99,20 @@ int blt_mcu_usb_ok(int hse)
 }
 
 /* CpuStartUserProgram(): put the chip back as reset left it, then enter the application
-   through its vector table. Only after its image has been checked (ce_bltf_start). The
-   instruction cache is off in the bootloader and stays off: the application's startup turns
-   it on. */
+   through its vector table. Only after its image has been checked (ce_bltf_start). As
+   rusEFI's __cpu_deinit the caches are switched off first: the bootloader runs with the
+   instruction cache on (port-f7's startup.c turns it on; the data cache is never on there,
+   so there is nothing to clean), and the application's startup turns it on again.
+   Registers are put back to their documented reset values, not to 0 (RCC_AHB1ENR resets to
+   DTCMRAMEN set), and the RSTR writes touch the defined bits only (RM0410 6.3). */
 void blt_mcu_jump(void *ctx, p_u32 vtor, p_u32 sp, p_u32 pc)
 {
     (void)ctx;
     __asm__ volatile ("cpsid i" ::: "memory");
+    dsb_isb();
+    SCB_ICIALLU = 0u;
+    SCB_CCR &= ~(1u << 17);                       /* I-cache off */
+    dsb_isb();
     RCC_CFGR &= ~3u;                              /* SYSCLK = HSI */
     while (((RCC_CFGR >> 2) & 3u) != 0u)
         ;
@@ -113,17 +120,17 @@ void blt_mcu_jump(void *ctx, p_u32 vtor, p_u32 sp, p_u32 pc)
     RCC_PLLCFGR = 0x24003010u;                    /* reset value */
     RCC_CFGR = 0;
     FLASH_ACR = 0;
-    RCC_AHB1RSTR = 0xFFFFFFFFu;                   /* every peripheral back to reset state */
-    RCC_AHB2RSTR = 0xFFFFFFFFu;
-    RCC_AHB3RSTR = 0xFFFFFFFFu;
-    RCC_APB1RSTR = 0xFFFFFFFFu;
-    RCC_APB2RSTR = 0xFFFFFFFFu;
+    RCC_AHB1RSTR = 0x22E017FFu;                   /* every peripheral back to reset state: */
+    RCC_AHB2RSTR = 0x000000F1u;                   /* the defined bits (F74x..F77x) only */
+    RCC_AHB3RSTR = 0x00000003u;
+    RCC_APB1RSTR = 0xFFFFCBFFu;
+    RCC_APB2RSTR = 0x0CF779B3u;
     RCC_AHB1RSTR = 0;
     RCC_AHB2RSTR = 0;
     RCC_AHB3RSTR = 0;
     RCC_APB1RSTR = 0;
     RCC_APB2RSTR = 0;
-    RCC_AHB1ENR = 0;
+    RCC_AHB1ENR = 0x00100000u;                    /* reset value: DTCMRAMEN */
     RCC_AHB2ENR = 0;
     RCC_AHB3ENR = 0;
     RCC_APB1ENR = 0;

@@ -29,10 +29,14 @@ SECTIONS
     _sidata = LOADADDR(.data);
     .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
     .bss (NOLOAD) : { _sbss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > RAM
-    .noinit (NOLOAD) : { *(.noinit*) . = ALIGN(4); } > RAM      /* kept across a reset */
+    .noinit (NOLOAD) : { *(.noinit*) . = ALIGN(4); _enoinit = .; } > RAM      /* kept across a reset */
     .shared (NOLOAD) : { *(.shared*) } > SHARED                  /* kept across a reset */
     end = .;
     _end = .;
     _estack = ORIGIN(RAM) + LENGTH(RAM);
     ASSERT(end + 4096 <= _estack, "less than 4 KB left for the stack")
+    /* the bootloader (blt.ld) runs its stack from the same _estack: .noinit (the ECC scan guard,
+       the kept RAM) must stay clear of its 4 KB, or a reset into the bootloader would clobber it.
+       (end is in the SHARED region at this point, so it is _enoinit that counts.) */
+    ASSERT(_enoinit + 4096 <= _estack, "the .noinit data is within 4 KB of the stack top the bootloader uses")
 }

@@ -2,7 +2,7 @@
  * ce_blt's hardware hooks (write, erase, blank check, read, start) built from a geometry
  * (ce_bltgeom.h) and the three things only the MCU knows: erase one sector, program a run
  * of flash units, read memory. It keeps the bootloader and the tune out of reach, erases
- * whole sectors only when something is in them, reads every write and erase back, feeds
+ * whole sectors only when something is in them, reads every write back, feeds
  * the watchdog between sectors and starts the application only if its image checksum and its
  * first two vector words pass.
  *
@@ -11,8 +11,10 @@
  * checks of hw_layer/ports/stm32/flash_int.cpp (intFlashWrite / intFlashErase: range inside
  * the flash, alignment), (C) rusEFI contributors, GPL v3. Deviations, all additions:
  * the upper bound (the tune sector is never written or erased: rusEFI checks the lower bound
- * only), read-back after every write and erase (rusEFI trusts the controller's flags; the
- * cefi F4 bootloader reads back as well), the vector table check before the jump. */
+ * only), read-back after every program (rusEFI trusts the controller's flags there; the
+ * cefi F4 bootloader reads back as well; erase verification is rusEFI's: intFlashSectorErase
+ * calls intFlashIsErased and returns FLASH_RETURN_BAD_FLASH), the vector table check before
+ * the jump. */
 #ifndef CE_BLTFLASH_H
 #define CE_BLTFLASH_H
 

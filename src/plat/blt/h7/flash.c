@@ -2,7 +2,7 @@
  * programming and reads, the ce_bltf_ops of src/core/ce_bltflash.h. The geometry (two banks
  * of 8 x 128 KB, bank relative sector numbers) is src/core/ce_bltgeom.c's; this file has the
  * registers. ST RM0433 chapter 4, as rusEFI's flash_int.cpp does it (intFlashBank: bank 2
- * registers for addresses from FLASH_BANK2_BASE, SNB bank relative; PSIZE x64, SER, START;
+ * registers for addresses from FLASH_BANK2_BASE, SNB bank relative; SER, START;
  * the programmable voltage detector armed and checked before the erase and every flash word)
  * and as the tune storage in the H7 platform's flash.c does it (eight 32-bit stores per
  * flash word with PG set, each word exactly once because the ECC covers all 256 bits: the
@@ -10,18 +10,24 @@
  * FlashBufferedWrite). The data cache sits in front of the flash (the platform's startup.c
  * enables it): the range is invalidated after every erase and program, or the read-back
  * would return the old contents. Platform code (C99).
- * Depends on: stm32h7.h (FLASH_*, PWR_*, SCB_DCIMVAC, IWDG_KR), blt_port.h (blt_mcu_us). */
+ * Deviations from rusEFI: PSIZE is x64 (the reset value, as the H7 platform's tune storage
+ * uses it), where rusEFI's flash_int.h selects x32 (FLASH_CR_PSIZE_1) for a 2.7 - 3.6 V
+ * supply; the bank of an address is the geometry's (ce_bltg_locate().bank), not a constant
+ * as in rusEFI's intFlashBank; the PVD gets a settling delay. A 1 MB part with the H743
+ * device id (STM32H743xG, two 512 KB banks) is refused: its map differs from the H723's.
+ * Depends on: stm32h7.h (FLASH_*, PWR_*, SCB_DCIMVAC, IWDG_KR, DBGMCU_IDCODE), blt_port.h
+ * (blt_mcu_us). */
 #include <string.h>
 #include "stm32h7.h"
 #include "blt_port.h"
 
 #define FLASH_SIZE_KB_ADDR 0x1FF1E880u      /* the flash size register, KB */
-#define BANK2_BASE         0x08100000u
+#define DEVID_H743         0x450u           /* DBGMCU_IDCODE DEV_ID: H742/H743/H750/H753 (0x483: H72x/H73x) */
 
 #define CR_LOCK    (1u << 0)
 #define CR_PG      (1u << 1)
 #define CR_SER     (1u << 2)
-#define CR_PSIZE   (3u << 4)                /* x64 parallelism: the reset value, right at 2.7..3.6 V */
+#define CR_PSIZE   (3u << 4)                /* x64: the reset value, as the H7 tune storage (rusEFI: x32) */
 #define CR_START   (1u << 7)
 #define SR_BUSY    ((1u << 0) | (1u << 1) | (1u << 2))   /* BSY, WBNE, QW */
 #define SR_ERRORS  0x07EE0000u              /* WRPERR PGSERR STRBERR INCERR OPERR RDPERR RDSERR SNECCERR DBECCERR */
@@ -31,13 +37,14 @@ typedef struct fbank {
     volatile uint32_t *keyr, *cr, *sr, *ccr;
 } fbank;
 
-static uint32_t bank2_base = 0xFFFFFFFFu;   /* the first address of bank 2 (none on a 1 MB part) */
+static ce_bltgeom hg;                       /* the geometry of this part, set by blt_mcu_geometry */
 
 static fbank bank_of(uint32_t addr)
 {
     fbank b;
+    ce_bltg_sector sec;
 
-    if (addr >= bank2_base) {
+    if (ce_bltg_locate(&hg, addr, &sec) == 0 && sec.bank != 0u) {
         b.keyr = &FLASH_KEYR2; b.cr = &FLASH_CR2; b.sr = &FLASH_SR2; b.ccr = &FLASH_CCR2;
     } else {
         b.keyr = &FLASH_KEYR1; b.cr = &FLASH_CR1; b.sr = &FLASH_SR1; b.ccr = &FLASH_CCR1;
@@ -183,12 +190,16 @@ void blt_mcu_flash_ops(ce_bltf_ops *o)
 }
 
 /* H743 and relatives: 2 MB in two banks; a 1 MB part (the H723 class) is taken as one bank
-   of 8 sectors, as rusEFI does (intFlashBank uses the bank 1 registers unless STM32H743xx) */
+   of 8 sectors, as rusEFI does (intFlashBank uses the bank 1 registers unless STM32H743xx).
+   An H743xG (DEV_ID 0x450 with 1 MB: two 512 KB banks) is not that map: refused. */
 int blt_mcu_geometry(ce_bltgeom *g)
 {
     uint32_t kb = *(volatile const uint16_t *)(uintptr_t)FLASH_SIZE_KB_ADDR;
-    int r = ce_bltg_init(g, CE_BLTG_H7, kb >= 1536u ? 2048u : 1024u, 0);
+    int r;
 
-    bank2_base = kb >= 1536u ? BANK2_BASE : 0xFFFFFFFFu;
+    if ((DBGMCU_IDCODE & 0xFFFu) == DEVID_H743 && kb < 1536u)
+        return -1;
+    r = ce_bltg_init(g, CE_BLTG_H7, kb >= 1536u ? 2048u : 1024u, 0);
+    hg = *g;
     return r;
 }

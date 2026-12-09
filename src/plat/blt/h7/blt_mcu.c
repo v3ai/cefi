@@ -17,6 +17,7 @@
 #include "ce_math.h"
 
 /* RCC reset registers (RM0433 RCC_TypeDef; stm32h7.h has the enable registers only) */
+#define RCC_PLL2DIVR  REG(RCC_BASE + 0x38u)
 #define RCC_AHB3RSTR  REG(RCC_BASE + 0x7Cu)
 #define RCC_AHB1RSTR  REG(RCC_BASE + 0x80u)
 #define RCC_AHB2RSTR  REG(RCC_BASE + 0x84u)
@@ -123,7 +124,11 @@ int blt_mcu_usb_ok(int hse)
 
 /* CpuStartUserProgram(): the caches and the MPU off (the application's startup.c turns them
    on again), the clocks and the peripherals back as reset left them, then enter the
-   application through its vector table. Only after its image has been checked. */
+   application through its vector table. Only after its image has been checked. Registers
+   go back to their documented reset values (FLASH_ACR 0x37, RCC_PLLnDIVR 0x01010280), and
+   the RSTR writes cover the defined bits of the H743 only (RM0433 8.7): AHB3RSTR bit 31 is
+   CPURST, which would reset the core. H723-only peripheral bits are left alone, which is
+   harmless: the application initialises what it uses. */
 void blt_mcu_jump(void *ctx, p_u32 vtor, p_u32 sp, p_u32 pc)
 {
     (void)ctx;
@@ -143,6 +148,7 @@ void blt_mcu_jump(void *ctx, p_u32 vtor, p_u32 sp, p_u32 pc)
     RCC_PLLCKSELR = 0x02020200u;                  /* reset values */
     RCC_PLLCFGR = 0x01FF0000u;
     RCC_PLL1DIVR = 0x01010280u;
+    RCC_PLL2DIVR = 0x01010280u;
     RCC_PLL3DIVR = 0x01010280u;
     RCC_D1CFGR = 0;
     RCC_D2CFGR = 0;
@@ -151,16 +157,16 @@ void blt_mcu_jump(void *ctx, p_u32 vtor, p_u32 sp, p_u32 pc)
     RCC_D2CCIP1R = 0;
     RCC_D2CCIP2R = 0;
     RCC_D3CCIPR = 0;
-    FLASH_ACR = 0;
-    RCC_AHB3RSTR = 0xFFFFFFFFu;                   /* every peripheral back to reset state */
-    RCC_AHB1RSTR = 0xFFFFFFFFu;
-    RCC_AHB2RSTR = 0xFFFFFFFFu;
-    RCC_AHB4RSTR = 0xFFFFFFFFu;
-    RCC_APB3RSTR = 0xFFFFFFFFu;
-    RCC_APB1LRSTR = 0xFFFFFFFFu;
-    RCC_APB1HRSTR = 0xFFFFFFFFu;
-    RCC_APB2RSTR = 0xFFFFFFFFu;
-    RCC_APB4RSTR = 0xFFFFFFFFu;
+    FLASH_ACR = 0x37u;                            /* reset value: 7 wait states (SYSCLK is HSI here) */
+    RCC_AHB3RSTR = 0x00015031u;                   /* every peripheral back to reset state */
+    RCC_AHB1RSTR = 0x0A008023u;
+    RCC_AHB2RSTR = 0x00000271u;
+    RCC_AHB4RSTR = 0x032807FFu;
+    RCC_APB3RSTR = 0x00000008u;
+    RCC_APB1LRSTR = 0xE8FFC3FFu;
+    RCC_APB1HRSTR = 0x00000136u;
+    RCC_APB2RSTR = 0x31D73033u;
+    RCC_APB4RSTR = 0x0020DEAAu;
     RCC_AHB3RSTR = 0;
     RCC_AHB1RSTR = 0;
     RCC_AHB2RSTR = 0;

@@ -1,8 +1,8 @@
 /* ce_bltgeom.c - flash geometry for the bootloader (universal C). See ce_bltgeom.h for the
  * rusEFI files this follows (4185dc5, (C) rusEFI contributors, GPL v3). Deviations: rusEFI
  * has one table per ChibiOS target and computes sector numbers inside flash_int.cpp; here
- * the maps are data, and the tune location rules of the cefi platforms (the last sector;
- * on the AT32 the last 128 KB) are part of it, so the bootloader never erases the tune. */
+ * the maps are data, and the tune location rules of the cefi platforms (the F4: sector 11
+ * at 0x080E0000 on every part; the others the last sector; on the AT32 the last 128 KB) are part of it, so the bootloader never erases the tune. */
 #include <string.h>
 #include "ce_bltgeom.h"
 
@@ -34,6 +34,7 @@ int ce_bltg_init(ce_bltgeom *g, int mcu, p_u32 kb, int dual)
 {
     p_u32 b = CE_BLTG_FLASH_BASE;
     p_u32 tmin = 0;                 /* the AT32 rule: the tune is this many bytes */
+    p_u32 tfix = 0;                 /* the F4 rule: the tune is the 128 KB sector at this address */
 
     memset(g, 0, sizeof(*g));
     g->mcu = mcu;
@@ -41,9 +42,9 @@ int ce_bltg_init(ce_bltgeom *g, int mcu, p_u32 kb, int dual)
     g->loader = 32u * KB;                       /* STM32F4.ld, STM32F7.ld: 32k */
     switch (mcu) {
     case CE_BLTG_F4:
-        if (kb == 512u) {
-            f4_bank(g, b, 3u, 0u);
-        } else if (kb == 1024u) {
+        /* deviation: 512 KB parts are refused. cefi's F4 platform keeps the tune in sector 11
+           at 0x080E0000 (stm32f4/board_cfg.h), which a 512 KB part does not have */
+        if (kb == 1024u) {
             f4_bank(g, b, 7u, 0u);
         } else if (kb == 2048u) {               /* F427/429: two banks, SNB 0x10 | n in the second */
             f4_bank(g, b, 7u, 0u);
@@ -51,6 +52,7 @@ int ce_bltg_init(ce_bltgeom *g, int mcu, p_u32 kb, int dual)
         } else {
             return -1;
         }
+        tfix = 0x080E0000UL;                    /* sector 11, in bank 1 on 2 MB parts too */
         break;
     case CE_BLTG_F7:
         if (kb != 1024u && kb != 2048u)
@@ -103,7 +105,10 @@ int ce_bltg_init(ce_bltgeom *g, int mcu, p_u32 kb, int dual)
 
     /* where the tune is: cefi's platform code keeps it in the last sector (the AT32: the
        last 128 KB, whole sectors, at most half the flash) */
-    if (tmin != 0u) {
+    if (tfix != 0u) {
+        g->tune_size = 128u * KB;
+        g->tune_addr = tfix;
+    } else if (tmin != 0u) {
         if (tmin > g->size / 2u)
             return -1;
         g->tune_size = tmin;
@@ -182,8 +187,11 @@ int ce_bltg_span(const ce_bltgeom *g, p_u32 addr, p_u32 len, p_u32 *lo, p_u32 *h
 
 p_u32 ce_bltg_vtor_align(p_u32 nirq)
 {
-    p_u32 bytes = 4u * (16u + nirq), a = 128u;
+    p_u32 bytes, a = 128u;
 
+    if (nirq > 496u)                    /* absurd: no Cortex-M has more than 496 */
+        return 0;
+    bytes = 4u * (16u + nirq);
     while (a < bytes)
         a *= 2u;
     return a;
@@ -203,7 +211,13 @@ int ce_bltg_valid(const ce_bltgeom *g)
         return 0;
     if (ce_bltg_locate(g, g->app_end, &s) != 0 || s.start != g->app_end)
         return 0;
-    if (g->tune_addr + g->tune_size != g->base + g->size || g->app_end != g->tune_addr)
+    /* the tune lies inside the flash and ends at a sector border (the F4's 2 MB parts
+       keep it in the middle, in sector 11) */
+    if (g->tune_addr + g->tune_size > g->base + g->size || g->app_end != g->tune_addr)
+        return 0;
+    if (g->tune_addr + g->tune_size != g->base + g->size &&
+        (ce_bltg_locate(g, g->tune_addr + g->tune_size, &s) != 0 ||
+         s.start != g->tune_addr + g->tune_size))
         return 0;
     /* a table of 240 interrupts (the most any supported part has) needs 1 KB */
     if (g->app_base % ce_bltg_vtor_align(240u) != 0u)
@@ -222,8 +236,8 @@ static const ram_range ram_f7[] = { { 0x20000000UL, 0x20080000UL } };
 /* DTCM 128 KB, AXI SRAM 512 KB, SRAM1..3 288 KB, SRAM4 64 KB */
 static const ram_range ram_h7[] = { { 0x20000000UL, 0x20020000UL }, { 0x24000000UL, 0x24080000UL },
                                     { 0x30000000UL, 0x30048000UL }, { 0x38000000UL, 0x38010000UL } };
-/* 128 KB, up to 384 KB with the extended SRAM setting of the user system data */
-static const ram_range ram_at[] = { { 0x20000000UL, 0x20060000UL } };
+/* 128 KB, up to 512 KB with the extended SRAM setting of the user system data (EOPB0) */
+static const ram_range ram_at[] = { { 0x20000000UL, 0x20080000UL } };
 
 int ce_bltg_vt_ok(const ce_bltgeom *g, p_u32 sp, p_u32 pc)
 {

@@ -26,5 +26,5 @@ SECTIONS
     end = .;
     _end = .;
     _estack = ORIGIN(RAM) + LENGTH(RAM);
-    ASSERT(end + 4096 <= _estack, "less than 4 KB left for the stack")
+    ASSERT(_ebss + 4096 <= _estack, "less than 4 KB left for the stack")   /* _ebss: end is in SHARED here */
 }
