@@ -414,6 +414,7 @@ int main(void)
     hse = hw_clock_init();
     hw_init();
     hw_periph_init();
+    hw_board_id_detect();
     /* the stored tune, or the factory tune for this board (and the refused tune's car) */
     load = ce_cfg_load(&cfg, page, hw_tune_load(page, sizeof(page)), board_defaults);
     if (load & CE_LOAD_DEFAULTS)

@@ -1,0 +1,28 @@
+/* test_board_alphax_8chan_f7.c - the alphaX 8chan (F7, mega176) board header */
+#include "board_check7.h"
+#include "../src/boards/alphax-8chan-f7/board.h"
+#include "board_check7_post.h"
+
+void test_board_alphax_8chan_f7(void)
+{
+    static ce_cfg c;
+    static const pin outs[] = BOARD_OUTS;
+    static const board_etb etbs[] = BOARD_ETBS;
+
+    BOARD7_CHECK();
+    ce_cfg_defaults(&c);
+    BOARD_TUNE_DEFAULTS(&c);
+    /* the same 32 output numbers as the F4 build of the PCB (hellen-alphax-8chan) */
+    EQ(N7(outs), 32);
+    EQ(c.inj_pin[0], 1);
+    EQ(c.inj_pin[11], 12);
+    EQ(c.ign_pin[0], 13);
+    EQ(c.ign_pin[11], 24);
+    EQ(c.pin_mainrly, 25);
+    /* the 176-pin module has GPIOH / GPIOI pins: output 9 is PH5, ETB 2 is PI0 / PI3 / PI1 */
+    CHECK(outs[0].port == GPIOG && outs[0].bit == 7u);
+    CHECK(outs[8].port == GPIOH && outs[8].bit == 5u);
+    EQ(N7(etbs), 2);
+    CHECK(etbs[1].pwm.port == GPIOI && etbs[1].pwm.bit == 0u);
+    EQ(BOARD_STATIC_ID, 0xF000u + 11u);
+}

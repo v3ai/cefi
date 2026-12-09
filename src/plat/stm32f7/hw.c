@@ -12,6 +12,8 @@ extern ce_engine eng;      /* main.c */
 static const pin outs[] = BOARD_OUTS;               /* board outputs 1..n */
 #define N_OUTS ((int)(sizeof(outs) / sizeof(outs[0])))
 static const pin safe_low[] = BOARD_SAFE_LOW;
+static const pin safe_high[] = BOARD_SAFE_HIGH;
+static const pin p_pwr = PIN_PWR_EN;
 static const pin p_drv = PIN_DRV_EN;
 static const pin p_led[4] = { PIN_LED_RUN, PIN_LED_COMM, PIN_LED_WARN, PIN_LED_ERR };
 static const pin p_crank = PIN_CRANK, p_cam = PIN_CAM, p_vss = PIN_VSS, p_flex = PIN_FLEX;
@@ -70,13 +72,25 @@ void hw_outputs_safe(void)
         out_low(outs[i]);
     for (i = 0; i < sizeof(safe_low) / sizeof(safe_low[0]); i++)
         out_low(safe_low[i]);
-    for (i = 0; i < 4u; i++)
-        out_low(p_led[i]);
+    /* deselected SPI devices: high before the pin is an output (board_cfg.h BOARD_SAFE_HIGH) */
+    for (i = 0; i < sizeof(safe_high) / sizeof(safe_high[0]); i++) {
+        pin_write(safe_high[i], 1);
+        pin_mode(safe_high[i], 1u, 0u, 0u);
+    }
+    out_low(p_pwr);
+    /* LEDs off: low, or high on a board whose LEDs are inverted */
+    for (i = 0; i < 4u; i++) {
+        pin_write(p_led[i], BOARD_LEDS_INVERTED);
+        pin_mode(p_led[i], 1u, 0u, 0u);
+    }
 }
 
 void hw_init(void)
 {
     unsigned i;
+
+    /* peripheral power (Hellen megaEn): rusEFI turns it on at start-up (setHellenMegaEnPin) */
+    pin_write(p_pwr, 1);
 
     /* trigger and frequency inputs: plain inputs (the board conditions them) */
     pin_mode(p_crank, 0u, 0u, 0u);
@@ -340,10 +354,10 @@ void hw_drivers(int on)
 
 void hw_leds(int run, int comm, int warn, int err)
 {
-    pin_write(p_led[0], run);
-    pin_write(p_led[1], comm);
-    pin_write(p_led[2], warn);
-    pin_write(p_led[3], err);
+    pin_write(p_led[0], (run != 0) != (BOARD_LEDS_INVERTED != 0));
+    pin_write(p_led[1], (comm != 0) != (BOARD_LEDS_INVERTED != 0));
+    pin_write(p_led[2], (warn != 0) != (BOARD_LEDS_INVERTED != 0));
+    pin_write(p_led[3], (err != 0) != (BOARD_LEDS_INVERTED != 0));
 }
 
 /* --- independent watchdog: LSI ~32 kHz --- */
