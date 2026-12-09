@@ -184,7 +184,13 @@ void ce_icu_release(ce_icu_set *s, const ce_icu_pin *p)
 
 p_u32 ce_icu_stamp(p_u32 now, p_u32 cnt, p_u32 cap, p_u32 width_mask)
 {
-    return now - ((cnt - cap) & width_mask);
+    p_u32 age = (cnt - cap) & width_mask;
+
+    /* a capture newer than the counter read (age wraps to about the full width) is a
+       capture of this very tick, not one a whole timer period ago */
+    if (age > width_mask / 2u)
+        age = 0u;
+    return now - age;
 }
 
 p_u32 ce_icu_psc(p_u32 timer_clock_hz)

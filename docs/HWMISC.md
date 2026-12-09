@@ -19,7 +19,9 @@ rusEFI's `hw_layer/adc` structure without the RTOS and the driver classes:
   sampling), primed on the first sample, divider defaulting to the tune's.
 - **MCU temperature, Vref, Vbat** (`ce_adc_mcu`): the 4-sample averages and formulas of
   `stm32_adc_v2.cpp`; the F4 platform scans temperature (IN16, IN18 on the F42x/F43x) and
-  VREFINT (IN17) after the board's inputs (`BOARD_ADC_MCU`, `hw_adc_mcu()`); Vbat is not
+  VREFINT (IN17) after the board's inputs when `BOARD_ADC_MCU 1` (default 0 until an output
+  channel or DTC consumes them: the scan grows from about 74 us to about 121 us at 21 MHz;
+  read with `hw_adc_mcu()`); Vbat is not
   scanned (it shares IN18 with the temperature sensor on the F42x/F43x).
 
 The engine still reads the ten `CE_AN_*` inputs from its own scan (`hw_adc`); moving the
@@ -43,8 +45,10 @@ trigger input, only EXTI, ADC and comparator; the F407 Discovery enables it, Pro
 (`dateTimeToEpochTime`, the inverse, weekday, validity), the BCD register coding, the
 prescaler search for any 1..32768 x 1..128 clock, rusEFI's `dateToStringShort`
 ("YYMMDD_HHMMSS", valid for 2016..2030), the console date text, `date_set`'s ISO parser, and
-the backup register layout of `backup_ram.cpp`. The clock is set from TunerStudio's `Z`
-command pair `CE_CMD_RTC_HI` / `CE_CMD_RTC_LO` (upper then lower 16 bits of the Unix time).
+the backup register layout of `backup_ram.cpp`. The clock is set with the `Z` command pair `CE_CMD_RTC_HI` / `CE_CMD_RTC_LO`: bytes
+`'Z' 0x01 0x00 hi16` then `'Z' 0x01 0x01 lo16` (upper then lower 16 bits of the Unix time).
+TunerStudio's ini sends only fixed byte strings, so today only a custom client can set it;
+nothing in the firmware reads the RTC yet (no output channel, no log names).
 The date is lost with the supply; a reset RTC reads 1980-01-01, which `hw_rtc_get`
 reports as "not set".
 

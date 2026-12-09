@@ -41,6 +41,7 @@
 
 static ce_icu_set iset;
 static uint8_t iset_ready;
+static volatile uint32_t icu_lost;   /* overcaptures seen (edges lost), a diagnostic */
 static struct { ce_icu_pin p; uint8_t on; } inp[2];   /* 0 crank, 1 cam */
 
 #define TREG(base, off) REG((base) + (off))
@@ -123,30 +124,43 @@ int hw_icu_active(int input)
 void hw_icu_irq(unsigned timer)
 {
     const ce_icu_timer *t = ce_icu_timer_info(timer);
-    uint32_t base, now, cnt, sr, mask, ts[2];
+    uint32_t base, now, cnt, sr, mask, ts[2], cap[2];
     int i, have[2];
 
     if (!t)
         return;
     base = t->base;
-    now = REG(0x40000000u + T_CNT);                 /* TIM2: the engine clock */
-    cnt = REG(base + T_CNT);
-    sr = REG(base + T_SR);
     mask = t->bits32 ? 0xFFFFFFFFu : 0xFFFFu;
+    /* order matters: SR and every pending CCRx first, the counters after, back to back, so
+       that cap <= cnt always holds (a capture between the reads would make cap newer than
+       cnt and the stamp 65 ms old on a 16-bit timer). Reading CCRx clears CCxIF; only the
+       overcapture flag is cleared by hand, so an edge captured after the CCR read keeps its
+       interrupt flag and fires the handler again. */
+    sr = REG(base + T_SR);
     for (i = 0; i < 2; i++) {
-        uint32_t cap, ch;
+        uint32_t ch;
         have[i] = 0;
+        cap[i] = 0;
         ts[i] = 0;
         if (!inp[i].on || inp[i].p.timer != timer)
             continue;
         ch = inp[i].p.chan;
         if (!((sr >> ch) & 1u))
             continue;
-        cap = REG(base + T_CCR1 + 4u * (ch - 1u));  /* reading clears CCxIF */
-        REG(base + T_SR) = ~((1u << ch) | (1u << (8u + ch)));   /* and the overcapture flag */
-        ts[i] = ce_icu_stamp(now, cnt, cap, mask);
+        cap[i] = REG(base + T_CCR1 + 4u * (ch - 1u));
+        if ((sr >> (8u + ch)) & 1u) {
+            REG(base + T_SR) = ~(1u << (8u + ch));   /* CCxOF: an edge was lost */
+            icu_lost++;
+        }
         have[i] = 1;
     }
+    if (!have[0] && !have[1])
+        return;
+    now = REG(0x40000000u + T_CNT);                 /* TIM2: the engine clock */
+    cnt = REG(base + T_CNT);
+    for (i = 0; i < 2; i++)
+        if (have[i])
+            ts[i] = ce_icu_stamp(now, cnt, cap[i], mask);
     if (have[0] && have[1]) {
         if (ce_time_before(ts[0], ts[1])) {
             hw_icu_edge(0, ts[0]);
@@ -160,8 +174,7 @@ void hw_icu_irq(unsigned timer)
     } else if (have[0]) {
         hw_icu_edge(0, ts[0]);
     }
-    if (have[0] || have[1])
-        hw_timer_arm();
+    hw_timer_arm();
 }
 
 /* the timers' interrupt vectors (startup.c has them as weak defaults); TIM2's is in hw.c,

@@ -294,6 +294,10 @@ static void t_offchip(void)
     ce_adc_off_reset(&o);
     CHECK(!ce_adc_off_register(&o, CE_ADC_39, &ca, 100, 8));
     CHECK(!ce_adc_off_register(&o, CE_ADC_40, &ca, 100, 0));
+    CHECK(!ce_adc_off_register(&o, CE_ADC_40, &ca, -2, 2));       /* pin number outside 16 bit */
+    CHECK(!ce_adc_off_register(&o, CE_ADC_40, &ca, 32767, 2));
+    CHECK(ce_adc_off_register(&o, CE_ADC_40, &ca, 32760, 8));
+    ce_adc_off_reset(&o);
     CHECK(!ce_adc_off_register(&o, CE_ADC_N(41), &ca, 100, 8));
     CHECK(!ce_adc_off_register(&o, CE_ADC_ERROR, &ca, 100, 1));
     CHECK(ce_adc_off_register(&o, CE_ADC_N(44), &ca, 100, 4));
@@ -399,6 +403,12 @@ static void t_subs(void)
         slow[i] = 0;
     slow[3] = 2048;                                  /* channel 4 (PA3) */
     slow[5] = 4095;
+    {
+        float dv, dd;
+        ce_adc_hub_defaults(&dv, &dd);               /* rusEFI: adcVcc 3.0, divider 2 */
+        FNEAR(dv, 3.0f, 1e-6f);
+        FNEAR(dd, 2.0f, 1e-6f);
+    }
     ce_adc_hub_init(&h, slow, 16, 3.3f, 1.56f);      /* Proteus: adcVcc 3.3, divider 1.56 */
 
     /* adcRawValueToRawVoltage and the scaled voltage */

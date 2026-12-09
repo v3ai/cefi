@@ -123,6 +123,16 @@ int hw_rtc_set(const struct ce_datetime *dt)
     RTC_TR = tr;
     RTC_DR = dr;
     rtc_exit_mode();
+    /* the shadow registers follow 2 RTCCLK after leaving init mode: clear RSF and wait for
+       it, as hw_rtc_init does (HAL_RTC_SetTime does the same) */
+    RTC_WPR = 0xCAu;
+    RTC_WPR = 0x53u;
+    RTC_ISR &= ~ISR_RSF;
+    if (!wait_set(&RTC_ISR, ISR_RSF)) {
+        RTC_WPR = 0xFFu;
+        return 0;
+    }
+    RTC_WPR = 0xFFu;
     return 1;
 }
 

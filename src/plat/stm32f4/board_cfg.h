@@ -28,7 +28,8 @@
  *                       of EXTI (icu.c): needs the pins on a timer channel (ce_icu.c has the
  *                       table); a pin that has none stays on EXTI. BOARD_TRIG_ICU_FILTER
  *                       0..15 is the capture input filter (ICxF), default 0
- *   BOARD_ADC_MCU 0     leave the MCU temperature and Vref out of the ADC scan (default 1)
+ *   BOARD_ADC_MCU 1     add the MCU temperature and Vref to the ADC scan (default 0: no consumer yet;
+ *                       it lengthens the scan from about 74 us to about 121 us at 21 MHz)
  *   BOARD_RTC_HZ        the RTC's clock if not the 32 kHz LSI
  *   BOARD_BOR_LEVEL     0..3 (CE_BOR_*): program the brown-out reset level into the option
  *                       bytes at start-up (rusEFI does level 1); default: leave it alone

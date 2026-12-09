@@ -265,6 +265,10 @@ p_bool ce_adc_off_register(ce_adc_off *o, int base, const ce_adc_chip *chip, int
 
     if (!ce_adc_off_can_register(o, base, count))
         return P_FALSE;
+    /* the pin numbers are stored as 16 bit: refuse what would not fit (no narrowing of an
+       out-of-range int, which is implementation-defined) */
+    if (pin_base < -1 || count > 32767u || pin_base > 32767 - (int)count + 1)
+        return P_FALSE;
     slot = (unsigned)off_slot(base);
     for (i = 0; i < count; i++) {
         o->chip[slot + i] = chip;
@@ -291,6 +295,14 @@ int ce_adc_off_pin(const ce_adc_off *o, int ch)
 }
 
 /* ---- voltages ---- */
+void ce_adc_hub_defaults(float *vcc, float *divider)
+{
+    /* engine_configuration.cpp: adcVcc = 3.0 (line 544), analogInputDividerCoefficient = 2
+       (line 581); boards override both (Proteus: 3.3 V, 1.56) */
+    *vcc = 3.0f;
+    *divider = 2.0f;
+}
+
 void ce_adc_hub_init(ce_adc_hub *h, const volatile p_u16 *slow, size_t slow_count,
                      float vcc, float divider)
 {
@@ -360,7 +372,9 @@ p_bool ce_adc_scaled_volts(const ce_adc_hub *h, int ch, float *volts)
 
 int ce_adc_vref_diag(float vref, float vcc)
 {
-    /* +/-10 % (rusEFI's own TODO says that is too wide) */
+    /* +/-10 % (rusEFI's own TODO says that is too wide). Deviation: rusEFI compares in
+       double against vcc * 1.1 and 0.9; the thresholds are single precision here (float
+       rule), so a vref within about 1 ulp of a threshold may classify differently. */
     if (vref > vcc * 1.1f)
         return CE_ADC_DTC_VREF_HIGH;
     if (vref < vcc * 0.9f)

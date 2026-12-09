@@ -344,7 +344,10 @@ void hw_trigger_start(void)
        leave its line pending and fire forever */
     irq_disable();
     /* crank and cam on a timer's input capture where the board asks for it (BOARD_TRIG_ICU)
-       and the pin has a timer channel; the others on EXTI */
+       and the pin has a timer channel; the others on EXTI. Note: when only one of the two
+       is on capture, an EXTI edge is stamped with 'now' in its handler and can reach the
+       engine before an older capture of the other input; the order of the timestamps and
+       the 'cam first' tie rule are only guaranteed when both share one timer. */
     a = hw_icu_enable(0, p_crank.port, p_crank.bit) ? 0u : exti_route(p_crank, 1, 0);
     b = hw_icu_enable(1, p_cam.port, p_cam.bit) ? 0u : exti_route(p_cam, 1, a);
     c = exti_route(p_vss, 0, a | b);

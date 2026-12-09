@@ -336,6 +336,10 @@ static void t_icu(void)
     /* a 32-bit timer wrapped (36 counts old) and the engine clock wrapped with it */
     CHECK(ce_icu_stamp(10UL, 20UL, 0xFFFFFFF0UL, 0xFFFFFFFFUL) == 0xFFFFFFE6UL);
     CHECK(ce_icu_stamp(7UL, 9UL, 9UL, 0xFFFFUL) == 7UL);          /* captured this very tick */
+    /* a capture one count ahead of the counter read (overcapture while the handler ran):
+       stamped now, not 65.5 ms ago */
+    CHECK(ce_icu_stamp(1000000UL, 5000UL, 5001UL, 0xFFFFUL) == 1000000UL);
+    CHECK(ce_icu_stamp(1000000UL, 5UL, 7UL, 0xFFFFFFFFUL) == 1000000UL);
     t_mix_u32(ce_icu_stamp(1000000UL, 100UL, 65500UL, 0xFFFFUL));
     /* prescalers for 1 MHz ticks */
     EQ(ce_icu_psc(84000000UL), 83);

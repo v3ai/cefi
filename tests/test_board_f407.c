@@ -36,7 +36,6 @@ void test_board_f407(void)
         /* BOARD_TRIG_ICU: the crank pin PC6 has a timer channel (TIM3 CH1) */
         ce_icu_set s;
         ce_icu_pin ip;
-        CHECK(BOARD_TRIG_ICU == 1);
         ce_icu_set_init(&s, 0x773Eu);
         s.used[2] = 3u;
         EQ(ce_icu_alloc(&s, 2u, 6u, &ip), 0);

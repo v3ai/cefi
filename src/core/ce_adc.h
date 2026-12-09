@@ -121,6 +121,8 @@ typedef struct ce_adc_hub {
     int (*diag)(void *ctx, int ch, float volts);
     void *diag_ctx;
 } ce_adc_hub;
+/* rusEFI's defaults for the two settings: vcc 3.0 V, divider 2.0 */
+void  ce_adc_hub_defaults(float *vcc, float *divider);
 void  ce_adc_hub_init(ce_adc_hub *h, const volatile p_u16 *slow, size_t slow_count,
                       float vcc, float divider);
 /* adcRawValueToRawVoltage */
