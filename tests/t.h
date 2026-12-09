@@ -36,5 +36,7 @@ void test_stim(void);
 void test_board_miata(void);
 void test_board_proteus(void);
 void test_sens(void);
+void test_mapavg(void);
+void test_gear(void);
 
 #endif
