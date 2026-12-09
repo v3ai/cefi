@@ -20,6 +20,7 @@
 #   ./build.sh bench     instructions per trigger tooth (12 cyl COP/seq, 60-2, 8000 rpm;
 #                        cefi's decoders against rusEFI's shapes) on the Cortex-M4 in
 #                        QEMU (tools/bench.c)
+#   ./build.sh ethcheck  compile the Ethernet link (BOARD_ETH, eth.c) that no board uses yet
 #   ./build.sh ini       regenerate ini/cefi.ini from the tune layout (cc)
 #   ./build.sh tools     host tools (cc): build/msq2cefi, the rusEFI .msq importer;
 #                        build/trigdump, every trigger shape as rusEFI's triggers.txt;
@@ -352,5 +353,5 @@ case ${1:-fw} in
     tools)   tools ;;
     all)     host_test; tools_test; strict; all_boards; ethcheck; stim; stimboot; armtest ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,28p' "$0"; exit 1 ;;
+    *)       sed -n '2,29p' "$0"; exit 1 ;;
 esac

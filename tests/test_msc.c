@@ -160,7 +160,7 @@ static void test_rdisk(ce_rdisk *d)
 {
     static const char txt[] = "hello\n";
     static unsigned char big[1300], tiny[1];
-    unsigned char s[512], fat[2][512];
+    unsigned char s[512], tbuf[512], fat[2][512];
     p_u32 i, c, nfiles = 0;
     unsigned char e[32];
 
@@ -238,8 +238,8 @@ static void test_rdisk(ce_rdisk *d)
                 EQ(got, 1536);
             } else if (memcmp(e, "README  TXT", 11) == 0) {
                 EQ(p_load_u32le(e + 28), 6);
-                EQ(ce_rdisk_read(d, data0 + c - 2u, s + 256), 0);
-                CHECK(memcmp(s + 256, txt, 6) == 0);
+                EQ(ce_rdisk_read(d, data0 + c - 2u, tbuf), 0);
+                CHECK(memcmp(tbuf, txt, 6) == 0);
             } else {
                 CHECK(memcmp(e, "EMPTY      ", 11) == 0);
                 EQ(c, 0);
