@@ -46,7 +46,7 @@ int ce_at32_tune_region(const ce_at32_flash *g, p_u32 tune_bytes, p_u32 *offset)
 typedef struct {
     p_u32 ms;               /* PLL_MS 1..15: reference divider */
     p_u32 ns;               /* PLL_NS 31..500: multiplier */
-    p_u32 fp;               /* PLL_FP register value 1..5: output divider 2^fp */
+    p_u32 fp;               /* PLL_FP register value 2..5: output divider 2^fp */
     p_u32 in_hz, vco_hz, sys_hz;
     p_u32 apb_code;         /* CRM_CFG APB1DIV/APB2DIV field */
     p_u32 apb_hz;           /* PCLK1 = PCLK2 */
@@ -70,6 +70,12 @@ int ce_at32_pll_plan(p_u32 hse_hz, p_u32 want_hz, ce_at32_pll *p);
    the smallest code that keeps the ADC clock at or below max_hz (rusEFI: HCLK 288 MHz,
    36 MHz -> code 6, "DIV8"), or 0xFF if even code 15 is too fast. */
 p_u32 ce_at32_adc_div_code(p_u32 hclk_hz, p_u32 max_hz);
+
+/* Sample rate of a continuously converting ADC: the ADC clock is HCLK / (div_code + 2) and
+   one conversion takes sample_halfcycles / 2 ADC cycles (sample time + 12.5 conversion
+   cycles, in half cycles so the .5 stays integral). rusEFI: knock sampling, HCLK 288 MHz,
+   code 6, 92.5 + 12.5 = 105 cycles = 210 half cycles -> 342857 Hz. 0 if an argument is 0. */
+p_u32 ce_at32_adc_rate(p_u32 hclk_hz, p_u32 div_code, p_u32 sample_halfcycles);
 
 /* USART_BAUDR value (16x oversampling) for a baud rate, rounded; 0 if out of range */
 p_u32 ce_at32_usart_div(p_u32 pclk_hz, p_u32 baud);

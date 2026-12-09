@@ -233,8 +233,9 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
     }
     if (sub == CE_CMD_SYS) {
         switch (idx) {
-        case CE_SYS_REBOOT:
         case CE_SYS_DFU:
+            return CE_TS_RANGE;           /* AT32 boot memory jump not verified on hardware */
+        case CE_SYS_REBOOT:
             if (!engine_stopped())
                 return CE_TS_BUSY;
             sys_cmd = idx;
@@ -438,7 +439,7 @@ int main(void)
     h.burn = ts_burn;
     h.command = ts_command;
     ce_ts_init(&ts, &h);
-    usb_on = hse && !BOARD_NO_USB;        /* USB needs the crystal's accurate 48 MHz */
+    usb_on = hw_usb_clock_ok() && !BOARD_NO_USB;   /* USB needs a 48 MHz clock from the PLL */
     if (usb_on)
         usb_init();
 

@@ -1,6 +1,7 @@
 /* test_board_f407.c - the f407-discovery board header (rusEFI's Frankenso-wired
  * STM32F4DISCOVERY): factory tune and pin map */
 #include "board_check.h"
+#include "ce_engine.h"
 #include "../src/boards/f407-discovery/board.h"
 #include "board_check_post.h"
 
@@ -31,4 +32,15 @@ void test_board_f407(void)
     CHECK(outs[c.pin_fan - 1].port == GPIOE && outs[c.pin_fan - 1].bit == 5u);
     EQ(c.vbat_div, 8600);
     EQ(c.pin_tach, 0);
+    {
+        /* rusEFI DEFAULT_FRANKENSO: VBAT IN14, TPS IN2, MAP IN0, CLT IN12, IAT IN11, AFR IN13 */
+        static const int adc[] = BOARD_ADC_CH;
+        EQ(N_OF(adc), 10);
+        EQ(adc[CE_AN_VBAT], 14);
+        EQ(adc[CE_AN_TPS], 2);
+        EQ(adc[CE_AN_MAP], 0);
+        EQ(adc[CE_AN_CLT], 12);
+        EQ(adc[CE_AN_IAT], 11);
+        EQ(adc[CE_AN_AFR], 13);
+    }
 }

@@ -27,7 +27,7 @@ void Reset_Handler(void)
     /* outputs safe before anything else (they reset as inputs; the driver enable is
        pulled up on the board, so the low sides are off already) */
     hw_outputs_safe();
-    hw_dfu_check();                 /* "reboot to DFU" asked for: ST's ROM bootloader */
+    hw_dfu_check();                 /* DFU is not supported on the AT32: clears the magic */
     while (dst < &_edata)
         *dst++ = *src++;
     for (dst = &_sbss; dst < &_ebss; dst++)

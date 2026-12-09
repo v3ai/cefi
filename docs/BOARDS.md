@@ -83,8 +83,14 @@ STM32F4DISCOVERY wired as a Frankenso (rusEFI's first target). Pin map exactly a
 | 10, 11, 12 | PE4, PD7, PE5 | fuel pump, main relay, fan |
 
 Trigger PC6 (no cam input), knock PA3 (ADC3), CAN2 on PB12 (RX) / PB6 (TX), the blue LED
-PD15 as the comms LED. ADC: TPS PA2, MAP PA4, CLT PA6, IAT PA7, AFR and battery PC4 (rusEFI sets
-both to ADC 14). Battery divider 8.6. **Not yet run on a board.**
+PD15 as the comms LED. ADC, rusEFI's `DEFAULT_FRANKENSO` configuration throughout: battery
+PC4, TPS PA2, MAP PA0, CLT PC2, IAT PC1, AFR PC3; aux inputs PA1, PA4, PC5 (cefi's choice).
+The board's own `f407_discovery_DefaultConfiguration` (MAP IN4, CLT IN6, IAT IN7, AFR IN14)
+is overwritten by `applyEngineType` in rusEFI, so it is not used. Caveat: `board.mk` passes
+`$(DEFAULT_ENGINE_TYPE)` to `DDEFS`, not `$(VAR_DEF_ENGINE_TYPE)`, so a plain rusEFI build
+may come up as `MINIMAL_PINS` (no injector or ignition pins); we follow the Frankenso intent.
+rusEFI's CLT/IAT bias resistor of 2700 has no tune field in cefi. Battery divider 8.6.
+**Not yet run on a board.**
 
 ## f429-discovery and nucleo_f429 (dev boards)
 

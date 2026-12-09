@@ -4,9 +4,10 @@
  *   vtcheck limit FLASH_KB TUNE_BYTES
  *       the most code an AT32F435/437 part of FLASH_KB can hold below its tune storage
  *       (ce_at32_tune_region), printed in bytes
- *   vtcheck bin FILE NVEC RAM_BASE RAM_BYTES LIMIT_BYTES
+ *   vtcheck bin FILE NVEC RAM_BASE RAM_BYTES LIMIT_BYTES ISR_BYTES
  *       FILE (the .bin from objcopy, flash base 0x08000000) must: fit in LIMIT_BYTES; start
- *       with a vector table of 16 + NVEC words; have the initial stack pointer at the top
+ *       with a vector table of 16 + NVEC words (ISR_BYTES, the size of the
+ *       .isr_vector section taken from the ELF, must be exactly that); have the initial stack pointer at the top
  *       of RAM; every non-reserved vector a Thumb address (odd) inside the image and past
  *       the table; the reserved core vectors (7..10, 13) zero.
  * Exit 0 when everything holds, 1 with a message on the first failure. */
@@ -40,10 +41,11 @@ int main(int argc, char **argv)
         printf("%lu\n", (unsigned long)off);
         return 0;
     }
-    if (argc == 7 && strcmp(argv[1], "bin") == 0) {
+    if (argc == 8 && strcmp(argv[1], "bin") == 0) {
         FILE *f = fopen(argv[2], "rb");
         unsigned long nvec = strtoul(argv[3], NULL, 0), ram = strtoul(argv[4], NULL, 0);
         unsigned long ramsz = strtoul(argv[5], NULL, 0), limit = strtoul(argv[6], NULL, 0);
+        unsigned long isr = strtoul(argv[7], NULL, 0);
         unsigned long n, i, words, base = 0x08000000UL;
         unsigned char *buf;
 
@@ -57,6 +59,8 @@ int main(int argc, char **argv)
         if (n > limit)
             return fail("image larger than the code area", n, limit);
         words = 16UL + nvec;
+        if (isr != words * 4UL)
+            return fail("vector table section is not 16 + NVEC words", isr, words * 4UL);
         if (n < words * 4UL)
             return fail("image shorter than its vector table", n, words * 4UL);
         if (word(buf, 0) != ram + ramsz)

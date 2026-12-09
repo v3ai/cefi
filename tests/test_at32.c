@@ -183,6 +183,12 @@ void test_at32(void)
     EQ(ce_at32_adc_div_code(48000000u, 36000000u), 0);        /* DIV2 */
     EQ(ce_at32_adc_div_code(216000000u, 36000000u), 4);       /* DIV6 */
     EQ(ce_at32_adc_div_code(288000000u, 1000000u), 0xFF);
+    /* knock sampling: 36 MHz ADC clock, 92.5 + 12.5 cycles = 210 half cycles */
+    EQ(ce_at32_adc_rate(288000000u, 6u, 210u), 342857);
+    EQ(ce_at32_adc_rate(144000000u, 2u, 210u), 342857);
+    EQ(ce_at32_adc_rate(288000000u, 6u, 0u), 0);
+    EQ(ce_at32_adc_rate(0u, 6u, 210u), 0);
+    EQ(ce_at32_adc_rate(288000000u, 16u, 210u), 0);
     EQ(ce_at32_adc_div_code(288000000u, 0u), 0xFF);
 
     /* ---- USART divider: 42 MHz gives the STM32F4 code's 22.8125 (365) ---- */

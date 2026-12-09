@@ -1,9 +1,9 @@
 /* board.h - rusEFI f407-discovery: the STM32F4DISCOVERY (STM32F407VGT6, 8 MHz crystal)
  * wired as a Frankenso, rusEFI's first target. Pin map from rusEFI
  * firmware/config/boards/f407-discovery/{board_configuration.cpp,board.mk,knock_config.h}
- * and, for what the board configuration inherits, config/engines/custom_engine.cpp
- * setFrankensoConfiguration() and controllers/algo/engine_configuration.cpp
- * commonFrankensoAnalogInputs(), at 4185dc5. Where rusEFI names no pin (the auxiliary
+ * and, for what the board configuration inherits (engine type DEFAULT_FRANKENSO),
+ * config/engines/custom_engine.cpp setFrankensoConfiguration() and
+ * controllers/algo/engine_configuration.cpp commonFrankensoAnalogInputs(), at 4185dc5. Where rusEFI names no pin (the auxiliary
  * ADC inputs, VIGN) cefi's choice is said so. Not yet run on a board.
  * Included through board_cfg.h. */
 #ifndef BOARD_H
@@ -55,11 +55,20 @@
 #define PIN_LED_WARN PIN_NONE
 #define PIN_LED_ERR  PIN_NONE
 
-/* ADC1 channels in the core's CE_AN_* order, from the Frankenso defaults the Discovery
-   board configuration sets: VBAT PC4 (commonFrankensoAnalogInputs, IN14); VIGN: no rusEFI
-   input, shares the battery sense; TPS PA2 (IN2); MAP PA4 (IN4); CLT PA6 (IN6); IAT PA7
-   (IN7); AFR PC4 (IN14, as rusEFI sets it, the same as VBAT). AUX1..3 (cefi's choice):
-   PA1, PA5, PC5. */
-#define BOARD_ADC_CH { 14, 14, 2, 4, 6, 7, 14, 1, 5, 15 }
+/* ADC1 channels in the core's CE_AN_* order: rusEFI's DEFAULT_FRANKENSO configuration
+   (setFrankensoConfiguration, which board.mk's VAR_DEF_ENGINE_TYPE selects):
+   VBAT PC4 (IN14, commonFrankensoAnalogInputs); VIGN: no rusEFI input, shares the battery
+   sense; TPS PA2 (IN2); MAP PA0 (IN0); CLT PC2 (IN12); IAT PC1 (IN11); AFR PC3 (IN13).
+   AUX1..3 (cefi's choice, free Frankenso analog inputs): PA1, PA4, PC5.
+   Caveats: (1) the board's own f407_discovery_DefaultConfiguration sets MAP IN4, CLT IN6,
+   IAT IN7, AFR IN14, but rusEFI's applyEngineType runs after it, so under
+   DEFAULT_FRANKENSO those are overwritten and we follow the Frankenso values (rusEFI
+   itself keeps MAP on IN4 only under HARDWARE_CI). (2) board.mk passes
+   $(DEFAULT_ENGINE_TYPE) to DDEFS, not $(VAR_DEF_ENGINE_TYPE), so a plain rusEFI build of
+   this board may in fact come up as MINIMAL_PINS (no injector or ignition pins); this
+   header follows the intent, DEFAULT_FRANKENSO. rusEFI sets the CLT and IAT bias
+   resistors to 2700 ohm; cefi has no such tune fields, its sensor tables assume their own
+   pull-up. */
+#define BOARD_ADC_CH { 14, 14, 2, 0, 12, 11, 13, 1, 4, 15 }
 
 #endif

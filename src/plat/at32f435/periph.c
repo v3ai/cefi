@@ -97,8 +97,8 @@ uint32_t hw_din(uint32_t idle)
 /* ================================================================ knock (ADC3, DMA2 channel 2) */
 
 #define KN_MAX 1024u
-/* sample time code 5 (92.5 cycles) + 12.5 conversion cycles on the ADC clock (HCLK / 8:
-   36 MHz): 342857 Hz. The STM32F4 board code samples at 218750 Hz; the knock window
+/* sample time code 5 (92.5 cycles) + 12.5 conversion cycles = 210 half cycles on the ADC
+   clock (HCLK / 8: 36 MHz): 342857 Hz (ce_at32_adc_rate, host-tested). The STM32F4 board code samples at 218750 Hz; the knock window
    code takes the rate as an argument. */
 static uint32_t kn_fs;
 static uint16_t kn_buf[2][KN_MAX];
@@ -117,7 +117,7 @@ static void knock_init(void)
     pin_mode(p_knock, 3u, 0u, 0u);
     RCC_APB2ENR |= 1u << 10;                       /* ADC3 */
     (void)RCC_APB2ENR;
-    kn_fs = hw_sysclk_hz() / ((ce_at32_adc_div_code(hw_sysclk_hz(), 36000000u) & 0xFu) + 2u) * 2u / 105u;
+    kn_fs = ce_at32_adc_rate(hw_sysclk_hz(), ce_at32_adc_div_code(hw_sysclk_hz(), 36000000u) & 0xFu, 210u);
     ADC3_CR1 = 0;
     ADC3_CR2 = 1u;                                 /* ADON, then wait for the analog part (RDY) */
     for (ch = 0; !(ADC3_SR & ADC_SR_RDY) && ch < 100000u; ch++)
@@ -151,7 +151,11 @@ void hw_knock_window(int pos, int on)
         DMA_CNDTR(2) = KN_MAX;
         DMA_CCR(2) = (1u << 10) | (1u << 8) | (1u << 7) | 1u;   /* 16/16 bit, MINC, EN */
         ADC3_SR = 0;
-        ADC3_CR2 = 1u | (1u << 1) | (1u << 8);     /* ADON, CONT, DMA */
+        /* ADON, CONT, DMA and DDS (bit 9): the AT32 stops DMA requests at the end of a
+           sequence unless DDS is set, so a one-channel window would get one sample
+           (rusEFI's ChibiOS ADCv2 hal_adc_lld.c AT32 branch: "depth > 1 -> DDS";
+           unit_tests/at32_adc/adc_dma_contract.c) */
+        ADC3_CR2 = 1u | (1u << 1) | (1u << 8) | (1u << 9);
         ADC3_CR2 |= 1u << 30;                      /* SWSTART */
         kn_pos = pos;
         kn_active = 1;
@@ -818,16 +822,13 @@ void hw_reboot(int dfu)
         ;
 }
 
-/* from Reset_Handler, before anything is set up: jump to the ROM bootloader if asked */
+/* from Reset_Handler: no-op. A jump to the AT32F435's boot memory has not been checked
+   on hardware and rusEFI does not use its DFU start-up on the AT32 (at32_common.mk has
+   rusEfiStartup.S commented out), so main.c answers CE_SYS_DFU with an error and a stray
+   magic value is cleared and ignored. */
 void hw_dfu_check(void)
 {
-    if (dfu_magic != DFU_MAGIC)
-        return;
     dfu_magic = 0;
-    {
-        uint32_t sp = *(volatile uint32_t *)0x1FFF0000u, pc = *(volatile uint32_t *)0x1FFF0004u;
-        __asm__ volatile ("msr msp, %0\n\tbx %1" :: "r"(sp), "r"(pc));
-    }
 }
 
 /* ================================================================ set-up */

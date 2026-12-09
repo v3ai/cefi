@@ -203,7 +203,8 @@ firmware() {
     ${CROSS}size "$FW/cefi.elf"
     # the vector table: stack at the top of the 128 KB of RAM, every handler a Thumb
     # address inside the image, the image below the tune storage
-    ./build/vtcheck bin "$FW/cefi.bin" $NVEC 0x20000000 131072 "$LIMIT"
+    ISR=$(${CROSS}size -A "$FW/cefi.elf" | awk '$1 == ".isr_vector" { print $2 }')
+    ./build/vtcheck bin "$FW/cefi.bin" $NVEC 0x20000000 131072 "$LIMIT" "$ISR"
     echo "firmware: $FW/cefi.bin (board $BOARD, platform ${PLAT#src/plat/}, flash at 0x08000000)"
 }
 

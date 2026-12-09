@@ -356,7 +356,7 @@ void hw_leds(int run, int comm, int warn, int err)
     pin_write(p_led[3], BOARD_LED_ACTIVE_LOW ? !err : err);
 }
 
-/* --- independent watchdog: LSI ~32 kHz --- */
+/* --- independent watchdog: LICK ~40 kHz (the STM32's LSI is 32 kHz) --- */
 static void wdg_set(uint32_t pr, uint32_t rlr)
 {
     IWDG_KR = 0x5555u;
@@ -372,7 +372,7 @@ static void wdg_set(uint32_t pr, uint32_t rlr)
 void hw_wdg_start(void)
 {
     IWDG_KR = 0xCCCCu;
-    wdg_set(3u, 250u);                             /* /32 -> 1 kHz, 250 ms */
+    wdg_set(3u, 250u);                             /* /32 -> 1.25 kHz, ~200 ms */
 }
 
 void hw_wdg_feed(void)
@@ -534,7 +534,7 @@ int hw_tune_save(const uint8_t *page, size_t n)
     if (a + rec > tune_end) {
         /* region full: erase it, sector by sector (the CPU stalls while a bank is
            erased; the caller only burns with the engine stopped). Stretch the watchdog. */
-        wdg_set(6u, 1000u);                        /* /256 -> 125 Hz, 8 s */
+        wdg_set(6u, 1000u);                        /* /256 -> 156 Hz, ~6.4 s */
         for (i = tune_addr; ok && i < tune_end; i += fl_geom.sector)
             ok = flash_erase_sector(i);
         wdg_set(3u, 250u);

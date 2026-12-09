@@ -8,6 +8,7 @@
 
 void     hw_outputs_safe(void);       /* every output low, driver enable released */
 int      hw_clock_init(void);         /* 288 MHz; returns 0 if the crystal failed (HICK, 8 MHz) */
+int      hw_usb_clock_ok(void);       /* the 48 MHz USB clock is running (not a crystal fault) */
 uint32_t hw_sysclk_hz(void);          /* what hw_clock_init set up */
 uint32_t hw_pclk_hz(void);            /* APB1 = APB2 */
 uint32_t hw_tmrclk_hz(void);          /* timer clock */

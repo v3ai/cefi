@@ -15,7 +15,11 @@
  *    transport yet (rusEFI uses UDS over CAN, EFI_UDS); BOARD_NO_USB.
  *  - ETB: TLE9201 PWM PB14, DIR PB15, DIS inverted on PB13 (high enables the bridge); cefi
  *    has no throttle body control yet; the pins are held low (bridge disabled).
- *  - rusEFI leaves CLT, IAT, MAP and battery inputs as todo; they read PA0 here.
+ *  - rusEFI leaves CLT, IAT, MAP, AFR and battery inputs as todo; cefi reads PA0 (a
+ *    floating pin) for VBAT, VIGN, MAP, CLT, IAT and AFR. So until the board gets real
+ *    inputs the core sees an arbitrary battery voltage (dead-time correction, low-voltage
+ *    handling) and arbitrary coolant/air/MAP values; the sensor-fault checks may or may
+ *    not trip. This board is not usable for running an engine as it stands.
  * Not yet run on a board (docs/AT32F435.md). Included through board_cfg.h. */
 #ifndef BOARD_H
 #define BOARD_H
@@ -65,7 +69,7 @@
 /* ADC1 channels in the core's CE_AN_* order. rusEFI: TPS1 EFI_ADC_12 / 13 (PC2 / PC3),
    pedal EFI_ADC_10 / 11 (PC0 / PC1); CLT and IAT are on ADC3 (PF5, PF6, not scanned by
    cefi), MAP, VBAT and the divider are todo in rusEFI. VBAT, VIGN, MAP, CLT, IAT, AFR:
-   placeholder PA0. TPS PC2; AUX1 PC3 (TPS 2), AUX2 PC0 and AUX3 PC1 (pedal). */
+   placeholder PA0 (floating; see the header comment for the effect). TPS PC2; AUX1 PC3 (TPS 2), AUX2 PC0 and AUX3 PC1 (pedal). */
 #define BOARD_ADC_CH { 0, 0, 12, 0, 0, 0, 0, 13, 10, 11 }
 
 #endif

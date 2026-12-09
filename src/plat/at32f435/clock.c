@@ -17,6 +17,7 @@
 #include "ce_at32.h"
 
 static ce_at32_pll plan;
+static int usb_ok;
 static uint32_t sys_hz = 8000000u, pclk_hz = 8000000u, tmr_hz = 8000000u;
 
 int hw_clock_init(void)
@@ -61,14 +62,16 @@ int hw_clock_init(void)
         if (((RCC_CFGR >> 2) & 3u) != 2u) {
             hse = 0;
             sys_hz = pclk_hz = tmr_hz = 8000000u;
+            /* still on HICK: undo the /2 dividers so PCLK is the 8 MHz reported */
+            RCC_CFGR &= ~((7u << 10) | (7u << 13));
         } else {
             sys_hz = plan.sys_hz;
             pclk_hz = plan.apb_hz;
             tmr_hz = plan.tmr_hz;
-            if (plan.usb_div != 0xFFu)             /* PLL clock to 48 MHz (bit 13 = 0: PLL) */
+            if (plan.usb_div != 0xFFu) {           /* PLL clock to 48 MHz */
                 RCC_MISC2 = (RCC_MISC2 & ~(0xFu << 12)) | (plan.usb_div << 12);
-            else
-                hse = 0;                           /* no 48 MHz: the caller leaves USB off */
+                usb_ok = 1;
+            }                                      /* else no 48 MHz: USB off, not a crystal fault */
         }
     }
     /* cefi uses no 32 kHz crystal, and on some boards PC14 is an output: an LSE left on
@@ -76,6 +79,11 @@ int hw_clock_init(void)
     PWR_CR |= 1u << 8;                             /* DBP: backup domain write access */
     RCC_BDCR &= ~1u;                               /* LEXTEN = 0 */
     return hse;
+}
+
+int hw_usb_clock_ok(void)
+{
+    return usb_ok;
 }
 
 unsigned hw_hse_mhz(void)

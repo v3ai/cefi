@@ -177,7 +177,9 @@ int ce_at32_pll_plan(p_u32 hse_hz, p_u32 want_hz, ce_at32_pll *p)
             vco = in * ns;
             if (vco < 500000000u)
                 continue;
-            for (fp = 1u; fp <= 5u; fp++) {
+            /* Artery allows PLL_FP /2 (fp 1) too, but ChibiOS's AT32 hal_lld_type1.h
+               accepts only /4, /8, /16, /32: deviation kept to what rusEFI's tree uses */
+            for (fp = 2u; fp <= 5u; fp++) {
                 sys = vco >> fp;
                 if (sys < 16000000u || sys > CE_AT32_SYSCLK_MAX)
                     continue;
@@ -225,6 +227,13 @@ int ce_at32_pll_plan(p_u32 hse_hz, p_u32 want_hz, ce_at32_pll *p)
         p->usb_hz = 0u;
     }
     return 0;
+}
+
+p_u32 ce_at32_adc_rate(p_u32 hclk_hz, p_u32 div_code, p_u32 sample_halfcycles)
+{
+    if (hclk_hz == 0u || sample_halfcycles == 0u || div_code > 15u)
+        return 0u;
+    return hclk_hz / (div_code + 2u) * 2u / sample_halfcycles;
 }
 
 p_u32 ce_at32_adc_div_code(p_u32 hclk_hz, p_u32 max_hz)
