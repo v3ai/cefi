@@ -395,6 +395,7 @@ static void tick_1ms(void)
         comm_blink--;
     if (sys_cmd && !ce_time_before(ms_now, sys_at)) {
         log_close();
+        hw_fault_note_reboot(sys_cmd == CE_SYS_DFU);
         hw_reboot(sys_cmd == CE_SYS_DFU);
     }
     hw_wdg_feed();
@@ -412,6 +413,7 @@ int main(void)
     int hse, load;
 
     hse = hw_clock_init();
+    (void)hw_fault_init(0);          /* the last fault, if any, is now in hw_fault_state()->last */
     hw_init();
     hw_periph_init();
     /* the stored tune, or the factory tune for this board (and the refused tune's car) */

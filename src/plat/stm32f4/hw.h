@@ -27,6 +27,11 @@ void     hw_drivers(int on);           /* the low-side drivers' shared enable */
 void     hw_leds(int run, int comm, int warn, int err);
 void     hw_wdg_start(void);
 void     hw_wdg_feed(void);
+/* fault.c: the fault record in backup SRAM (src/core/ce_err.c) */
+struct ce_err;
+const struct ce_err *hw_fault_init(int rethrow_hard_fault);   /* at boot: read, clear, count */
+struct ce_err *hw_fault_state(void);
+void     hw_fault_note_reboot(int dfu);   /* just before a deliberate reset */
 /* periph.c */
 #include "ce_can.h"
 void     hw_periph_init(void);

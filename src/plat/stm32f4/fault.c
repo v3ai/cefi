@@ -1,0 +1,102 @@
+/* fault.c - the fault record in backup SRAM (platform code). The logic is src/core/ce_err.c,
+ * translated from rusEFI error_handling.cpp and main_hardfault.c (4185dc5): the handlers
+ * stamp the record, every output goes off, the MCU resets; the next boot (hw_fault_init)
+ * copies the record out, clears it and counts the boot, and ce_err_report() prints it.
+ *
+ * Backup SRAM is 4 kB at 0x40024000; it keeps its contents over resets, and over power-off
+ * with a battery on VBAT. The vectors of HardFault, MemManage, BusFault and UsageFault in
+ * startup.c point here (weak aliases of Default_Handler there, so the stim firmware that
+ * does not link this file is unchanged). */
+#include "stm32f4.h"
+#include "hw.h"
+#include "ce_err.h"
+
+#define BKPSRAM_BASE   0x40024000u
+#define RCC_BKPSRAMEN  (1u << 18)           /* RCC_AHB1ENR */
+#define PWR_CSR        REG(0x40007004u)
+#define PWR_CSR_BRE    (1u << 9)            /* backup regulator: keeps the SRAM on VBAT */
+#define PWR_CSR_BRR    (1u << 3)
+#define RCC_CSR_RMVF   (1u << 24)
+#define SCB_CFSR       REG(0xE000ED28u)
+#define SCB_MMFAR      REG(0xE000ED34u)
+#define SCB_BFAR       REG(0xE000ED38u)
+
+typedef char fault_record_fits[sizeof(ce_err_backup) <= 4096u ? 1 : -1];  /* must fit the backup SRAM */
+
+static ce_err g_err;
+static ce_err_backup *backup(void)
+{
+    return (ce_err_backup *)(uintptr_t)BKPSRAM_BASE;
+}
+
+static void shutdown_outputs(void *ctx)
+{
+    (void)ctx;
+    hw_outputs_safe();                      /* criticalShutdown: drivers off, outputs low */
+}
+
+/* the reset flags, then clear them so the next reset reads its own (rusEFI readMCUResetCause) */
+static uint32_t take_reset_flags(void)
+{
+    uint32_t csr = RCC_CSR;
+    RCC_CSR |= RCC_CSR_RMVF;
+    return csr;
+}
+
+const ce_err *hw_fault_init(int rethrow_hard_fault)
+{
+    uint32_t csr = take_reset_flags();
+    uint32_t n;
+    RCC_AHB1ENR |= RCC_BKPSRAMEN;
+    PWR_CR |= 1u << 8;                      /* DBP: write access to the backup domain */
+    PWR_CSR |= PWR_CSR_BRE;
+    for (n = 0; !(PWR_CSR & PWR_CSR_BRR) && n < 100000u; n++)
+        ;
+    ce_err_clear(&g_err, backup());
+    g_err.shutdown = shutdown_outputs;
+    ce_err_init(&g_err, backup(), ce_err_reset_cause(csr), rethrow_hard_fault ? 1 : 0);
+    return &g_err;
+}
+
+ce_err *hw_fault_state(void)
+{
+    return &g_err;
+}
+
+/* logDeliberateReboot: call just before a commanded reset or the jump to DFU */
+void hw_fault_note_reboot(int dfu)
+{
+    ce_err_log_reboot(backup(), dfu ? CE_REBOOT_DFU : CE_REBOOT_COMMAND);
+}
+
+/* The common part, on the stacked frame: evidence first, then outputs off and reset. The
+   MPU does not exist on the F4, so rusEFI's mpuDisable() has no counterpart. */
+void hw_fault_c(uint32_t *sp)
+{
+    uint32_t ipsr, addr;
+    __asm__ volatile ("mrs %0, ipsr" : "=r" (ipsr));
+    ipsr &= 0x1FFu;
+    addr = ipsr == 4u ? SCB_MMFAR : (ipsr == 5u || ipsr == 3u ? SCB_BFAR : 0u);
+    ce_err_log_hard_fault(backup(), ipsr, addr, sp, (uint32_t)(uintptr_t)sp, SCB_CFSR);
+    hw_outputs_safe();
+    SCB_AIRCR = 0x05FA0004u;                /* SYSRESETREQ */
+    for (;;)
+        ;
+}
+
+/* pick the stack the fault came from (EXC_RETURN bit 2: PSP or MSP) and hand it over */
+#define FAULT_TRAMPOLINE(name)                                                   \
+    void name(void) __attribute__((naked));                                      \
+    void name(void)                                                              \
+    {                                                                            \
+        __asm__ volatile ("tst lr, #4\n\t"                                       \
+                          "ite eq\n\t"                                           \
+                          "mrseq r0, msp\n\t"                                    \
+                          "mrsne r0, psp\n\t"                                    \
+                          "b hw_fault_c\n\t");                                   \
+    }
+
+FAULT_TRAMPOLINE(HardFault_Handler)
+FAULT_TRAMPOLINE(MemManage_Handler)
+FAULT_TRAMPOLINE(BusFault_Handler)
+FAULT_TRAMPOLINE(UsageFault_Handler)
