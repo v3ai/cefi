@@ -2143,8 +2143,10 @@ static const unmapped not_carried[] = {
 
 /* ================================================================ page 3 */
 
-/* rusEFI keeps the Lua script text in one string constant (luaScript, up to 8000 bytes, on
-   its own TunerStudio page); cefi keeps it as page 3, a zero-terminated text. A pair of
+/* rusEFI keeps the Lua script text in one string constant (luaScript, 8000 bytes in the default
+   config, up to 48000 on some boards, on its own TunerStudio page); cefi keeps it as page 3, a
+   zero-terminated text of up to CE_PAGE3_SIZE - 1 bytes. A longer script is cut at the last line
+   break that fits and the report says so (or page 3 stays empty when there is none). A pair of
    quotes around the whole text is dropped. */
 static void map_lua_script(void)
 {
@@ -2162,9 +2164,20 @@ static void map_lua_script(void)
         t++;
         n -= 2;
     }
-    if (n > 8000) {
-        rpt(&r_notes, "luaScript: %lu bytes, only the first 8000 (rusEFI's limit) kept on page 3", (unsigned long)n);
-        n = 8000;
+    if (n > (size_t)CE_PAGE3_SIZE - 1) {
+        /* too long: keep whole lines only (a cut in a statement would not compile) */
+        size_t m = (size_t)CE_PAGE3_SIZE - 1;
+
+        while (m > 0 && t[m] != '\n')
+            m--;
+        if (m == 0) {
+            rpt(&r_notes, "luaScript: %lu bytes, longer than page 3 (%d) and no line break to cut at: page 3 left empty",
+                (unsigned long)n, CE_PAGE3_SIZE - 1);
+            return;
+        }
+        rpt(&r_notes, "luaScript: %lu bytes, longer than page 3 (%d): cut at a line end (%lu bytes kept), the rest is missing",
+            (unsigned long)n, CE_PAGE3_SIZE - 1, (unsigned long)m);
+        n = m;
     }
     memcpy(page3, t, n);
     page3[n] = 0;

@@ -367,7 +367,7 @@ eq "ini pageChunkWrite" "$(sed -n 's/^   pageChunkWrite *= *//p' ini/cefi.ini)" 
 eq "ini burnCommand" "$(sed -n 's/^   burnCommand *= *//p' ini/cefi.ini)" '"B%2i", "B%2i", "B%2i"'
 eq "ini crc32CheckCommand" "$(sed -n 's/^   crc32CheckCommand *= *//p' ini/cefi.ini)" '"k%2i%2o%2c", "k%2i%2o%2c", "k%2i%2o%2c"'
 eq "ini pages" "$(grep -c '^page = ' ini/cefi.ini)" 3
-eq "ini page 3 is the Lua script" "$(sed -n '/^page = 3/,/^\[/p' ini/cefi.ini | grep -c '^   luaScript  *= string, ASCII, 0, 8192')" 1
+eq "ini page 3 is the Lua script" "$(sed -n '/^page = 3/,/^\[/p' ini/cefi.ini | grep -c '^   luaScript  *= string, ASCII, 0, 8191')" 1
 eq "ini ochBlockSize" "$(sed -n 's/^   ochBlockSize *= *//p' ini/cefi.ini)" 1024
 eq "ini page 2 field" "$(sed -n '/^page = 2/,/^\[/p' ini/cefi.ini | grep -c '^   demo_gain  *= scalar, S16, 8064,')" 1
 eq "ini page 2 dialog" "$(grep -c '^   dialog = setP2sys' ini/cefi.ini)" 1
@@ -423,6 +423,29 @@ eq "lua page 3" "$(sed -n '/<page number="2"/,/<\/page>/p' $T/lua.out | grep -c 
 eq "lua entity" "$(grep -c "if 1 &lt; 2 then print('x') end" $T/lua.out)" 1
 report_has lua "$T/lua.rep" 'luaScript.*page 3'
 eq "lua default empty" "$(grep -c 'name="luaScript"></constant>' $T/p2.out)" 1
+
+# a script longer than page 3 (8191 bytes) is cut at a line end; one without a line break is refused
+{
+    printf '<msq><page><constant name="luaScript">'
+    i=0
+    while [ $i -lt 600 ]; do printf 'local aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa = %d\n' $i; i=$((i + 1)); done
+    printf '</constant></page></msq>\n'
+} > $T/lualong.msq
+run $T/lualong.msq $T/lualong.out $T/lualong.rep
+eq "lua long status" "$rc" 0
+report_has lualong "$T/lualong.rep" 'luaScript.*cut at a line end'
+ll=$(sed -n '/<page number="2"/,/<\/page>/p' $T/lualong.out | grep -c '^local a* = [0-9]*$')
+eq "lua long kept whole lines" "$((ll > 100 && ll < 600))" 1
+eq "lua long cut line is whole" "$(sed -n '/<page number="2"/,/<\/page>/p' $T/lualong.out | grep -c '^local a* = [0-9]*</constant>$')" 1
+{
+    printf '<msq><page><constant name="luaScript">'
+    i=0
+    while [ $i -lt 9000 ]; do printf 'x'; i=$((i + 1)); done
+    printf '</constant></page></msq>\n'
+} > $T/lualong2.msq
+run $T/lualong2.msq $T/lualong2.out $T/lualong2.rep
+report_has lualong2 "$T/lualong2.rep" 'page 3 left empty'
+eq "lua long2 empty" "$(grep -c 'name="luaScript"></constant>' $T/lualong2.out)" 1
 
 # the output never overwrites the input
 cp $FIX $T/same.msq

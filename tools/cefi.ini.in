@@ -41,7 +41,7 @@ page = 2
 @CONSTANTS2@
 
 page = 3
-   luaScript         = string, ASCII, 0, @PAGESIZE3@
+   luaScript         = string, ASCII, 0, @LUASIZE@
 
 [OutputChannels]
    ochGetCommand = "O%2o%2c"

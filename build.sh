@@ -167,6 +167,25 @@ firmware() {
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
         -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
         "$FW"/*.o -o "$FW/cefi.elf"
+    # The Lua port's firmware (48 KB stack reserve, 6880 bytes more SRAM bss, a 32 KB heap in
+    # the CCM beside pages 2 and 3) must still link: link this firmware once more with those
+    # as stand-ins (docs/TUNE_LAYOUT.md, "RAM"). Needs the "less than the stack reserve"
+    # ASSERT and the 64 KB CCM region of the linker script to hold.
+    mkdir -p "$FW/budget"
+    cat > "$FW/budget/lua_standin.c" <<'EOF'
+unsigned char lua_standin_sram[6880];
+unsigned char lua_standin_heap[32768] __attribute__((section(".ccm"), aligned(8)));
+EOF
+    # shellcheck disable=SC2086
+    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/budget/lua_standin.c" -o "$FW/budget/lua_standin.o"
+    # shellcheck disable=SC2086
+    ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
+        -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,--defsym=ce_stack_min=49152 \
+        -Wl,-u,lua_standin_sram -Wl,-u,lua_standin_heap \
+        "$FW"/*.o "$FW/budget/lua_standin.o" -o "$FW/budget/lua_budget.elf" || {
+        echo "build.sh: the firmware does not fit with the Lua port's RAM (docs/TUNE_LAYOUT.md)" >&2
+        exit 1
+    }
     # startup.c gives these handlers weak defaults (the stim firmware needs none of
     # them); the engine firmware must define each, or an edge would hang it there
     dh=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "Default_Handler" { print $1 }')
@@ -265,7 +284,7 @@ stimboot() {
     st=$(${CROSS}nm $elf | awk '$3 == "st" { print $1 }')
     lo=$(${CROSS}nm $elf | awk '$3 == "main" { print $1 }')
     hi=$(${CROSS}nm $elf | awk '$3 == "Default_Handler" { print $1 }')
-    out=$( (sleep 2; echo "xp /32wx 0x$st"; echo "info registers"; echo quit) |
+    out=$( (sleep ${STIMBOOT_WAIT:-2}; echo "xp /32wx 0x$st"; echo "info registers"; echo quit) |
         timeout 30 qemu-system-arm -M netduinoplus2 -kernel $elf -nographic -serial none \
             -monitor stdio 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' ) || true
     echo "$out" | grep -a '^0000' | tail -8

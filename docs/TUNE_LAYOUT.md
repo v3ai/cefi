@@ -7,11 +7,11 @@ own, `page5_s`, so it does not eat the main page's budget).
 
 | | Page 1 | Page 2 | Page 3 |
 |---|---|---|---|
-| Holds | the original tune | every new setting and table | the Lua script text (zero-terminated; rusEFI allows 8000 bytes) |
-| Declared in | `src/core/ce_cfg.h` (`CE_CFG_SCALARS`, `CE_CFG_ARRAYS`) | `src/core/ce_p2_<area>.h`, joined by `src/core/ce_cfg2.h` | no fields: one string, `luaScript` (in `cefi.ini.in`) |
+| Holds | the original tune | every new setting and table | the Lua script text (zero-terminated; rusEFI allows 8000 bytes by default, boards up to 48000) |
+| Declared in | `src/core/ce_cfg.h` (`CE_CFG_SCALARS`, `CE_CFG_ARRAYS`) | `src/core/ce_p2_<area>.h`, joined by `src/core/ce_cfg2.h` | no fields: one string, `luaScript` of `CE_PAGE3_SIZE - 1` = 8191 bytes (`@LUASIZE@` in `cefi.ini.in`) |
 | Size | 4096 bytes (`CE_PAGE_SIZE`), **full** | 20480 bytes (`CE_PAGE2_SIZE`) | 8192 bytes (`CE_PAGE3_SIZE`) |
 | Layout number | `CE_CFG_LAYOUT`, field `tune_layout` at 4092 | `CE_CFG2_LAYOUT`, field `tune2_layout` at 8190 | none (text) |
-| In RAM | `ce_cfg` members and the page buffer | `ce_cfg` members and the page buffer | the page buffer only (the Lua port reads the text from it) |
+| In RAM | `ce_cfg` members and the page buffer (SRAM) | `ce_cfg` members and the page buffer (CCM) | the page buffer only, in the CCM (the Lua port reads the text from it) |
 | TunerStudio | `page = 1` (wire id bytes `00 00` = 0x0000) | `page = 2` (`00 01` = 0x0100) | `page = 3` (`00 02` = 0x0200) |
 | Flash record | magic `CEFI`, 4096 bytes | magic `CEF2`, trailing zeros trimmed | magic `CEF3`, trailing zeros trimmed |
 | msq2cefi | the `.msq` page 0 | the `.msq` page 1 | the `.msq` page 2: constant `luaScript` |
@@ -33,8 +33,10 @@ curves about 2 KB, the Lua script 8000 bytes.
 - **Page 3 is the Lua script, 8192 bytes** (`CE_PAGE3_SIZE`), not a field of `ce_cfg`: 8000 bytes
   of text in each of the two `ce_cfg` copies would waste 16 KB, and the Lua port wants the text
   as one string in one place anyway. It is a plain byte buffer (`page3` in `main.c`) the port
-  reads. The last byte is forced to 0 after every TunerStudio write, so the text is always
-  terminated. rusEFI made the same split (`config_page_5.txt`, `luaScript` on its own page).
+  reads. The `.ini` string is `CE_PAGE3_SIZE - 1` bytes, so TunerStudio never writes the last
+  byte: it stays the terminator (zeroed at start-up), TunerStudio's copy and the controller's
+  agree (same CRC), and no write hook is needed. `msq2cefi` keeps up to 8191 bytes of script, cut
+  at the last line end if longer, and reports it. rusEFI made the same split (`config_page_5.txt`, `luaScript` on its own page).
 - Flash: the tune log is one 128 KB sector (`src/plat/stm32f4`, `ce_store.c`). A record is
   `12 + n` bytes: page 1 is 4108. Pages 2 and 3 are stored **without their trailing zero
   words** (`ce_store_trim`; a shorter record reads back zero-filled, as `ce_store_load` always
@@ -45,19 +47,39 @@ curves about 2 KB, the Lua script 8000 bytes.
   is erased (1-2 s with the CPU stalled, engine stopped) and the other two pages are written
   again from RAM: worst case 4108 + 20492 + 8204 = 32.8 KB, so the sector still holds about
   three full rewrites of everything. Erase wear is no concern (10,000 cycles guaranteed).
-- RAM (STM32F405: 128 KB SRAM + 64 KB CCM). Measured on `miata-ecus` at the layout change:
-  bss 77660 bytes (was about 57 KB: +12 KB for page 2's buffer, +8 KB for page 3's). The
-  `ce_cfg` members of a field cost only when the field is declared, twice (`cfg` and `cand`;
-  `cand` doubles as the load-time scratch tune). Worst case with every area written and the
-  Lua port in: `ce_cfg` 4 KB + about 14 KB of page-2 members = 18 KB, so `cfg` + `cand` 36 KB;
-  page buffers 4 + 20 + 8 = 32 KB; engine about 25 KB; drivers, logger, SD and the rest about
-  20 KB: 113 KB of the 128 KB SRAM, which leaves no room for a Lua heap of 32-48 KB.
-  **The CCM takes the CPU-only memory** (it cannot be DMA'd, and the interrupt and DMA code
-  touch none of these): `cand` (18 KB) and the three page buffers (32 KB) are 50 KB, so SRAM
-  falls to about 63 KB plus the Lua heap (48 KB), 111 KB. Moving them is a linker section
-  (`.ccm`, NOLOAD, zeroed at start-up) and `__attribute__((section(".ccm")))` on `cand`,
-  `page`, `page2`, `page3` in `main.c`; it is **not done yet**, because nothing needs it until
-  the Lua port brings its heap. The linker's 4 KB stack check stays.
+- RAM (STM32F405: 128 KB SRAM + 64 KB CCM). The numbers come from the port branches' own
+  builds (port-lua dc89f36, `LUA_FW=1`), not from guesses: the Lua firmware has a **48 KB heap in
+  the CCM** (`.ccm` section, `LUA_HEAP` 49152), asks the linker for a **48 KB stack reserve in
+  SRAM** (`--defsym=ce_stack_min=49152`: Lua's parser and GC recurse on the main stack) and
+  uses about **6880 bytes more SRAM bss** (miata-ecus-lua 53316 against 46436 on its base).
+  Page 2 and 3 buffers do not fit beside that in SRAM, so this layout does the following.
+  - `page2` (20 KB) and `page3` (8 KB) are in the CCM (`stm32f405vg.ld` has the `CCM` region and
+    the `.ccm` NOLOAD section, the same lines as port-lua's; `main.c` marks the two buffers
+    `__attribute__((section(".ccm")))` and clears them at start-up, because NOLOAD is not
+    zeroed). They are CPU-only (the tuner link, flash programming and the decoder read them;
+    no DMA or interrupt does), which is what the CCM allows.
+  - **The Lua heap is capped at 32 KB (`LUA_HEAP=32768`) when the Lua port is merged**: the CCM
+    is 64 KB, the pages take 28 KB, and 36 KB is left (port-lua's default of 49152 fails to link:
+    "region CCM overflowed"). 32-36 KB is inside the 32-48 KB the Lua port was planned for.
+    The merge must change `LUA_HEAP`'s default in `build.sh` and port-lua's docs.
+  - SRAM today (miata-ecus, measured): 48996 bytes to `end` (bss 77660 minus the 28672 in the
+    CCM, plus data). With the Lua port: 48996 + 6880 + 49152 (stack) = **105028**, leaving
+    **26044 bytes** of the 131072 for growth of `cfg` and `cand` (the two decoded copies;
+    `cand` doubles as the load-time scratch tune), 13022 each. `sizeof(ce_cfg)` is 3932 now,
+    so each page-2 field that is declared adds its bytes twice. The ceiling is
+    `CE_CFG_MAX_BYTES` = 16900 (`ce_cfg2.h`): a test fails when the page-2 members of the
+    ports push `ce_cfg` past it. With 20480 bytes in page 2 and some of it ranges that stay
+    undeclared (the spare area, space between fields), that is enough; if an area really needs
+    more, the next lever is `cand` into the 8 KB (not enough alone) or a smaller Lua stack
+    reserve, not another page-2 buffer in SRAM.
+  - CCM: 28 KB (pages 2 and 3) + 32 KB (Lua heap) = 60 KB of 64 KB. Page 1 (4 KB) stays in
+    SRAM; the 4 KB left in the CCM is the last reserve.
+  - It is checked: `./build.sh fw` links every firmware a second time with
+    `--defsym=ce_stack_min=49152`, a 6880-byte bss stand-in and a 32 KB `.ccm` heap stand-in
+    (`build/fw/<board>/budget/`), and fails if that does not fit.
+  - Worst case, everything declared: `cfg` + `cand` at `CE_CFG_MAX_BYTES` is 33.8 KB, so SRAM
+    is 48996 - 2 x 3932 + 33800 + 6880 + 49152 = 130964 of 131072: it links, with 108 bytes to
+    spare. That is the ceiling, so `CE_CFG_MAX_BYTES` is not raised casually.
 - A bigger page 2 is a one-number change (`CE_PAGE2_SIZE`) and needs no layout bump: a stored page
   2 that is shorter reads with the rest zero. The `spare` area is the headroom: 1024 bytes
   unassigned. Another 4096 bytes beyond it costs 4 KB of RAM.
@@ -78,6 +100,17 @@ to the area's lists, inside the area's byte range. Offsets are relative to the s
   `X(name, type, offset, rows, cols, "units", "scale", "lo", "hi", digits)`. Types `U08 S08 U16 S16
   U32`; 16- and 32-bit fields are aligned. A non-empty option list makes the field a list.
   A table's values are stored row by row. Field names are unique over both pages.
+- **No float type: fields are scaled integers.** rusEFI's float settings (ETB PID gains, Lua
+  script tables and curves, the AEM alpha, bias curves) are stored as `S16` / `U16` / `U32`
+  with a scale chosen per field, `scale` being the real value of one count (`"0.01"`, `"0.0001"`,
+  `"0.1"`): the engine code reads `c->field * scale` in single precision, as page 1 does. Pick the
+  scale so the range of `lo`..`hi` fits the type with the resolution the feature needs (a gain of
+  0..655 with 0.01 is a `U16`; a ratio that needs 7 digits is a `U32` with scale `1e-6`). The
+  area sizes in the table below were counted with 2 bytes (`S16`) per float, 4 where a `U32` is
+  needed; `msq2cefi` divides by the scale on import. No `F32` type is planned: it would need a
+  decoder, `mkini` and `msq2cefi` change, and a float member is not portable to a stored
+  record on a platform with another float format. A script table that must keep a full float
+  can be two `S16` (integer and fraction) or a `U32` fixed point.
 - The field becomes a `ce_cfg` member, is decoded and encoded little-endian at its offset, is
   range-checked against `lo`/`hi` by `ce_cfg_check`, and appears in `ce_cfg_fields` (with `page` = 1),
   the `.ini` (`./build.sh ini`: constants in `page = 2`, and a dialog `setP2<area>` for the
@@ -172,6 +205,18 @@ them only if they are adjacent, otherwise add a `<area>2` area as `ign2` / `idle
 do), or grow `CE_PAGE2_SIZE` and put the new bytes at the end of the page (do not move another
 area's range). Adding an area: copy a `ce_p2_<area>.[ch]` skeleton, add it to `ce_cfg2.h` (the
 include, the three lists, `CE_P2_NAREAS`) and `ce_cfg2.c` (`ce_p2_areas`, defaults, check, och).
+
+## Platform ports (F7, H7, others)
+
+`ce_store_save` and `hw_tune_save` read `pages[]` and `sizes[]` for **all `CE_STORE_NPAGES`
+(3) pages**: a platform whose `main.c` still has two-element arrays reads past their end
+(undefined behaviour no compiler reports). On the stm32f7 and stm32h7 / stm32common branches,
+when they gain page 2: declare `page2` and `page3`, load them with `hw_tune_load(1, ...)` and
+`(2, ...)`, declare `pages[CE_STORE_NPAGES]` and `sizes[CE_STORE_NPAGES]` (as the F4 `main.c`
+does), fill the page 3 handle of `ce_ts_hooks` (`h.page[2]`, `h.page_size[2]`), zero the buffers
+at start-up (`ce_store_trim` for the page 2 and 3 sizes), and keep the `ce_cfg2_decode` /
+`ce_cfg_check` pair in the burn hook. The F7 and H7 have far more RAM (the H7's TCM and AXI),
+so the CCM placement is F4-only: there the buffers are ordinary statics.
 
 ## Storage and the protocol, briefly
 

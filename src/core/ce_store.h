@@ -57,6 +57,9 @@ size_t ce_store_free(const unsigned char *img, size_t size);
    write the other page first, then this one. Returns 1 if the record is stored and
    valid. A failed erase or program returns 0 (the older records may be gone after an
    erase).
+   pages[] and sizes[] must each have CE_STORE_NPAGES entries (all of them are read, also
+   for the pages not being saved): a platform still passing two-element arrays reads past
+   their end.
    Note for the caller: the other pages are rewritten from pages[], the caller's RAM
    copies, not from flash (flash is gone after the erase). Edits in that buffer that were
    never burned are therefore burned along with it, so pass a copy that holds what you

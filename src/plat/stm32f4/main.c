@@ -21,8 +21,12 @@ ce_engine eng;                      /* shared with the interrupt handlers in hw.
 static ce_cfg cfg;                  /* the tune the engine runs on */
 static ce_cfg cand;                 /* an edited tune being checked */
 static unsigned char page[CE_PAGE_SIZE];     /* tune page 1 */
-static unsigned char page2[CE_PAGE2_SIZE];   /* tune page 2 */
-static unsigned char page3[CE_PAGE3_SIZE];   /* tune page 3: the Lua script text (zero-terminated) */
+/* Pages 2 and 3 (28 KB) live in the CCM RAM (stm32f405vg.ld, section .ccm: no DMA, nothing in
+   an interrupt or DMA touches them), which leaves SRAM for the Lua port's 48 KB stack reserve.
+   Not zeroed by the start-up code: main() clears them. docs/TUNE_LAYOUT.md has the budget. */
+#define CCM __attribute__((section(".ccm")))
+static unsigned char page2[CE_PAGE2_SIZE] CCM;   /* tune page 2 */
+static unsigned char page3[CE_PAGE3_SIZE] CCM;   /* tune page 3: the Lua script text */
 static ce_ts ts;
 static ce_can can;
 static ce_log logger;
@@ -54,8 +58,8 @@ static void ts_changed(void *ctx, int pg, size_t off, size_t n)
     (void)n;
     if (pg < 2)
         page_dirty = 1;
-    else
-        page3[sizeof(page3) - 1] = 0;     /* page 3 (the Lua script) is not a ce_cfg page */
+    /* page 3 (the Lua script) is not a ce_cfg page; its text is terminated where the Lua
+       port reads it (the .ini string is one byte shorter than the page) */
 }
 
 /* stopped, and no output pulse (a bench test, a priming squirt) still to end */
@@ -68,8 +72,8 @@ static int engine_stopped(void)
    engine stopped. */
 static int ts_burn(void *ctx, int pg)
 {
-    const unsigned char *const pages[3] = { page, page2, page3 };
-    size_t sizes[3];
+    const unsigned char *const pages[CE_STORE_NPAGES] = { page, page2, page3 };
+    size_t sizes[CE_STORE_NPAGES];
 
     (void)ctx;
     if (!engine_stopped())
@@ -433,6 +437,9 @@ int main(void)
     hse = hw_clock_init();
     hw_init();
     hw_periph_init();
+    memset(page, 0, sizeof(page));
+    memset(page2, 0, sizeof(page2));    /* .ccm is not cleared by the start-up code */
+    memset(page3, 0, sizeof(page3));
     /* the stored tune, or the factory tune for this board (and the refused tune's car) */
     if (hw_tune_load(0, page, sizeof(page)))
         have |= CE_HAVE_P1;

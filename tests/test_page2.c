@@ -92,6 +92,7 @@ static void test_layout(void)
         EQ(CE_PAGE2_SIZE, 20480);
         EQ(CE_PAGE3_SIZE, 8192);
         EQ(CE_NPAGES, 3);
+        CHECK(sizeof(ce_cfg) <= CE_CFG_MAX_BYTES);      /* two copies must fit the SRAM budget */
         EQ(CE_STORE_NPAGES, CE_NPAGES);
         EQ(CE_TS_NPAGES, CE_NPAGES);
         CHECK(CE_TS_TXMAX >= CE_OCH_SIZE + 6);

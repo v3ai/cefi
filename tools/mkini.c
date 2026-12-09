@@ -5,6 +5,8 @@
  *   @PAGESIZE@   CE_PAGE_SIZE (page 1)
  *   @PAGESIZE2@  CE_PAGE2_SIZE (page 2)
  *   @PAGESIZE3@  CE_PAGE3_SIZE (page 3, the Lua script)
+ *   @LUASIZE@    CE_PAGE3_SIZE - 1: the luaScript string, one byte short of the page so
+ *                TunerStudio never writes the last byte, which stays the terminator
  *   @OCHSIZE@    CE_OCH_SIZE
  * and these whole lines:
  *   @CONSTANTS@  one line per page-1 field of ce_cfg_fields
@@ -236,6 +238,8 @@ static int line_out(FILE *o, const char *s, long lineno)
             fprintf(o, "%d", CE_PAGE2_SIZE);
         else if (n == 9 && memcmp(at + 1, "PAGESIZE3", n) == 0)
             fprintf(o, "%d", CE_PAGE3_SIZE);
+        else if (n == 7 && memcmp(at + 1, "LUASIZE", n) == 0)
+            fprintf(o, "%d", CE_PAGE3_SIZE - 1);
         else if (n == 7 && memcmp(at + 1, "OCHSIZE", n) == 0)
             fprintf(o, "%d", CE_OCH_SIZE);
         else {
