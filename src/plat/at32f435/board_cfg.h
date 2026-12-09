@@ -27,6 +27,10 @@
  *   BOARD_HAS_WBO 1, PIN_WBO_TX/RX/BOOT0/NRST   on-board wideband on USART3
  *   BOARD_NO_USB 1      no USB wired out: the tuner link is not started
  *   BOARD_LED_ACTIVE_LOW 1   the LEDs light when the pin is low
+ *   BOARD_TRIG_ICU 1    crank and cam edges timestamped by a timer's input capture instead of EXTI
+ *                       (icu.c; same pin table as the STM32F4: unverified on hardware);
+ *                       BOARD_TRIG_ICU_FILTER 0..15 is the capture input filter, default 0
+ *   BOARD_RTC_HZ        the ERTC's clock if not the 40 kHz LICK
  */
 #ifndef BOARD_CFG_H
 #define BOARD_CFG_H

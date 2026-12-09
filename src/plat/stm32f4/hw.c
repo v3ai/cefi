@@ -14,7 +14,13 @@ static const pin p_drv = PIN_DRV_EN;
 static const pin p_led[4] = { PIN_LED_RUN, PIN_LED_COMM, PIN_LED_WARN, PIN_LED_ERR };
 static const pin p_crank = PIN_CRANK, p_cam = PIN_CAM, p_vss = PIN_VSS, p_flex = PIN_FLEX;
 static const uint8_t adc_ch[CE_NAN] = BOARD_ADC_CH;
-static volatile uint16_t adc_buf[CE_NAN];
+/* the MCU's own temperature sensor and the internal reference are scanned after the board's
+   inputs (rusEFI's "aux" ADC groups, stm32_adc_v2.cpp): BOARD_ADC_MCU 0 leaves them out */
+#ifndef BOARD_ADC_MCU
+#define BOARD_ADC_MCU 1
+#endif
+#define NSCAN (CE_NAN + (BOARD_ADC_MCU ? 2 : 0))
+static volatile uint16_t adc_buf[NSCAN];
 
 /* the tune's output assignment: board output 1..n, 0 = none */
 static volatile uint8_t chan_out[CE_NPIN];          /* CE_OUT_INJ/IGN channels and the tach */
@@ -109,24 +115,38 @@ void hw_init(void)
     ADC1_CR1 = 1u << 8;                            /* SCAN */
     ADC1_SMPR1 = 0x06DB6DB6u;                      /* 144 cycles on channels 10-18 */
     ADC1_SMPR2 = 0x36DB6DB6u;                      /* ... and 0-9 */
-    ADC1_SQR1 = (uint32_t)(CE_NAN - 1) << 20;
+    ADC1_SQR1 = (uint32_t)(NSCAN - 1) << 20;
     ADC1_SQR2 = 0;
     ADC1_SQR3 = 0;
-    for (i = 0; i < CE_NAN; i++) {
-        if (i < 6u)
-            ADC1_SQR3 |= (uint32_t)adc_ch[i] << (5u * i);
-        else if (i < 12u)
-            ADC1_SQR2 |= (uint32_t)adc_ch[i] << (5u * (i - 6u));
+    for (i = 0; i < NSCAN; i++) {
+        uint32_t ch;
+        if (i < CE_NAN)
+            ch = adc_ch[i];
+        else if (i == CE_NAN)                      /* temperature: IN16, on the F42x/F43x IN18 */
+            ch = ((REG(0xE0042000u) & 0xFFFu) == 0x419u) ? 18u : 16u;
         else
-            ADC1_SQR1 |= (uint32_t)adc_ch[i] << (5u * (i - 12u));
+            ch = 17u;                              /* VREFINT */
+        if (i < 6u)
+            ADC1_SQR3 |= ch << (5u * i);
+        else if (i < 12u)
+            ADC1_SQR2 |= ch << (5u * (i - 6u));
+        else
+            ADC1_SQR1 |= ch << (5u * (i - 12u));
     }
+#if BOARD_ADC_MCU
+    /* the temperature sensor needs 10 us of sampling: 480 cycles on IN16/17/18 (22.9 us at
+       21 MHz); TSVREFE switches the sensor and the reference on. VBAT is not scanned: on the
+       F42x/F43x it shares IN18 with the temperature sensor. */
+    ADC1_SMPR1 |= (7u << 18) | (7u << 21) | (7u << 24);
+    ADC_CCR |= 1u << 23;
+#endif
     DMA2_S0CR = 0;
     while (DMA2_S0CR & 1u)
         ;
     DMA2_LIFCR = 0x3Du;
     DMA2_S0PAR = ADC1_DR_ADDR;
     DMA2_S0M0AR = (uint32_t)(uintptr_t)adc_buf;
-    DMA2_S0NDTR = CE_NAN;
+    DMA2_S0NDTR = NSCAN;
     DMA2_S0FCR = 0;
     DMA2_S0CR = (1u << 13) | (1u << 11) | (1u << 10) | (1u << 8) | 1u;   /* 16/16 bit, MINC, CIRC, EN */
     ADC1_CR2 = 1u | (1u << 1) | (1u << 8) | (1u << 9);   /* ADON, CONT, DMA, DDS */
@@ -145,6 +165,18 @@ void hw_adc(uint16_t *out)
     unsigned i;
     for (i = 0; i < CE_NAN; i++)
         out[i] = adc_buf[i];
+}
+
+/* the MCU's temperature sensor and reference as the latest scan has them (0 if not scanned) */
+void hw_adc_mcu(uint16_t *temp, uint16_t *vref)
+{
+#if BOARD_ADC_MCU
+    *temp = adc_buf[CE_NAN];
+    *vref = adc_buf[CE_NAN + 1];
+#else
+    *temp = 0;
+    *vref = 0;
+#endif
 }
 
 /* ---- the output assignment ---- */
@@ -251,6 +283,15 @@ void TIM2_IRQHandler(void)
             hw_out(a.out, a.on);
         hw_timer_arm();
     }
+    if (sr & (3u << 3))                            /* CC3/CC4: input capture on TIM2 (icu.c) */
+        hw_icu_irq(2u);
+}
+
+/* one edge of the crank (0) or cam (1) from a timer's input capture: the level is the pin's,
+   as on the EXTI path, the time is the captured one */
+void hw_icu_edge(int input, uint32_t stamp)
+{
+    ce_engine_edge(&eng, input, pin_read(input ? p_cam : p_crank), stamp);
 }
 
 /* every EXTI interrupt: whichever input lines are pending */
@@ -318,8 +359,10 @@ void hw_trigger_start(void)
     /* with interrupts off until the masks are set: a handler that ran before would
        leave its line pending and fire forever */
     irq_disable();
-    a = exti_route(p_crank, 1, 0);
-    b = exti_route(p_cam, 1, a);
+    /* crank and cam on a timer's input capture where the board asks for it (BOARD_TRIG_ICU)
+       and the pin has a timer channel; the others on EXTI */
+    a = hw_icu_enable(0, p_crank.port, p_crank.bit) ? 0u : exti_route(p_crank, 1, 0);
+    b = hw_icu_enable(1, p_cam.port, p_cam.bit) ? 0u : exti_route(p_cam, 1, a);
     c = exti_route(p_vss, 0, a | b);
     d = exti_route(p_flex, 0, a | b | c);
     m_crank = a;

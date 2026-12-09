@@ -10,6 +10,7 @@
 #include "ce_mlg.h"
 #include "ce_ts.h"
 #include "ce_wbf.h"
+#include "ce_rtc.h"
 #include "ce_version.h"
 
 /* the wideband controller's firmware, built in when WBO_IMAGE is given to build.sh */
@@ -24,6 +25,7 @@ static ce_ts ts;
 static ce_can can;
 static ce_log logger;
 static ce_wbf wbf;
+static ce_rtc_cmdst rtc_cmd;        /* the pair of TunerStudio commands that sets the clock */
 static int page_dirty, sd_card, log_tried, wbf_on, can_up;
 static int restart_wait;          /* a layout change waits for the engine to stop */
 static unsigned char wbf_status;    /* shown as benchStatus: 2 flashing, 3 done, 4 failed */
@@ -258,6 +260,16 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
             return CE_TS_RANGE;
         }
     }
+    {
+        ce_datetime dt;
+        int rc = ce_rtc_cmd(&rtc_cmd, sub, idx, &dt);   /* set the clock: upper half, then lower */
+
+        if (rc != 0) {
+            if (rc == 2)
+                return hw_rtc_set(&dt) ? CE_TS_OK : CE_TS_BUSY;
+            return rc == 1 ? CE_TS_OK : CE_TS_RANGE;
+        }
+    }
     r = ce_engine_cmd(&eng, sub, idx);
     return r > 0 ? CE_TS_OK : (r == 0 ? CE_TS_BUSY : CE_TS_RANGE);
 }
@@ -415,6 +427,8 @@ int main(void)
     hse = hw_clock_init();
     hw_init();
     hw_periph_init();
+    ce_rtc_cmd_init(&rtc_cmd);
+    (void)hw_rtc_init();              /* a board without a running RTC just has no date */
     /* the stored tune, or the factory tune for this board (and the refused tune's car) */
     load = ce_cfg_load(&cfg, page, hw_tune_load(page, sizeof(page)), board_defaults);
     if (load & CE_LOAD_DEFAULTS)

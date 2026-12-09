@@ -267,6 +267,15 @@ void TIM2_IRQHandler(void)
             hw_out(a.out, a.on);
         hw_timer_arm();
     }
+    if (sr & (3u << 3))                            /* CC3/CC4: input capture on TIM2 (icu.c) */
+        hw_icu_irq(2u);
+}
+
+/* one edge of the crank (0) or cam (1) from a timer's input capture: the level is the pin's,
+   as on the EXTI path, the time is the captured one */
+void hw_icu_edge(int input, uint32_t stamp)
+{
+    ce_engine_edge(&eng, input, pin_read(input ? p_cam : p_crank), stamp);
 }
 
 /* every EXTI interrupt: whichever input lines are pending */
@@ -334,8 +343,10 @@ void hw_trigger_start(void)
     /* with interrupts off until the masks are set: a handler that ran before would
        leave its line pending and fire forever */
     irq_disable();
-    a = exti_route(p_crank, 1, 0);
-    b = exti_route(p_cam, 1, a);
+    /* crank and cam on a timer's input capture where the board asks for it (BOARD_TRIG_ICU)
+       and the pin has a timer channel; the others on EXTI */
+    a = hw_icu_enable(0, p_crank.port, p_crank.bit) ? 0u : exti_route(p_crank, 1, 0);
+    b = hw_icu_enable(1, p_cam.port, p_cam.bit) ? 0u : exti_route(p_cam, 1, a);
     c = exti_route(p_vss, 0, a | b);
     d = exti_route(p_flex, 0, a | b | c);
     m_crank = a;
