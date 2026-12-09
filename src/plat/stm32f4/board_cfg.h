@@ -22,6 +22,8 @@
  *   BOARD_CAN 1 or 2, PIN_CAN_RX, PIN_CAN_TX
  *   BOARD_SD_SPI 1, 2 or 3, PIN_SD_SCK/MISO/MOSI/CS
  *   BOARD_HAS_WBO 1, PIN_WBO_TX/RX/BOOT0/NRST   on-board wideband on USART3
+ *   BOARD_HSE_BYPASS    the oscillator pin carries a clock, not a crystal (Nucleo boards)
+ *   BOARD_USB_HS 1      USB on the OTG_HS core in full speed mode, PB14/PB15 (F429 Discovery)
  */
 #ifndef BOARD_CFG_H
 #define BOARD_CFG_H

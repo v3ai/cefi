@@ -71,6 +71,9 @@ int main(void)
     test_stim();
     test_board_miata();
     test_board_proteus();
+    test_board_f407();
+    test_board_nucleo();
+    test_board_f429d();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);
     return t_fail ? 1 : 0;
