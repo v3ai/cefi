@@ -353,7 +353,7 @@ static uint8_t spi(uint8_t b)
     return SPI_DR8(SPIB);
 }
 
-static void spi_speed(uint32_t br)
+static void __attribute__((unused)) spi_speed(uint32_t br)   /* unused on a board without an SD card */
 {
     SPI_CR1(SPIB) = 0;
     SPI_CR2(SPIB) = (7u << 8) | (1u << 12);        /* F7: DS = 8 bit, FRXTH: RXNE at one byte */
@@ -470,7 +470,7 @@ enum { I_PINS, I_CLK, I_CMD0, I_CMD8, I_R7, I_ACMD41, I_CMD58, I_OCR, I_CMD16, I
 static struct {
     uint8_t st, i, v2, ocr[4];
     uint32_t t0;
-} sdi;
+} __attribute__((unused)) sdi;                     /* unused on a board without an SD card */
 
 /* 1: card ready, -1: no card (or not a usable one), 0: not finished; call every tick */
 int hw_sd_init_step(void)
