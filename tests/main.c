@@ -69,6 +69,7 @@ int main(void)
     test_log();
     test_wbf();
     test_cancore();
+    test_slcan();
     test_stim();
     test_board_miata();
     test_board_proteus();

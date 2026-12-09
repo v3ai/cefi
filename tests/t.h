@@ -33,6 +33,7 @@ void test_rfuel(void);
 void test_log(void);
 void test_wbf(void);
 void test_cancore(void);
+void test_slcan(void);
 void test_stim(void);
 void test_board_miata(void);
 void test_board_proteus(void);
