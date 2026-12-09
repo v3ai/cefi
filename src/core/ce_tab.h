@@ -2,12 +2,15 @@
  *
  * Libraries read the tune where it is (docs/TUNE_LAYOUT.md, "How libraries get configuration"):
  * a table or curve is a member array of ce_cfg in its stored type (p_s16, p_u16, p_u08, p_s08
- * or float), with a scale (units per count, the field's "scale" string as a float; 1 for a
+ * or float). A value has a scale (units per count, the field's "scale" string as a float; 1 for
+ * a float), a bin has a multiplier (counts per unit, 1/scale, rusEFI's float(TMult)/TDiv; 1 for a
  * float). These functions follow rusEFI's interpolate2d and interpolate3d
  * (firmware/libfirmware/util/include/rusefi/interpolation.h) without copying the table to float:
  *
- *   - a bin is converted to float (count * scale) where it is compared, and a value read from
- *     the table the same way, then
+ *   - as rusEFI's getBin on a scaled_channel, the input is multiplied by the bin multiplier once
+ *     (value * (float(TMult) / TDiv)) and compared with the raw bin counts converted to float,
+ *     which gives bit-identical results to rusEFI for scaled bins; a value read from the table
+ *     is the count times its scale (rusEFI's float(TDiv) / TMult), then
  *   - the result is rusEFI's linterp: high * frac + low * (1 - frac), 2-D done row by row.
  *   - below the first bin the first cell is returned, above the last the last cell
  *     (the fraction is clamped to 0 and 1).
@@ -21,9 +24,9 @@
  * (nx of them, "x", rusEFI's colBins) and the row bins yb (ny of them, "y", rusEFI's rowBins).
  *
  * The functions exist for every combination of the stored types s16 u16 u08 s08 f32:
- *   float ce_tab2_<z>_<x>_<y>(const Z *z, float zs, const X *xb, float xs, int nx,
- *                             const Y *yb, float ys, int ny, float x, float y);
- *   float ce_curve_<b>_<v>(const B *bins, float bs, const V *vals, float vs, int n, float x);
+ *   float ce_tab2_<z>_<x>_<y>(const Z *z, float zs, const X *xb, float xm, int nx,
+ *                             const Y *yb, float ym, int ny, float x, float y);
+ *   float ce_curve_<b>_<v>(const B *bins, float bm, const V *vals, float vs, int n, float x);
  * e.g. ce_tab2_s16_u16_u08, ce_curve_u08_s16. The unused ones cost nothing in the firmware
  * (-ffunction-sections, --gc-sections).
  */
@@ -52,10 +55,10 @@ typedef float ce_ct_f32;
                         CE_CURVE_N1(M, u16) CE_CURVE_N1(M, f32)
 
 #define CE_DECL_TAB2(zn, xn, yn) \
-    float ce_tab2_##zn##_##xn##_##yn(const ce_ct_##zn *z, float zs, const ce_ct_##xn *xb, float xs, \
-                                     int nx, const ce_ct_##yn *yb, float ys, int ny, float x, float y);
+    float ce_tab2_##zn##_##xn##_##yn(const ce_ct_##zn *z, float zs, const ce_ct_##xn *xb, float xm, \
+                                     int nx, const ce_ct_##yn *yb, float ym, int ny, float x, float y);
 #define CE_DECL_CURVE(bn, vn) \
-    float ce_curve_##bn##_##vn(const ce_ct_##bn *bins, float bs, const ce_ct_##vn *vals, float vs, \
+    float ce_curve_##bn##_##vn(const ce_ct_##bn *bins, float bm, const ce_ct_##vn *vals, float vs, \
                                int n, float x);
 
 CE_TAB2_ALL(CE_DECL_TAB2)

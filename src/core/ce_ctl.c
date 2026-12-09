@@ -19,21 +19,25 @@ p_s32 ce_pid_run(ce_pid *p, p_s32 kp, p_s32 ki, p_s32 kd, p_s32 err, p_u32 dt_ms
                  p_s32 lo, p_s32 hi)
 {
     p_s64 integ;
-    p_s32 out, d = 0;
+    p_s32 d = 0;
+    p_s64 out;
 
     if (dt_ms == 0u)
         dt_ms = 1u;
     if (dt_ms > 1000u)
         dt_ms = 1000u;
     /* ki [0.1 %/unit/s x1000] * err * dt_ms -> output x 1e6 */
-    integ = (p_s64)p->integ + (p_s64)ki * (p_s64)err * (p_s64)dt_ms;
-    p->integ = (p_s32)clamp64(integ, (p_s64)lo * 1000000L, (p_s64)hi * 1000000L);
+    integ = (p_s64)p->integ + clamp64((p_s64)ki * (p_s64)err, -((p_s64)1 << 50), (p_s64)1 << 50) * (p_s64)dt_ms;
+    integ = clamp64(integ, (p_s64)lo * 1000000L, (p_s64)hi * 1000000L);
+    p->integ = (p_s32)clamp64(integ, -2147483647L, 2147483647L);
     if (p->init)
-        d = ce_muldiv(kd, err - p->last_err, (p_s32)dt_ms);
+        d = ce_muldiv(kd, (p_s32)clamp64((p_s64)err - (p_s64)p->last_err, -2147483647L, 2147483647L),
+                      (p_s32)dt_ms);
     p->last_err = err;
     p->init = 1;
-    out = ce_muldiv(kp, err, 1000L) + ce_muldiv(p->integ, 1L, 1000000L) + d;
-    return ce_clamp(out, lo, hi);
+    /* summed in 64 bits: each term may saturate at the 32-bit limits */
+    out = (p_s64)ce_muldiv(kp, err, 1000L) + (p_s64)ce_muldiv(p->integ, 1L, 1000000L) + (p_s64)d;
+    return (p_s32)clamp64(out, (p_s64)lo, (p_s64)hi);
 }
 
 /* ---------------------------------------------------------------- software PWM */

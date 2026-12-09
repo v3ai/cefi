@@ -137,7 +137,7 @@ void t_random_tune(ce_cfg *c, p_u32 *seed)
     int i, k, n;
     ce_range r;
     p_s64 lo, hi, raw;
-    float a, b, v;
+    float a, b, v, u;
     const ce_field *f;
 
     memset(c, 0, sizeof(*c));
@@ -149,7 +149,10 @@ void t_random_tune(ce_cfg *c, p_u32 *seed)
             if (f->ty == CE_T_F32) {
                 a = r.on ? r.flo : -1000.0f;
                 b = r.on ? r.fhi : 1000.0f;
-                v = a + (b - a) * ((float)(next(seed) & 0xFFFFu) / 65535.0f);
+                u = (float)(next(seed) & 0xFFFFu) / 65535.0f;
+                v = a * (1.0f - u) + b * u;      /* no overflow for wide limits */
+                if (v < a || v > b)
+                    v = a;
                 put_f32(c, f, k, v);
             } else {
                 span(f, &r, &lo, &hi);

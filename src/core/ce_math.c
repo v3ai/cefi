@@ -156,6 +156,7 @@ p_s32 ce_interp1(const p_s16 *xs, const p_s16 *ys, int n, p_s32 x)
     x1 = xs[i + 1];
     if (x1 <= x0)
         return ys[i];
+    x = ce_clamp(x, x0, x1);            /* bins that do not ascend: never extrapolate */
     return (p_s32)ys[i] + ce_muldiv((p_s32)ys[i + 1] - (p_s32)ys[i], x - x0, x1 - x0);
 }
 
@@ -181,6 +182,10 @@ p_s32 ce_interp2(const p_s16 *xs, int nx, const p_s16 *ys, int ny, const p_s16 *
     x1 = xs[ix + 1];
     y0 = ys[iy];
     y1 = ys[iy + 1];
+    if (x1 > x0)
+        x = ce_clamp(x, (p_s32)x0, (p_s32)x1);   /* bins that do not ascend: never extrapolate */
+    if (y1 > y0)
+        y = ce_clamp(y, (p_s32)y0, (p_s32)y1);
     z00 = z[iy * nx + ix];
     z01 = z[iy * nx + ix + 1];
     z10 = z[(iy + 1) * nx + ix];

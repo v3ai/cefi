@@ -20,7 +20,15 @@ static int declared(const ce_field *f)
 
 /* ---------------------------------------------------------------- generated header */
 
-static void gen_one(const char *name, int n, int rows, int cols, long lo, long hi, int restart)
+/* a generated float literal (a double constant) is the float the limit string parses to */
+static int f32_lit(double lit, float want)
+{
+    float got = (float)lit;
+
+    return memcmp(&got, &want, sizeof(got)) == 0;
+}
+
+static void gen_one(const char *name, int n, int rows, int cols, double lo, double hi, int restart)
 {
     int fi = ce_tune_find(name);
     const ce_field *f;
@@ -55,8 +63,12 @@ static void gen_one(const char *name, int n, int rows, int cols, long lo, long h
         }
         if (f->ty == CE_T_U32 && h > 2147483647L)
             h = 2147483647L;
-        EQ(lo, (long)l);
-        EQ(hi, (long)h);
+        CHECK(lo >= (double)l && lo <= (double)l);      /* exact: counts are below 2^53 */
+        CHECK(hi >= (double)h && hi <= (double)h);
+    } else if (r.on) {
+        /* F32: the literals are the limit strings, as the firmware's float parser reads them */
+        CHECK(f32_lit(lo, r.flo));
+        CHECK(f32_lit(hi, r.fhi));
     }
 }
 
@@ -72,6 +84,10 @@ static void gen_header(void)
     CE_CFG_ARRAYS(GEN_A)
     CE_CFG2_SCALARS(GEN_S)
     CE_CFG2_ARRAYS(GEN_A)
+    /* the F32 literal path (the layout has no F32 field yet): fractional, negative, large limits */
+    CHECK(f32_lit(-0.5, ce_dec_f("-0.5")) && f32_lit(2.25, ce_dec_f("2.25")));
+    CHECK(f32_lit(0.005, ce_dec_f("0.005")) && f32_lit(1000000.0, ce_dec_f("1000000")));
+    CHECK(f32_lit(65.535, ce_dec_f("65.535")) && !f32_lit(65.536, ce_dec_f("65.535")));
     EQ(CE_N_ve, 256);
     EQ(CE_HI_cylinders, 12);
     EQ(CE_RESTART_cylinders, 1);

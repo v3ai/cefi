@@ -725,12 +725,13 @@ static double store(const char *name, int idx, double user)
     const ce_field *f = field(name);
     long r;
     if (f->ty == CE_T_F32) {
-        double v = user;
-        if (v < strtod(f->lo, NULL))
-            v = strtod(f->lo, NULL);
-        if (v > strtod(f->hi, NULL))
-            v = strtod(f->hi, NULL);
-        if (v != user)
+        double flo = (double)ce_dec_f(f->lo), fhi = (double)ce_dec_f(f->hi), v = user;
+        /* the firmware's own float limits; NaN and Inf are no value: clamped and noted */
+        if (!(v >= flo))
+            v = flo;                 /* below, or NaN */
+        if (!(v <= fhi))
+            v = fhi;
+        if (!(v == user))            /* also true for a NaN */
             note_clamp(f, idx, user, v);
         f32_put(f, idx, v);
         return f32_get(f, idx);
@@ -753,15 +754,29 @@ static int store_bins(const char *name, const double *v, int n)
         return 0;
     if (f->ty == CE_T_F32) {
         /* float bins: clamped to the limits; they must already ascend (a float has no "next step") */
-        double fv[64];
+        double fv[64] = { 0 }, flo = (double)ce_dec_f(f->lo), fhi = (double)ce_dec_f(f->hi);
         for (i = 0; i < n; i++) {
-            fv[i] = v[i] < strtod(f->lo, NULL) ? strtod(f->lo, NULL) : v[i];
-            fv[i] = fv[i] > strtod(f->hi, NULL) ? strtod(f->hi, NULL) : fv[i];
-            if (i > 0 && !((float)fv[i] > (float)fv[i - 1]))
-                return 0;
+            fv[i] = !(v[i] >= flo) ? flo : v[i];        /* below, or NaN */
+            fv[i] = !(fv[i] <= fhi) ? fhi : fv[i];
+            if (i > 0 && !((float)fv[i] > (float)fv[i - 1])) {
+                /* neighbours equal after clamping: nudge up by the smallest float step that
+                   counts, as the integer path does by one raw step */
+                double prev = (double)(float)fv[i - 1], step = fabs(prev) * 1.2e-7;
+                if (step < 1e-30)
+                    step = 1e-30;
+                while (!((float)(prev + step) > (float)prev))
+                    step *= 2.0;
+                fv[i] = prev + step;
+                moved++;
+            }
         }
+        if (n > 0 && (float)fv[n - 1] > (float)fhi)
+            return 0;                /* the range cannot hold n distinct steps */
         for (i = 0; i < n; i++)
             f32_put(f, i, fv[i]);
+        if (moved)
+            rpt(&r_notes, "%s: bins were not distinct after clamping to cefi's range; moved to keep them ascending",
+                name);
         return 1;
     }
     for (i = 0; i < n; i++)

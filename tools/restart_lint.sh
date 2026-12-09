@@ -31,9 +31,10 @@ for f in $(find src -name '*.c' -o -name '*.h' | sort); do
         src/core/ce_cfg_gen.h) continue ;;
         src/boards/*) continue ;;
     esac
-    # c->name, cfg->name or ->cfg->name (the tune is reached by these names), optional [index], then
-    # an assignment, compound assignment or ++/--
-    if grep -nE "(\\<c|\\<cfg|\\<tc|\\<tune->c|->cfg)->($alt)(\\[[^]]*\\])? *(=[^=]|[-+*/|&^]=|<<=|>>=|\\+\\+|--)" "$f" |
+    # c->name, cfg->name, cfg.name (the platform's static ce_cfg), ->cfg->name or (cast)->name, optional
+    # [index], then an assignment, compound assignment or ++/--. A pointer under any other name
+    # (k->trigger_type = 2) is an alias and is NOT caught: take the tune as c or cfg.
+    if grep -nE "((\\<c|\\<cfg|\\<tc|\\<tune->c|->cfg)(->|\\.)|\\)->)($alt)(\\[[^]]*\\])? *(=[^=]|[-+*/|&^]=|<<=|>>=|\\+\\+|--)" "$f" |
         sed "s|^|$f:|" | grep .; then
         bad=1
     fi

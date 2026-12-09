@@ -3,8 +3,11 @@
  * The tune keeps every element within its lo..hi (I1, ce_tune.h) and nothing else: bins need
  * not ascend, a minimum may exceed its maximum, a gain may be 0. Readers must therefore be
  * defined for any such combination. This builds tunes whose every element is random within its
- * limits (an F32 random, finite, within its limits), starts the engine on each and runs the
- * 1 kHz loop for 200 simulated ms with random ADC counts. Under `./build.sh strict` (UBSan and
+ * limits (an F32 random, finite, within its limits), starts the engine on each with tune_ok
+ * forced (a live edit keeps running), runs the 1 kHz loop for 200 simulated ms with random ADC
+ * counts, and for most tunes feeds synthetic crank edges and the measured speed, from cranking
+ * to 15000 rpm (7 speeds, so the closed loops, limiters, cranking and the scheduler run).
+ * The output block of every tune goes into the digest, so armtest compares it with the host. Under `./build.sh strict` (UBSan and
  * ASan, no recovery) any undefined behaviour, out-of-bounds access or crash fails the run;
  * this host build checks the outputs stay finite. Each library merged into the tree adds its
  * update call here (docs/TUNE_LAYOUT.md, "Adding a library").
@@ -24,6 +27,10 @@ static ce_cfg fz_cfg;
 static ce_engine fz_eng;
 static unsigned char fz_och[CE_OCH_SIZE];
 
+/* one simulated engine speed per tune: stopped, cranking, idle, running, high */
+static const p_u32 fz_rev[] = { 0u, 400000u, 120000u, 40000u, 15000u, 6000u, 4000u };
+#define FZ_NREV ((int)(sizeof(fz_rev) / sizeof(fz_rev[0])))
+
 void test_tune_fuzz(void)
 {
     p_u32 seed = 0xC0FFEEu;
@@ -32,17 +39,51 @@ void test_tune_fuzz(void)
     unsigned long sum = 0;
 
     for (t = 0; t < FUZZ_TUNES; t++) {
+        p_u32 rev = fz_rev[t % FZ_NREV], now_us = 0, next_edge = 0;
+        int lvl = 0;
+
         t_random_tune(&fz_cfg, &seed);
         ce_engine_init(&fz_eng, &fz_cfg);
+        /* a tune edited live keeps running: the engine behaves as if the check passed */
+        fz_eng.tune_ok = 1;
+        fz_eng.key_on = 1;
         for (ms = 1; ms <= FUZZ_MS; ms++) {
             for (i = 0; i < CE_NAN; i++) {
                 seed = (p_u32)(seed * 1664525UL + 1013904223UL);
                 /* a quarter of the samples at a rail, where the sensor faults are */
                 adc[i] = (p_u16)((seed >> 20) & 3u ? ((seed >> 8) & 0xFFFu) : (((seed >> 10) & 1u) ? 0u : 4095u));
             }
+            if (rev != 0u) {
+                /* synthetic edges on both channels through the decoder (36 per turn, 100 us
+                   steps), then the speed the decoder would have measured */
+                p_u32 step, end = (p_u32)ms * 1000u, tp = rev / 36u;
+
+                for (step = now_us; step < end; step += 100u) {
+                    if (step >= next_edge) {
+                        lvl ^= 1;
+                        (void)ce_engine_edge(&fz_eng, 0, lvl, step);
+                        if ((seed >> 5) & 1u)
+                            (void)ce_engine_edge(&fz_eng, 1, lvl, step + 50u);
+                        next_edge = step + (tp ? tp : 1u);
+                    }
+                }
+                now_us = end;
+                fz_eng.trig.rev_us = rev;
+                fz_eng.trig.teeth += 36u;
+                if (fz_eng.trig.sync == CE_SYNC_NONE)
+                    fz_eng.trig.sync = (t & 1) ? CE_SYNC_FULL : CE_SYNC_HALF;
+            }
             ce_engine_slow(&fz_eng, (p_u32)ms, (p_u32)ms * 1000u, adc);
+            if (ms % 50 == 0) {
+                ce_engine_och(&fz_eng, fz_och);
+                for (i = 0; i < CE_OCH_SIZE; i++)
+                    sum += fz_och[i];
+            }
         }
+        if (rev == 0u || t % 11 == 0)
+            (void)ce_engine_stall(&fz_eng, (p_u32)FUZZ_MS * 1000u + 2000000u);
         ce_engine_och(&fz_eng, fz_och);
+        t_mix(fz_och, CE_OCH_SIZE);      /* the output block of every tune is in the digest */
         for (i = 0; i < CE_OCH_SIZE; i++)
             sum += fz_och[i];
     }

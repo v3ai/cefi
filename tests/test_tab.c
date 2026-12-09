@@ -10,6 +10,8 @@
 #include "t.h"
 #include "ce_cfg.h"
 #include "ce_tab.h"
+#include "ce_math.h"
+#include "ce_ctl.h"
 #include "p_util.h"
 
 static p_u32 rng = 777u;
@@ -42,10 +44,6 @@ static void check_bits(p_u32 u)
 
     if (!ok || bits_of(f) != u) {
         t_check(0, "ce_f32_from_bits is the float of the bits", __FILE__, __LINE__);
-        return;
-    }
-    if (u == 0x80000000u) {
-        EQ(ce_f32_to_bits(f), 0);                 /* negative zero is written as +0 */
         return;
     }
     if (ce_f32_to_bits(f) != u)
@@ -106,6 +104,7 @@ void test_f32(void)
     EQ(ce_f32_to_bits(-2.0f), 0xC0000000u);
     EQ(ce_f32_to_bits(0.5f), 0x3F000000u);
     EQ(ce_f32_to_bits(0.0f), 0u);
+    EQ(ce_f32_to_bits(-0.0f), 0x80000000u);       /* -0 reads back as -0: no TunerStudio resync */
     /* floats that came out of arithmetic, not from bits */
     for (k = 0; k < 2000; k++) {
         float f = (float)(rnd() & 0xFFFFu) / (float)((rnd() & 0xFFFu) + 1u);
@@ -190,6 +189,12 @@ void test_f32(void)
         CHECK(ce_field_bytes_outside(&f, &r, b));
         p_store_u32le(b, 0xFF800000u);
         CHECK(ce_field_bytes_outside(&f, &r, b));
+        /* -0 written by TunerStudio is stored and read back unchanged */
+        p_store_u32le(b, 0x80000000u);
+        ce_field_dec(&c, &f, 0, b);
+        memset(b, 0xAA, sizeof(b));
+        ce_field_enc(&c, &f, 0, b);
+        EQ(p_load_u32le(b), 0x80000000u);
         /* a page that carries NaN or Inf reads as +-FLT_MAX, which no F32 limit allows */
         p_store_u32le(b, 0x7FC00000u);
         ce_field_dec(&c, &f, 0, b);
@@ -286,15 +291,15 @@ static void hand(void)
     CHECK(same(ce_tab2_s16_u16_u08(zs16, 1.0f, xb, 1.0f, 4, yb, 1.0f, 3, 9999.0f, 200.0f), 230.0f));
     /* NaN: the first cell */
     CHECK(same(ce_tab2_s16_u16_u08(zs16, 1.0f, xb, 1.0f, 4, yb, 1.0f, 3, nan, nan), 0.0f));
-    /* scales: bins in 1/10 units, values in 1/100 */
-    CHECK(same(ce_tab2_s16_u16_u08(zs16, 0.5f, xb, 0.5f, 4, yb, 2.0f, 3, 250.0f, 50.0f), 27.5f));
+    /* scales: bin multipliers (counts per unit), value scales (units per count) */
+    CHECK(same(ce_tab2_s16_u16_u08(zs16, 0.5f, xb, 2.0f, 4, yb, 0.5f, 3, 250.0f, 50.0f), 27.5f));
     /* a curve: 0, 100, 50 at 0, 10, 20 */
     CHECK(same(ce_curve_u08_s08(cb, 1.0f, cv, 1.0f, 3, 5.0f), 50.0f));
     CHECK(same(ce_curve_u08_s08(cb, 1.0f, cv, 1.0f, 3, 15.0f), 75.0f));
     CHECK(same(ce_curve_u08_s08(cb, 1.0f, cv, 1.0f, 3, -1.0f), 0.0f));
     CHECK(same(ce_curve_u08_s08(cb, 1.0f, cv, 1.0f, 3, 25.0f), 50.0f));
     CHECK(same(ce_curve_u08_s08(cb, 1.0f, cv, 1.0f, 3, nan), 0.0f));
-    CHECK(same(ce_curve_u08_s08(cb, 0.5f, cv, 0.1f, 3, 2.5f), 5.0f));
+    CHECK(same(ce_curve_u08_s08(cb, 2.0f, cv, 0.1f, 3, 2.5f), 5.0f));
     /* fewer than 2 bins: the first value, never a read past the table */
     CHECK(same(ce_curve_u08_s08(cb, 1.0f, cv, 1.0f, 1, 5.0f), 0.0f));
     CHECK(same(ce_curve_u08_s08(cb, 1.0f, cv, 1.0f, 0, 5.0f), 0.0f));
@@ -320,7 +325,7 @@ static void hand(void)
 #define NB 16
 
 /* random tables in every stored type, against the reference run on the same values */
-#define CMP2(zn, xn, yn, zt, xt, yt, zlo, zspan, blo, bspan, zscale, xscale, yscale) \
+#define CMP2(zn, xn, yn, zt, xt, yt, zlo, zspan, blo, bspan, zscale, xm, ym) \
 static void cmp2_##zn##_##xn##_##yn(void) \
 { \
     zt z[NB * NB]; \
@@ -339,17 +344,17 @@ static void cmp2_##zn##_##xn##_##yn(void) \
         /* ascending bins (the checked case) on most iterations, unsorted on some */ \
         for (i = 0; i < nx; i++) { \
             xb[i] = (xt)((blo) + (long)(it % 5 == 0 ? rnd() % (bspan) : (unsigned long)i * ((bspan) / (unsigned long)nx))); \
-            fx[i] = (float)xb[i] * (xscale); \
+            fx[i] = (float)xb[i]; \
         } \
         for (i = 0; i < ny; i++) { \
             yb[i] = (yt)((blo) + (long)(it % 5 == 0 ? rnd() % (bspan) : (unsigned long)i * ((bspan) / (unsigned long)ny))); \
-            fy[i] = (float)yb[i] * (yscale); \
+            fy[i] = (float)yb[i]; \
         } \
         for (i = 0; i < 12; i++) { \
-            x = ((float)(rnd() % 4000u) / 3999.0f * 1.2f - 0.1f) * ((float)(bspan) * (xscale)) + (float)(blo) * (xscale); \
-            y = ((float)(rnd() % 4000u) / 3999.0f * 1.2f - 0.1f) * ((float)(bspan) * (yscale)) + (float)(blo) * (yscale); \
-            got = ce_tab2_##zn##_##xn##_##yn(z, (zscale), xb, (xscale), nx, yb, (yscale), ny, x, y); \
-            want = ref_3d(fz, fy, ny, y, fx, nx, x); \
+            x = (((float)(rnd() % 4000u) / 3999.0f * 1.2f - 0.1f) * (float)(bspan) + (float)(blo)) / (xm); \
+            y = (((float)(rnd() % 4000u) / 3999.0f * 1.2f - 0.1f) * (float)(bspan) + (float)(blo)) / (ym); \
+            got = ce_tab2_##zn##_##xn##_##yn(z, (zscale), xb, (xm), nx, yb, (ym), ny, x, y); \
+            want = ref_3d(fz, fy, ny, y * (ym), fx, nx, x * (xm)); /* scaled_channel: input scaled once, raw bins */ \
             if (!same(got, want)) \
                 t_check(0, "ce_tab2_" #zn "_" #xn "_" #yn " = rusEFI interpolate3d", __FILE__, __LINE__); \
             else \
@@ -360,14 +365,15 @@ static void cmp2_##zn##_##xn##_##yn(void) \
     } \
 }
 
-CMP2(s16, u16, u08, p_s16, p_u16, p_u8, -3000, 6000UL, 0, 250UL, 0.1f, 20.0f, 1.0f)
-CMP2(u16, s16, s08, p_u16, p_s16, p_s8, 0, 60000UL, -100, 200UL, 0.001f, 0.1f, 0.5f)
-CMP2(u08, u08, u16, p_u8, p_u8, p_u16, 0, 250UL, 0, 200UL, 0.01f, 1.0f, 0.01f)
-CMP2(s08, s08, s16, p_s8, p_s8, p_s16, -100, 200UL, -100, 200UL, 1.0f, 1.0f, 0.1f)
+CMP2(s16, u16, u08, p_s16, p_u16, p_u8, -3000, 6000UL, 0, 250UL, 0.1f, 0.05f, 1.0f)
+CMP2(u16, s16, s08, p_u16, p_s16, p_s8, 0, 60000UL, -100, 200UL, 0.001f, 10.0f, 2.0f)
+CMP2(u08, u08, u16, p_u8, p_u8, p_u16, 0, 250UL, 0, 200UL, 0.01f, 1.0f, 100.0f)
+CMP2(s08, s08, s16, p_s8, p_s8, p_s16, -100, 200UL, -100, 200UL, 1.0f, 1.0f, 10.0f)
 CMP2(f32, f32, f32, float, float, float, -500, 1000UL, 0, 1000UL, 1.0f, 1.0f, 1.0f)
-CMP2(f32, u16, f32, float, p_u16, float, -500, 1000UL, 0, 1000UL, 1.0f, 0.5f, 1.0f)
+CMP2(u16, u16, u16, p_u16, p_u16, p_u16, 0, 60000UL, 0, 60000UL, 0.01f, (100.0f / 3.0f), 0.001f * 1000.0f)
+CMP2(f32, u16, f32, float, p_u16, float, -500, 1000UL, 0, 1000UL, 1.0f, 2.0f, 1.0f)
 
-#define CMPC(bn, vn, bt, vt, vlo, vspan, blo, bspan, bscale, vscale) \
+#define CMPC(bn, vn, bt, vt, vlo, vspan, blo, bspan, bm, vscale) \
 static void cmpc_##bn##_##vn(void) \
 { \
     vt v[NB]; \
@@ -380,12 +386,12 @@ static void cmpc_##bn##_##vn(void) \
             v[i] = (vt)((vlo) + (long)(rnd() % (vspan))); \
             fv[i] = (float)v[i] * (vscale); \
             b[i] = (bt)((blo) + (long)(it % 4 == 0 ? rnd() % (bspan) : (unsigned long)i * ((bspan) / (unsigned long)n))); \
-            fb[i] = (float)b[i] * (bscale); \
+            fb[i] = (float)b[i]; \
         } \
         for (i = 0; i < 12; i++) { \
-            x = ((float)(rnd() % 4000u) / 3999.0f * 1.2f - 0.1f) * ((float)(bspan) * (bscale)) + (float)(blo) * (bscale); \
-            got = ce_curve_##bn##_##vn(b, (bscale), v, (vscale), n, x); \
-            want = ref_2d(x, fb, fv, n); \
+            x = (((float)(rnd() % 4000u) / 3999.0f * 1.2f - 0.1f) * (float)(bspan) + (float)(blo)) / (bm); \
+            got = ce_curve_##bn##_##vn(b, (bm), v, (vscale), n, x); \
+            want = ref_2d(x * (bm), fb, fv, n); \
             if (!same(got, want)) \
                 t_check(0, "ce_curve_" #bn "_" #vn " = rusEFI interpolate2d", __FILE__, __LINE__); \
             else \
@@ -396,9 +402,10 @@ static void cmpc_##bn##_##vn(void) \
     } \
 }
 
-CMPC(s16, u08, p_s16, p_u8, 0, 250UL, -400, 1500UL, 0.1f, 0.5f)
+CMPC(s16, u08, p_s16, p_u8, 0, 250UL, -400, 1500UL, 10.0f, 0.5f)
 CMPC(u08, s16, p_u8, p_s16, -3000, 6000UL, 0, 250UL, 1.0f, 0.01f)
-CMPC(u16, u16, p_u16, p_u16, 0, 60000UL, 0, 60000UL, 0.5f, 0.001f)
+CMPC(u16, u16, p_u16, p_u16, 0, 60000UL, 0, 60000UL, 2.0f, 0.001f)
+CMPC(u16, s08, p_u16, p_s8, -100, 200UL, 0, 60000UL, (float)7 / 3, 0.5f)
 CMPC(s08, s08, p_s8, p_s8, -100, 200UL, -100, 200UL, 1.0f, 1.0f)
 CMPC(f32, f32, float, float, -500, 1000UL, 0, 1000UL, 1.0f, 1.0f)
 
@@ -431,7 +438,7 @@ static void total(void)
                     vals[2] = corner[b];
                     vals[3] = corner[c];
                     for (i = 0; i < 6; i++) {
-                        got = ce_curve_s16_s16(bins, 0.5f, vals, 2.0f, 4, xs[i]);
+                        got = ce_curve_s16_s16(bins, 2.0f, vals, 2.0f, 4, xs[i]);
                         if (!(got >= -70000.0f && got <= 70000.0f))
                             t_check(0, "ce_curve is finite for any bins", __FILE__, __LINE__);
                         else
@@ -445,18 +452,49 @@ static void total(void)
                 }
 }
 
+/* the integer interpolators and the PID never extrapolate or overflow on bins that do not ascend */
+static void ints(void)
+{
+    static const p_s16 xs[] = { 0, 1000, 500, 4000 };
+    static const p_s16 ys[] = { 0, 100, 200, 300 };
+    static const p_s16 z[] = { 0, 1000, 500, 4000,  7, 8, 9, 10,  -3, 5, 6, 7,  100, 200, 300, 400 };
+    p_s32 x, y, v;
+    ce_pid pid;
+    p_s32 out;
+    int i;
+
+    for (x = -5000; x <= 9000; x += 250) {
+        v = ce_interp1(xs, ys, 4, x);
+        CHECK(v >= 0 && v <= 300);
+        for (y = -5000; y <= 9000; y += 500) {
+            v = ce_interp2(xs, 4, xs, 4, z, x, y);
+            CHECK(v >= -3 && v <= 4000);
+        }
+    }
+    /* a derivative step that saturates ce_muldiv must not overflow the sum */
+    ce_pid_reset(&pid);
+    for (i = 0; i < 6; i++) {
+        out = ce_pid_run(&pid, 2147483647L, 2147483647L, 2147483647L, i & 1 ? -2147483647L : 2147483647L,
+                         10u, -1000L, 1000L);
+        CHECK(out >= -1000 && out <= 1000);
+    }
+}
+
 void test_tab(void)
 {
+    ints();
     hand();
     cmp2_s16_u16_u08();
     cmp2_u16_s16_s08();
     cmp2_u08_u08_u16();
     cmp2_s08_s08_s16();
     cmp2_f32_f32_f32();
+    cmp2_u16_u16_u16();
     cmp2_f32_u16_f32();
     cmpc_s16_u08();
     cmpc_u08_s16();
     cmpc_u16_u16();
+    cmpc_u16_s08();
     cmpc_s08_s08();
     cmpc_f32_f32();
     total();

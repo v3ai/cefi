@@ -113,8 +113,10 @@ p_u32 ce_f32_to_bits(float x)
     p_u32 sign = x < 0.0f ? 0x80000000u : 0u;
     int e = 0;
 
+    if (!(x < 0.0f) && !(x > 0.0f) && x <= 0.0f)   /* zero: keep its sign, so that what */
+        return 1.0f / x < 0.0f ? 0x80000000u : 0u; /* TunerStudio wrote reads back (-0) */
     if (!(a > 0.0f) || !(a <= FLT_MAX))
-        return 0u;                           /* zero, NaN, Inf */
+        return 0u;                           /* NaN, Inf */
     t = a;
     while (t >= 4294967296.0f) {
         t *= 2.3283064365386963e-10f;

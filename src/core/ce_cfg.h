@@ -534,8 +534,8 @@ int  ce_type_size(const char *type);
 /* the float of the 32 bits; NaN and Inf set *ok = 0 (and give 0.0), anything else *ok = 1.
    Subnormals are exact. */
 float ce_f32_from_bits(p_u32 u, int *ok);
-/* the bits of a finite float (exact for every finite value; a NaN or Inf gives 0, negative
-   zero is written as +0) */
+/* the bits of a finite float (exact for every finite value; a NaN or Inf gives 0; negative
+   zero keeps its sign, so a TunerStudio write of -0 reads back as written) */
 p_u32 ce_f32_to_bits(float x);
 /* a decimal string ("0.005", "-1200", "3.5") as a float: an exact integer mantissa, scaled by
    a power of ten in float (a limit off by 1 ulp is harmless); 0.0 for an empty string */

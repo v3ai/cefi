@@ -84,7 +84,11 @@ host_test() {
     mkdir -p build/host
     # shellcheck disable=SC2086
     $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core $CORE $TESTS -o build/host/cefi_test
-    ./build/host/cefi_test | tee build/host/test.out
+    # the exit status of the test binary must reach set -e (a pipe would hide it)
+    st=0
+    ./build/host/cefi_test > build/host/test.out 2>&1 || st=$?
+    cat build/host/test.out
+    [ $st = 0 ] || { echo "host_test: cefi_test exited with $st" >&2; exit 1; }
 }
 
 strict() {
@@ -111,7 +115,10 @@ strict() {
         # shellcheck disable=SC2086
         gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,address -fno-sanitize-recover=all \
             -Isrc/core $CORE $TESTS -o build/host/cefi_test_san
-        ./build/host/cefi_test_san | tail -2
+        st=0
+        ./build/host/cefi_test_san > build/host/san.out 2>&1 || st=$?
+        tail -2 build/host/san.out
+        [ $st = 0 ] || { echo "strict: sanitizer run failed with $st" >&2; tail -20 build/host/san.out >&2; exit 1; }
         # shellcheck disable=SC2086
         gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,address -fno-sanitize-recover=all \
             -Isrc/core -Itests/capture $CAPTURE $CORE -o build/host/trigcap_san
