@@ -32,6 +32,7 @@ void test_feat(void);
 void test_rfuel(void);
 void test_prot(void);
 void test_fuel2(void);
+void test_accel(void);
 void test_log(void);
 void test_wbf(void);
 void test_stim(void);
