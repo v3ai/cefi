@@ -1,0 +1,48 @@
+/* ce_kick.c - kick-start cranking for bikes (universal C).
+ * Translated from rusEFI firmware/controllers/trigger/trigger_central.cpp
+ * (handleKickStart, kickStartFire) and controllers/limp_manager.cpp at 4185dc5,
+ * (C) rusEFI contributors, GPL v3. See ce_kick.h. */
+#include "ce_kick.h"
+
+void ce_kick_defaults(ce_kick_cfg *c)
+{
+    c->enabled = P_FALSE;
+    c->max_rpm = CE_KICK_MAX_RPM;
+}
+
+void ce_kick_init(ce_kick *k, const ce_kick_cfg *c)
+{
+    k->cfg = *c;
+    k->pending = P_FALSE;
+    k->fire_t = 0u;
+}
+
+p_bool ce_kick_suppress_spark(const ce_kick_cfg *c, p_u32 rpm)
+{
+    return c->enabled && rpm < c->max_rpm;
+}
+
+unsigned ce_kick_edge(ce_kick *k, ce_queue *q, int level, p_u32 rpm, p_bool ign_enabled,
+                      p_bool spark_allowed, p_u32 dwell_us, p_u32 now)
+{
+    if (k->pending && !ce_time_before(now, k->fire_t))
+        k->pending = P_FALSE;             /* the release time has passed */
+    if (!k->cfg.enabled || !ign_enabled)
+        return 0u;
+    if (!level)
+        return 0u;                        /* SHAFT_PRIMARY_RISING only */
+    if (rpm >= k->cfg.max_rpm)
+        return 0u;
+    if (!spark_allowed)
+        return 0u;
+    if (dwell_us == 0u)
+        return 0u;                        /* refuse to charge a coil with no release time */
+    /* if the previous release is still pending the scheduler ignores this reschedule */
+    if (!k->pending) {
+        k->fire_t = now + dwell_us;
+        k->pending = P_TRUE;
+        (void)ce_q_add(q, k->fire_t, CE_OUT_IGN(0), 0);
+        (void)ce_q_add(q, k->fire_t, CE_OUT_IGN(1), 0);
+    }
+    return 3u;
+}

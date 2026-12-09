@@ -12,6 +12,8 @@
 #include "ce_trig.h"
 #include "ce_trigrf.h"
 #include "ce_tt.h"
+#include "ce_tws_init.h"
+#include "ce_kick.h"
 
 /* ------------------------------------------------ test_trigger_noiseless.cpp */
 
@@ -238,8 +240,233 @@ static void test_main_relay(void)
     t_mix_u32((p_u32)e->main_on);
 }
 
+/* ------------------------------------------------ trigger/test_real_bmw_e90_cam.cpp */
+
+typedef struct bg {
+    ce_tw s;
+    ce_tdec d;
+    p_u32 now;
+} bg;
+
+static bg BG;
+
+static void bg_edge(bg *b, int signal, p_u32 delay_us)
+{
+    b->now += delay_us;
+    (void)ce_tdec_event(&b->d, &b->s, signal, b->now, 0);
+}
+
+/* rusEFI: synthetic rising-edge positions, this decoder synchronizes on falls: always one
+   rise and one fall per gap */
+static void bg_gap(bg *b, p_u32 us)
+{
+    bg_edge(b, CE_EV_PRIMARY_RISE, us / 2u);
+    bg_edge(b, CE_EV_PRIMARY_FALL, us - us / 2u);
+}
+
+/* rusEFI realBmwE90.ColdStart{Intake,Exhaust}GapWarns9004AndRecovers (cam 0, 1) and
+   Intake/ExhaustGapDuringRequestedStop (stop = 1). Falling-edge intervals from a real
+   N52 log, cold start. Deviation: rusEFI also counts warnings (CUSTOM_CAM_TOO_MANY_TEETH
+   once, none while a stop is requested); cefi's decoder has no warning list, so those
+   expectations are not checked. */
+static void bmw_cold_start(int cam, int stop)
+{
+    static const p_u32 gaps[2][11] = {
+        {193731, 139354, 193431, 282899, 108226, 137350, 134050, 77509, 94824, 107126, 66942},
+        {196068, 139251, 193918, 283018, 107643, 137448, 134071, 77354, 94921, 107117, 66889},
+    };
+    bg *b = &BG;
+    ce_tdec init;
+    float want, got;
+
+    (void)stop;
+    memset(b, 0, sizeof(*b));
+    ce_tw_reset(&b->s);
+    ce_tws_init(&b->s, CE_TT_BMW_VANOS_RELUCTOR, CE_OM_CAM, 0, 0);
+    EQ(ce_tw_size(&b->s), 6);
+    /* the sync point, found as rusEFI's applyShapesConfiguration does */
+    memset(&init, 0, sizeof(init));
+    init.ticks_per_s = 1000000UL;
+    init.trigger_type = CE_TT_BMW_VANOS_RELUCTOR;
+    (void)ce_tdec_find_sync(&init, &b->s);
+    CHECK(!b->s.def_error);
+    memset(&b->d, 0, sizeof(b->d));
+    b->d.ticks_per_s = 1000000UL;
+    b->d.trigger_type = CE_TT_BMW_VANOS_RELUCTOR;
+    b->d.rpm = 250.0f;                       /* Sensor::setMockValue(Rpm, 250) */
+    ce_tdec_reset(&b->d);
+    b->now = 1000000UL;
+
+    bg_gap(b, 1000u);
+    bg_gap(b, gaps[cam][0]);
+    bg_gap(b, gaps[cam][1]);
+    CHECK(b->d.synced);
+
+    bg_gap(b, gaps[cam][2]);
+    bg_gap(b, gaps[cam][3]);
+    CHECK(b->d.synced);
+    EQ(b->d.index, 4);
+
+    /* current rusEFI behaviour: the short-after-long ratio drops just below 0.4, so a
+       complete six-edge cycle is rejected even though no edges were added */
+    bg_gap(b, gaps[cam][4]);
+    want = (float)gaps[cam][4] / (float)gaps[cam][3];
+    got = b->d.gap_ratio;
+    CHECK(got > want - 1.0e-6f && got < want + 1.0e-6f);
+    CHECK(!b->d.synced);
+    EQ(b->d.index, 6);
+    EQ(b->d.total_errors, 1);
+
+    bg_gap(b, gaps[cam][5]);
+    bg_gap(b, gaps[cam][6]);
+    bg_gap(b, gaps[cam][7]);
+    CHECK(b->d.synced);
+    EQ(b->d.counters_error, 6);              /* one missed cycle, not six more warnings */
+
+    bg_gap(b, gaps[cam][8]);
+    bg_gap(b, gaps[cam][9]);
+    bg_gap(b, gaps[cam][10]);
+    CHECK(b->d.synced);
+    EQ(b->d.counters_error, 0);
+    EQ(b->d.ordering_errors, 0);
+    EQ(b->d.sync_counter, 1);
+    t_mix_u32(b->d.total_errors);
+    t_mix_u32((p_u32)b->d.index);
+}
+
+/* ------------------------------------------------ ignition_injection/test_kickstart.cpp */
+
+typedef struct kk {
+    ce_kick k;
+    ce_queue q;
+    int coil[2];
+    p_u32 now;
+} kk;
+
+static kk KK;
+
+static void kk_start(kk *x, p_bool enabled)
+{
+    ce_kick_cfg c;
+
+    memset(x, 0, sizeof(*x));
+    ce_kick_defaults(&c);
+    c.enabled = enabled;
+    ce_kick_init(&x->k, &c);
+    ce_q_init(&x->q);
+    x->now = 1000000UL;
+}
+
+/* firePrimaryTriggerRise: the coils the library asks to charge go high */
+static void kk_rise(kk *x, p_u32 rpm, p_bool ign, p_bool allowed, p_u32 dwell_us)
+{
+    unsigned m = ce_kick_edge(&x->k, &x->q, 1, rpm, ign, allowed, dwell_us, x->now);
+
+    if (m & 1u)
+        x->coil[0] = 1;
+    if (m & 2u)
+        x->coil[1] = 1;
+}
+
+/* moveTimeForwardAndInvokeEventsUs */
+static void kk_move(kk *x, p_u32 us)
+{
+    ce_act a;
+
+    x->now += us;
+    while (ce_q_pop_due(&x->q, x->now, &a)) {
+        if (a.out == CE_OUT_IGN(0))
+            x->coil[0] = a.on;
+        if (a.out == CE_OUT_IGN(1))
+            x->coil[1] = a.on;
+    }
+}
+
+static void test_kickstart(void)
+{
+    kk *x = &KK;
+    ce_kick_cfg c;
+
+    /* chargesAndFiresBothCoilsOffTriggerMark (ignitionDwellForCrankingMs = 3) */
+    kk_start(x, P_TRUE);
+    kk_rise(x, 0u, P_TRUE, P_TRUE, 3000u);
+    EQ(x->coil[0], 1);
+    EQ(x->coil[1], 1);
+    /* rusEFI: one scheduled fire event; cefi: a release per coil */
+    EQ(x->q.n, 2);
+    kk_move(x, 2000u);                       /* 2 ms into the 3 ms dwell: still charging */
+    EQ(x->coil[0], 1);
+    EQ(x->coil[1], 1);
+    kk_move(x, 2000u);                       /* past the end: both coils have fired */
+    EQ(x->coil[0], 0);
+    EQ(x->coil[1], 0);
+    t_mix_u32((p_u32)x->q.n);
+
+    /* inactiveWhenDisabled */
+    kk_start(x, P_FALSE);
+    kk_rise(x, 0u, P_TRUE, P_TRUE, 3000u);
+    EQ(x->coil[0], 0);
+    EQ(x->coil[1], 0);
+    EQ(x->q.n, 0);
+
+    /* inactiveAboveThresholdRpm: KICK_START_MODE_MAX_RPM (800) */
+    kk_start(x, P_TRUE);
+    EQ(CE_KICK_MAX_RPM, 800);
+    kk_rise(x, CE_KICK_MAX_RPM, P_TRUE, P_TRUE, 3000u);
+    EQ(x->coil[0], 0);
+    EQ(x->coil[1], 0);
+    kk_rise(x, CE_KICK_MAX_RPM - 1u, P_TRUE, P_TRUE, 3000u);
+    EQ(x->coil[0], 1);
+
+    /* refusesToChargeWithoutValidDwell */
+    kk_start(x, P_TRUE);
+    kk_rise(x, 0u, P_TRUE, P_TRUE, 0u);
+    EQ(x->coil[0], 0);
+    EQ(x->coil[1], 0);
+    EQ(x->q.n, 0);
+
+    /* limpManagerSuppressesNormalSpark */
+    ce_kick_defaults(&c);
+    CHECK(!c.enabled);                       /* kickStartCranking defaults to false */
+    CHECK(!ce_kick_suppress_spark(&c, 500u));
+    c.enabled = P_TRUE;
+    CHECK(ce_kick_suppress_spark(&c, 500u));
+    CHECK(!ce_kick_suppress_spark(&c, CE_KICK_MAX_RPM));
+
+    /* sparkRespectsLuaIgnitionCut and sparkRespectsRequiredPhaseSync: the caller's
+       spark_allowed is false (rusEFI: LimpManager's Lua cut / phase sync, which are not
+       the kick-start reason) */
+    kk_start(x, P_TRUE);
+    kk_rise(x, 0u, P_TRUE, P_FALSE, 3000u);
+    EQ(x->coil[0], 0);
+    EQ(x->coil[1], 0);
+    EQ(x->q.n, 0);
+
+    /* isIgnitionEnabled off: nothing */
+    kk_start(x, P_TRUE);
+    kk_rise(x, 0u, P_FALSE, P_TRUE, 3000u);
+    EQ(x->coil[0], 0);
+
+    /* only the rising edge starts it; a second mark while the release is pending
+       re-charges without a second release (rusEFI: the scheduler ignores it) */
+    kk_start(x, P_TRUE);
+    CHECK(ce_kick_edge(&x->k, &x->q, 0, 0u, P_TRUE, P_TRUE, 3000u, x->now) == 0u);
+    kk_rise(x, 0u, P_TRUE, P_TRUE, 3000u);
+    kk_move(x, 1000u);
+    kk_rise(x, 0u, P_TRUE, P_TRUE, 3000u);
+    EQ(x->q.n, 2);
+    kk_move(x, 2100u);
+    EQ(x->coil[0], 0);
+    EQ(x->q.n, 0);
+}
+
 void test_engtest(void)
 {
+    test_kickstart();
+    bmw_cold_start(0, 0);
+    bmw_cold_start(1, 0);
+    bmw_cold_start(0, 1);
+    bmw_cold_start(1, 1);
     test_noiseless();
     test_noiseless_off();
     test_main_relay();
