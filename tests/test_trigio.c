@@ -14,6 +14,7 @@
 #include <string.h>
 #include "t.h"
 #include "ce_temu.h"
+#include "ce_math.h"
 #include "ce_trig.h"
 #include "ce_trigrf.h"
 #include "ce_tt.h"
@@ -61,7 +62,7 @@ static p_u32 play(ce_temu *m, ce_trig *t, p_u32 until)
     ce_temu_ev ev[CE_TEMU_MAX_EVENTS];
     int n, i;
 
-    while (ce_temu_next(m, &when) && (p_s32)(when - until) <= 0) {
+    while (ce_temu_next(m, &when) && !ce_time_before(until, when)) {
         last = when;
         n = ce_temu_step(m, when, ev, CE_TEMU_MAX_EVENTS);
         for (i = 0; i < n; i++)
@@ -176,7 +177,7 @@ static void temu_rpm(void)
     EQ(ce_temu_set_rpm(&M, 600, t0), 0);
     CHECK(ce_temu_next(&M, &when));
     /* 600 rpm: 100000 us a turn; run one turn */
-    while (ce_temu_next(&M, &when) && (p_s32)(when - (t0 + 100000UL)) < 0) {
+    while (ce_temu_next(&M, &when) && ce_time_before(when, t0 + 100000UL)) {
         n = ce_temu_step(&M, when, ev, CE_TEMU_MAX_EVENTS);
         total += n;
     }
@@ -185,7 +186,7 @@ static void temu_rpm(void)
     EQ(ce_temu_set_rpm(&M, 1200, t0 + 100000UL), 0);
     last = 0u;
     total = 0;
-    while (ce_temu_next(&M, &when) && (p_s32)(when - (t0 + 250000UL)) < 0) {
+    while (ce_temu_next(&M, &when) && ce_time_before(when, t0 + 250000UL)) {
         n = ce_temu_step(&M, when, ev, CE_TEMU_MAX_EVENTS);
         total += n;
         last = when;
@@ -475,10 +476,13 @@ static void temu_invert(void)
                 printf("  temu invert: type %d invert %d: rpm %d sync %d\n", types[i], v,
                        (int)ce_trig_rpm(&T), T.sync);
             NEAR(ce_trig_rpm(&T), 1500, 3);
-            CHECK(T.sync != CE_SYNC_NONE || T.rf.wait_phase);
+            if (!T.rf.wait_phase)
+                CHECK(T.sync != CE_SYNC_NONE);
+            EQ(T.errors, 0);
         }
     }
-    /* a plain asymmetric both-edge shape, the primary inverted: sync, 1500 rpm */
+    /* a plain both-edge shape, the primary inverted: sync, 1500 rpm (this one also syncs
+       without the invert fix; the loop above is what discriminates) */
     {
         p_u32 now = 1000000UL;
         memset(&T, 0, sizeof(T));
@@ -526,7 +530,9 @@ static void temu_shape_change(void)
    a half moon crank, the cam phase from the MAP at a crank angle (VVT_MAP_V_TWIN),
    cranking at 550 rpm. rusEFI's numbers: after 10 rise/fall pairs of 200 ms at MAP 100
    one MAP sync, no phase resync, rpm 150; then MAP 120: 2 syncs, 1 phase resync, 10
-   cycles between the two. The scheduler contents are the engine's. */
+   cycles between the two. The scheduler contents are the engine's. cefi's rpm is per
+   tooth, so the second phase runs 4 pairs, not rusEFI's 8: it cannot show the cycle-rpm
+   doubling the rusEFI test guards against; test_tcam.c holds the faithful translation. */
 static void map_cam_trig(void)
 {
     ce_tcam_cfg k;
@@ -976,6 +982,14 @@ static void sniffer(void)
     EQ(W.counter, 0);
     ce_wchart_add(&W, "t1", "u", 1000u + 300000u);
     EQ(W.counter, 1);
+    ce_wchart_add(&W, "t1", "u", 1000u + 300000u + 2147483648UL + 10u);   /* pause is over for good */
+    EQ(W.counter, 2);
+    /* the pause ends with the first record after it: a late record (just under 2^31 us on) is
+       recorded; the pause does not come back (the old signed compare re-armed it) */
+    ce_wchart_free(&W);
+    ce_wchart_pause(&W, 1000u, 300u);
+    ce_wchart_add(&W, "t1", "u", 1000u + 300000u + 2147483648UL - 10u);
+    EQ(W.counter, 1);
     /* the simulator only collects after a TDC mark */
     ce_wchart_init(&W, 300u, 2500u);
     ce_wchart_set_rpm(&W, 100.0f);
@@ -1180,7 +1194,7 @@ static void defaults_and_engine(void)
        1 (cam position 1 of bank 1); the engine syncs on cam input 3 only, which the
        emulator does not play (rusEFI's helper plays INDEX_BY_BANK_CAM(channel - 1, wheel):
        the cam waveform of cam position 1 reaches inputs 0 and 1) */
-    while (ce_temu_next(&M, &when) && (p_s32)(when - (now + 3000000UL)) <= 0) {
+    while (ce_temu_next(&M, &when) && !ce_time_before(now + 3000000UL, when)) {
         n = ce_temu_step(&M, when, ev, CE_TEMU_MAX_EVENTS);
         for (i = 0; i < n; i++)
             (void)ce_temu_feed(&Eng, &ev[i]);

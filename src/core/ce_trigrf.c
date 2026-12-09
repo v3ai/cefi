@@ -263,7 +263,11 @@ void ce_trigrf_map(ce_trig *t, float instant_map_kpa)
    map_cam_by_magic_point through the decoder, rusEFI's numbers). (3) the MAP is what
    ce_trigrf_map was given: ce_engine gives its slow-loop reading (map10), not rusEFI's
    fast instantMAPValue per tooth: a platform with a fast MAP sample should call
-   ce_trigrf_map before every crank edge. */
+   ce_trigrf_map before every crank edge. (4) rusEFI's cam rpm and the cranking_rpm gate
+   come from the Rpm sensor, updated once per engine cycle at index 0; here they come
+   from cefi's per-tooth rev_us, so the decoding can stop on a different tooth than in
+   rusEFI. (5) map_tdc is cleared when the decoder loses sync after an error (rusEFI's
+   rpm falls to 0 with the sync), so the 2nd-TDC rule applies again on re-sync. */
 static void map_cam(ce_trig *t, p_u32 now)
 {
     ce_trigrf *r = &t->rf;
@@ -326,6 +330,7 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
         r->expect = 0;
         t->sync = CE_SYNC_NONE;
         t->mt_nr = 0;
+        r->map_tdc = 0;                   /* the rpm is unknown again until the 2nd TDC mark */
         return CE_TRIG_NOTHING;
     }
     k = (int)idx;

@@ -4,6 +4,7 @@
  * GPL v3. Comments marked "rusEFI:" name the C++ they stand for. */
 #include <string.h>
 #include "ce_temu.h"
+#include "ce_math.h"
 #include "ce_trig.h"
 #include "ce_trigrf.h"
 #include "ce_engine.h"
@@ -209,7 +210,7 @@ static int toggle(ce_temu *m, int c, p_u32 now_us, ce_temu_ev *out)
     h->phase++;
     /* if we're very far behind schedule, restart the cycle fresh to avoid scheduling a
        huge pile of events all at once */
-    if ((p_s32)(next - now_us) < -BEHIND_US) {
+    if (ce_time_before(next, now_us) && now_us - next > (p_u32)BEHIND_US) {
         h->phase = 0;
         h->iteration++;
         h->force_start = P_TRUE;

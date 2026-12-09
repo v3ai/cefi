@@ -52,6 +52,8 @@ int ce_tcomp_start(ce_tcomp *c, const ce_tcomp_cfg *cfg, p_u32 now_us)
     } else {
         c->sat_freq = 0.0f;             /* Deviation: rusEFI divides by the rpm */
     }
+    /* Deviation: rusEFI's prevNt starts at 0, so its first adaptive update measures since
+       boot; here it measures since the start, which is what the code intends */
     c->prev_us = now_us;
     return c->centered_dac;
 }

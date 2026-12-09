@@ -5,6 +5,7 @@
  * stand for. */
 #include <string.h>
 #include "ce_wchart.h"
+#include "ce_math.h"
 
 #define NAME_MAX_LEN 16       /* longest name or message accepted */
 
@@ -90,8 +91,11 @@ void ce_wchart_add(ce_wchart *w, const char *name, const char *msg, p_u32 now_us
     p_u32 time100;
     int need, nl, ml;
 
-    if (w->paused && (p_s32)(now_us - w->pause_until_us) < 0)
-        return;
+    if (w->paused) {
+        if (ce_time_before(now_us, w->pause_until_us))
+            return;
+        w->paused = P_FALSE;          /* pause over; keep the time wrap from re-arming it */
+    }
     if (!w->enabled)
         return;
     if (w->skip_until_cycle != 0u && w->cycles < w->skip_until_cycle)

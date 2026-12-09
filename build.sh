@@ -50,6 +50,35 @@ cam_inputs() {
     for k in 2 3 4; do
         grep -q "^#define PIN_CAM$k[[:space:]]" "src/boards/$1/board.h" && n=$k
     done
+    # a cam input must have a real pin, the inputs must be contiguous (PIN_CAM3 needs
+    # PIN_CAM2), and no two trigger/frequency inputs may share an EXTI line number: the
+    # platform routes one port per line, and an input that lost its line would never see an
+    # edge although the tune accepts it
+    awk -v board="$1" '
+        /^#define PIN_(CRANK|CAM|CAM2|CAM3|CAM4|VSS|FLEX)[ \t]/ {
+            name = $2
+            if ($0 !~ /\{[ \t]*GPIO[A-K][ \t]*,[ \t]*[0-9]+[ \t]*\}/) {
+                if (name ~ /^PIN_CAM[234]$/) {
+                    print "build.sh: board " board ": " name " is not a pin { GPIOx, n }" > "/dev/stderr"
+                    bad = 1
+                }
+                next
+            }
+            line = $0
+            sub(/.*,[ \t]*/, "", line)
+            sub(/[ \t]*\}.*/, "", line)
+            if (line in used) {
+                print "build.sh: board " board ": " name " and " used[line] " share EXTI line " line > "/dev/stderr"
+                bad = 1
+            }
+            used[line] = name
+            have[name] = 1
+        }
+        END {
+            if (have["PIN_CAM3"] && !have["PIN_CAM2"]) { print "build.sh: board " board ": PIN_CAM3 needs PIN_CAM2" > "/dev/stderr"; bad = 1 }
+            if (have["PIN_CAM4"] && !have["PIN_CAM3"]) { print "build.sh: board " board ": PIN_CAM4 needs PIN_CAM3" > "/dev/stderr"; bad = 1 }
+            exit bad
+        }' "src/boards/$1/board.h" || exit 1
     echo $n
 }
 CORE=$(ls src/core/*.c)
@@ -268,6 +297,7 @@ bench() {
 # and the CPU is inside main, not in the fault handler. QEMU forces the no-crystal path,
 # so USB and the commands cannot be tried, and it does not model GPIO or the timer
 # compare interrupt, so no edges can be seen: see docs/BENCH.md.
+# STIMBOOT_WAIT=seconds before the monitor dump (default 2; raise it on a loaded machine)
 stimboot() {
     find_cross
     command -v qemu-system-arm >/dev/null 2>&1 || { echo "stimboot: qemu-system-arm not found" >&2; exit 1; }
@@ -276,7 +306,7 @@ stimboot() {
     st=$(${CROSS}nm $elf | awk '$3 == "st" { print $1 }')
     lo=$(${CROSS}nm $elf | awk '$3 == "main" { print $1 }')
     hi=$(${CROSS}nm $elf | awk '$3 == "Default_Handler" { print $1 }')
-    out=$( (sleep 2; echo "xp /32wx 0x$st"; echo "info registers"; echo quit) |
+    out=$( (sleep "${STIMBOOT_WAIT:-2}"; echo "xp /32wx 0x$st"; echo "info registers"; echo quit) |
         timeout 30 qemu-system-arm -M netduinoplus2 -kernel $elf -nographic -serial none \
             -monitor stdio 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' ) || true
     echo "$out" | grep -a '^0000' | tail -8

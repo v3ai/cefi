@@ -75,8 +75,11 @@ void ce_logan_trigger(ce_logan *l, p_u32 index, p_u32 now_us)
 
 float ce_logan_on_ms(const ce_logan *l, int channel, p_u32 now_us)
 {
-    const ce_logan_ch *r = &l->ch[channel];
+    const ce_logan_ch *r;
 
+    if (channel < 0 || channel >= CE_LOGAN_CHANNELS)
+        return 0.0f;
+    r = &l->ch[channel];
     if (now_us - r->last_activity_us > (p_u32)CE_LOGAN_IDLE_US)
         return 0.0f;                  /* dwell time has expired */
     return (float)r->high_us / 1000.0f;
@@ -84,6 +87,8 @@ float ce_logan_on_ms(const ce_logan *l, int channel, p_u32 now_us)
 
 float ce_logan_period_ms(const ce_logan *l, int channel)
 {
+    if (channel < 0 || channel >= CE_LOGAN_CHANNELS)
+        return 0.0f;
     return (float)l->ch[channel].signal_period_us / 1000.0f;
 }
 

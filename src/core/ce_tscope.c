@@ -3,6 +3,7 @@
  * console/binary/tunerstudio.cpp at 4185dc5, (C) rusEFI contributors, GPL v3. */
 #include <string.h>
 #include "ce_tscope.h"
+#include "ce_math.h"
 
 void ce_tscope_init(ce_tscope *s, const ce_tscope_cfg *cfg)
 {
@@ -67,7 +68,7 @@ const unsigned char *ce_tscope_read(ce_tscope *s, p_u32 now_ms)
 
 void ce_tscope_poll(ce_tscope *s, p_u32 now_ms)
 {
-    if (s->restart_set && (p_s32)(now_ms - s->restart_at_ms) >= 0) {
+    if (s->restart_set && !ce_time_before(now_ms, s->restart_at_ms)) {
         s->restart_set = P_FALSE;
         ce_tscope_start(s);
     }
