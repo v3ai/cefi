@@ -359,6 +359,8 @@ static void sub_add(ce_sensors *S, int type, int ch, float cutoff_hz)
         return;
     e = sub_find(S, type);
     if (e && e->ch == ch) {
+        /* cefi: the divider is refreshed on reconfiguration; rusEFI keeps the old
+           VoltsPerAdcVolt until the channel changes */
         e->volts_per_adc_volt = S->cfg->adc_divider;
         e->touched = 1;
         return;

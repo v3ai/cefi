@@ -863,8 +863,13 @@ void ce_sreg_time(ce_sreg *r, p_u32 now_us)
             && stored_timed_out(r, s)) {
             /* an interrupt may have posted since the check: re-check, and never overwrite a
                fresher post (single-word reads; ce_sreg_time is the only writer of the latch) */
-            if (stored_timed_out(r, s))
-                s->result = ce_sres_bad(CE_SC_TIMEOUT);
+            if (stored_timed_out(r, s)) {
+                /* cefi: not the whole struct, so v is never rewritten (an interrupt's post
+                   between two stores would leave "valid, value 0"); the code first, then
+                   ok, as rusEFI sets the value before the valid flag */
+                s->result.code = CE_SC_TIMEOUT;
+                s->result.ok = 0;
+            }
         }
     }
 }

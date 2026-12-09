@@ -19,10 +19,15 @@
  *
  * Interrupt context: ce_sens_set_valid/ce_sens_post_raw, ce_freqsens_edge and
  * ce_flexsens_callback are meant to be called from edge/ADC interrupts with their own
- * timestamps; a timestamp ahead of the registry clock counts as fresh. ce_sreg_get and
- * the other readers may run anywhere. ce_sreg_time (the latch) belongs to the main loop;
- * a post landing inside its scan can at worst be shown as Timeout until the next post
- * only if it was already older than the timeout. */
+ * timestamps; a timestamp ahead of the registry clock counts as fresh. Readers of plain
+ * stored sensors (ce_sensor_get) may run anywhere, but a reader can see a torn {ok, v}
+ * pair unless the platform copies the 8-byte result atomically. Readers of the filtered
+ * proxies (Tps1, Tps2, AcceleratorPedal, DriverThrottleIntent) advance the smoothing
+ * state on every resolved read, as rusEFI does, so call them from one context only.
+ * ce_sreg_time (the latch) belongs to the main loop. A post landing inside its scan can
+ * at worst be shown as Timeout until the next post (the latch writes the code and then
+ * the ok flag, never the value). A value whose age reaches 2^31 us (35.8 min) without
+ * ce_sreg_time having run in between reads as fresh again: call it every loop. */
 #ifndef CE_SENS_H
 #define CE_SENS_H
 

@@ -1616,8 +1616,8 @@ static void t_tps_smoothing2(void)
     FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps2Unfiltered), 80.0f);
     FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps1), 20.0f);
     FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps2), 70.0f);
-    /* each resolved read advances the average: the intent reads (20+70)/2 = 45 filtered
-       with the earlier reads, rusEFI's number is 25 */
+    /* DriverThrottleIntent proxies Tps1 (no pedal); each resolved read advances the EMA:
+       0.5*30 + 0.5*20 = 25 */
     FEQ(ce_sensor_or_zero(&S.reg, CE_ST_DriverThrottleIntent), 25.0f);
     CHECK(!ce_sensor_redundant(&S.reg, CE_ST_Tps1));
 
@@ -1791,8 +1791,25 @@ static void t_review(void)
     ce_freqsens_edge(&S.vss, t + 2000u);
     EQ((int)S.vss.events, 0);
     CHECK(S.vss.has_edge);
+    /* the edge after the wrap (events == 0 again) is a period of 1 ms, not a first edge */
+    ce_freqsens_edge(&S.vss, t + 3000u);
     r = ce_sensor_get(&S.reg, CE_ST_VehicleSpeed);
     mix_f(r.ok ? r.v : -1.0f);
+    {
+        ce_sres r2;
+
+        fresh();
+        C.vss_enabled = 1;
+        ce_sensors_start(&S, &C);
+        t = S.reg.now_us;
+        ce_freqsens_edge(&S.vss, t + 1000u);
+        ce_freqsens_edge(&S.vss, t + 2000u);
+        ce_freqsens_edge(&S.vss, t + 3000u);
+        r2 = ce_sensor_get(&S.reg, CE_ST_VehicleSpeed);
+        EQ(r.ok, r2.ok);
+        if (r.ok && r2.ok)
+            FEQ(r.v, r2.v);
+    }
 }
 
 /* ------------------------------------------------------------------ the rest of the setup */

@@ -17,6 +17,9 @@
  *   - feeds pulses to ce_sensors_vss_edge() and so on, the fast MAP average to
  *     ce_sensors_map_fast();
  *   - reads results with ce_sensor_get(&S->reg, CE_ST_...).
+ * Not ported: SENT digital TPS (isDigitalTps1 / sentEtbType) and consumeObdSensors (an OBD
+ * provider that replaces native TPS registration); rusEFI's TpsSmoothing.SentHasOneResolvedProvider
+ * and ObdProviderIsNotReplaced are therefore not translated either.
  * Channel fields follow rusEFI: 0 = not used (EFI_ADC_NONE), anything else is a channel the
  * board maps to an ADC input. */
 #ifndef CE_SENSP_H
