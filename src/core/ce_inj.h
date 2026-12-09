@@ -76,7 +76,8 @@ void  ce_inj_prepare_secondary(ce_inj_model *m, const ce_inj_cfg *c, float flow_
 /* getBaseDurationImpl, ms; 0 when the flow is not positive */
 float ce_inj_base_ms(const ce_inj_model *m, const ce_inj_cfg *c, float mass_g);
 /* InjectorModelWithConfig::getInjectionDuration (no HPFP / flow linearisation): 0 for
-   no mass, else base + dead time, ms */
+   no mass or no positive flow (deviation: no dead-time-only pulse), else base + dead
+   time, ms */
 float ce_inj_duration(const ce_inj_model *m, const ce_inj_cfg *c, float mass_g);
 /* getFuelMassForDuration, g */
 float ce_inj_mass_for(const ce_inj_model *m, float duration_ms);
@@ -96,6 +97,9 @@ typedef struct ce_stage {
 void ce_stage_cfg_defaults(ce_stage_cfg *c);
 void ce_stage_init(ce_stage *s);
 /* getStage2InjectionFraction (0..0.9; 0 below 10 % with a 3 % hysteresis) */
+/* NOTE: load must be the target-AFR table's Y axis (rusEFI's engine->fuelComputer.afrTableYAxis,
+   i.e. after afrOverrideMode), NOT fuelLoad: that is why injectorStagingLoadBins carries
+   the afrLoadUnit labels. The same holds for ce_stage_split. */
 float ce_stage_fraction(ce_stage *s, const ce_stage_cfg *c, float rpm, float load);
 /* the split in periodicFastCallback: stage 1 and stage 2 durations (ms) of the
    untrimmed injection mass; stage 2 is 0 when staging is off */

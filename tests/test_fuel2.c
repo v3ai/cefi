@@ -447,17 +447,18 @@ static void inj_model_tests(void)
     c.press_bins[1] = 600.0f;
     {
         static const float row[CE_INJ_LAG_BATT] =
-            { 3.37f, 1.97f, 1.38f, 1.19f, 1.04f, 0.91f, 0.77f, 0.73f };
+            { 337.0f * 0.01f, 197.0f * 0.01f, 138.0f * 0.01f, 119.0f * 0.01f,
+              104.0f * 0.01f, 91.0f * 0.01f, 77.0f * 0.01f, 73.0f * 0.01f };
         for (i = 0; i < CE_INJ_LAG_BATT; i++) {
             c.lag[0][i] = row[i];
             c.lag[1][i] = row[i];
         }
     }
-    /* rusEFI stores battLagCorrTable as int16 with scale 0.01, so its 1.194 / 0.726 read back
-       as 1.19 / 0.73 and its test's EPS2D (0.01) around 1.18 / 0.72 holds; cefi keeps
-       floats, so the same stored values are given here (tolerance 0.0101: a float 0.01) */
-    FNEAR(ce_inj_lag(&c, 300.0f, 11.0f), 1.18f, 0.0101f);
-    FNEAR(ce_inj_lag(&c, 300.0f, 15.0f), 0.72f, 0.0101f);
+    /* rusEFI stores battLagCorrTable as int16 with scale 0.01 and reads a cell back as
+       count * 0.01f (119 -> 1.1899999, 73 -> 0.7299999); cefi keeps floats, so those
+       read-back values are given here, with rusEFI's EPS2D (0.01) tolerance */
+    FNEAR(ce_inj_lag(&c, 300.0f, 11.0f), 1.18f, 0.01f);
+    FNEAR(ce_inj_lag(&c, 300.0f, 15.0f), 0.72f, 0.01f);
 
     /* nonLinearFordMode: 2005 F150 injectors, flow 2.979 g/s, small flow 3.562, break 6.27 mg */
     ce_inj_cfg_defaults(&c, 0);
@@ -596,7 +597,7 @@ static void staged_tests(void)
     sc.enabled = 1;
     ce_stage_split(&st, &sc, &pm, &pc, &sm, &scf, 3000.0f, 50.0f, S2_MASS, &d1, &d2);
     frac = st.fraction;
-    FNEAR(frac, S2_FRACTION * 0.01f, 1e-6f);
+    FEQ(frac, S2_FRACTION * 0.01f);
     FNEAR(d1, prim_base * (1.0f - frac) + prim_dead, 1e-5f);
     FNEAR(d2, sec_base * frac + sec_dead, 1e-5f);
 
@@ -681,6 +682,10 @@ static void phase_tests(void)
     TRUE_(ce_injph_angle(CE_INJ_TIMING_END, 20.0f, 5.0f, odu, 0.0f, 720.0f, &a, 0));
     FNEAR(a, 680.0f, 1e-3f);                           /* 20 - 60 wraps */
     FALSE_(ce_injph_angle(CE_INJ_TIMING_END, 20.0f, 5.0f, nan_f(), 0.0f, 720.0f, &a, 0));
+    /* an offset that cannot be wrapped (openingAngle_r range check): false, no hang */
+    FALSE_(ce_injph_angle(CE_INJ_TIMING_END, inf_f(), 5.0f, odu, 0.0f, 720.0f, &a, 0));
+    FALSE_(ce_injph_angle(CE_INJ_TIMING_END, 1e20f, 5.0f, odu, 0.0f, 720.0f, &a, 0));
+    FALSE_(ce_injph_angle(CE_INJ_TIMING_END, -1e20f, 5.0f, odu, 0.0f, 720.0f, &a, 0));
     {   /* the injectionOffset channel: the angle before the firing-order offset */
         float cyl = -1.0f;
         TRUE_(ce_injph_angle(CE_INJ_TIMING_START, 20.0f, 5.0f, odu, 540.0f, 720.0f, &a, &cyl));
@@ -795,6 +800,31 @@ static void set_lambda(float a, float b)
 {
     g_in.lambda[0] = a;
     g_in.lambda[1] = b;
+}
+
+static void deadband_tests(void)
+{
+    /* test_deadband.cpp: Deadband.OutsideDeadband, Deadband.InsideDeadband (Deadband<5>) */
+    ce_deadband d;
+    d.last = 0;
+    TRUE_(ce_deadband_gt(&d, 5.0f, 100.0f, 0.0f));
+    FALSE_(ce_deadband_gt(&d, 5.0f, 0.0f, 100.0f));
+
+    d.last = 0;
+    TRUE_(ce_deadband_gt(&d, 5.0f, 10.0f, 0.0f));
+    TRUE_(ce_deadband_gt(&d, 5.0f, 0.0f, 0.0f));
+    TRUE_(ce_deadband_gt(&d, 5.0f, 0.0f, 1.0f));
+    TRUE_(ce_deadband_gt(&d, 5.0f, 0.0f, 2.0f));
+    TRUE_(ce_deadband_gt(&d, 5.0f, 0.0f, 3.0f));
+    TRUE_(ce_deadband_gt(&d, 5.0f, 0.0f, 4.0f));
+    TRUE_(ce_deadband_gt(&d, 5.0f, 0.0f, 4.99f));
+    FALSE_(ce_deadband_gt(&d, 5.0f, 0.0f, 5.01f));
+    FALSE_(ce_deadband_gt(&d, 5.0f, 0.0f, 4.99f));
+    FALSE_(ce_deadband_gt(&d, 5.0f, 0.0f, 1.0f));
+    FALSE_(ce_deadband_gt(&d, 5.0f, 0.0f, -1.0f));
+    FALSE_(ce_deadband_gt(&d, 5.0f, 0.0f, -1.0f));
+    FALSE_(ce_deadband_gt(&d, 5.0f, 0.0f, -4.99f));
+    TRUE_(ce_deadband_gt(&d, 5.0f, 0.0f, -5.01f));
 }
 
 static void stft_tests(void)
@@ -1516,6 +1546,7 @@ void test_fuel2(void)
     blend_tests();
     staged_tests();
     phase_tests();
+    deadband_tests();
     stft_tests();
     lmon_tests();
     rolling_tests();

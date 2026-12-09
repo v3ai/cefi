@@ -130,6 +130,11 @@ float ce_inj_duration(const ce_inj_model *m, const ce_inj_cfg *c, float mass_g)
     if (mass_g <= 0.0f) {
         return 0.0f;                /* no mass: skip the injection */
     }
+    /* Deviation: with no flow configured rusEFI would add the dead time to a zero base;
+       cefi skips the injection (0) instead of a dead-time-only pulse that delivers no fuel */
+    if (!(m->mass_flow > 0.0f)) {
+        return 0.0f;
+    }
     return ce_inj_base_ms(m, c, mass_g) + m->deadtime;
 }
 
@@ -252,6 +257,11 @@ p_bool ce_injph_angle(int mode, float offset, float fuel_ms, float one_degree_us
         return 0;
     }
     opening = offset - corr;
+    /* rusEFI's assertAngleRange(openingAngle, "openingAngle_r") before the first wrap: a
+       huge or infinite angle would never wrap down */
+    if (ce_fisnan(opening) || opening > ANGLE_LIMIT || opening < -ANGLE_LIMIT) {
+        return 0;
+    }
     opening = ce_tw_wrap(opening, cycle);
     if (cyl_rel != 0) {
         *cyl_rel = opening;         /* the injectionOffset channel */
