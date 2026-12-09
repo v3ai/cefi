@@ -75,7 +75,7 @@ typedef struct ce_bt {
     ce_bt_step script[CE_BT_SCRIPT];
     int expect;             /* what the answer to the command in flight must be */
     int after;              /* what to do when the short pause ends */
-    char line[64];
+    unsigned char line[64];     /* bytes as received: a plain char could not hold 128..255 portably */
     size_t line_n;
     p_u32 t0;               /* start of the wait in ms */
     p_u32 silent_t0;

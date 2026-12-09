@@ -56,6 +56,8 @@ typedef struct ce_net {
     unsigned peer_port;
     unsigned peer_mss;
     p_u32 peer_wnd;
+    p_u32 wl1, wl2;                /* SND.WL1 / SND.WL2: the segment that set peer_wnd (RFC 793) */
+    p_u32 persist_t0, persist_ms;  /* zero-window probe timer */
     p_u32 iss, snd_una, snd_nxt, snd_max, rcv_nxt;
     int fin_rcvd, fin_sent, fin_acked, fin_pending, ack_needed;
     p_u32 fin_seq;               /* sequence number of our FIN, once it has been sent */

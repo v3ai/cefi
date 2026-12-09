@@ -25,9 +25,20 @@ device) and a mass storage interface (2) with two logical units.
 - LUN 1, "SD Card": empty until the "SD card as a USB drive" button of the Controller dialog
   (controller command `Z 5 5`, `CE_SYS_MSC_SD`) is pressed with the engine stopped. The SD
   log closes, the card (brought up if it was not) goes to the host, and comes back, with a
-  new log file, when the button is pressed again or the engine starts. The card's size is read
-  from its first sector (partition table or boot sector): the SPI driver has no card-size
-  query. rusEFI switches the same way (`attachMsdSdCard`) from its SD thread.
+  new log file, when the button is pressed again or the engine starts. The card's size is the
+  card's own: the CSD register, read once during card start-up (`hw_sd_blocks`); only when
+  that cannot be read, the partition table or boot sector of sector 0 is the fallback.
+  A request to the card that was still running when the host reset the transport, or the
+  card was taken away, is finished first (`ce_msc_lun_quiet`), because the SD driver keeps its
+  one request until it is repeated with the same arguments; the card goes back to the logger
+  only then.
+  **This differs from rusEFI.** There `sdModeSelector` hands the card to the PC whenever USB
+  is connected, unless `alwaysWriteSdCard` is set (then logging always wins and the PC never
+  sees the card), and the switch waits for the host's running command. cefi gives the card to
+  the host only on request, and takes it back when the engine starts without waiting for
+  the host to eject the drive: a host that has cached writes of its own can then leave the
+  card's file system inconsistent. Hence rusEFI's option, which cefi would need as a tune
+  field (see the report: `alwaysWriteSdCard`).
   Throughput is bound by the SPI driver's per-tick budget (100 us of SPI work per millisecond:
   a few hundred kB/s).
 - `-DUSB_NO_MSC` builds the plain serial device (the trigger stimulator).
@@ -35,7 +46,11 @@ device) and a mass storage interface (2) with two logical units.
 **Not verified without hardware:** enumeration on Windows, Linux and macOS (the descriptors
 follow the USB MSC BOT and CDC/IAD specifications), the EP3 FIFO size and halt handling on the
 OTG_FS core, SD throughput, hosts that need the Bulk-Only reset, whether cefi.ini opens from
-the drive in TunerStudio.
+the drive in TunerStudio. Also not verified: the IN endpoint disable sequence (SNAK, INEPNE,
+EPDIS, EPDISD, flush) used by the Bulk-Only reset, and whether Windows picks up the composite
+descriptor: `bcdDevice` is 2.00 in the mass storage build (1.00 in the CDC-only builds)
+because Windows caches descriptors by VID/PID/bcdDevice; a board that enumerated with the old
+firmware should be checked once.
 
 ## Bluetooth module setup (rusEFI `console/binary/bluetooth.cpp`)
 
@@ -64,7 +79,7 @@ compiled by `./build.sh ethcheck` (part of `all`) and linked with
 `nucleo_f429` and `nucleo_f767` are not ported. The F7 needs its own startup, clock and
 cache handling (descriptors and buffers in non-cached RAM) which this tree does not have.
 
-**Not verified without hardware:** the MAC/PHY driver in full (clock ranges, pins, descriptor
+**Not verified without hardware:** the MAC/PHY driver in full (RMII is selected while the MAC is held in reset and before its clocks start, as RM0090 asks; clock ranges, pins, descriptor
 flags, link negotiation), TunerStudio actually connecting, behaviour with Windows' TCP stack.
 The stack itself runs against a scripted client in `tests/test_net.c`.
 

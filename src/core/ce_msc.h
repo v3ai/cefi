@@ -65,6 +65,19 @@ typedef struct ce_msc {
     int zlp;                       /* a zero-length packet ends a short data-in phase */
     unsigned char csw[13];
     size_t csw_off;
+    /* A block callback that answered CE_FAT_BUSY must be called again with the very same
+       arguments until it does not (ce_fat's contract; the SD driver keeps one request and
+       refuses any other). So the request is recorded here, and when the command it
+       belonged to is abandoned (Bulk-Only Reset, a new configuration, the medium
+       detached) ce_msc_poll goes on calling it, with the callbacks and buffer it had,
+       until it is finished. No new command is accepted meanwhile. */
+    int pend;                      /* 0 none, 1 read, 2 write */
+    int pend_lun;
+    int pend_abandoned;            /* nobody waits for the result any more */
+    p_u32 pend_lba;
+    ce_blk_rd pend_rd;
+    ce_blk_wr pend_wr;
+    void *pend_ctx;
     /* statistics, as rusEFI's printDiagnostics */
     p_u32 cmds, failed, invalid_cbw;
 } ce_msc;
@@ -85,7 +98,11 @@ int  ce_msc_in(ce_msc *m, unsigned char *p, size_t max);
 void ce_msc_poll(ce_msc *m);
 unsigned ce_msc_stall(const ce_msc *m);
 void ce_msc_unstall(ce_msc *m, unsigned bits);
-int  ce_msc_idle(const ce_msc *m);     /* waiting for a CBW */
+int  ce_msc_idle(const ce_msc *m);     /* waiting for a CBW, no block request still running */
+/* 1 when no block request of this unit is running any more (neither one of a command nor
+   an abandoned one that ce_msc_poll is still finishing): the card may be handed to
+   someone else once this holds after ce_msc_attach(m, lun, 0, 0, 0, 0) */
+int  ce_msc_lun_quiet(const ce_msc *m, int lun);
 
 /* The number of blocks a card holds, from its first sector: the end of the farthest
    partition in an MBR, or the sector count of a bare FAT boot sector. 0 if neither. */

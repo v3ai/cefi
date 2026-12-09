@@ -10,6 +10,7 @@ typedef struct fake {
     p_u32 uart_baud;
     int refuse_name;            /* answer "ERROR" to the name command */
     int jdy31;
+    int noise;                  /* the replies start with a byte of 128..255 */
     char log[1024];             /* what was written, one command per line, with the speed */
     char rx[256];               /* the module's reply, not yet read */
     size_t rx_n, rx_off;
@@ -65,7 +66,7 @@ static void f_write(void *ctx, const char *s, size_t n)
             else if (f->jdy31 && strcmp(f->line, "AT\r\n") == 0)
                 ;                                  /* this one only answers the baud query */
             else
-                f_reply(f, "+OK\r\n");
+                f_reply(f, f->noise ? "\xABOK\r\n" : "+OK\r\n");
         }
         f->line_n = 0;
     }
@@ -224,6 +225,16 @@ void test_bt(void)
     CHECK(!ce_bt_busy(&b));
     /* and a new request is accepted */
     EQ(ce_bt_request(&b, CE_BT_HC05, 115200, "cefi", "1234"), CE_BT_REQ_OK);
+
+    /* a module that sends bytes of 128..255 (noise, a wrong speed): the reply is wrong, the
+       setup fails cleanly */
+    setup(&b, &f, 115200);
+    f.noise = 1;
+    EQ(ce_bt_request(&b, CE_BT_JDY3X, 115200, "cefi", "1234"), CE_BT_REQ_OK);
+    t = run(&b, 0, 90000);
+    CHECK(t > 0u);
+    CHECK(b.result != CE_BT_OK);
+    CHECK(strstr(f.log, "AT+NAME") == 0);
 
     /* a reply that is too long is a failure, not a hang */
     setup(&b, &f, 115200);

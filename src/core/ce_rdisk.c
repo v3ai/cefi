@@ -42,6 +42,7 @@ int ce_rdisk_add(ce_rdisk *d, const char *name, const unsigned char *data, p_u32
 {
     ce_rdisk_file *f;
     size_t i = 0, k = 0;
+    p_u32 used;
 
     if (d->nf >= CE_RDISK_FILES || !name || !data)
         return 0;
@@ -63,6 +64,13 @@ int ce_rdisk_add(ce_rdisk *d, const char *name, const unsigned char *data, p_u32
             f->name[k++] = upper(name[i++]);
         }
     }
+    /* FAT12 holds 4084 clusters at most (a volume with more is FAT16 by the cluster count,
+       and the total-sectors field is 16 bits): refuse a file that would pass that */
+    used = 0u;
+    for (k = 0; k < (size_t)d->nf; k++)
+        used += d->f[k].len / SEC + ((d->f[k].len % SEC) ? 1u : 0u);
+    if (len / SEC + ((len % SEC) ? 1u : 0u) > CE_RDISK_MAXCLUS - used)
+        return 0;
     f->data = data;
     f->len = len;
     d->nf++;
@@ -77,7 +85,7 @@ void ce_rdisk_close(ce_rdisk *d)
     for (i = 0; i < d->nf; i++) {
         ce_rdisk_file *f = &d->f[i];
 
-        ncl = (f->len + SEC - 1u) / SEC;
+        ncl = f->len / SEC + ((f->len % SEC) ? 1u : 0u);
         f->nclus = ncl;
         f->first = ncl ? c : 0u;
         c += ncl;

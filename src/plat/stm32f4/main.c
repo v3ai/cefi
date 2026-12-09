@@ -44,7 +44,8 @@ static int usb_on;
 static ce_rdisk rdisk;              /* USB drive 0: the .ini, read only */
 /* USB drive 1: the SD card, on request (CE_SYS_MSC_SD). 0 off, 1 wait for the log to
    close, 2 start the card, 3 read its size, 4 on */
-static int msc_sd;
+static int msc_sd;                    /* 0 off, 1 log closing, 2 card start, 3 size, 4 host owns it, 5 handing back */
+static int msc_s0_pend;               /* the sector 0 read answered busy and is not finished */
 static unsigned char msc_sec[512];
 
 static const unsigned char readme_txt[] =
@@ -236,19 +237,30 @@ static void apply_page(void)
     irq_enable();
 }
 
-/* give the SD card back to the logger */
+/* Give the SD card back to the logger. The card is not handed over at once: the host's
+   running request (or the sector 0 read below) has to finish first, because the SD driver
+   keeps its one request until it is called again with the same arguments, and refuses
+   everything else meanwhile. State 5 waits for that (msc_sd_service). */
 static void msc_sd_stop(void)
 {
+    if (msc_sd == 5)
+        return;
     if (msc_sd == 4)
         usb_msc_attach(1, 0, 0, 0, 0u);
-    msc_sd = 0;
-    log_tried = 0;                    /* a new log file starts */
+    msc_sd = 5;
 }
 
 /* The SD card as USB drive 1: the log closes, the card is brought up if it was not, its
-   size is read from its first sector (hw has no card-size query), then the host owns it
-   until the button is pressed again or the engine starts. Steps through the 1 ms loop,
-   never waits. */
+   size comes from the CSD (read at card start-up; the first sector's partition table is
+   only the fallback), then the host owns it until the command is given again or the
+   engine starts. Steps through the 1 ms loop, never waits.
+   rusEFI does this differently: its sdModeSelector hands the card to the PC whenever USB
+   is connected, unless alwaysWriteSdCard is set (then the PC never gets it), and the
+   hand-over waits for the host's running command. Here the host has to ask for it (the
+   TunerStudio command) and the card goes back to the logger when the engine starts, as
+   the log must not be lost. That detach does not wait for the host to eject: a host that
+   has cached writes of its own can leave the card's file system inconsistent, which is why
+   rusEFI's option exists. */
 static void msc_sd_service(void)
 {
     int r;
@@ -256,6 +268,18 @@ static void msc_sd_service(void)
 
     if (msc_sd == 0)
         return;
+    if (msc_sd == 5) {
+        if (msc_s0_pend) {            /* finish the sector 0 read with its own arguments */
+            msc_s0_pend = hw_sd_read(0, 0u, msc_sec) == CE_FAT_BUSY;
+            if (msc_s0_pend)
+                return;
+        }
+        if (!usb_msc_lun_quiet(1))
+            return;
+        msc_sd = 0;
+        log_tried = 0;                /* a new log file starts */
+        return;
+    }
     if (!engine_stopped()) {
         msc_sd_stop();
         return;
@@ -275,10 +299,14 @@ static void msc_sd_service(void)
         }
         break;
     case 3:
-        r = hw_sd_read(0, 0u, msc_sec);
-        if (r == 1)
-            break;                    /* busy: again next tick */
-        blocks = r == 0 ? ce_msc_card_blocks(msc_sec) : 0u;
+        blocks = hw_sd_blocks();
+        if (blocks == 0u) {           /* the CSD did not say: the partition table */
+            r = hw_sd_read(0, 0u, msc_sec);
+            msc_s0_pend = r == CE_FAT_BUSY;
+            if (msc_s0_pend)
+                break;                /* busy: again next tick */
+            blocks = r == 0 ? ce_msc_card_blocks(msc_sec) : 0u;
+        }
         if (blocks == 0u) {
             msc_sd_stop();
             break;
@@ -325,6 +353,8 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
             wbf_on = 1;
             return CE_TS_OK;
         case CE_SYS_LOG_NEW:
+            if (msc_sd)
+                return CE_TS_BUSY;        /* the card is the host's (or on its way back) */
             ce_log_stop(&logger, &eng);
             log_tried = 0;
             return CE_TS_OK;
@@ -333,7 +363,7 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
                 msc_sd_stop();
                 return CE_TS_OK;
             }
-            if (!usb_on || !usb_configured() || !engine_stopped())
+            if (!usb_on || !usb_configured() || !engine_stopped() || wbf_on)
                 return CE_TS_BUSY;
             ce_log_stop(&logger, &eng);   /* the card is the host's now: no log meanwhile */
             log_tried = 1;
@@ -382,7 +412,7 @@ static void net_init(const ce_ts_hooks *h)
     io.ctx = 0;
     io.rx = eth_rx;
     io.tx = eth_tx;
-    eth_init(nc.mac);
+    (void)eth_init(nc.mac);                /* on failure the link just never comes up */
     ce_net_init(&net, &io, &nc);
     ce_ts_init(&ts_net, h);
 }
@@ -501,6 +531,10 @@ static void tick_1ms(void)
         wbf_service();
     else
         log_service();
+    if (wbf_on && msc_sd) {           /* log_service does not run: the host's card access still needs */
+        hw_sd_tick();                 /* its budget, and a hand-back its steps */
+        msc_sd_service();
+    }
 
     st = eng.status;
     hw_leds(eng.rpm ? 1 : (int)((ms_now / 500u) & 1u),

@@ -1,10 +1,14 @@
 /* ce_msc.c - USB mass storage: bulk-only transport and SCSI block commands (universal C).
  * Translated from rusEFI firmware/hw_layer/mass_storage/mass_storage_device.cpp (the
  * bulk-only transport: CBW checks, CSW, residue, the zero-length packet for a command that
- * produces no data, Bulk-Only Reset, Get Max LUN) and from the SCSI command set ChibiOS's
- * lib_scsi gives it (INQUIRY, REQUEST SENSE, MODE SENSE, READ CAPACITY, READ/WRITE(10),
- * ...), at 4185dc5, (C) rusEFI contributors, GPL v3.
- * Deviations: a polled state machine instead of a thread that blocks in USB transfers
+ * produces no data, Bulk-Only Reset, Get Max LUN) at 4185dc5, (C) rusEFI contributors,
+ * GPL v3. The SCSI command set (INQUIRY, REQUEST SENSE, MODE SENSE, READ CAPACITY,
+ * READ/WRITE(10), ...) is not a translation: rusEFI gets it from ChibiOS-Contrib's
+ * lib_scsi, which is not in the reference tree, so it was written from SPC-2 and SBC-2 to
+ * answer what lib_scsi answers.
+ * Deviations: a request to the card that answered "busy" is remembered and finished even
+ * when its command is abandoned (reset, detach), where rusEFI's attachLun waits for the
+ * running command; a polled state machine instead of a thread that blocks in USB transfers
  * (so there are no data-phase timeouts: the host's own timeout and Bulk-Only Reset
  * recover); block callbacks may answer "busy"; the INQUIRY serial number and a few
  * rarely used commands (VERIFY, SYNCHRONIZE CACHE, START STOP) just succeed; direction
@@ -72,6 +76,8 @@ void ce_msc_init(ce_msc *m, int nluns)
     m->state = S_CBW;
 }
 
+static void make_csw(ce_msc *m);
+
 void ce_msc_attach(ce_msc *m, int i, ce_blk_rd rd, ce_blk_wr wr, void *ctx, p_u32 nblocks)
 {
     ce_msc_lun *l;
@@ -86,13 +92,15 @@ void ce_msc_attach(ce_msc *m, int i, ce_blk_rd rd, ce_blk_wr wr, void *ctx, p_u3
     l->unit_attention = 1;
     /* a command of this unit that is running cannot continue on the old medium */
     if (m->cur == i && (m->state == S_IN || m->state == S_OUT)) {
+        if (m->pend)
+            m->pend_abandoned = 1;      /* the old medium's request still runs to its end */
         m->blocks_left = 0;
         m->status = ST_FAILED;
         sense(l, SK_NOT_READY, 0x3Au, 0);
         m->buf_off = m->buf_n = 0;
         if (m->state == S_OUT) {
             m->stall |= CE_MSC_STALL_OUT;
-            m->state = S_CSW;
+            make_csw(m);                /* failed, the rest of the data refused */
         } else {
             m->limit = m->moved;
         }
@@ -101,6 +109,8 @@ void ce_msc_attach(ce_msc *m, int i, ce_blk_rd rd, ce_blk_wr wr, void *ctx, p_u3
 
 void ce_msc_reset(ce_msc *m)
 {
+    if (m->pend)
+        m->pend_abandoned = 1;          /* the card still owes an answer: ce_msc_poll takes it */
     m->state = S_CBW;
     m->stall = 0;
     m->cbw_n = 0;
@@ -116,7 +126,12 @@ int ce_msc_max_lun(const ce_msc *m)
 
 int ce_msc_idle(const ce_msc *m)
 {
-    return m->state == S_CBW;
+    return m->state == S_CBW && !m->pend;
+}
+
+int ce_msc_lun_quiet(const ce_msc *m, int lun)
+{
+    return !m->pend || m->pend_lun != lun;
 }
 
 unsigned ce_msc_stall(const ce_msc *m)
@@ -368,8 +383,10 @@ static void start_cbw(ce_msc *m)
         m->state = S_IN;
         return;
     }
-    /* write: the host must send exactly the blocks (cases 12 / 13 otherwise) */
-    if (m->limit != m->data_len) {
+    /* write: fewer bytes than the blocks are a phase error (case 13); more are taken up to
+       the blocks, the rest refused with a stall, and the command passes with a residue
+       (case 11; rusEFI/ChibiOS do not look at it) */
+    if (m->data_len < m->limit) {
         m->status = ST_PHASE;
         m->blocks_left = 0;
         m->stall |= CE_MSC_STALL_OUT;
@@ -383,7 +400,7 @@ static void start_cbw(ce_msc *m)
 int ce_msc_out_ready(const ce_msc *m)
 {
     if (m->state == S_CBW)
-        return 1;
+        return !m->pend;            /* not before the card is done with the last request */
     if (m->state == S_OUT)
         return m->buf_n < CE_MSC_BLOCK;
     return 0;
@@ -396,8 +413,16 @@ static int flush_block(ce_msc *m)
     int r;
 
     r = l->wr ? l->wr(l->ctx, m->lba, m->buf) : -1;
-    if (r == CE_FAT_BUSY)
+    if (r == CE_FAT_BUSY) {
+        m->pend = 2;
+        m->pend_lun = m->cur;
+        m->pend_abandoned = 0;
+        m->pend_lba = m->lba;
+        m->pend_wr = l->wr;
+        m->pend_ctx = l->ctx;
         return 1;
+    }
+    m->pend = 0;
     m->buf_n = 0;
     if (r < 0) {
         sense(l, SK_MEDIUM, 0x03u, 0);          /* peripheral device write fault */
@@ -409,8 +434,11 @@ static int flush_block(ce_msc *m)
     }
     m->lba++;
     m->blocks_left--;
-    if (m->blocks_left == 0u)
+    if (m->blocks_left == 0u) {
+        if (m->data_len > m->moved)
+            m->stall |= CE_MSC_STALL_OUT;       /* case 11: the surplus is refused */
         make_csw(m);
+    }
     return 0;
 }
 
@@ -458,8 +486,16 @@ static void fetch(ce_msc *m)
     if (m->moved >= m->limit)
         return;
     r = l->rd ? l->rd(l->ctx, m->lba, m->buf) : -1;
-    if (r == CE_FAT_BUSY)
+    if (r == CE_FAT_BUSY) {
+        m->pend = 1;
+        m->pend_lun = m->cur;
+        m->pend_abandoned = 0;
+        m->pend_lba = m->lba;
+        m->pend_rd = l->rd;
+        m->pend_ctx = l->ctx;
         return;
+    }
+    m->pend = 0;
     if (r < 0) {
         sense(l, SK_MEDIUM, 0x11u, 0);          /* unrecovered read error */
         m->status = ST_FAILED;
@@ -475,6 +511,22 @@ static void fetch(ce_msc *m)
 
 void ce_msc_poll(ce_msc *m)
 {
+    int r;
+
+    if (m->pend && m->pend_abandoned) {
+        /* finish the request nobody waits for, same arguments, same buffer (nothing else
+           touches buf meanwhile: no CBW is taken). Its result is dropped. */
+        if (m->pend == 1)
+            r = m->pend_rd ? m->pend_rd(m->pend_ctx, m->pend_lba, m->buf) : -1;
+        else
+            r = m->pend_wr ? m->pend_wr(m->pend_ctx, m->pend_lba, m->buf) : -1;
+        if (r != CE_FAT_BUSY) {
+            m->pend = 0;
+            m->pend_abandoned = 0;
+            m->buf_n = m->buf_off = 0;
+        }
+        return;
+    }
     if (m->state == S_OUT && m->buf_n == CE_MSC_BLOCK)
         (void)flush_block(m);
     fetch(m);

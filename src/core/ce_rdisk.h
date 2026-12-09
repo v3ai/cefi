@@ -16,6 +16,7 @@
 P_BEGIN_DECLS
 
 #define CE_RDISK_FILES 8
+#define CE_RDISK_MAXCLUS 4084u           /* FAT12's limit, about 2 MB of files */
 #define CE_RDISK_MINSEC 512u          /* the volume is padded to 256 KiB, like rusEFI's image */
 
 typedef struct ce_rdisk_file {

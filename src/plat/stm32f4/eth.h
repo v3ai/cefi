@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 /* clocks, RMII pins, MAC and DMA rings; mac = the station address */
-void   eth_init(const unsigned char mac[6]);
+int    eth_init(const unsigned char mac[6]);   /* 0, or -1 if the MAC does not reset (link stays down) */
 /* the PHY link state machine (link up/down, speed and duplex); call every millisecond */
 void   eth_poll(void);
 int    eth_link(void);

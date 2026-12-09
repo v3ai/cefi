@@ -36,7 +36,9 @@
 /* device class 0xEF/2/1: interface association descriptors in use */
 static const uint8_t dev_desc[18] = {
     18, 1, 0x00, 0x02, 0xEF, 0x02, 0x01, 64,
-    0x83, 0x04, 0x40, 0x57, 0x00, 0x01, 1, 2, 3, 1
+    0x83, 0x04, 0x40, 0x57, 0x00, 0x02, 1, 2, 3, 1   /* bcdDevice 2.00: the composite device differs from
+                                                        the CDC-only 1.00 under the same VID/PID, so a
+                                                        host that cached the old descriptors asks again */
 };
 #else
 static const uint8_t dev_desc[18] = {
@@ -177,7 +179,21 @@ static void msc_out_arm(void)
    both data toggles go back to DATA0 */
 static void msc_hw_reset(void)
 {
-    OTG_DIEPCTL(3) = (OTG_DIEPCTL(3) & ~(STALL | EPENA)) | SD0PID | SNAK;
+    if (OTG_DIEPCTL(3) & EPENA) {
+        /* RM0090 "IN endpoint disable": clearing EPENA does nothing on an armed endpoint.
+           NAK it, wait for the NAK to take effect (INEPNE), disable it (EPDIS), wait for
+           EPDISD; bounded loops, the core is dead if they run out and a bus reset follows */
+        uint32_t t;
+
+        OTG_DIEPCTL(3) |= SNAK;
+        for (t = 0; !(OTG_DIEPINT(3) & (1u << 6)) && t < 100000u; t++)
+            ;
+        OTG_DIEPCTL(3) |= EPDIS | SNAK;
+        for (t = 0; !(OTG_DIEPINT(3) & (1u << 1)) && t < 100000u; t++)
+            ;
+        OTG_DIEPINT(3) = (1u << 1) | (1u << 6) | 1u;
+    }
+    OTG_DIEPCTL(3) = (OTG_DIEPCTL(3) & ~STALL) | SD0PID | SNAK;
     OTG_DOEPCTL(3) = (OTG_DOEPCTL(3) & ~STALL) | SD0PID;
     OTG_GRSTCTL = (1u << 5) | (3u << 6);               /* flush TX FIFO 3 */
     while (OTG_GRSTCTL & (1u << 5))
@@ -239,6 +255,11 @@ static void msc_service(void)
 void usb_msc_attach(int lun, ce_blk_rd rd, ce_blk_wr wr, void *ctx, uint32_t nblocks)
 {
     ce_msc_attach(&msc, lun, rd, wr, ctx, nblocks);
+}
+
+int usb_msc_lun_quiet(int lun)
+{
+    return ce_msc_lun_quiet(&msc, lun);
 }
 
 void usb_msc_describe(int lun, const char *product, const char *serial)
@@ -547,8 +568,12 @@ void usb_poll(void)
     d = OTG_DIEPINT(0);
     if (d & 1u)
         OTG_DIEPINT(0) = 1u;
-    if (!configured)
+    if (!configured) {
+#ifndef USB_NO_MSC
+        ce_msc_poll(&msc);          /* a card request left over from before the cable went */
+#endif
         return;
+    }
     /* EP1 OUT: packet in, re-arm when there is room for another */
     d = OTG_DOEPINT(1);
     if (d & 1u) {

@@ -73,16 +73,22 @@ static void mdio_start(unsigned reg, int write, uint32_t value)
     MACMIIAR = (4u << 2) | (ETH_PHY_ADDR << 11) | (reg << 6) | (write ? 2u : 0u) | 1u;
 }
 
-void eth_init(const unsigned char mac[6])
+int eth_init(const unsigned char mac[6])
 {
     unsigned i;
     uint32_t t;
 
     RCC_AHB1ENR |= (1u << 0) | (1u << 1) | (1u << 2) | (1u << 6);      /* GPIOA B C G */
-    RCC_AHB1ENR |= (1u << 25) | (1u << 26) | (1u << 27);               /* ETH MAC, TX, RX */
     RCC_APB2ENR |= 1u << 14;                                           /* SYSCFG */
     (void)RCC_APB2ENR;
-    SYSCFG_PMC |= 1u << 23;                                            /* RMII, before the MAC reset */
+    /* RM0090: MII_RMII_SEL is written while the MAC is in reset and before its clocks run,
+       so: hold the MAC in reset, select RMII, release it, only then clock it */
+    RCC_AHB1RSTR |= 1u << 25;
+    SYSCFG_PMC |= 1u << 23;
+    (void)SYSCFG_PMC;
+    RCC_AHB1RSTR &= ~(1u << 25);
+    RCC_AHB1ENR |= (1u << 25) | (1u << 26) | (1u << 27);               /* ETH MAC, TX, RX */
+    (void)RCC_AHB1ENR;
     pin_rmii(GPIOA, 1u);
     pin_rmii(GPIOA, 2u);
     pin_rmii(GPIOA, 7u);
@@ -95,6 +101,10 @@ void eth_init(const unsigned char mac[6])
     DMABMR |= 1u;                                                      /* software reset */
     for (t = 0; (DMABMR & 1u) && t < 1000000u; t++)
         ;
+    if (DMABMR & 1u) {                                                 /* the reset never ended */
+        eth_dead = 1;
+        return -1;
+    }
     for (i = 0; i < NRX; i++) {
         rxd[i].d0 = 1u << 31;                                          /* DMA owns it */
         rxd[i].d1 = (1u << 14) | BUFSZ;                                /* chained, buffer size */
@@ -117,6 +127,8 @@ void eth_init(const unsigned char mac[6])
     DMAOMR = (1u << 25) | (1u << 21);                                  /* store and forward, rx and tx */
     link_up = 0;
     phy_state = 0;
+    eth_dead = 0;
+    return 0;
 }
 
 int eth_link(void)
@@ -133,7 +145,7 @@ void eth_poll(void)
     uint32_t v;
 
     ms++;
-    if (!mdio_idle())
+    if (eth_dead || !mdio_idle())
         return;
     switch (phy_state) {
     case 0:

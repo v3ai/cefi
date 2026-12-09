@@ -489,6 +489,26 @@ static void test_scsi(ce_rdisk *d)
     t_mix_u32(m.failed);
 }
 
+static void test_rdisk_limit(void)
+{
+    static ce_rdisk d;
+    static unsigned char blob[1];
+
+    /* FAT12 holds 4084 clusters: 4084 sectors of files fit, one byte more does not */
+    ce_rdisk_init(&d, "big", 2026, 12, 8);
+    CHECK(ce_rdisk_add(&d, "a.bin", blob, 2000u * 512u));
+    CHECK(!ce_rdisk_add(&d, "b.bin", blob, 2085u * 512u));     /* 2000 + 2085 > 4084 */
+    CHECK(!ce_rdisk_add(&d, "b.bin", blob, 0xFFFFFFFFu));      /* no wrap-around */
+    CHECK(ce_rdisk_add(&d, "c.bin", blob, 2084u * 512u));      /* exactly 4084 */
+    CHECK(!ce_rdisk_add(&d, "d.bin", blob, 1u));
+    CHECK(ce_rdisk_add(&d, "e.bin", blob, 0u));                /* an empty file needs no cluster */
+    ce_rdisk_close(&d);
+    CHECK(d.clusters <= 4084u);
+    CHECK(ce_rdisk_blocks(&d) < 65536u);
+    EQ(ce_rdisk_blocks(&d), 1u + 2u * d.fatsz + 2u + 4084u);
+    t_mix_u32(ce_rdisk_blocks(&d));
+}
+
 static void test_card_blocks(void)
 {
     unsigned char s[512];
@@ -516,11 +536,221 @@ static void test_card_blocks(void)
     EQ(ce_msc_card_blocks(s), 4000);
 }
 
+
+/* ---- a card that enforces ce_fat's busy contract, as the SD driver does: while a request
+   is unfinished any call with other arguments fails and changes nothing ---- */
+static struct {
+    int op;                          /* 0 none, 1 read, 2 write */
+    p_u32 lba;
+    const void *buf;
+    int left;                        /* busy answers still to give */
+} sc;
+static int sc_rejects, sc_busy_n = 3;
+
+static int sc_xfer(int op, p_u32 lba, unsigned char *rbuf, const unsigned char *wbuf)
+{
+    const void *buf = op == 1 ? (const void *)rbuf : (const void *)wbuf;
+
+    if (sc.op == 0) {
+        sc.op = op;
+        sc.lba = lba;
+        sc.buf = buf;
+        sc.left = sc_busy_n;
+    } else if (sc.op != op || sc.lba != lba || sc.buf != buf) {
+        sc_rejects++;
+        return -1;
+    }
+    if (sc.left > 0) {
+        sc.left--;
+        return CE_FAT_BUSY;
+    }
+    sc.op = 0;
+    if (op == 1)
+        memcpy(rbuf, sd[lba], 512);
+    else
+        memcpy(sd[lba], wbuf, 512);
+    return 0;
+}
+
+static int sc_rd(void *ctx, p_u32 lba, unsigned char *b)
+{
+    (void)ctx;
+    return sc_xfer(1, lba, b, 0);
+}
+
+static int sc_wr(void *ctx, p_u32 lba, const unsigned char *b)
+{
+    (void)ctx;
+    return sc_xfer(2, lba, 0, b);
+}
+
+static void cbw_send(ce_msc *m, int lun, int in, p_u32 len, const unsigned char *cb, size_t cbn)
+{
+    unsigned char cbw[31];
+
+    memset(cbw, 0, sizeof(cbw));
+    p_store_u32le(cbw, 0x43425355UL);
+    p_store_u32le(cbw + 4, 0x2000u);
+    p_store_u32le(cbw + 8, len);
+    cbw[12] = in ? 0x80u : 0u;
+    cbw[13] = (unsigned char)lun;
+    cbw[14] = (unsigned char)cbn;
+    memcpy(cbw + 15, cb, cbn);
+    CHECK(ce_msc_out_ready(m));
+    ce_msc_out(m, cbw, 31);
+}
+
+/* poll until the card has no request of the unit left; at most 100 polls */
+static void settle(ce_msc *m, int lun)
+{
+    int i;
+
+    for (i = 0; i < 100 && !ce_msc_lun_quiet(m, lun); i++)
+        ce_msc_poll(m);
+    CHECK(ce_msc_lun_quiet(m, lun));
+}
+
+static void test_pending(void)
+{
+    static ce_msc m;
+    static xres r;
+    unsigned char cb[16], blk[512], pkt[64];
+    int i, n;
+
+    for (i = 0; i < (int)DISK_N; i++)
+        memset(sd[i], i + 1, 512);
+    memset(&sc, 0, sizeof(sc));
+    sc_rejects = 0;
+    ce_msc_init(&m, 2);
+    ce_msc_attach(&m, 1, sc_rd, sc_wr, 0, DISK_N);
+    memset(cb, 0, sizeof(cb));
+    xfer(&m, 1, cb, 6, 0, 0, 0, 0, &r);                       /* the unit attention */
+    memset(cb, 0, sizeof(cb));
+
+    /* Bulk-Only Reset in the middle of a READ(10) of block 5 */
+    cb[0] = 0x28;
+    cb[5] = 5;
+    cb[8] = 1;
+    cbw_send(&m, 1, 1, 512, cb, 10);
+    ce_msc_poll(&m);
+    EQ(sc.op, 1);                                              /* the card is busy with it */
+    ce_msc_reset(&m);
+    CHECK(!ce_msc_lun_quiet(&m, 1));
+    CHECK(!ce_msc_idle(&m));
+    CHECK(!ce_msc_out_ready(&m));                              /* no new command meanwhile */
+    settle(&m, 1);
+    EQ(sc.op, 0);
+    CHECK(ce_msc_idle(&m));
+    cb[5] = 9;
+    xfer(&m, 1, cb, 10, 1, 512, 0, 0, &r);                     /* the next one is not refused */
+    EQ(r.csw_status, 0);
+    EQ(r.data[0], 10);
+    EQ(sc_rejects, 0);
+
+    /* reset in the middle of a WRITE(10) of block 6: the block still gets written */
+    memset(blk, 0xA5, sizeof(blk));
+    cb[0] = 0x2A;
+    cb[5] = 6;
+    cbw_send(&m, 1, 0, 512, cb, 10);
+    for (i = 0; i < 8; i++)
+        ce_msc_out(&m, blk + 64 * i, 64);
+    EQ(sc.op, 2);
+    ce_msc_reset(&m);
+    CHECK(!ce_msc_lun_quiet(&m, 1));
+    settle(&m, 1);
+    EQ(sd[6][0], 0xA5);
+    cb[0] = 0x28;
+    cb[5] = 7;
+    xfer(&m, 1, cb, 10, 1, 512, 0, 0, &r);
+    EQ(r.csw_status, 0);
+    EQ(sc_rejects, 0);
+
+    /* the medium taken away in the middle of a READ: the request ends first, the command
+       fails with "not ready", the unit is quiet only then */
+    cb[5] = 5;
+    cbw_send(&m, 1, 1, 512, cb, 10);
+    ce_msc_poll(&m);
+    EQ(sc.op, 1);
+    ce_msc_attach(&m, 1, 0, 0, 0, 0);
+    CHECK(!ce_msc_lun_quiet(&m, 1));
+    CHECK(!ce_msc_idle(&m));
+    settle(&m, 1);
+    EQ(sc.op, 0);
+    for (i = 0, n = -1; i < 10 && n != 13; i++) {              /* a zero-length packet ends the short */
+        n = ce_msc_in(&m, pkt, 64);                           /* data phase, then the CSW */
+        CHECK(n == -1 || n == 0 || n == 13);
+    }
+    EQ(n, 13);
+    EQ(pkt[12], 1);
+    CHECK(ce_msc_idle(&m));
+    ce_msc_attach(&m, 1, sc_rd, sc_wr, 0, DISK_N);
+    memset(cb, 0, sizeof(cb));
+    xfer(&m, 1, cb, 6, 0, 0, 0, 0, &r);                       /* unit attention again */
+    cb[0] = 0x28;
+    cb[5] = 8;
+    cb[8] = 1;
+    xfer(&m, 1, cb, 10, 1, 512, 0, 0, &r);
+    EQ(r.csw_status, 0);
+    EQ(r.data[0], 9);
+    EQ(sc_rejects, 0);
+
+    /* the medium taken away in the middle of a WRITE */
+    cb[0] = 0x2A;
+    cb[5] = 11;
+    memset(blk, 0x3C, sizeof(blk));
+    cbw_send(&m, 1, 0, 512, cb, 10);
+    for (i = 0; i < 8; i++)
+        ce_msc_out(&m, blk + 64 * i, 64);
+    EQ(sc.op, 2);
+    ce_msc_attach(&m, 1, 0, 0, 0, 0);
+    CHECK(!ce_msc_lun_quiet(&m, 1));
+    settle(&m, 1);
+    EQ(sd[11][0], 0x3C);
+    for (i = 0, n = -1; i < 10 && n != 13; i++)                /* the write's CSW (nothing was in) */
+        n = ce_msc_in(&m, pkt, 64);
+    EQ(n, 13);
+    CHECK(ce_msc_idle(&m));
+    EQ(sc_rejects, 0);
+    t_mix_u32((p_u32)sc_rejects);
+
+    /* a reset while the unit is not busy leaves it quiet; the other unit is never held */
+    ce_msc_reset(&m);
+    CHECK(ce_msc_lun_quiet(&m, 1));
+    CHECK(ce_msc_lun_quiet(&m, 0));
+
+    /* BOT case 11: the host sends more than the WRITE takes (1024 bytes for one block):
+       one block is written, OUT is stalled, the command passes with the surplus as residue */
+    ce_msc_attach(&m, 1, sc_rd, sc_wr, 0, DISK_N);
+    memset(cb, 0, sizeof(cb));
+    xfer(&m, 1, cb, 6, 0, 0, 0, 0, &r);
+    {
+        static unsigned char big[1024];
+
+        memset(big, 0x77, sizeof(big));
+        cb[0] = 0x2A;
+        cb[5] = 12;
+        cb[8] = 1;
+        xfer(&m, 1, cb, 10, 0, 1024, big, 1024, &r);
+        EQ(r.csw_status, 0);
+        EQ(r.residue, 512);
+        CHECK(r.stalls & CE_MSC_STALL_OUT);
+        EQ(sd[12][0], 0x77);
+        EQ(sd[13][0], 14);
+        /* fewer bytes than the blocks (case 13): phase error, nothing written */
+        cb[8] = 2;
+        xfer(&m, 1, cb, 10, 0, 512, big, 512, &r);
+        EQ(r.csw_status, 2);
+        EQ(sd[14][0], 15);
+    }
+}
+
 void test_msc(void)
 {
     static ce_rdisk d;
 
     test_rdisk(&d);
     test_scsi(&d);
+    test_rdisk_limit();
     test_card_blocks();
+    test_pending();
 }

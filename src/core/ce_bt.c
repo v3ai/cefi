@@ -298,7 +298,7 @@ static int line_ok(const ce_bt *b)
     if (b->expect == E_ANY)
         return 1;
     if (b->expect == E_OK)
-        return b->line_n == 5u && strncmp(b->line, "+OK", 3) == 0;
+        return b->line_n == 5u && memcmp(b->line, "+OK", 3) == 0;
     return b->line_n == 9u;
 }
 
@@ -337,7 +337,7 @@ int ce_bt_poll(ce_bt *b, p_u32 ms)
                 answered(b, ms, 0);
                 return b->state != S_IDLE;
             }
-            b->line[b->line_n++] = (char)c;
+            b->line[b->line_n++] = (unsigned char)c;
             if (c == '\n') {
                 answered(b, ms, line_ok(b));
                 return b->state != S_IDLE;

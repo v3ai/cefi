@@ -166,7 +166,7 @@ static void send_ack(ce_net *n)
 
 /* a reset for a segment that belongs to no connection of ours */
 static void send_rst(ce_net *n, const unsigned char *src_mac, p_u32 src_ip, unsigned src_port,
-                     p_u32 seq, p_u32 ack, unsigned flags, size_t seglen)
+                     unsigned dst_port, p_u32 seq, p_u32 ack, unsigned flags, size_t seglen)
 {
     unsigned char mac[6], *t;
     p_u32 acc;
@@ -175,7 +175,7 @@ static void send_rst(ce_net *n, const unsigned char *src_mac, p_u32 src_ip, unsi
     t = n->out + ETH_HDR + 20u;
     eth_header(n, mac, 0x0800u);
     ip_header(n, src_ip, 6u, 20u);
-    ce_wr16be(t, n->cfg.port);
+    ce_wr16be(t, dst_port);                     /* from the port the segment was sent to */
     ce_wr16be(t + 2, src_port);
     if (flags & F_ACK) {
         p_store_u32be(t + 4, ack);
@@ -251,12 +251,20 @@ static void do_icmp(ce_net *n, const unsigned char *f, size_t iplen, size_t ihl)
     n->n_ping++;
 }
 
-static void ack_data(ce_net *n, p_u32 ack, p_u32 wnd)
+static void ack_data(ce_net *n, p_u32 seq, p_u32 ack, p_u32 wnd)
 {
     p_u32 acked;
 
-    n->peer_wnd = wnd;
-    if (!seq_lt(n->snd_una, ack) || seq_lt(n->snd_max, ack))
+    if (seq_lt(ack, n->snd_una) || seq_lt(n->snd_max, ack))
+        return;                                   /* an old ACK, or one for the future */
+    /* RFC 793: the window of a segment that is not older than the one that set it (a
+       reordered old ACK must not shrink or reopen it) */
+    if (seq_lt(n->wl1, seq) || (n->wl1 == seq && !seq_lt(ack, n->wl2))) {
+        n->peer_wnd = wnd;
+        n->wl1 = seq;
+        n->wl2 = ack;
+    }
+    if (!seq_lt(n->snd_una, ack))
         return;                                   /* nothing new, or an ACK for the future */
     acked = ack - n->snd_una;
     n->snd_una = ack;
@@ -296,7 +304,7 @@ static void do_tcp(ce_net *n, const unsigned char *f, size_t iplen, size_t ihl)
         sport = ce_rd16be(t);
         flags = t[13];
         if (!(flags & F_RST))
-            send_rst(n, f + 6, src_ip, sport, p_load_u32be(t + 4), p_load_u32be(t + 8), flags,
+            send_rst(n, f + 6, src_ip, sport, ce_rd16be(t + 2), p_load_u32be(t + 4), p_load_u32be(t + 8), flags,
                      l - hl);
         return;
     }
@@ -312,7 +320,7 @@ static void do_tcp(ce_net *n, const unsigned char *f, size_t iplen, size_t ihl)
         if (flags & F_RST)
             return;
         if (!(flags & F_SYN) || (flags & F_ACK)) {
-            send_rst(n, f + 6, src_ip, sport, seq, ack, flags, dlen);
+            send_rst(n, f + 6, src_ip, sport, n->cfg.port, seq, ack, flags, dlen);
             return;
         }
         reset_conn(n);
@@ -342,6 +350,8 @@ static void do_tcp(ce_net *n, const unsigned char *f, size_t iplen, size_t ihl)
         n->snd_nxt = n->snd_max = n->iss + 1u;
         n->rcv_nxt = seq + 1u;
         n->peer_wnd = wnd;
+        n->wl1 = seq;
+        n->wl2 = n->iss;
         n->state = CE_NET_SYN_RCVD;
         n->rto_t0 = n->now;
         n->last_rx = n->now;
@@ -352,7 +362,7 @@ static void do_tcp(ce_net *n, const unsigned char *f, size_t iplen, size_t ihl)
     /* an existing connection: only its own peer may talk to it */
     if (src_ip != n->peer_ip || sport != n->peer_port) {
         if (!(flags & F_RST))
-            send_rst(n, f + 6, src_ip, sport, seq, ack, flags, dlen);
+            send_rst(n, f + 6, src_ip, sport, n->cfg.port, seq, ack, flags, dlen);
         return;
     }
     n->last_rx = n->now;
@@ -368,7 +378,7 @@ static void do_tcp(ce_net *n, const unsigned char *f, size_t iplen, size_t ihl)
             return;
         }
         if (!(flags & F_ACK) || ack != n->iss + 1u) {
-            send_rst(n, f + 6, src_ip, sport, seq, ack, flags, dlen);
+            send_rst(n, f + 6, src_ip, sport, n->cfg.port, seq, ack, flags, dlen);
             reset_conn(n);
             return;
         }
@@ -377,13 +387,15 @@ static void do_tcp(ce_net *n, const unsigned char *f, size_t iplen, size_t ihl)
         n->retries = 0;
         n->rto = RTO_MIN_MS;
         n->peer_wnd = wnd;
+        n->wl1 = seq;
+        n->wl2 = ack;
     } else if (flags & F_SYN) {
         n->ack_needed = 1;                        /* a retransmitted SYN of this connection */
         return;
     }
     if (!(flags & F_ACK))
         return;
-    ack_data(n, ack, wnd);
+    ack_data(n, seq, ack, wnd);
     if (dlen == 0u && !(flags & F_FIN))
         return;
     /* data and FIN: only what comes next in order is taken */
@@ -537,6 +549,20 @@ void ce_net_poll(ce_net *n, p_u32 ms)
         n->snd_nxt = n->snd_una;
         n->fin_sent = 0;
         n->n_retx++;
+    }
+    /* persist: the peer's window is shut and data waits: ask for the window now and then
+       (a bare ACK, one sequence number back, as the keep-alive does, so the peer answers
+       with its window) in case the update that opens it was lost */
+    if (n->peer_wnd == 0u && n->tx_n > 0u && n->snd_nxt == n->snd_una && !n->fin_sent) {
+        if (ms - n->persist_t0 >= n->persist_ms) {
+            send_tcp(n, F_ACK, n->snd_una - 1u, n->rcv_nxt, 0, 0, 0);
+            n->ack_needed = 0;
+            n->persist_t0 = ms;
+            n->persist_ms = n->persist_ms * 2u < RTO_MAX_MS ? n->persist_ms * 2u : RTO_MAX_MS;
+        }
+    } else {
+        n->persist_t0 = ms;
+        n->persist_ms = RTO_MIN_MS;
     }
     pump(n);
     /* keep-alive: a silent peer is probed, then dropped */

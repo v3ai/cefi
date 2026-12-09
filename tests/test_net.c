@@ -309,6 +309,8 @@ static void net_basic(void)
     EQ(next_seg(&s), 1);
     EQ(s.flags, 0x14);                           /* RST|ACK */
     EQ(s.ack, 6);
+    EQ(s.sport, 80);                             /* from the port that was asked, so the client matches it */
+    EQ(s.dport, 40001);
     send_tcp(40001, 29001, 5, 0, 0x02, 1000, 0, 0, 0, 1);
     step(1);
     EQ(f_tail - f_head, 0);
@@ -534,6 +536,55 @@ static void net_flow(void)
     EQ(s.wnd, 1024);
 }
 
+/* the peer's window: an old (reordered) ACK must not change it, and a window update that
+   was lost is asked for by a probe */
+static void net_window(void)
+{
+    unsigned char data[200];
+    seg s;
+    p_u32 dseq, cseq = 7000, i, probes = 0;
+
+    reset_world();
+    dseq = connect_client(cseq);
+    cseq++;                                      /* the client's next sequence number */
+    for (i = 0; i < sizeof(data); i++)
+        data[i] = (unsigned char)i;
+    EQ(ce_net_write(&net, data, 100), 100);
+    step(1);
+    EQ(next_seg(&s), 1);
+    EQ(s.len, 100);
+    /* the client takes it all and closes its window */
+    send_tcp(40000, 29001, cseq, dseq + 100u, 0x10, 0, 0, 0, 0, 0);
+    step(1);
+    EQ(net.peer_wnd, 0);
+    EQ(ce_net_write(&net, data + 100, 100), 100);
+    step(1);
+    EQ(next_seg(&s), 0);                         /* nothing goes out into a closed window */
+    /* an older ACK of the same data, with a window, arrives late: ignored */
+    send_tcp(40000, 29001, cseq - 1u, dseq + 100u, 0x10, 1500, 0, 0, 0, 0);
+    step(1);
+    EQ(net.peer_wnd, 0);
+    EQ(next_seg(&s), 0);
+    /* the update that would open it is lost: the device asks, with growing gaps */
+    for (i = 0; i < 6000u; i += 100u) {
+        step(100);
+        while (next_seg(&s) == 1) {
+            EQ(s.len, 0);
+            EQ(s.seq, dseq + 100u - 1u);         /* one back, like a keep-alive: the peer must answer */
+            probes++;
+        }
+    }
+    CHECK(probes >= 2u && probes <= 5u);
+    /* the answer carries the window: the data goes */
+    send_tcp(40000, 29001, cseq, dseq + 100u, 0x10, 1500, 0, 0, 0, 0);
+    step(1);
+    EQ(net.peer_wnd, 1500);
+    EQ(next_seg(&s), 1);
+    EQ(s.len, 100);
+    EQ(s.seq, dseq + 100u);
+    t_mix_u32(probes);
+}
+
 static void net_close(void)
 {
     seg s;
@@ -615,5 +666,6 @@ void test_net(void)
     net_basic();
     net_ts();
     net_flow();
+    net_window();
     net_close();
 }
