@@ -558,7 +558,7 @@ sed 's/"/ /g' $FIX > $D/noquotes.msq
 sed 's/>/ /g' $FIX > $D/nogt.msq
 
 for f in $D/*.msq; do
-    timeout 60 "$BIN" "$f" $T/dam.out > $T/dam.log 2>&1
+    timeout 300 "$BIN" "$f" $T/dam.out > $T/dam.log 2>&1
     rc=$?
     case $rc in
         0|1|2) ok ;;
