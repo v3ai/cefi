@@ -70,6 +70,7 @@ int main(void)
     test_wbf();
     test_stim();
     test_blt();
+    test_bltmcu();
     test_board_miata();
     test_board_proteus();
     printf("digest %08lx\n", (unsigned long)t_digest);

@@ -34,6 +34,7 @@ void test_log(void);
 void test_wbf(void);
 void test_stim(void);
 void test_blt(void);
+void test_bltmcu(void);
 void test_board_miata(void);
 void test_board_proteus(void);
 
