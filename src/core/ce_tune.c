@@ -1,5 +1,6 @@
 /* ce_tune.c - the one decoded tune, and the codec to and from the tuner's pages (universal C).
    See ce_tune.h for the rules this implements. */
+#include <float.h>
 #include <string.h>
 #include "ce_tune.h"
 #include "p_util.h"
@@ -269,11 +270,10 @@ static int apply_elem(ce_tune *t, int pg, const ce_field *f, int k, const unsign
     unsigned char cur[4];
     unsigned sz = (unsigned)ce_ty_size(f->ty), eo = (unsigned)f->offset + (unsigned)k * sz;
     int held = hold_at(h, pg, eo) >= 0, same;
-    p_s32 raw;
 
     ce_field_enc(t->c, f, k, cur);
     same = memcmp(cur, e, sz) == 0;
-    if (!ce_field_bytes_raw(f, e, &raw) || ce_range_outside(r, raw)) {
+    if (ce_field_bytes_outside(f, r, e)) {
         /* (I1): out of range is held, never stored */
         if (!hold_set(h, pg, eo, sz, e, CE_HOLD_RANGE)) {
             t->holds_full++;
@@ -413,6 +413,10 @@ int ce_tune_get(const ce_tune *t, int field, int idx, float *v)
     if (idx < 0 || idx >= ce_field_count(f))
         return 0;
     ce_field_range(f, &r);
+    if (f->ty == CE_T_F32) {
+        *v = ce_field_getf(t->c, f, idx);
+        return 1;
+    }
     if (!r.on)
         return 0;
     *v = (float)ce_field_get(t->c, f, idx) * scale_of(&r);
@@ -434,6 +438,14 @@ int ce_tune_set(ce_tune *t, int field, int idx, float v, p_u32 ms)
     if (idx < 0 || idx >= ce_field_count(f))
         return CE_TUNE_REFUSED;
     ce_field_range(f, &r);
+    if (f->ty == CE_T_F32) {
+        /* a float is stored as it is; NaN and Inf are no value */
+        if (!(v >= -FLT_MAX && v <= FLT_MAX))
+            return CE_TUNE_REFUSED;
+        p_store_u32le(e, ce_f32_to_bits(v));
+        res = apply_elem(t, f->page, f, idx, e, &r, ce_field_restart(field), ms);
+        return res == ELEM_REFUSED ? CE_TUNE_REFUSED : res;
+    }
     if (!r.on)
         return CE_TUNE_REFUSED;
     x = v / scale_of(&r);

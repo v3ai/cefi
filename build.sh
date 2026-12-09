@@ -20,7 +20,7 @@
 #   ./build.sh bench     instructions per trigger tooth (12 cyl COP/seq, 60-2, 8000 rpm;
 #                        cefi's decoders against rusEFI's shapes) on the Cortex-M4 in
 #                        QEMU (tools/bench.c)
-#   ./build.sh ini       regenerate ini/cefi.ini from the tune layout (cc)
+#   ./build.sh ini       regenerate ini/cefi.ini and src/core/ce_cfg_gen.h from the tune layout (cc)
 #   ./build.sh tools     host tools (cc): build/msq2cefi, the rusEFI .msq importer;
 #                        build/trigdump, every trigger shape as rusEFI's triggers.txt;
 #                        build/trigcap, rusEFI's trigger capture tests (tests/capture)
@@ -64,7 +64,23 @@ find_cross() {
     exit 1
 }
 
+# The generated constants header src/core/ce_cfg_gen.h (tools/mkini -h) is committed; it must be
+# what the tune layout produces now. Regenerate it with ./build.sh ini.
+gen_check() {
+    mkdir -p build/host
+    # shellcheck disable=SC2086
+    $CC -std=c89 -O1 $WARN -Isrc/core tools/mkini.c $CORE -o build/host/mkini
+    ./build/host/mkini -h > build/host/ce_cfg_gen.h
+    if ! cmp -s build/host/ce_cfg_gen.h src/core/ce_cfg_gen.h; then
+        echo "gen_check: src/core/ce_cfg_gen.h is stale; run ./build.sh ini and commit it" >&2
+        exit 1
+    fi
+    echo "gen_check: src/core/ce_cfg_gen.h is current"
+    sh tools/restart_lint.sh
+}
+
 host_test() {
+    gen_check
     mkdir -p build/host
     # shellcheck disable=SC2086
     $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core $CORE $TESTS -o build/host/cefi_test
@@ -261,7 +277,7 @@ armtest() {
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c89 $ARMFLAGS -O2 -g -Isrc/core -Itests \
         -nostartfiles --specs=rdimon.specs -T src/plat/qemu/mps2.ld \
-        src/plat/qemu/start.c $CORE $TESTS -o build/armtest/cefi_test.elf -lrdimon
+        -DFUZZ_TUNES=20 src/plat/qemu/start.c $CORE $TESTS -o build/armtest/cefi_test.elf -lrdimon
     qemu-system-arm -M mps2-an386 -nographic -monitor none -serial none \
         -semihosting-config enable=on,target=native \
         -kernel build/armtest/cefi_test.elf | tee build/armtest/test.out
@@ -325,7 +341,8 @@ ini() {
     $CC -std=c89 -O1 $WARN -Isrc/core tools/mkini.c $CORE \
         -o build/host/mkini
     ./build/host/mkini tools/cefi.ini.in > ini/cefi.ini
-    echo "ini: ini/cefi.ini"
+    ./build/host/mkini -h > src/core/ce_cfg_gen.h
+    echo "ini: ini/cefi.ini src/core/ce_cfg_gen.h"
 }
 
 tools() {

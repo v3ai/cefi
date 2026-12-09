@@ -114,19 +114,40 @@ to the area's lists, inside the area's byte range. Offsets are relative to the s
 
 - Scalar: `X(name, type, offset, "units", "scale", "lo", "hi", digits, "bit options")`. Array:
   `X(name, type, offset, rows, cols, "units", "scale", "lo", "hi", digits)`. Types `U08 S08 U16 S16
-  U32`; 16- and 32-bit fields are aligned. A non-empty option list makes the field a list.
+  U32 F32`; 16- and 32-bit fields are aligned. A non-empty option list makes the field a list.
   A table's values are stored row by row. Field names are unique over both pages.
-- **No float type: fields are scaled integers.** rusEFI's float settings (ETB PID gains, Lua
-  script tables and curves, the AEM alpha, bias curves) are stored as `S16` / `U16` / `U32`
-  with a scale chosen per field, `scale` being the real value of one count (`"0.01"`, `"0.0001"`,
-  `"0.1"`): the engine code reads `c->field * scale` in single precision, as page 1 does. Pick the
-  scale so the range of `lo`..`hi` fits the type with the resolution the feature needs (a gain of
-  0..655 with 0.01 is a `U16`; a ratio that needs 7 digits is a `U32` with scale `1e-6`). The
-  area sizes in the table below were counted with 2 bytes (`S16`) per float, 4 where a `U32` is
-  needed; `msq2cefi` divides by the scale on import. No `F32` type is planned: it would need a
-  decoder, `mkini` and `msq2cefi` change, and a float member is not portable to a stored
-  record on a platform with another float format. A script table that must keep a full float
-  can be two `S16` (integer and fraction) or a `U32` fixed point.
+- **Types follow rusEFI.** A setting rusEFI stores as `float` (PID gains, sensor coefficients,
+  Lua settings, the float tables) is `F32`: IEEE-754 binary32, little-endian on the wire, a
+  `float` member of `ce_cfg`, `scale` `"1"`, limits as decimals (`"-1000"`, `"0.0001"`), and the
+  `.ini` line `scalar, F32, offset, units, 1, 0, lo, hi, digits` exactly as rusEFI writes it.
+  What rusEFI stores as an integer or `scaled_channel` stays a scaled integer (`U08 S08 U16 S16
+  U32`) with rusEFI's scale: `scale` is the real value of one count (`"0.01"`, `"0.1"`) and the
+  engine reads `CE_F_<name>(c)`, `(float)c->name * scale`, listed in the area's
+  `CE_P2_<AREA>_F(X)` as `X(name, factor)` (a test compares each factor with the scale string).
+  An `F32` is read as `c->name`, with no decode: the conversion to and from the stored bits
+  (`ce_f32_from_bits`, `ce_f32_to_bits`, `ce_dec_f` for the limits) is portable C built from
+  multiplications by powers of two, runs only in the codec, `msq2cefi` and `ce_tune_set`, and
+  refuses NaN and Inf (a page that carries one is a refused page: it reads as the largest float,
+  which no limit allows). Every element, an `F32` included, is always within `lo`..`hi`.
+- **Reading a table in place.** `ce_tab.h` interpolates a member array without copying it to
+  float, as rusEFI's `interpolate2d` and `interpolate3d` do: `ce_curve_<bins>_<values>` and
+  `ce_tab2_<z>_<x>_<y>` for every combination of `s08 u08 s16 u16 f32`, with the field's scale as
+  an argument. They are total for any bins (non-ascending bins give the lower cell, NaN gives
+  the first cell), because the tune guarantees only each element's own range.
+- **Generated constants.** `ce_cfg_gen.h` (`./build.sh ini`, from `tools/mkini -h`; committed, and
+  `./build.sh test` fails if it is stale) has `CE_N_<f>`, `CE_ROWS_<f>`, `CE_COLS_<f>`,
+  `CE_LO_<f>`, `CE_HI_<f>` (raw counts, float literals for `F32`) and `CE_RESTART_<f>` for every
+  field, so the core can check a bound at compile time (`P_STATIC_ASSERT(CE_HI_cylinders <=
+  CE_MAXCYL, ...)`).
+- **Budgets.** Only declared fields cost RAM. Each area has a `CE_P2_<AREA>_BUDGET` (declared
+  bytes, in `ce_p2_area.budget`); the area's fields must stay within it, and page 1's declared
+  bytes plus every budget must stay within `CE_CFG_RAM_MAX` (a test checks both). Raising a
+  budget means updating the RAM table in the same commit.
+- **Restart fields** are listed in `CE_CFG_RESTART` / `CE_P2_<AREA>_RESTART` and applied only with
+  the engine stopped; `tools/restart_lint.sh` (run by `./build.sh test`) fails if the core
+  assigns one outside the tune's own files. Tests build a tune with `ce_cfg_defaults` and
+  `ce_test_setf(c, "name", v)`, which fails the test on a value that is out of range or not
+  exact at the field's scale.
 - The field becomes a `ce_cfg` member, is decoded and encoded little-endian at its offset, is
   range-checked against `lo`/`hi` by `ce_cfg_check`, and appears in `ce_cfg_fields` (with `page` = 1),
   the `.ini` (`./build.sh ini`: constants in `page = 2`, and a dialog `setP2<area>` for the

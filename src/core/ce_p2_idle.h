@@ -18,11 +18,13 @@ P_BEGIN_DECLS
 
 #define CE_P2_IDLE_OFF      2304
 #define CE_P2_IDLE_SIZE     1024
+#define CE_P2_IDLE_BUDGET   640   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_IDLE_OCH_OFF  224
 #define CE_P2_IDLE_OCH_SIZE 48
 
 #define CE_P2_IDLE_SCALARS(X)
 #define CE_P2_IDLE_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+#define CE_P2_IDLE_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_IDLE_ARRAYS(X)
 #define CE_P2_IDLE_OCH(X)
 

@@ -61,6 +61,9 @@ int main(void)
     test_cfg();
     test_page2();
     test_tune();
+    test_f32();
+    test_tab();
+    test_gen();
     test_fuel();
     test_trig();
     test_engine();
@@ -75,6 +78,7 @@ int main(void)
     test_board_proteus();
     test_sens();
     test_sensw();
+    test_tune_fuzz();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);
     return t_fail ? 1 : 0;

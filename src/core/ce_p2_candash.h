@@ -19,11 +19,13 @@ P_BEGIN_DECLS
 
 #define CE_P2_CANDASH_OFF      11008
 #define CE_P2_CANDASH_SIZE     512
+#define CE_P2_CANDASH_BUDGET   384   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_CANDASH_OCH_OFF  672
 #define CE_P2_CANDASH_OCH_SIZE 64
 
 #define CE_P2_CANDASH_SCALARS(X)
 #define CE_P2_CANDASH_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+#define CE_P2_CANDASH_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_CANDASH_ARRAYS(X)
 #define CE_P2_CANDASH_OCH(X)
 

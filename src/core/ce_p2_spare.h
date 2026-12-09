@@ -19,11 +19,13 @@ P_BEGIN_DECLS
 
 #define CE_P2_SPARE_OFF      19456
 #define CE_P2_SPARE_SIZE     1024
+#define CE_P2_SPARE_BUDGET   512   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_SPARE_OCH_OFF  0
 #define CE_P2_SPARE_OCH_SIZE 0
 
 #define CE_P2_SPARE_SCALARS(X)
 #define CE_P2_SPARE_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+#define CE_P2_SPARE_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_SPARE_ARRAYS(X)
 #define CE_P2_SPARE_OCH(X)
 

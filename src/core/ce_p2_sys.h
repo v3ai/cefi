@@ -18,6 +18,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_SYS_OFF      8064
 #define CE_P2_SYS_SIZE     128
+#define CE_P2_SYS_BUDGET   128   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_SYS_OCH_OFF  0
 #define CE_P2_SYS_OCH_SIZE 0
 
@@ -32,6 +33,7 @@ P_BEGIN_DECLS
  X(demo_mode,       U08, 8066, "",      "",      "",     "",      0, "\"off\", \"on\"") \
  X(tune2_layout,    U16, 8190, "",      "1",     "0",    "65535", 0, "")
 #define CE_P2_SYS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+#define CE_P2_SYS_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_SYS_ARRAYS(X) \
  X(demo_bins,       S16, 8068,   4,  1, "C",   "0.1",   "-40",  "150",   1) \
  X(demo_tab,        U08, 8076,   4,  4, "%",   "1",     "0",    "100",   0)

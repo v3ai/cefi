@@ -23,6 +23,16 @@ struct ce_cfg;
 int t_load(struct ce_cfg *c, unsigned char *page, unsigned char *page2, int have,
            void (*board)(struct ce_cfg *));
 
+/* Building a tune in a test (t_util.c): set the scalar field `name` to v in user units. It fails
+   the test (and sets nothing) if v is out of the field's range or not exact at its scale, so a
+   ported rusEFI test cannot silently run on a rounded value. t_setf_try is the same without
+   the failure: 1 if set, else 0 with the reason in *why. */
+void ce_test_setf(struct ce_cfg *c, const char *name, float v);
+int  t_setf_try(struct ce_cfg *c, const char *name, float v, const char **why);
+/* a tune whose every element is random within its limits (an F32 random and finite within
+   its limits); seed is advanced */
+void t_random_tune(struct ce_cfg *c, p_u32 *seed);
+
 #define CHECK(c)            t_check((c) ? 1 : 0, #c, __FILE__, __LINE__)
 #define EQ(got, want)       t_eq((long)(got), (long)(want), #got, __FILE__, __LINE__)
 #define NEAR(got, want, tol) t_near((long)(got), (long)(want), (long)(tol), #got, __FILE__, __LINE__)
@@ -48,5 +58,9 @@ void test_board_proteus(void);
 void test_sens(void);
 void test_sensw(void);
 void test_tune(void);
+void test_f32(void);
+void test_tab(void);
+void test_gen(void);
+void test_tune_fuzz(void);
 
 #endif

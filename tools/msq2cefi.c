@@ -631,11 +631,37 @@ static void raw_put(const ce_field *f, int idx, long v)
         p[1] = (unsigned char)((u >> 8) & 0xFFu);
 }
 
+/* An F32 field holds the float itself (rusEFI's float, copied via strtod then (float), no
+   rescale); a NaN or Inf already in the page reads as 0. */
+static double f32_get(const ce_field *f, int idx)
+{
+    const unsigned char *p = page_of(f) + f->offset + idx * 4;
+    int ok;
+    float v = ce_f32_from_bits((unsigned long)p[0] | ((unsigned long)p[1] << 8) |
+                               ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24), &ok);
+    return (double)v;
+}
+
+static void f32_put(const ce_field *f, int idx, double user)
+{
+    unsigned char *p = page_of(f) + f->offset + idx * 4;
+    unsigned long u = ce_f32_to_bits((float)user);
+    p[0] = (unsigned char)(u & 0xFFu);
+    p[1] = (unsigned char)((u >> 8) & 0xFFu);
+    p[2] = (unsigned char)((u >> 16) & 0xFFu);
+    p[3] = (unsigned char)((u >> 24) & 0xFFu);
+}
+
+/* user-unit value of element idx of a field of the tune built so far */
+static double user_get(const ce_field *f, int idx)
+{
+    return f->ty == CE_T_F32 ? f32_get(f, idx) : (double)raw_get(f, idx) * field_scale(f);
+}
+
 /* user-unit value of a field of the tune built so far */
 static double cur(const char *name, int idx)
 {
-    const ce_field *f = field(name);
-    return (double)raw_get(f, idx) * field_scale(f);
+    return user_get(field(name), idx);
 }
 
 /* clamp bookkeeping: one line per field with the first example and a count */
@@ -697,7 +723,19 @@ static long to_raw(const ce_field *f, int idx, double user)
 static double store(const char *name, int idx, double user)
 {
     const ce_field *f = field(name);
-    long r = to_raw(f, idx, user);
+    long r;
+    if (f->ty == CE_T_F32) {
+        double v = user;
+        if (v < strtod(f->lo, NULL))
+            v = strtod(f->lo, NULL);
+        if (v > strtod(f->hi, NULL))
+            v = strtod(f->hi, NULL);
+        if (v != user)
+            note_clamp(f, idx, user, v);
+        f32_put(f, idx, v);
+        return f32_get(f, idx);
+    }
+    r = to_raw(f, idx, user);
     raw_put(f, idx, r);
     return (double)r * field_scale(f);
 }
@@ -713,6 +751,19 @@ static int store_bins(const char *name, const double *v, int n)
     int i, moved = 0;
     if (n > f->rows * f->cols || n > 64)
         return 0;
+    if (f->ty == CE_T_F32) {
+        /* float bins: clamped to the limits; they must already ascend (a float has no "next step") */
+        double fv[64];
+        for (i = 0; i < n; i++) {
+            fv[i] = v[i] < strtod(f->lo, NULL) ? strtod(f->lo, NULL) : v[i];
+            fv[i] = fv[i] > strtod(f->hi, NULL) ? strtod(f->hi, NULL) : fv[i];
+            if (i > 0 && !((float)fv[i] > (float)fv[i - 1]))
+                return 0;
+        }
+        for (i = 0; i < n; i++)
+            f32_put(f, i, fv[i]);
+        return 1;
+    }
     for (i = 0; i < n; i++)
         raw[i] = to_raw(f, i, v[i]);
     raw_limits(f->type, &rlo, &rhi);
@@ -2301,8 +2352,7 @@ static void write_msq(FILE *o)
                 for (j = 0; j < f->rows; j++) {
                     fputs("         ", o);
                     for (k = 0; k < f->cols; k++)
-                        fprintf(o, "%s%.*f", k ? " " : "", f->digits,
-                                (double)raw_get(f, j * f->cols + k) * field_scale(f));
+                        fprintf(o, "%s%.*f", k ? " " : "", f->digits, user_get(f, j * f->cols + k));
                     fputc('\n', o);
                 }
                 fputs("</constant>\n", o);
@@ -2316,7 +2366,7 @@ static void write_msq(FILE *o)
             } else {
                 fprintf(o, "        <constant digits=\"%d\" name=\"%s\" units=\"", f->digits, f->name);
                 xml_out(o, f->units);
-                fprintf(o, "\">%.*f</constant>\n", f->digits, (double)raw_get(f, 0) * field_scale(f));
+                fprintf(o, "\">%.*f</constant>\n", f->digits, user_get(f, 0));
             }
         }
         fputs("    </page>\n", o);

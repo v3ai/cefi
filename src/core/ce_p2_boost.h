@@ -18,11 +18,13 @@ P_BEGIN_DECLS
 
 #define CE_P2_BOOST_OFF      6912
 #define CE_P2_BOOST_SIZE     768
+#define CE_P2_BOOST_BUDGET   640   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_BOOST_OCH_OFF  448
 #define CE_P2_BOOST_OCH_SIZE 32
 
 #define CE_P2_BOOST_SCALARS(X)
 #define CE_P2_BOOST_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+#define CE_P2_BOOST_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_BOOST_ARRAYS(X)
 #define CE_P2_BOOST_OCH(X)
 

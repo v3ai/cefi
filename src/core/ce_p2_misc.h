@@ -18,11 +18,13 @@ P_BEGIN_DECLS
 
 #define CE_P2_MISC_OFF      7808
 #define CE_P2_MISC_SIZE     256
+#define CE_P2_MISC_BUDGET   256   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_MISC_OCH_OFF  496
 #define CE_P2_MISC_OCH_SIZE 16
 
 #define CE_P2_MISC_SCALARS(X)
 #define CE_P2_MISC_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+#define CE_P2_MISC_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_MISC_ARRAYS(X)
 #define CE_P2_MISC_OCH(X)
 

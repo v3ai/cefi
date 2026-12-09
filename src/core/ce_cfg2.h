@@ -80,6 +80,14 @@ P_BEGIN_DECLS
     CE_P2_LUA_RESTART(X) CE_P2_BOARDS_RESTART(X) CE_P2_GDI_RESTART(X) CE_P2_VVT_RESTART(X) \
     CE_P2_IGN2_RESTART(X) CE_P2_IDLE2_RESTART(X) CE_P2_BOOST2_RESTART(X) CE_P2_SPARE_RESTART(X)
 
+/* the scaled-field accessors of every area (X(name, factor)), see CE_F_<name> in the area headers */
+#define CE_CFG2_F(X) \
+    CE_P2_KNOCK_F(X) CE_P2_IGN_F(X) CE_P2_IDLE_F(X) CE_P2_PROT_F(X) CE_P2_SENS_F(X) \
+    CE_P2_FUEL2_F(X) CE_P2_BOOST_F(X) CE_P2_LOG_F(X) CE_P2_MISC_F(X) CE_P2_SYS_F(X) \
+    CE_P2_ETB_F(X) CE_P2_CAN_F(X) CE_P2_CANDASH_F(X) CE_P2_CHIPS_F(X) CE_P2_LUA_F(X) \
+    CE_P2_BOARDS_F(X) CE_P2_GDI_F(X) CE_P2_VVT_F(X) CE_P2_IGN2_F(X) CE_P2_IDLE2_F(X) \
+    CE_P2_BOOST2_F(X) CE_P2_SPARE_F(X)
+
 /* the output channels of every area (appended to CE_OCH_FIELDS in ce_engine.h) */
 #define CE_P2_OCH(X) \
     CE_P2_KNOCK_OCH(X) CE_P2_IGN_OCH(X) CE_P2_IDLE_OCH(X) CE_P2_PROT_OCH(X) \
@@ -98,6 +106,10 @@ typedef struct ce_p2_area {
     /* its fields in ce_cfg_fields: the scalars f_first..f_end-1 and the arrays a_first..a_end-1
        (the table lists every area's scalars, then every area's arrays, in area order) */
     int f_first, f_end, a_first, a_end;
+    /* the declared bytes (sum of element size x count) the area's fields may use: the RAM it
+       may cost. Page 1's declared bytes plus every area's budget stay within CE_CFG_RAM_MAX
+       (test_page2); raising one needs the RAM table of docs/TUNE_LAYOUT.md updated with it. */
+    int budget;
 } ce_p2_area;
 
 #define CE_P2_NAREAS 22

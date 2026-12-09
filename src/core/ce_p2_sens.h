@@ -19,6 +19,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_SENS_OFF      4352
 #define CE_P2_SENS_SIZE     1024
+#define CE_P2_SENS_BUDGET   1024   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_SENS_OCH_OFF  336
 #define CE_P2_SENS_OCH_SIZE 48
 
@@ -211,6 +212,7 @@ P_BEGIN_DECLS
  X(vssGearRatio, U16, 4772, "", "0.001", "0", "65", 3, "") \
  X(vssToothCount, U08, 4774, "", "1", "0", "255", 0, "")
 #define CE_P2_SENS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+#define CE_P2_SENS_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_SENS_ARRAYS(X) \
  X(fuelLevelBins, U16, 4686, 8, 1, "V", "0.001", "0", "5", 3) \
  X(fuelLevelValues, U08, 4702, 8, 1, "%", "1", "0", "100", 0) \

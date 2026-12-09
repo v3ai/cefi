@@ -1,0 +1,66 @@
+/* ce_tab.h - interpolation on the tune's own tables, in place (universal C).
+ *
+ * Libraries read the tune where it is (docs/TUNE_LAYOUT.md, "How libraries get configuration"):
+ * a table or curve is a member array of ce_cfg in its stored type (p_s16, p_u16, p_u08, p_s08
+ * or float), with a scale (units per count, the field's "scale" string as a float; 1 for a
+ * float). These functions follow rusEFI's interpolate2d and interpolate3d
+ * (firmware/libfirmware/util/include/rusefi/interpolation.h) without copying the table to float:
+ *
+ *   - a bin is converted to float (count * scale) where it is compared, and a value read from
+ *     the table the same way, then
+ *   - the result is rusEFI's linterp: high * frac + low * (1 - frac), 2-D done row by row.
+ *   - below the first bin the first cell is returned, above the last the last cell
+ *     (the fraction is clamped to 0 and 1).
+ *
+ * They are total, because the tune only promises each element lies in its lo..hi: bins that do
+ * not ascend (x1 <= x0) give the lower cell of the first interval whose upper bin is above the
+ * value (never a division by zero or a negative width), a NaN input gives the first cell, and a
+ * table with fewer than 2 bins returns its first value.
+ *
+ * A 2-D table is TunerStudio's [rows][cols], row-major: z[row * nx + col], the column bins xb
+ * (nx of them, "x", rusEFI's colBins) and the row bins yb (ny of them, "y", rusEFI's rowBins).
+ *
+ * The functions exist for every combination of the stored types s16 u16 u08 s08 f32:
+ *   float ce_tab2_<z>_<x>_<y>(const Z *z, float zs, const X *xb, float xs, int nx,
+ *                             const Y *yb, float ys, int ny, float x, float y);
+ *   float ce_curve_<b>_<v>(const B *bins, float bs, const V *vals, float vs, int n, float x);
+ * e.g. ce_tab2_s16_u16_u08, ce_curve_u08_s16. The unused ones cost nothing in the firmware
+ * (-ffunction-sections, --gc-sections).
+ */
+#ifndef CE_TAB_H
+#define CE_TAB_H
+
+#include "port.h"
+
+P_BEGIN_DECLS
+
+typedef p_s8 ce_ct_s08;
+typedef p_u8 ce_ct_u08;
+typedef p_s16 ce_ct_s16;
+typedef p_u16 ce_ct_u16;
+typedef float ce_ct_f32;
+
+/* every (z, x, y) type triple, as M(zname, xname, yname) */
+#define CE_TAB_N1(M, z, x) M(z, x, s08) M(z, x, u08) M(z, x, s16) M(z, x, u16) M(z, x, f32)
+#define CE_TAB_N2(M, z) CE_TAB_N1(M, z, s08) CE_TAB_N1(M, z, u08) CE_TAB_N1(M, z, s16) \
+                        CE_TAB_N1(M, z, u16) CE_TAB_N1(M, z, f32)
+#define CE_TAB2_ALL(M) CE_TAB_N2(M, s08) CE_TAB_N2(M, u08) CE_TAB_N2(M, s16) CE_TAB_N2(M, u16) \
+                       CE_TAB_N2(M, f32)
+/* every (bins, values) pair, as M(bname, vname) */
+#define CE_CURVE_N1(M, b) M(b, s08) M(b, u08) M(b, s16) M(b, u16) M(b, f32)
+#define CE_CURVE_ALL(M) CE_CURVE_N1(M, s08) CE_CURVE_N1(M, u08) CE_CURVE_N1(M, s16) \
+                        CE_CURVE_N1(M, u16) CE_CURVE_N1(M, f32)
+
+#define CE_DECL_TAB2(zn, xn, yn) \
+    float ce_tab2_##zn##_##xn##_##yn(const ce_ct_##zn *z, float zs, const ce_ct_##xn *xb, float xs, \
+                                     int nx, const ce_ct_##yn *yb, float ys, int ny, float x, float y);
+#define CE_DECL_CURVE(bn, vn) \
+    float ce_curve_##bn##_##vn(const ce_ct_##bn *bins, float bs, const ce_ct_##vn *vals, float vs, \
+                               int n, float x);
+
+CE_TAB2_ALL(CE_DECL_TAB2)
+CE_CURVE_ALL(CE_DECL_CURVE)
+
+P_END_DECLS
+
+#endif /* CE_TAB_H */

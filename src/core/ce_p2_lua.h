@@ -19,11 +19,13 @@ P_BEGIN_DECLS
 
 #define CE_P2_LUA_OFF      12288
 #define CE_P2_LUA_SIZE     2304
+#define CE_P2_LUA_BUDGET   1408   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_LUA_OCH_OFF  800
 #define CE_P2_LUA_OCH_SIZE 64
 
 #define CE_P2_LUA_SCALARS(X)
 #define CE_P2_LUA_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+#define CE_P2_LUA_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_LUA_ARRAYS(X)
 #define CE_P2_LUA_OCH(X)
 

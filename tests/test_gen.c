@@ -1,0 +1,215 @@
+/* test_gen.c - the layout's own consistency: the generated constants header (ce_cfg_gen.h)
+ * against the field table, the per-area byte budgets against CE_CFG_RAM_MAX, the limits of the
+ * U32 fields, the scaled-field accessor lists (CE_P2_<AREA>_F) and ce_test_setf. */
+#include <float.h>
+#include <string.h>
+#include "t.h"
+#include "ce_cfg.h"
+#include "ce_tune.h"
+#include "ce_cfg_gen.h"
+
+/* compile-time use of the generated limits (the point of the header) */
+P_STATIC_ASSERT(CE_HI_cylinders <= CE_MAXCYL, gen_cylinders);
+P_STATIC_ASSERT(CE_N_inj_pin == CE_MAXCYL, gen_inj_pin);
+P_STATIC_ASSERT(CE_ROWS_ve == CE_ROWS_ve && CE_N_ve == CE_ROWS_ve * CE_COLS_ve, gen_ve);
+
+static int declared(const ce_field *f)
+{
+    return ce_ty_size(f->ty) * ce_field_count(f);
+}
+
+/* ---------------------------------------------------------------- generated header */
+
+static void gen_one(const char *name, int n, int rows, int cols, long lo, long hi, int restart)
+{
+    int fi = ce_tune_find(name);
+    const ce_field *f;
+    ce_range r;
+    p_s64 l, h;
+
+    if (fi < 0) {
+        t_check(0, name, __FILE__, __LINE__);
+        return;
+    }
+    f = &ce_cfg_fields[fi];
+    EQ(n, ce_field_count(f));
+    EQ(rows, f->rows ? f->rows : 1);
+    EQ(cols, f->rows ? f->cols : 1);
+    EQ(restart, ce_field_restart(fi));
+    ce_field_range(f, &r);
+    if (r.on && !r.f32) {
+        /* raw * sm in [lm, hm]: the limits as raw counts, clamped to the stored type */
+        l = r.lm / r.sm + (r.lm % r.sm > 0 ? 1 : 0);
+        h = r.hm / r.sm - (r.hm % r.sm < 0 ? 1 : 0);
+        if (f->ty == CE_T_U08 && h > 255)
+            h = 255;
+        if (f->ty == CE_T_S08 && (l < -128 || h > 127)) {
+            l = l < -128 ? -128 : l;
+            h = h > 127 ? 127 : h;
+        }
+        if (f->ty == CE_T_U16 && h > 65535L)
+            h = 65535L;
+        if ((f->ty == CE_T_S16) && (l < -32768L || h > 32767L)) {
+            l = l < -32768L ? -32768L : l;
+            h = h > 32767L ? 32767L : h;
+        }
+        if (f->ty == CE_T_U32 && h > 2147483647L)
+            h = 2147483647L;
+        EQ(lo, (long)l);
+        EQ(hi, (long)h);
+    }
+}
+
+#define GEN_S(name, type, off, u, sc, lo, hi, dg, opts) \
+    gen_one(#name, CE_N_##name, CE_ROWS_##name, CE_COLS_##name, CE_LO_##name, CE_HI_##name, CE_RESTART_##name);
+#define GEN_A(name, type, off, rows, cols, u, sc, lo, hi, dg) \
+    gen_one(#name, CE_N_##name, CE_ROWS_##name, CE_COLS_##name, CE_LO_##name, CE_HI_##name, CE_RESTART_##name);
+
+static void gen_header(void)
+{
+    /* every field of both pages has its constants, equal to what the table says */
+    CE_CFG_SCALARS(GEN_S)
+    CE_CFG_ARRAYS(GEN_A)
+    CE_CFG2_SCALARS(GEN_S)
+    CE_CFG2_ARRAYS(GEN_A)
+    EQ(CE_N_ve, 256);
+    EQ(CE_HI_cylinders, 12);
+    EQ(CE_RESTART_cylinders, 1);
+    EQ(CE_RESTART_rev_limit, 0);
+}
+
+/* ---------------------------------------------------------------- budgets */
+
+static void budgets(void)
+{
+    int a, i, d, p1 = 0, sum = 0, tot = 0;
+
+    for (i = 0; i < ce_cfg_nfields1; i++)
+        p1 += declared(&ce_cfg_fields[i]);
+    for (a = 0; a < CE_P2_NAREAS; a++) {
+        const ce_p2_area *r = &ce_p2_areas[a];
+
+        d = 0;
+        for (i = r->f_first; i < r->f_end; i++)
+            d += declared(&ce_cfg_fields[i]);
+        for (i = r->a_first; i < r->a_end; i++)
+            d += declared(&ce_cfg_fields[i]);
+        tot += d;
+        sum += r->budget;
+        CHECK(r->budget > 0);
+        CHECK(d <= r->budget);                      /* the area stays within its budget */
+        CHECK(r->budget <= r->size);                /* and its reservation holds it */
+    }
+    /* the budgets, with page 1's declared bytes, fit the one copy of the tune */
+    CHECK(p1 + sum <= CE_CFG_RAM_MAX);
+    CHECK(p1 + tot <= CE_CFG_RAM_MAX);
+    CHECK((long)sizeof(ce_cfg) <= (long)CE_CFG_RAM_MAX);
+    CHECK((long)sizeof(ce_cfg) >= (long)(p1 + tot));
+}
+
+/* a U32 count above 2147483647 is no value (ce_field_get): no field may allow one, and every
+   F32 field has limits that are finite and ordered */
+static void limits(void)
+{
+    int i;
+    ce_range r;
+    const ce_field *f;
+
+    for (i = 0; i < ce_cfg_nfields; i++) {
+        f = &ce_cfg_fields[i];
+        ce_field_range(f, &r);
+        if (f->ty == CE_T_U32 && r.on)
+            CHECK(r.hm / r.sm <= 2147483647L);
+        if (f->ty == CE_T_F32) {
+            CHECK(r.on && r.f32);
+            CHECK(r.flo <= r.fhi && r.fhi < FLT_MAX && r.flo > -FLT_MAX);
+        }
+    }
+}
+
+/* ---------------------------------------------------------------- accessor lists */
+
+/* a scaled-field accessor's factor equals the field's scale string, within a float's rounding */
+static int factor_ok(const char *name, float factor)
+{
+    int fi = ce_tune_find(name);
+    float want, d;
+
+    if (fi < 0)
+        return 0;
+    want = ce_dec_f(ce_cfg_fields[fi].scale);
+    d = factor - want;
+    if (d < 0.0f)
+        d = -d;
+    return d <= want * 1.0e-6f;
+}
+
+#define F_CHECK(name, factor) t_check(factor_ok(#name, (factor)), "CE_P2_<AREA>_F: " #name, __FILE__, __LINE__);
+
+/* a list to try the check on: a real field and its scale */
+#define FAKE_F(X) X(stoich, 0.01f) X(vref, 0.001f)
+
+static void accessors(void)
+{
+    CE_CFG2_F(F_CHECK)
+    FAKE_F(F_CHECK)
+    CHECK(!factor_ok("stoich", 0.02f));
+    CHECK(!factor_ok("no_such_field", 1.0f));
+}
+
+/* ---------------------------------------------------------------- ce_test_setf */
+
+static void setf(void)
+{
+    static ce_cfg c;
+    const char *why = "";
+    int fi;
+
+    memset(&c, 0, sizeof(c));
+    ce_test_setf(&c, "rev_limit", 7000.0f);
+    EQ(c.rev_limit, 7000);
+    ce_test_setf(&c, "stoich", 14.7f);
+    EQ(c.stoich, 1470);
+    ce_test_setf(&c, "vref", 3.3f);
+    EQ(c.vref, 3300);
+    ce_test_setf(&c, "stoich", 6.5f);
+    EQ(c.stoich, 650);
+    /* refused, and nothing is set */
+    CHECK(!t_setf_try(&c, "stoich", 21.0f, &why));          /* above its limit */
+    EQ(c.stoich, 650);
+    CHECK(!t_setf_try(&c, "stoich", 14.705f, &why));        /* not a multiple of 0.01 */
+    CHECK(!t_setf_try(&c, "rev_limit", 500.0f, &why));      /* below its limit */
+    CHECK(!t_setf_try(&c, "rev_limit", 7000.5f, &why));
+    CHECK(!t_setf_try(&c, "ve", 1.0f, &why));               /* an array, not a scalar */
+    CHECK(!t_setf_try(&c, "no_such_field", 1.0f, &why));
+    EQ(c.rev_limit, 7000);
+    /* a random tune stays within every limit */
+    {
+        p_u32 seed = 99u;
+        ce_range r;
+        int i, k, bad = 0;
+        const ce_field *f;
+
+        t_random_tune(&c, &seed);
+        for (i = 0; i < ce_cfg_nfields; i++) {
+            f = &ce_cfg_fields[i];
+            ce_field_range(f, &r);
+            for (k = 0; k < ce_field_count(f); k++)
+                if (f->ty == CE_T_F32 ? ce_range_outside_f(&r, ce_field_getf(&c, f, k))
+                                      : ce_range_outside(&r, ce_field_get(&c, f, k)))
+                    bad++;
+        }
+        EQ(bad, 0);
+    }
+    fi = ce_tune_find("rev_limit");
+    CHECK(fi >= 0);
+}
+
+void test_gen(void)
+{
+    gen_header();
+    budgets();
+    limits();
+    accessors();
+    setf();
+}

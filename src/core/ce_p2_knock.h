@@ -18,11 +18,13 @@ P_BEGIN_DECLS
 
 #define CE_P2_KNOCK_OFF      0
 #define CE_P2_KNOCK_SIZE     1024
+#define CE_P2_KNOCK_BUDGET   640   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_KNOCK_OCH_OFF  128
 #define CE_P2_KNOCK_OCH_SIZE 48
 
 #define CE_P2_KNOCK_SCALARS(X)
 #define CE_P2_KNOCK_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+#define CE_P2_KNOCK_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_KNOCK_ARRAYS(X)
 #define CE_P2_KNOCK_OCH(X)
 

@@ -19,11 +19,13 @@ P_BEGIN_DECLS
 
 #define CE_P2_CHIPS_OFF      11520
 #define CE_P2_CHIPS_SIZE     768
+#define CE_P2_CHIPS_BUDGET   640   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_CHIPS_OCH_OFF  736
 #define CE_P2_CHIPS_OCH_SIZE 64
 
 #define CE_P2_CHIPS_SCALARS(X)
 #define CE_P2_CHIPS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+#define CE_P2_CHIPS_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_CHIPS_ARRAYS(X)
 #define CE_P2_CHIPS_OCH(X)
 

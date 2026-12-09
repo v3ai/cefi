@@ -103,7 +103,7 @@
 
 #define AREA(k, id, title, N) \
     { id, title, CE_P2_##N##_OFF, CE_P2_##N##_SIZE, CE_P2_##N##_OCH_OFF, CE_P2_##N##_OCH_SIZE, \
-      CE_FS##k, CE_FSN##k, CE_FA##k, CE_FAN##k }
+      CE_FS##k, CE_FSN##k, CE_FA##k, CE_FAN##k, CE_P2_##N##_BUDGET }
 
 const ce_p2_area ce_p2_areas[CE_P2_NAREAS] = {
     AREA(0, "knock", "Knock (page 2)", KNOCK),

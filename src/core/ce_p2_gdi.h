@@ -19,11 +19,13 @@ P_BEGIN_DECLS
 
 #define CE_P2_GDI_OFF      15104
 #define CE_P2_GDI_SIZE     768
+#define CE_P2_GDI_BUDGET   512   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_GDI_OCH_OFF  880
 #define CE_P2_GDI_OCH_SIZE 48
 
 #define CE_P2_GDI_SCALARS(X)
 #define CE_P2_GDI_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+#define CE_P2_GDI_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_GDI_ARRAYS(X)
 #define CE_P2_GDI_OCH(X)
 

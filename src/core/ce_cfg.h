@@ -8,7 +8,7 @@
  *
  * Scalar:  X(name, type, offset, "units", "scale", "lo", "hi", digits, "bit options")
  * Array:   X(name, type, offset, rows, cols, "units", "scale", "lo", "hi", digits)
- * type is U08 S08 U16 S16 or U32. "bit options" non-empty makes the field a list.
+ * type is U08 S08 U16 S16 U32 or F32 (a float: scale 1, limits as decimals). "bit options" non-empty makes the field a list.
  * Offsets are explicit and checked by tests/test_basic.c (no overlap, aligned, in bounds).
  * This file is page 1, which is full. New fields go on page 2 (ce_cfg2.h, ce_p2_*.h), in
  * the same form; both pages' fields are members of struct ce_cfg. docs/TUNE_LAYOUT.md.
@@ -483,6 +483,7 @@ typedef p_s8  ce_t_S08;
 typedef p_u16 ce_t_U16;
 typedef p_s16 ce_t_S16;
 typedef p_u32 ce_t_U32;
+typedef float ce_t_F32;   /* IEEE-754 binary32 on the wire, little-endian (rusEFI's float) */
 
 #define CE_X_SMEMBER(name, type, off, u, sc, lo, hi, dg, opts) ce_t_##type name;
 #define CE_X_AMEMBER(name, type, off, rows, cols, u, sc, lo, hi, dg) ce_t_##type name[(rows) * (cols)];
@@ -500,6 +501,7 @@ typedef struct ce_cfg {
 #define CE_T_U16 2
 #define CE_T_S16 3
 #define CE_T_U32 4
+#define CE_T_F32 5
 
 /* Field descriptions, for the .ini generator, the layout test and the tune codec
    (ce_tune.c): where the member sits in ce_cfg, its stored type and its limits. */
@@ -524,6 +526,20 @@ extern const int ce_cfg_nfields1;     /* how many of them are page 1's */
 int ce_cfg_page_size(int page);
 
 int  ce_type_size(const char *type);
+
+/* ---- F32: IEEE-754 binary32 without type punning (docs/PORTING.md: single-precision float) ----
+   Built from float multiplications by powers of two, so it needs no particular byte order
+   or integer representation of float. Cold path: the codec, msq2cefi, setCalibration,
+   defaults; never the engine's hot path. */
+/* the float of the 32 bits; NaN and Inf set *ok = 0 (and give 0.0), anything else *ok = 1.
+   Subnormals are exact. */
+float ce_f32_from_bits(p_u32 u, int *ok);
+/* the bits of a finite float (exact for every finite value; a NaN or Inf gives 0, negative
+   zero is written as +0) */
+p_u32 ce_f32_to_bits(float x);
+/* a decimal string ("0.005", "-1200", "3.5") as a float: an exact integer mantissa, scaled by
+   a power of ten in float (a limit off by 1 ulp is harmless); 0.0 for an empty string */
+float ce_dec_f(const char *s);
 /* bytes of one element of stored type ty (CE_T_*) */
 int  ce_ty_size(int ty);
 /* 1 if the field is a restart field (CE_CFG_RESTART, CE_P2_<AREA>_RESTART: ce_tune.h), by
@@ -536,10 +552,19 @@ int  ce_field_count(const ce_field *f);
 typedef struct ce_range {
     int on, sd, ld, hd, dd;
     p_s64 sm, lm, hm;
+    int f32;               /* an F32 field: the limits are flo..fhi (floats), raw counts do not apply */
+    float flo, fhi;
 } ce_range;
 void ce_field_range(const ce_field *f, ce_range *r);
 /* 1 if the raw count is outside the limits (a field without limits: never) */
 int  ce_range_outside(const ce_range *r, p_s32 raw);
+/* 1 if the float is outside an F32 field's limits (NaN counts as outside) */
+int  ce_range_outside_f(const ce_range *r, float v);
+/* element k of the F32 field f (0.0 for any other type) */
+float ce_field_getf(const ce_cfg *c, const ce_field *f, int k);
+/* 1 if the stored bytes of one element of f are not a legal value: outside the limits, a U32
+   above 2147483647, or an F32 that is NaN or Inf. r is ce_field_range of f. */
+int  ce_field_bytes_outside(const ce_field *f, const ce_range *r, const unsigned char *in);
 /* element k of field f of the tune, as a raw count (a U32 above 2147483647 is -1 - that
    does not occur in a tune that passes the range check) */
 p_s32 ce_field_get(const ce_cfg *c, const ce_field *f, int k);

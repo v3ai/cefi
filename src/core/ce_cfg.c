@@ -1,12 +1,26 @@
 /* ce_cfg.c - tune page encode/decode (universal C). */
+#include <float.h>
 #include <string.h>
 #include "ce_cfg.h"
+#include "ce_cfg_gen.h"
 #include "ce_fuel.h"
 #include "ce_trigtab.h"
 #include "ce_tcam.h"
 #include "ce_trigrf.h"
 #include "ce_tt.h"
 #include "p_util.h"
+
+/* the F32 codec below builds floats by multiplication with powers of two: it needs binary32 */
+P_STATIC_ASSERT(FLT_RADIX == 2, flt_radix_2);
+P_STATIC_ASSERT(FLT_MANT_DIG == 24, flt_mant_24);
+P_STATIC_ASSERT(FLT_MAX_EXP == 128, flt_max_exp_128);
+P_STATIC_ASSERT(FLT_MIN_EXP == -125, flt_min_exp_125);
+P_STATIC_ASSERT(sizeof(float) == 4, float_size);
+
+/* the generated limits, used at compile time: the tune cannot hold more cylinders than the
+   core's arrays */
+P_STATIC_ASSERT(CE_HI_cylinders <= CE_MAXCYL, cylinders_within_array);
+P_STATIC_ASSERT(CE_N_firing_order >= CE_MAXCYL, firing_order_array);
 
 #define CE_X_SFIELD(name, type, off, u, sc, lo, hi, dg, opts) \
     { #name, #type, off, 0, 0, u, sc, lo, hi, dg, opts, 0, (p_u16)offsetof(ce_cfg, name), CE_T_##type },
@@ -43,9 +57,123 @@ int ce_type_size(const char *type)
         return 1;
     if (strcmp(type, "U16") == 0 || strcmp(type, "S16") == 0)
         return 2;
-    if (strcmp(type, "U32") == 0)
+    if (strcmp(type, "U32") == 0 || strcmp(type, "F32") == 0)
         return 4;
     return 0;
+}
+
+/* ---- F32 ---- */
+
+/* v * 2^n, n any: by float multiplications by 2^32, 2^-32, 2 and 0.5, all exact while the
+   result stays representable (the callers keep it so) */
+static float f_scale(float v, int n)
+{
+    while (n >= 32) {
+        v *= 4294967296.0f;
+        n -= 32;
+    }
+    while (n <= -32) {
+        v *= 2.3283064365386963e-10f;       /* 2^-32 */
+        n += 32;
+    }
+    while (n > 0) {
+        v *= 2.0f;
+        n--;
+    }
+    while (n < 0) {
+        v *= 0.5f;
+        n++;
+    }
+    return v;
+}
+
+float ce_f32_from_bits(p_u32 u, int *ok)
+{
+    int ex = (int)((u >> 23) & 0xFFu);
+    p_u32 man = u & 0x7FFFFFu;
+    float v;
+
+    *ok = 1;
+    if (ex == 255) {
+        *ok = 0;                             /* Inf and NaN */
+        return 0.0f;
+    }
+    if (ex == 0) {
+        /* zero and subnormals: man * 2^-149 (man < 2^23, so exact) */
+        v = f_scale(f_scale((float)man, -75), -74);
+    } else {
+        v = f_scale((float)(man | 0x800000u), ex - 150);
+    }
+    return (u & 0x80000000u) != 0u ? -v : v;
+}
+
+p_u32 ce_f32_to_bits(float x)
+{
+    float a = x < 0.0f ? -x : x, t;
+    p_u32 sign = x < 0.0f ? 0x80000000u : 0u;
+    int e = 0;
+
+    if (!(a > 0.0f) || !(a <= FLT_MAX))
+        return 0u;                           /* zero, NaN, Inf */
+    t = a;
+    while (t >= 4294967296.0f) {
+        t *= 2.3283064365386963e-10f;
+        e += 32;
+    }
+    while (t >= 2.0f) {
+        t *= 0.5f;
+        e++;
+    }
+    while (t < 2.3283064365386963e-10f) {
+        t *= 4294967296.0f;
+        e -= 32;
+    }
+    while (t < 1.0f) {
+        t *= 2.0f;
+        e--;
+    }
+    /* t in [1, 2), a = t * 2^e */
+    if (e >= -126)
+        return sign | ((p_u32)(e + 127) << 23) | (p_u32)((t - 1.0f) * 8388608.0f);
+    return sign | (p_u32)f_scale(a, 149);    /* subnormal: a * 2^149 is an integer below 2^23 */
+}
+
+float ce_dec_f(const char *s)
+{
+    long m = 0;
+    int e = 0, neg = 0, frac = 0;       /* value = m / 10^e */
+    float v, p = 1.0f;
+
+    if (*s == '-') {
+        neg = 1;
+        s++;
+    }
+    for (; *s != '\0'; s++) {
+        if (*s == '.') {
+            frac = 1;
+            continue;
+        }
+        if (*s < '0' || *s > '9')
+            break;
+        if (m < 100000000L) {      /* digits beyond float's reach are dropped */
+            m = m * 10 + (*s - '0');
+            if (frac)
+                e++;
+        } else if (!frac) {
+            e--;
+        }
+    }
+    v = (float)m;
+    if (e >= 0) {
+        for (; e > 0; e--)
+            p *= 10.0f;
+        v /= p;
+    } else {
+        for (; e < 0; e++)
+            p *= 10.0f;
+        v *= p;
+    }
+    return neg ? -v : v;
 }
 
 /* ---- per-type readers/writers on the byte page ---- */
@@ -57,6 +185,16 @@ static ce_t_S08 rd_S08(const unsigned char *p)
 static ce_t_U16 rd_U16(const unsigned char *p) { return (ce_t_U16)ce_rd16le(p); }
 static ce_t_S16 rd_S16(const unsigned char *p) { return (ce_t_S16)ce_rd16le_s(p); }
 static ce_t_U32 rd_U32(const unsigned char *p) { return p_load_u32le(p); }
+/* NaN and Inf are no value: they read as +-FLT_MAX, above every F32 field's limit, so the
+   range check refuses a page that carries one */
+static ce_t_F32 rd_F32(const unsigned char *p)
+{
+    int ok;
+    p_u32 u = p_load_u32le(p);
+    float v = ce_f32_from_bits(u, &ok);
+
+    return ok ? v : ((u & 0x80000000u) != 0u ? -FLT_MAX : FLT_MAX);
+}
 
 static void wr_U08(unsigned char *p, ce_t_U08 v) { p[0] = (unsigned char)v; }
 static void wr_S08(unsigned char *p, ce_t_S08 v)
@@ -69,12 +207,14 @@ static void wr_S16(unsigned char *p, ce_t_S16 v)
     ce_wr16le(p, v < 0 ? (p_u32)((p_s32)v + 65536L) : (p_u32)v);
 }
 static void wr_U32(unsigned char *p, ce_t_U32 v) { p_store_u32le(p, v); }
+static void wr_F32(unsigned char *p, ce_t_F32 v) { p_store_u32le(p, ce_f32_to_bits(v)); }
 
 #define CE_SIZE_U08 1
 #define CE_SIZE_S08 1
 #define CE_SIZE_U16 2
 #define CE_SIZE_S16 2
 #define CE_SIZE_U32 4
+#define CE_SIZE_F32 4
 
 #define CE_X_SDEC(name, type, off, u, sc, lo, hi, dg, opts) \
     c->name = rd_##type(page + (off));
@@ -148,6 +288,8 @@ static void ce_cfg_unused(void)
     P_UNUSED(rd_U08);
     P_UNUSED(rd_S08);
     P_UNUSED(rd_U32);
+    P_UNUSED(rd_F32);
+    P_UNUSED(wr_F32);
     P_UNUSED(wr_U08);
     P_UNUSED(wr_S08);
     P_UNUSED(wr_U32);
@@ -266,6 +408,20 @@ static int opt_count(const char *s)
 
 void ce_field_range(const ce_field *f, ce_range *r)
 {
+    r->f32 = 0;
+    r->flo = r->fhi = 0.0f;
+    if (f->ty == CE_T_F32) {
+        r->f32 = 1;
+        r->on = f->lo[0] != '\0' && f->hi[0] != '\0';
+        r->sd = r->ld = r->hd = r->dd = 0;
+        r->sm = 1;
+        r->lm = r->hm = 0;
+        if (r->on) {
+            r->flo = ce_dec_f(f->lo);
+            r->fhi = ce_dec_f(f->hi);
+        }
+        return;
+    }
     if (f->opts[0] != '\0') {
         /* a list field: its index is 0 .. options-1 (I1 holds for it like for a number) */
         r->on = 1;
@@ -288,6 +444,26 @@ void ce_field_range(const ce_field *f, ce_range *r)
     }
 }
 
+int ce_range_outside_f(const ce_range *r, float v)
+{
+    if (!r->on)
+        return !(v >= -FLT_MAX && v <= FLT_MAX);
+    return !(v >= r->flo && v <= r->fhi);
+}
+
+int ce_field_bytes_outside(const ce_field *f, const ce_range *r, const unsigned char *in)
+{
+    p_s32 raw;
+    int ok;
+    float v;
+
+    if (f->ty == CE_T_F32) {
+        v = ce_f32_from_bits(p_load_u32le(in), &ok);
+        return !ok || ce_range_outside_f(r, v);
+    }
+    return !ce_field_bytes_raw(f, in, &raw) || ce_range_outside(r, raw);
+}
+
 int ce_range_outside(const ce_range *r, p_s32 raw)
 {
     p_s64 v = (p_s64)raw * r->sm;
@@ -296,7 +472,7 @@ int ce_range_outside(const ce_range *r, p_s32 raw)
 
 int ce_ty_size(int ty)
 {
-    return ty == CE_T_U08 || ty == CE_T_S08 ? 1 : (ty == CE_T_U32 ? 4 : 2);
+    return ty == CE_T_U08 || ty == CE_T_S08 ? 1 : (ty == CE_T_U32 || ty == CE_T_F32 ? 4 : 2);
 }
 
 int ce_field_count(const ce_field *f)
@@ -327,6 +503,16 @@ int ce_field_restart(int field)
     return 0;
 }
 
+float ce_field_getf(const ce_cfg *c, const ce_field *f, int k)
+{
+    float v;
+
+    if (f->ty != CE_T_F32)
+        return 0.0f;
+    memcpy(&v, (const unsigned char *)c + f->member + 4 * k, 4);
+    return v;
+}
+
 p_s32 ce_field_get(const ce_cfg *c, const ce_field *f, int k)
 {
     const unsigned char *b = (const unsigned char *)c + f->member;
@@ -337,6 +523,7 @@ p_s32 ce_field_get(const ce_cfg *c, const ce_field *f, int k)
     p_u32 u32;
 
     switch (f->ty) {
+    case CE_T_F32: return 0;
     case CE_T_U08: memcpy(&u8, b + k, 1); return (p_s32)u8;
     case CE_T_S08: memcpy(&s8, b + k, 1); return (p_s32)s8;
     case CE_T_U16: memcpy(&u16, b + 2 * k, 2); return (p_s32)u16;
@@ -353,8 +540,10 @@ void ce_field_enc(const ce_cfg *c, const ce_field *f, int k, unsigned char *out)
     p_u16 u16;
     p_s16 s16;
     p_u32 u32;
+    float f32;
 
     switch (f->ty) {
+    case CE_T_F32: memcpy(&f32, b + 4 * k, 4); wr_F32(out, f32); break;
     case CE_T_U08: memcpy(&u8, b + k, 1); wr_U08(out, u8); break;
     case CE_T_S08: memcpy(&s8, b + k, 1); wr_S08(out, s8); break;
     case CE_T_U16: memcpy(&u16, b + 2 * k, 2); wr_U16(out, u16); break;
@@ -371,8 +560,10 @@ void ce_field_dec(ce_cfg *c, const ce_field *f, int k, const unsigned char *in)
     p_u16 u16;
     p_s16 s16;
     p_u32 u32;
+    float f32;
 
     switch (f->ty) {
+    case CE_T_F32: f32 = rd_F32(in); memcpy(b + 4 * k, &f32, 4); break;
     case CE_T_U08: u8 = rd_U08(in); memcpy(b + k, &u8, 1); break;
     case CE_T_S08: s8 = rd_S08(in); memcpy(b + k, &s8, 1); break;
     case CE_T_U16: u16 = rd_U16(in); memcpy(b + 2 * k, &u16, 2); break;
@@ -384,6 +575,7 @@ void ce_field_dec(ce_cfg *c, const ce_field *f, int k, const unsigned char *in)
 int ce_field_bytes_raw(const ce_field *f, const unsigned char *in, p_s32 *raw)
 {
     switch (f->ty) {
+    case CE_T_F32: *raw = 0; return 0;
     case CE_T_U08: *raw = (p_s32)rd_U08(in); return 1;
     case CE_T_S08: *raw = (p_s32)rd_S08(in); return 1;
     case CE_T_U16: *raw = (p_s32)rd_U16(in); return 1;
@@ -399,6 +591,7 @@ int ce_field_bytes_raw(const ce_field *f, const unsigned char *in, p_s32 *raw)
 void ce_field_raw_bytes(const ce_field *f, p_s32 raw, unsigned char *out)
 {
     switch (f->ty) {
+    case CE_T_F32: wr_F32(out, (float)raw); break;
     case CE_T_U08: wr_U08(out, (p_u8)raw); break;
     case CE_T_S08: wr_S08(out, (p_s8)raw); break;
     case CE_T_U16: wr_U16(out, (p_u16)raw); break;
@@ -420,11 +613,12 @@ static const char *check_ranges(const ce_cfg *c)
     for (i = 0; i < ce_cfg_nfields; i++) {
         f = &ce_cfg_fields[i];
         ce_field_range(f, &r);
-        if (!r.on)
+        if (!r.on && !r.f32)
             continue;
         n = ce_field_count(f);
         for (k = 0; k < n; k++)
-            if (ce_range_outside(&r, ce_field_get(c, f, k))) {
+            if (r.f32 ? ce_range_outside_f(&r, ce_field_getf(c, f, k))
+                      : ce_range_outside(&r, ce_field_get(c, f, k))) {
                 const char *tail = " is out of range";
                 for (j = 0; f->name[j] != '\0' && j < 30; j++)
                     why[j] = f->name[j];
