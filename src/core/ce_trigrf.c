@@ -37,10 +37,41 @@ static int sync_edges(const ce_tw *s)
     return n;
 }
 
+void ce_trigrf_gaps_defaults(ce_trigrf_gaps *g)
+{
+    int i;
+
+    g->enabled = P_FALSE;                 /* overrideTriggerGaps */
+    g->len = 0;                           /* gapTrackingLengthOverride */
+    for (i = 0; i < CE_TW_GAPS; i++) {
+        g->from[i] = 0.0f;
+        g->to[i] = 0.0f;
+    }
+}
+
+/* rusEFI: TriggerCentral::applyTriggerGapOverride (only useful while troubleshooting a new
+   trigger shape in the field) */
+void ce_trigrf_gap_override(ce_tw *s, const ce_trigrf_gaps *g)
+{
+    int i = 0;
+
+    if (!g->enabled)
+        return;
+    s->gap_len = g->len;
+    /* copy however many the user wants */
+    for (; i < g->len && i < CE_TW_GAPS; i++)
+        ce_tw_gap3(s, i, g->from[i], g->to[i]);
+    /* fill the remainder with the default gaps: rusEFI NaN, here "not checked" (as
+       ce_tcam's cam_gap_override) */
+    for (; i < CE_TW_GAPS; i++)
+        s->ratio_set[i] = P_FALSE;
+}
+
 /* rusEFI: applyShapesConfiguration up to calculateTriggerSynchPoint. The sync point
    search runs at 100 ticks per microsecond, as rusEFI's unit tests and the trigger
    export (test_tws.c, trigdump.c) do. */
-static int build(ce_tw *s, ce_tdec *d, int type, int on_cam, int total, int skipped)
+static int build(ce_tw *s, ce_tdec *d, int type, int on_cam, int total, int skipped,
+                 const ce_trigrf_gaps *g)
 {
     int size;
 
@@ -49,6 +80,9 @@ static int build(ce_tw *s, ce_tdec *d, int type, int on_cam, int total, int skip
     ce_tw_reset(s);
     /* rusEFI: lookupOperationMode() (twoStroke is not a cefi setting) */
     ce_tws_init(s, type, on_cam ? CE_OM_CAM : CE_OM_CRANK, total, skipped);
+    /* rusEFI: applyTriggerGapOverride, before the sync point is searched */
+    if (g != 0)
+        ce_trigrf_gap_override(s, g);
     memset(d, 0, sizeof(*d));
     d->ticks_per_s = 100000000UL;
     d->trigger_type = type;
@@ -76,13 +110,19 @@ static int build(ce_tw *s, ce_tdec *d, int type, int on_cam, int total, int skip
 
 int ce_trig_rusefi(ce_trig *t, int type, int on_cam, int total, int skipped)
 {
+    return ce_trig_rusefi_gaps(t, type, on_cam, total, skipped, 0);
+}
+
+int ce_trig_rusefi_gaps(ce_trig *t, int type, int on_cam, int total, int skipped,
+                        const ce_trigrf_gaps *g)
+{
     ce_trigrf *r = &t->rf;
     int i, j;
     float a;
     p_s32 cd, gap;
 
     r->ok = 0;
-    if (build(&r->s, &r->d, type, on_cam, total, skipped) != RF_OK)
+    if (build(&r->s, &r->d, type, on_cam, total, skipped, g) != RF_OK)
         return -1;
     r->size = ce_tw_size(&r->s);
     r->len = ce_tw_length(&r->s);
@@ -296,7 +336,7 @@ const char *ce_trigrf_check(int type, int on_cam, int total, int skipped, int cy
 
     if (!chk_have || type != chk_type || on_cam != chk_cam || total != chk_total ||
         skipped != chk_skip) {
-        chk_st = build(&chk_s, &chk_d, type, on_cam, total, skipped);
+        chk_st = build(&chk_s, &chk_d, type, on_cam, total, skipped, 0);
         chk_div = chk_st == RF_OK ? ce_tw_length(&chk_s) / ce_tw_size(&chk_s) : 0;
         chk_need2 = chk_st == RF_OK && chk_s.need_second;
         chk_type = type;

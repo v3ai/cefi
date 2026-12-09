@@ -57,8 +57,10 @@
  *     cycle: shapeWithoutTdc shapes such as Mazda SOHC 4, Toyota 3 tooth), the
  *     simulation-only 2JZ shape, and shapes that repeat within a crank turn when the
  *     tune has no cam input on cam input 1 that syncs the engine;
- *   - rusEFI's board hooks, trigger debounce and noise filter (all off by default),
- *     the tooth logger, the wave chart and the TDC mark are left out.
+ *   - rusEFI's board hooks and trigger debounce (off by default), the tooth logger, the
+ *     wave chart and the TDC mark are left out. The noiseless decoder filter is
+ *     ce_trignf (t->nf.cfg.enabled, off by default); the gap override is
+ *     ce_trig_rusefi_gaps.
  */
 #ifndef CE_TRIGRF_H
 #define CE_TRIGRF_H
@@ -75,6 +77,21 @@ P_BEGIN_DECLS
    and finds its sync point: heavy (milliseconds), so never in an interrupt. An unusable
    shape leaves the decoder off (no position ever). Returns 0 if the shape is usable. */
 int ce_trig_rusefi(ce_trig *t, int type, int on_cam, int total, int skipped);
+
+/* Trigger gap override (rusEFI applyTriggerGapOverride; troubleshooting a new shape in the
+   field). Settings: overrideTriggerGaps (bit, default off), gapTrackingLengthOverride
+   (U08, default 0), triggerGapOverrideFrom / To (float[CE_TW_GAPS], default 0); none is
+   in the tune yet. ce_trig_rusefi_gaps is ce_trig_rusefi with the override applied to the
+   shape before its sync point is searched; ce_trigrf_check does not know the override. */
+typedef struct ce_trigrf_gaps {
+    p_bool enabled;
+    int len;
+    float from[CE_TW_GAPS], to[CE_TW_GAPS];
+} ce_trigrf_gaps;
+void ce_trigrf_gaps_defaults(ce_trigrf_gaps *g);
+void ce_trigrf_gap_override(ce_tw *s, const ce_trigrf_gaps *g);
+int ce_trig_rusefi_gaps(ce_trig *t, int type, int on_cam, int total, int skipped,
+                        const ce_trigrf_gaps *g);
 
 /* The cam inputs (k: from ce_tcam_cfg_tune; 0 = none) and the cylinder count, after
    ce_trig_rusefi: sets up ce_tcam (the cam shapes, their sync points: heavy too). The

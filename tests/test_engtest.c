@@ -460,8 +460,49 @@ static void test_kickstart(void)
     EQ(x->q.n, 0);
 }
 
+/* ------------------------------------------------ trigger/test_override_gaps.cpp */
+
+/* rusEFI subaru.overrideGap: FRANKENSO_MIATA_NA6_MAP, TT_VVT_SUBARU_7_WITHOUT_6 with
+   gapTrackingLengthOverride 2 and gaps 0.75 * 11.3 .. 1.75 * 11.3 and 0.75 .. 1.25: the
+   shape keeps a gap tracking length of 2 and has no definition error */
+static void test_override_gaps(void)
+{
+    static ce_tw s;
+    static ce_trig t;
+    ce_trigrf_gaps g;
+
+    ce_trigrf_gaps_defaults(&g);
+    CHECK(!g.enabled);
+    g.enabled = P_TRUE;
+    g.len = 2;
+    g.from[0] = 0.75f * 11.3f;
+    g.to[0] = 1.75f * 11.3f;
+    g.from[1] = 0.75f;
+    g.to[1] = 1.25f;
+
+    ce_tw_reset(&s);
+    ce_tws_init(&s, CE_TT_VVT_SUBARU_7_WITHOUT_6, CE_OM_CRANK, 0, 0);
+    ce_trigrf_gap_override(&s, &g);
+    EQ(s.gap_len, 2);
+    CHECK(!s.def_error);
+    CHECK(s.ratio_set[0] && s.ratio_set[1] && !s.ratio_set[2]);
+
+    /* through the engine's set-up: a shape cefi can run with the override on, the
+       override is in the shape (the 60-2 stands for a shape cefi accepts) */
+    ce_trig_init(&t, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+    g.from[0] = 2.0f;
+    g.to[0] = 4.0f;
+    g.from[1] = 0.75f;
+    g.to[1] = 1.25f;
+    CHECK(ce_trig_rusefi_gaps(&t, CE_TT_TOOTHED_WHEEL_60_2, 0, 0, 0, &g) == 0);
+    EQ(t.rf.s.gap_len, 2);
+    CHECK(!t.rf.s.def_error);
+    t_mix_u32((p_u32)t.rf.s.gap_len);
+}
+
 void test_engtest(void)
 {
+    test_override_gaps();
     test_kickstart();
     bmw_cold_start(0, 0);
     bmw_cold_start(1, 0);
