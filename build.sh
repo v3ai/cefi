@@ -5,7 +5,8 @@
 #                        default miata-ecus; boards are src/boards/<name>/board.h
 #                        -> build/fw/<board>/cefi.elf .bin .hex. A board for another MCU
 #                        family has a file src/boards/<name>/plat (src/plat/stm32h7: the
-#                        STM32H743, Cortex-M7); the default platform is src/plat/stm32f4
+#                        STM32H743, Cortex-M7; a second line "h723" there: the STM32H723);
+#                        the default platform is src/plat/stm32f4
 #   ./build.sh boards    firmware for every board
 #   ./build.sh stim      the trigger stimulator firmware (STM32F407 Discovery), see
 #                        docs/BENCH.md -> build/fw/stim/stim.elf .bin .hex
@@ -166,11 +167,17 @@ firmware() {
     PLAT=src/plat/$PLATNAME
     [ -d "$PLAT" ] || { echo "fw: board $BOARD wants platform '$PLATNAME', no $PLAT" >&2; exit 1; }
     ARMFLAGS_KEEP=$ARMFLAGS
+    MCUDEF=
     LDSCRIPT=$PLAT/stm32f405vg.ld
     IRQS="EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 CAN1_RX0 CAN2_RX0"
     if [ "$PLATNAME" = stm32h7 ]; then
         ARMFLAGS=$ARMFLAGS_M7
         LDSCRIPT=$PLAT/stm32h743.ld
+        # the STM32H723 (one 1 MB flash bank, other USB and RAM): the second line of plat
+        if [ -f "src/boards/$BOARD/plat" ] && [ "$(sed -n '2p' "src/boards/$BOARD/plat")" = h723 ]; then
+            MCUDEF=-DSTM32H723xx
+            LDSCRIPT=$PLAT/stm32h723.ld
+        fi
         IRQS="EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 FDCAN1_IT0 FDCAN2_IT0"
     fi
     # The core is universal C; the platform files are the isolated, chip-specific
@@ -180,7 +187,7 @@ firmware() {
     ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -c $CORE
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
-        -Isrc/core -I"src/boards/$BOARD" -I$PLAT -c $PLAT/*.c src/plat/stm32common/main.c
+        $MCUDEF -Isrc/core -I"src/boards/$BOARD" -I$PLAT -c $PLAT/*.c src/plat/stm32common/main.c
     mv ./*.o "$FW"/
     wbo_image
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/wbo_image.c" -o "$FW/wbo_image.o"

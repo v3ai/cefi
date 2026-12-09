@@ -298,7 +298,7 @@ void usb_init(void)
     GPIO_MODER(GPIOA) = (GPIO_MODER(GPIOA) & ~((3u << 22) | (3u << 24))) | (2u << 22) | (2u << 24);
     GPIO_OSPEEDR(GPIOA) |= (3u << 22) | (3u << 24);
     GPIO_AFRH(GPIOA) = (GPIO_AFRH(GPIOA) & ~((0xFu << 12) | (0xFu << 16))) | (10u << 12) | (10u << 16);
-    RCC_AHB1ENR |= 1u << 27;                           /* USB2 OTG_FS */
+    RCC_AHB1ENR |= RCC_USB_OTG_EN;                     /* USB2 OTG_FS (H723: OTG_HS1) */
     (void)RCC_AHB1ENR;
 
     for (n = 0; !(OTG_GRSTCTL & (1u << 31)) && n < 1000000u; n++)   /* AHB idle */

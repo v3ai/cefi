@@ -88,10 +88,10 @@ void Reset_Handler(void)
         *dst++ = *src++;
     for (dst = &_sbss; dst < &_ebss; dst++)
         *dst = 0;
-    /* the D2 SRAM clocks (SRAM1..3, RCC_AHB2ENR bits 29..31) are gated at reset on some
+    /* the D2 SRAM clocks (SRAM1..3, RCC_AHB2ENR bits 29..31; the H723 has SRAM1/2) are gated at reset on some
        silicon: on before the first store to SRAM1, as ChibiOS's STM32H7xx hal_lld_init
        (rccEnableSRAM1/2/3) and ST's SystemInit do */
-    RCC_AHB2ENR |= 7u << 29;
+    RCC_AHB2ENR |= RCC_SRAM_EN;                    /* (H723: SRAM1, SRAM2 only) */
     (void)RCC_AHB2ENR;
     for (dst = &_sdma; dst < &_edma; dst++)
         *dst = 0;

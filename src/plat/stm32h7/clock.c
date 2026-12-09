@@ -26,6 +26,7 @@ static unsigned hse_mhz;
    on the 64 MHz timer clock. TI1SEL = 0b0010 (HSE 1 MHz) is from RM0433's TIM17_TISEL;
    if it were wrong the measure times out or lands outside 4..26 MHz and the board's
    BOARD_HSE_HZ is used. */
+#ifndef BOARD_HSE_FIXED                    /* a board with a fixed crystal measures nothing */
 static unsigned hse_measure(void)
 {
     uint32_t n, i, t0 = 0, t1 = 0, counts;
@@ -59,6 +60,7 @@ done:
     RCC_CFGR &= ~(0x3Fu << 8);
     return mhz;
 }
+#endif
 
 int hw_clock_init(void)
 {
@@ -86,7 +88,13 @@ int hw_clock_init(void)
         }
     in_mhz = HSI_HZ / 1000000u;                    /* HSI 64 MHz */
     if (hse) {
+        /* BOARD_HSE_FIXED (uaEFI H723, rusEFI: STM32_HSECLK=20000000, auto detect off):
+           the crystal is the board's, nothing is measured */
+#ifdef BOARD_HSE_FIXED
+        hse_mhz = BOARD_HSE_HZ / 1000000u;
+#else
         hse_mhz = hse_measure();
+#endif
         if (hse_mhz < 4u || hse_mhz > 26u)
             hse_mhz = 0;                           /* not measured: trust the board header */
         in_mhz = hse_mhz ? hse_mhz : BOARD_HSE_HZ / 1000000u;
