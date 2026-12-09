@@ -680,7 +680,8 @@ static void schedule_coil(ce_engine *e, int out, int slot, p_s32 tdc, p_s32 adv,
             if (ce_time_before(e->coil_on[k] + g->max_dwell_us, tf))
                 tf = e->coil_on[k] + g->max_dwell_us;
             if (tf != e->coil_fire[k]) {
-                ce_q_cancel_after(&e->q, out, 0, t0 - 1u);
+                /* only this event's own pending off (a coil can serve several events) */
+                (void)ce_q_cancel_at(&e->q, out, 0, e->coil_fire[k]);
                 ce_q_add(&e->q, tf, out, 0);
                 e->coil_fire[k] = tf;
             }
@@ -707,6 +708,8 @@ static void schedule_inj(ce_engine *e, int out, int slot, p_s32 tdc, p_s32 evp, 
     e->inj_seen |= (p_u32)1 << k;
     e->inj_last[k] = ton;
     e->inj_cnt[k]++;                  /* for the per-cylinder wall film (ce_cyl_slow) */
+    if (pw == 0u)
+        return;                       /* an event with no fuel still counts (the film evaporates) */
     ce_q_add(&e->q, ton, out, 1);
     ce_q_add(&e->q, ton + pw, out, 0);
 }
@@ -761,6 +764,19 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
 
     if (mode == CE_IGN_COP && !full)
         mode = CE_IGN_WASTED;             /* until the cam has been seen */
+    if (mode == CE_IGN_WASTED && g->ev_odd && n >= 1) {
+        /* rusEFI useOddFireWastedSpark (odd fire or an odd count): every cylinder has its own
+           coil (as individual coils) and fires every 360 degrees, at its own angle and +360,
+           so it needs no cam. Wasted spark is also what COP is before the cam is seen. */
+        a = ce_wrap(t->angle, CE_REV);
+        dwm = smin(dwa, CE_REV * 4 / 10);
+        for (c = 0; c < n; c++)
+            schedule_coil(e, CE_OUT_IGN(c), c, g->tdc[c], g->adv + g->cyl_adv[c], CE_REV, a, win, t0,
+                          sc, dwm);
+        return;
+    }
+    if (!full && g->ev_odd && g->ev_ign)
+        return;                           /* one or two coils, odd fire: the cylinder is not known yet */
     if (mode == CE_IGN_TWO && !full) {
         /* two coils need the cam; before it only pairs 360 degrees apart on one coil can
            be fired (4, 8, 12 cylinders), as wasted spark */
@@ -775,9 +791,7 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
         a = ce_wrap(t->angle, CE_CYCLE);
         dwm = smin(dwa, CE_CYCLE * (mode == CE_IGN_SINGLE ? 1 : 2) / n * 4 / 10);
         for (i = 0; i < n; i++) {
-            /* an odd cylinder count has no pairs: wasted spark maps coils as individual
-               ones (rusEFI useOddFireWastedSpark) */
-            int pos = mode == CE_IGN_WASTED && (n & 1) ? i : ce_cyl_coil_index(mode, n, i);
+            int pos = ce_cyl_coil_index(mode, n, i);
             int out = mode == CE_IGN_SINGLE ? 0 : g->fire[pos];
 
             c = g->fire[i];
@@ -804,7 +818,9 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
             schedule_coil(e, CE_OUT_IGN(c), c, g->tdc[c], g->adv + g->cyl_adv[c], CE_CYCLE, a, win, t0, sc, dwm);
     } else if (!(n & 1)) {
         a = ce_wrap(t->angle, CE_REV);
-        dwm = smin(dwa, CE_REV * 4 / 10);
+        /* two coils before the cam: each coil fires every 2 CE_CYCLE / n (180 degrees for 8
+           cylinders), so the dwell cap follows that spacing, as in the per-event path */
+        dwm = smin(dwa, (g->ign_mode == CE_IGN_TWO ? CE_CYCLE * 2 / n : CE_REV) * 4 / 10);
         for (i = 0; i < n / 2; i++) {
             c = g->fire[i];
             schedule_coil(e, g->ign_mode == CE_IGN_TWO ? CE_OUT_IGN(g->fire[i % 2]) : CE_OUT_IGN(c), c,
@@ -863,14 +879,21 @@ static void schedule(ce_engine *e)
     evp_us = ang_us(evp, sc);
     cap = evp_us * 9u / 10u;             /* 90 % duty at most */
     if (g->inj_mode == CE_INJ_POINT) {
-        /* all the events share one injector: each gets its share of the period */
-        cap /= evp == CE_CYCLE || (n & 1) ? (p_u32)n : (p_u32)(n / 2);
+        /* all the events share one injector: no pulse may reach the next event, so the cap
+           is the smallest angle between two events (odd fire makes them uneven), as a share
+           of the period; without it (0) each event gets an even share */
+        p_s32 gap = g->pt_gap[evp == CE_REV ? 1 : 0];
+
+        if (gap > 0)
+            cap = ang_us(gap, sc) * 9u / 10u;
+        else
+            cap /= evp == CE_CYCLE || (n & 1) ? (p_u32)n : (p_u32)(n / 2);
     }
     if (base + g->dead_us > cap)
         base = cap > g->dead_us ? cap - g->dead_us : 0u;
     if (base == 0u)
         return;
-    e->squirt_us = base + g->dead_us;
+    e->squirt_us = g->pc_on && !g->cranking ? 0u : base + g->dead_us;
     a = ce_wrap(t->angle, evp);
     for (c = 0; c < n; c++) {
         p_s32 tdc = g->inj_mode == CE_INJ_SIMUL && evp == CE_REV ? 0 : g->tdc[c];
@@ -888,14 +911,22 @@ static void schedule(ce_engine *e)
             b = seq ? g->pc_seq[c] : g->pc_batch[c];
             if (b + g->dead_us > cap)
                 b = cap > g->dead_us ? cap - g->dead_us : 0u;
-            if (b == 0u)
-                continue;
         }
-        pw = trim_pw(b, g->cyl_fuel[c], g->dead_us, cap);
-        if (pw != last_pw) {            /* cylinders without a trim share one pulse */
-            last_pw = pw;
-            pwa = us_ang(pw, sc);
+        if (g->pc_on && !g->cranking && b == 0u) {
+            /* the film holds more than the engine wants: no squirt, but the event still
+               happens, so the film keeps evaporating (rusEFI adjusts it at every event) */
+            pw = 0u;
+            pwa = 0;
+            last_pw = 0xFFFFFFFFUL;
+        } else {
+            pw = trim_pw(b, g->cyl_fuel[c], g->dead_us, cap);
+            if (pw != last_pw) {        /* cylinders without a trim share one pulse */
+                last_pw = pw;
+                pwa = us_ang(pw, sc);
+            }
         }
+        if (g->pc_on && !g->cranking && pw > e->squirt_us)
+            e->squirt_us = pw;          /* the display shows the longest per-cylinder pulse */
         schedule_inj(e, CE_OUT_INJ(out), c, tdc, evp, a, win, t0, sc, pw, pwa, evp_us);
     }
 }

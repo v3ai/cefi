@@ -17,9 +17,32 @@
  *    once per two squirts (rusEFI: once per cylinder event per cycle);
  *  - the film advances with the engine's desired mass (the same for every cylinder); the
  *    per-cylinder trim is applied to the pulse as before, after the film;
+ *  - an event whose film command is 0 still counts as an injection (ce_engine.c schedule()
+ *    queues no squirt but counts it), so the film evaporates as rusEFI's does;
+ *  - the table trim is applied in every state, cranking included, as rusEFI does;
  *  - a decel (DFCO) cut advances every film once per engine cycle with zero mass. */
 #include "ce_engine.h"
 #include "ce_fmath.h"
+
+/* The smallest angle (cdeg) between two injection events of single point injection, with the
+   TDCs taken modulo `period`; half = only the first n/2 firing positions inject (a turn of an
+   even-count engine without the cam). 0 if two events coincide. */
+static p_s32 pt_gap(const ce_targets *g, int n, p_s32 period, int half)
+{
+    p_s32 gap = period, d;
+    int i, j, m = half ? n / 2 : n;
+
+    for (i = 0; i < m; i++) {
+        for (j = i + 1; j < m; j++) {
+            d = ce_wrap(g->tdc[g->fire[i]] - g->tdc[g->fire[j]], period);
+            if (d > period - d)
+                d = period - d;
+            if (d < gap)
+                gap = d;
+        }
+    }
+    return gap;
+}
 
 /* The per-cylinder layer of ce_engine_slow(), run once the stock targets are set. With
    e->cyl == NULL it only clears the flags. */
@@ -34,6 +57,8 @@ void ce_cyl_slow(ce_engine *e)
     p_u32 spc, k;
 
     g->ev_ign = 0;
+    g->ev_odd = 0;
+    g->pt_gap[0] = g->pt_gap[1] = 0;
     g->pc_on = 0;
     if (y == (const ce_cyl_cfg *)0)
         return;
@@ -45,7 +70,7 @@ void ce_cyl_slow(ce_engine *e)
 
     /* trim tables: rusEFI multiplies the bank, cylinder and knock trims; cefi's one
        percent per cylinder and the table's trim multiply the same way */
-    if (y->fuel_trim != (const signed char *)0 && !g->cranking) {
+    if (y->fuel_trim != (const signed char *)0) {   /* also while cranking, as rusEFI */
         for (i = 0; i < n; i++) {
             p_s32 t = ce_cyl_fuel_trim10(y, i, rpm, load);
 
@@ -59,9 +84,12 @@ void ce_cyl_slow(ce_engine *e)
         g->tdc[g->fire[i]] = ce_cyl_tdc_cdeg(y, n, i, g->fire[i]);
 
     /* ignition per event: two coils, odd fire on one or shared coils, odd-count wasted spark */
-    g->ev_ign = mode == CE_IGN_TWO ||
-                ((mode == CE_IGN_SINGLE || mode == CE_IGN_WASTED) && ce_cyl_is_odd_fire(y, n)) ||
-                (mode == CE_IGN_WASTED && (n & 1));
+    g->ev_odd = ce_cyl_is_odd_fire(y, n) || (n & 1);
+    g->ev_ign = mode == CE_IGN_TWO || (mode == CE_IGN_SINGLE && ce_cyl_is_odd_fire(y, n));
+
+    /* single point: the smallest angle between two events, to share the duty cap */
+    g->pt_gap[0] = pt_gap(g, n, CE_CYCLE, 0);
+    g->pt_gap[1] = pt_gap(g, n, CE_REV, !(n & 1));
 
     /* wall wetting with a film per cylinder, advanced by each injection of that cylinder */
     if (!y->wall_per_event)

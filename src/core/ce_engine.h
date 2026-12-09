@@ -194,6 +194,8 @@ typedef struct ce_targets {
     int tach;            /* tach pulse with every spark */
     int knock;           /* schedule knock windows */
     int ev_ign;          /* ignition per firing event (ce_cyl: two coils, odd fire) */
+    int ev_odd;          /* odd fire or an odd cylinder count (rusEFI useOddFireWastedSpark) */
+    p_s32 pt_gap[2];     /* single point: smallest angle between two events (cdeg) over a cycle / a turn; 0 unknown */
     int pc_on;           /* pc_seq / pc_batch hold per-cylinder pulses (wall wetting per event) */
     p_u32 pc_seq[CE_NCYL_MAX];   /* per cylinder: sequential squirt, us, without dead time */
     p_u32 pc_batch[CE_NCYL_MAX]; /* per cylinder: batch / simultaneous squirt */

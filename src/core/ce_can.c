@@ -155,7 +155,11 @@ void ce_can_bcast(const ce_engine *e, int k, ce_can_frame *f)
         w16(d + 2, ce_muldiv(e->cur.adv, 50L, 100L), 1);
         /* duty: pulse per cycle (sequential) over the cycle time, x2 */
         cyc = 2u * rev;
-        d[4] = cyc ? u8c((p_s32)ce_udiv_round((p_u64)e->squirt_us * (e->cur.inj_mode == CE_INJ_SEQ ? 200u : 400u),
+        /* injections per injector per cycle: 1 sequential, ncyl for single point (one
+           injector serves every event), else 2 */
+        d[4] = cyc ? u8c((p_s32)ce_udiv_round((p_u64)e->squirt_us *
+                                               (e->cur.inj_mode == CE_INJ_SEQ ? 200u :
+                                                e->cur.inj_mode == CE_INJ_POINT ? 200u * (p_u32)e->cur.ncyl : 400u),
                                                (p_u64)cyc)) : 0u;
         d[5] = cyc ? u8c((p_s32)ce_udiv_round((p_u64)e->cur.dwell_us * 400u, (p_u64)cyc)) : 0u;
         d[6] = u8c(ce_muldiv(e->speed10, 1L, 10L));

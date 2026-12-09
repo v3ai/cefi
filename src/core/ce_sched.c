@@ -80,3 +80,16 @@ void ce_q_cancel_out(ce_queue *q, int out)
             i++;
     }
 }
+
+int ce_q_cancel_at(ce_queue *q, int out, int on, p_u32 t)
+{
+    int i;
+
+    for (i = 0; i < q->n; i++) {
+        if ((int)q->a[i].out == out && (int)q->a[i].on == (on ? 1 : 0) && q->a[i].t == t) {
+            remove_at(q, i);
+            return 1;
+        }
+    }
+    return 0;
+}
