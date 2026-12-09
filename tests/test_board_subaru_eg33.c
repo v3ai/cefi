@@ -1,4 +1,5 @@
 /* test_board_subaru_eg33.c - the Subaru EG33 (F767) board header */
+#include "../src/core/ce_engine.h"
 #include "board_check7.h"
 #include "../src/boards/subaru-eg33/board.h"
 #include "board_check7_post.h"
@@ -12,6 +13,16 @@ void test_board_subaru_eg33(void)
     BOARD7_CHECK();
     ce_cfg_defaults(&c);
     BOARD_TUNE_DEFAULTS(&c);
+    /* 1k coolant pull-up: 5 V * R / (R + 1000) on the common NTC curve; IAT stands in */
+    EQ(c.clt_mv[0], 244);
+    EQ(c.clt_mv[7], 1765);
+    EQ(c.clt_mv[15], 4921);
+    EQ(c.clt_t[13], 0);
+    EQ(c.iat_mv[7], 1765);
+    {
+        static const unsigned char ch_[] = BOARD_ADC_CH;
+        EQ(ch_[CE_AN_IAT], ch_[CE_AN_CLT]);
+    }
     EQ(N7(outs), 23);
     EQ(N7(chips), 4);
     EQ(c.cylinders, 6);

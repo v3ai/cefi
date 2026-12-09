@@ -9,6 +9,12 @@ void test_board_alphax_4chan_f7(void)
     static const pin outs[] = BOARD_OUTS;
 
     BOARD7_CHECK();
+    /* ADC_MUX_PIN PF2 is driven low from reset (hellen-common-mega144/176.mk) */
+    {
+        static const pin mux_[] = BOARD_SAFE_LOW;
+        EQ(mux_[0].port, GPIOF);
+        EQ(mux_[0].bit, 2);
+    }
     ce_cfg_defaults(&c);
     BOARD_TUNE_DEFAULTS(&c);
     /* the same output numbers as the F4 build of the PCB (hellen-alphax-4chan) */

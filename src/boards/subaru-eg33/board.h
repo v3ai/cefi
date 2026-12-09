@@ -74,9 +74,29 @@
    injection; fan, tach, fuel pump, MIL, idle solenoid, second idle solenoid and A/C relay on
    TLE6240 outputs as rusEFI wires them (the second solenoid is on the spare slot). The ADC
    reference is 2.5 V on this board (efifeatures.h ADC_VCC): the tune's vref field starts at
-   3.0 V, so the 2.5 / 3.3 ratio is folded into the dividers (1.56 -> 1.182, 11 -> 8.333). */
+   3.0 V, so the 2.5 / 3.3 ratio is folded into the dividers (1.56 -> 1.182, 11 -> 8.333).
+   Coolant: rusEFI sets clt.config.bias_resistor = 1000 (1k pull-up to 5 V). Deviation: the
+   table below is rusEFI's common NTC curve (setCommonNTCSensorParameters(): -20 C 18000
+   ohm, 23.8889 C 2100 ohm, 120 C 100 ohm) at 5 V through 1000 ohm, built like
+   HELLEN_NTC_MV_2700 / _4700 in plat/stm32f4/hellen.h (rusEFI's own default CLT curve
+   extrapolates to nonsense outside 0..50 C). The car has no IAT sensor: deviation, the
+   IAT input reads the coolant channel (BOARD_ADC_CH) so it is a defined, plausible value
+   instead of a floating pin, with the same curve. */
+#define SUBARU_NTC_T { 1500, 1300, 1150, 1000, 900, 800, 700, 600, 500, 400, 300, 200, \
+                       100, 0, -200, -400 }
+#define SUBARU_NTC_MV_1000 { 244, 367, 507, 711, 894, 1126, 1415, 1765, 2174, 2628, 3102, \
+                             3562, 3971, 4307, 4737, 4921 }
 #define BOARD_TUNE_DEFAULTS(c) do { \
+        static const p_s16 ntc_t_[16] = SUBARU_NTC_T; \
+        static const p_s16 ntc_mv_[16] = SUBARU_NTC_MV_1000; \
+        int j_; \
         int k_; \
+        for (j_ = 0; j_ < 16; j_++) { \
+            (c)->clt_mv[j_] = ntc_mv_[j_]; \
+            (c)->clt_t[j_] = ntc_t_[j_]; \
+            (c)->iat_mv[j_] = ntc_mv_[j_]; \
+            (c)->iat_t[j_] = ntc_t_[j_]; \
+        } \
         for (k_ = 0; k_ < 8; k_++) { \
             (c)->inj_pin[k_ % 12] = (p_u8)(1 + k_); \
             (c)->ign_pin[k_ % 12] = (p_u8)(9 + k_); \
@@ -111,12 +131,12 @@
 
 /* ADC1: VBAT = VIGN EFI_ADC_6 (PA6, 10k + 1k divider); TPS EFI_ADC_12 (PC2); MAP EFI_ADC_10
    (PC0, reserved; the stock car has none); CLT EFI_ADC_14 (PC4, 1k pull-up); IAT: rusEFI has
-   none, channel 5 (PA5, "n.u." in board_io.h) stands in and the tune must leave the IAT
-   sensor unused; AFR: none, channel 4 (PA4, n.u.) likewise; AUX1 the MAF EFI_ADC_3 (PA3);
+   none; deviation: it reads channel 14 too (the PA5 / PA4 "n.u." pins of board_io.h would
+   float); AFR: none, channel 14 likewise (the factory lambda source is CAN, not read);
+   AUX1 the MAF EFI_ADC_3 (PA3);
    AUX2 / AUX3 the ignition current sensors PA1 / PA2 (EFI_ADC_1 / 2). The knock IC output is
    PA7 (channel 7), not read here. */
-#define BOARD_ADC_CH { 6, 6, 12, 10, 14, 5, 4, 3, 1, 2 }
-#define BOARD_AT_PULLUP_OHM 1000
+#define BOARD_ADC_CH { 6, 6, 12, 10, 14, 14, 14, 3, 1, 2 }
 
 /* STATIC_BOARD_ID_SUBARU_EG33_F7 0xF000 + 37 */
 #define BOARD_STATIC_ID 0xF025u

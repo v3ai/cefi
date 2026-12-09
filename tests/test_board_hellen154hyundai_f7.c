@@ -9,6 +9,12 @@ void test_board_hellen154hyundai_f7(void)
     static const board_chip chips[] = BOARD_CHIPS;
 
     BOARD7_CHECK();
+    /* ADC_MUX_PIN PF2 is driven low from reset (hellen-common-mega144/176.mk) */
+    {
+        static const pin mux_[] = BOARD_SAFE_LOW;
+        EQ(mux_[0].port, GPIOF);
+        EQ(mux_[0].bit, 2);
+    }
     ce_cfg_defaults(&c);
     BOARD_TUNE_DEFAULTS(&c);
     EQ(c.inj_pin[0], 1);

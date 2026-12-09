@@ -133,8 +133,14 @@ release:
 
 #endif /* BOARD_HELLEN_ID_PINS */
 
-/* rusEFI getBoardId(): the detected Hellen ID if there was one, else the board's fixed ID,
-   else 0 (a board with none) */
+/* rusEFI getBoardId(): the detected Hellen ID if there was one, else the board's fixed ID.
+   When a Hellen board has resistor pins but no fixed ID and the detection fails, rusEFI
+   returns -2 and so do we (the 4K-GDI case); a board with neither (MRE, Nucleo) returns 0,
+   which rusEFI does not define (its getBoardId() is per-board there).
+   Not ported: the engine-type overrides of rusEFI's getBoardId() (MRE with
+   MERCEDES_M111 -> STATIC_BOARD_ID_MRE_M111, 8chan GM_SBC / GEN4 / GEN5 and uaEFI
+   GM_SBC_GEN4 -> their static IDs, Proteus engine types): cefi has no engine_type to
+   test here. */
 int hw_board_id_detect(void)
 {
     int id = -1;
@@ -145,6 +151,8 @@ int hw_board_id_detect(void)
     if (id < 0) {
 #ifdef BOARD_STATIC_ID
         id = (int)BOARD_STATIC_ID;
+#elif defined(BOARD_HELLEN_ID_PINS)
+        id = -2;                            /* detection failed, no fixed ID */
 #else
         id = 0;
 #endif

@@ -11,6 +11,12 @@ void test_board_alphax_gold(void)
     int i;
 
     BOARD7_CHECK();
+    /* ADC_MUX_PIN PF2 is driven low from reset (hellen-common-mega144/176.mk) */
+    {
+        static const pin mux_[] = BOARD_SAFE_LOW;
+        EQ(mux_[0].port, GPIOF);
+        EQ(mux_[0].bit, 2);
+    }
     ce_cfg_defaults(&c);
     BOARD_TUNE_DEFAULTS(&c);
     /* rusEFI: 8 cylinders 1-8-7-2-6-5-4-3; injectors 5..8 are TLE9104 #1 OUT_3..OUT_0 */

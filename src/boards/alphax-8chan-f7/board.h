@@ -72,7 +72,10 @@
 /* board-switched pull-downs (alphax_8chan_boardInitHardware): crank GP16, Hall 1 OUT_IO10,
    Hall 2..5 GP21..GP24, flex GP25; temp pull-up OUT_IO12; VR threshold PWM11 / PWM12;
    accelerometer CS2 */
-#define BOARD_EXTRA_PINS MM176_GP16, MM176_OUT_IO10, MM176_GP21, MM176_GP22, MM176_GP23, \
+/* ADC_MUX_PIN (hellen-common-mega144/176.mk): driven low from reset = the base ADC channels,
+   which are the only ones cefi reads (the +16 pseudo-channels are not) */
+#define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN }
+#define BOARD_EXTRA_PINS HELLEN_ADC_MUX_PIN, MM176_GP16, MM176_OUT_IO10, MM176_GP21, MM176_GP22, MM176_GP23, \
     MM176_GP24, MM176_GP25, MM176_OUT_IO12, MM176_OUT_PWM11, MM176_OUT_PWM12, HELLEN_ACCEL_CS,
 
 #define BOARD_SAFE_HIGH { HELLEN_ACCEL_CS }

@@ -11,6 +11,12 @@ static long milli(float x)
     return (long)(x * 1000.0f + (x < 0.0f ? -0.5f : 0.5f));
 }
 
+/* x in 1/10000 units (rusEFI's tolerance is 0.001 = 10 of these) */
+static long e4(float x)
+{
+    return (long)(x * 10000.0f + (x < 0.0f ? -0.5f : 0.5f));
+}
+
 static void whole(float a1, float a2, float b1, float b2, int want, int i0, int i1)
 {
     float tc1[2], tc2[2];
@@ -54,9 +60,9 @@ void test_hbid(void)
 
     /* testCalc */
     r = ce_hb_calc(1024.714f, 724.639555f, 1099.0f, 1.0f, 0, &rm, &nc, &idx);
-    NEAR(milli(r), 1100000L, 1L);
-    NEAR(milli(rm), 1099999L, 1L);                      /* rusEFI: 1099.998779 +- 0.001 */
-    NEAR(milli(nc), 980L, 1L);                          /* 0.980316 +- 0.001 */
+    NEAR(milli(r), 1100000L, 0L);
+    NEAR(e4(rm), 10999988L, 1L);                  /* rusEFI: 1099.998779 +- 0.001 */
+    NEAR(e4(nc), 9803L, 1L);                       /* 0.980316 +- 0.001 */
     EQ(idx, 19);
     t_mix_u32((p_u32)milli(r));
     t_mix_u32((p_u32)milli(rm));
@@ -72,4 +78,22 @@ void test_hbid(void)
     /* no circuit: a charge time of 100 us estimates 144 ohms, which rusEFI refuses */
     whole(100.0f, 100.0f, 50.0f, 50.0f, -1, 0, 0);
     whole(729.648315f, 100.0f, 426.816895f, 50.0f, -1, 0, 0);   /* second resistor missing */
+    /* solver failures: decoding stops and reports -1 (no uninitialised capacitance used) */
+    whole(300.0f, 729.6f, 290.0f, 426.8f, -1, 0, 0);            /* R solve fails */
+    whole(1425.0f, 729.6f, 1450.0f, 426.8f, -1, 0, 0);          /* C solve fails */
+    whole(729.648315f, 300.0f, 426.816895f, 290.0f, -1, 0, 0);  /* second resistor R solve fails */
+    {
+        float rm2, nc2;
+        int ix;
+        r = ce_hb_calc(300.0f, 290.0f, ce_hb_est_resistance(300.0f, CE_HB_CAP), CE_HB_CAP, 1,
+                       &rm2, &nc2, &ix);
+        NEAR(milli(r), 0L, 0L);
+        NEAR(milli(rm2), 0L, 0L);                   /* outputs defined on failure */
+        NEAR(milli(nc2), 1000L, 0L);                /* C unchanged */
+        EQ(ix, -1);
+        r = ce_hb_calc(1425.0f, 1450.0f, ce_hb_est_resistance(1425.0f, CE_HB_CAP), CE_HB_CAP, 1,
+                       &rm2, &nc2, &ix);
+        NEAR(milli(r), 0L, 0L);
+        NEAR(milli(nc2), 1000L, 0L);
+    }
 }

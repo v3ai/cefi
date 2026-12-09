@@ -11,7 +11,9 @@
  *
  * Outputs as the tune numbers them (all active high):
  *    1.. 4  TLE8888 OUT1..4: injectors 1..4 (MRE_INJ_1..4, pins PE14 PE13 PE12 PE11)
- *    5.. 8  ignition 1..4 (PD4 PD3 PD2 PD1, MCU pins)
+ *    5.. 8  ignition 1..4 (PD4 PD3 PD2 PD1): MCU pins, but they only feed the TLE8888's IGN
+ *           pre-drivers, which also need IGN_EN (PD10) driven by the TLE8888 driver. Until
+ *           that chip library is connected the MRE has no working outputs except 14 (PB1).
  *    9      TLE8888 OUT5 "lowside 2" (MRE_LS_2, idle solenoid, pin PE10)
  *   10      TLE8888 OUT6 "open drain 4.5 A" (MRE_LS_1, pin PE9)
  *   11, 12  TLE8888 OUT21 / OUT22: GP out 1 fuel pump, GP out 2 fan (pins PE8, PE7)
@@ -105,7 +107,6 @@
    EFI_ADC_7 (PPS); AUX3 AN volt 4 EFI_ADC_12 (PC2). The temperature inputs have 2.7k
    pull-ups (MRE_DEFAULT_AT_PULLUP), as the factory sensor calibration assumes. */
 #define BOARD_ADC_CH { 11, 11, 13, 10, 0, 1, 14, 6, 7, 12 }
-#define BOARD_AT_PULLUP_OHM 2700
 
 /* STATIC_BOARD_ID_MRE_F7 0xF000 + 29 */
 #define BOARD_STATIC_ID 0xF01Du

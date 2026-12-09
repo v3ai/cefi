@@ -102,3 +102,8 @@
 #define B7_KNOCKPIN
 #endif
 
+#ifdef BOARD_HELLEN_ID_PINS
+#define B7_HID BOARD_HELLEN_ID_PINS
+#else
+#define B7_HID { PIN_NONE }
+#endif

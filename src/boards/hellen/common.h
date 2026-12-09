@@ -37,6 +37,13 @@
 #define HELLEN_ID_PINS_144 { { GPIOF, 0 }, { GPIOF, 1 } }
 #define HELLEN_ID_PINS_100 { { GPIOD, 9 }, { GPIOD, 8 } }
 
+/* ADC_MUX_PIN = Gpio::F2 in hellen-common-mega144.mk / hellen-common-mega176.mk. rusEFI's
+   stm32_adc_v2.cpp drives it low for the primary conversion and high for the "+16" pseudo
+   channels (H144_IN_TPS2 = 20, PPS2 = 19, AT1 = 29, AT2 = 28, O2S2 = 17, MAP2 = 26,
+   AUX4 = 31), so ADC1 channels 1, 3, 4, 10, 12, 13 and 15 read one of two inputs. Deviation:
+   cefi keeps it low (BOARD_SAFE_LOW) and reads only the base channels. */
+#define HELLEN_ADC_MUX_PIN { GPIOF, 2 }
+
 /* Hellen power enable "megaEn", OUT_PWR_EN: H144_GP8 = PE10 (setHellenMegaEnPin) */
 #define HELLEN_PWR_EN H144_GP8
 

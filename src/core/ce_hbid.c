@@ -88,13 +88,22 @@ float ce_hb_calc(float tc1_us, float tc2_us, float r_est, float c, int major_onl
     int ok;
     float r;
 
+    /* deviation: rusEFI leaves the outputs untouched on failure; here they are always
+       defined so that no caller can read an uninitialised value */
+    *r_measured = 0.0f;
+    *new_c = c;
+    *idx = -1;
     *r_measured = ce_hb_solve(tc1_us, tc2_us, r_est, c, 1.0f, &ok);
-    if (!ok)
+    if (!ok) {
+        *r_measured = 0.0f;
         return 0.0f;
+    }
     r = ce_hb_closest(*r_measured - r_internal, major_only, idx);
     *new_c = ce_hb_solve(tc1_us, tc2_us, c_min, r + r_internal, 0.01f, &ok);
-    if (!ok)
+    if (!ok) {
+        *new_c = c;
         return 0.0f;
+    }
     *new_c = ce_fclamp(*new_c, c_min, c_max);
     return r;
 }
@@ -110,13 +119,15 @@ int ce_hb_board_id(const float tc1_us[2], const float tc2_us[2], float *r, int *
     ii[0] = ii[1] = 0;
     for (i = 0; i < 2; i++) {
         float r_est = ce_hb_est_resistance(tc1_us[i], c);
-        float r_meas, new_c;
+        float r_meas, new_c = c;
 
         if (r_est < 300.0f || r_est > 15000.0f)
             break;                   /* "Unrealistic estimated resistor value" */
         /* the first resistor is matched against the major series only: the capacitance is
            not known exactly yet */
         rr[i] = ce_hb_calc(tc1_us[i], tc2_us[i], r_est, c, i == 0, &r_meas, &new_c, &ii[i]);
+        if (rr[i] < 0.5f)
+            break;                   /* solver failure: stop decoding */
         c = new_c;
     }
     if (r) {

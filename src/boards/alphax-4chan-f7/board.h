@@ -66,7 +66,10 @@
    the D2 pull-down on OUT_IO13 (G6), which is also output 21 ("A4old", the tach of revisions up
    to F that rusEFI no longer detects): the factory tune leaves output 21 unassigned, and a
    tune that uses it must leave the D2 pull-down off. */
-#define BOARD_EXTRA_PINS H144_OUT_IO1, H144_OUT_IO4, H144_OUT_IO2, H144_OUT_IO5, \
+/* ADC_MUX_PIN (hellen-common-mega144/176.mk): driven low from reset = the base ADC channels,
+   which are the only ones cefi reads (the +16 pseudo-channels are not) */
+#define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN }
+#define BOARD_EXTRA_PINS HELLEN_ADC_MUX_PIN, H144_OUT_IO1, H144_OUT_IO4, H144_OUT_IO2, H144_OUT_IO5, \
     H144_OUT_IO7, H144_OUT_IO9, H144_GP_IO4, H144_OUT_IO8, H144_LS_7, \
     H144_LS_8, H144_OUT_PWM6, H144_OUT_PWM4, HELLEN_ACCEL_CS,
 

@@ -63,7 +63,10 @@
 /* the SPI2 bus; the board-switched pull-ups (temp GP_IO3, knock 1/2 GP_IO4/GP_IO5, tach
    select OUT_IO9, Hall 1..4 OUT_IO10..13, Hall 5/6 GP_IO2/GP_IO1); the VR threshold PWMs
    (vrThreshold pins PWM7, PWM8); the accelerometer CS2 */
-#define BOARD_EXTRA_PINS H_SPI2_MOSI, H_SPI2_MISO, H_SPI2_SCK, H144_GP_IO3, H144_GP_IO4, \
+/* ADC_MUX_PIN (hellen-common-mega144/176.mk): driven low from reset = the base ADC channels,
+   which are the only ones cefi reads (the +16 pseudo-channels are not) */
+#define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN }
+#define BOARD_EXTRA_PINS HELLEN_ADC_MUX_PIN, H_SPI2_MOSI, H_SPI2_MISO, H_SPI2_SCK, H144_GP_IO3, H144_GP_IO4, \
     H144_GP_IO5, H144_OUT_IO9, H144_OUT_IO10, H144_OUT_IO11, H144_OUT_IO12, H144_OUT_IO13, \
     H144_GP_IO2, H144_GP_IO1, H144_OUT_PWM7, H144_OUT_PWM8, HELLEN_ACCEL_CS,
 
@@ -125,7 +128,6 @@
    2.7k on this board (setDefaultHellenAtPullUps(2700)): HELLEN_AT_PULLUP_OHM is 4.7k elsewhere. */
 #define BOARD_ADC_CH { H144_IN_VBATT, H144_IN_VBATT, H144_IN_TPS, H144_IN_O2S2, \
     H144_IN_CLT, H144_IN_IAT, H144_IN_O2S, H144_IN_PPS, H144_IN_MAP3, H144_IN_AUX1_ANALOG }
-#define BOARD_AT_PULLUP_OHM 2700
 
 /* board ID is fixed (HW_HELLEN_SKIP_BOARD_TYPE): STATIC_BOARD_ID_ALPHAX_GOLD 0xF000 + 54 */
 #define BOARD_STATIC_ID 0xF036u

@@ -65,16 +65,21 @@
 /* every other pin the board drives or reads that is not in a list above (pin-conflict
    check): the SPI2 bus, the ETB chip selects, the temperature pull-up switch (USB1ID),
    the accelerometer CS2. The chip and ETB pins are in BOARD_CHIPS / BOARD_ETBS. */
-#define BOARD_EXTRA_PINS H_SPI2_MOSI, H_SPI2_MISO, H_SPI2_SCK, H144_GP_IO5, H144_GP_IO6, \
+/* ADC_MUX_PIN (hellen-common-mega144/176.mk): driven low from reset = the base ADC channels,
+   which are the only ones cefi reads (the +16 pseudo-channels are not) */
+#define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN }
+#define BOARD_EXTRA_PINS HELLEN_ADC_MUX_PIN, H_SPI2_MOSI, H_SPI2_MISO, H_SPI2_SCK, H144_GP_IO5, H144_GP_IO6, \
     H144_USB1ID, HELLEN_ACCEL_CS,
 
 #define BOARD_SAFE_HIGH { H144_GP_IO1, H144_GP_IO2, H144_GP_IO3, H144_GP_IO4, \
     H144_GP_IO5, H144_GP_IO6, HELLEN_ACCEL_CS }
 #define PIN_PWR_EN   HELLEN_PWR_EN
 
-/* Factory tune: port injector 1..4 on LS 1..4, coil n on ignition n; the TLE9104 outputs
-   are rusEFI's defaults for main relay, fuel pump, fan, VVT 1 (intake), wastegate (boost
-   slot) and A/C; the hpfp valve output (LS 6) is on the spare slot. Hellen analog divider. */
+/* Factory tune: port injector 1..4 on LS 1..4, coil n on ignition n; rusEFI sets the TLE9104
+   outputs for main relay (#1 OUT_0), fuel pump, fan and VVT 1 (intake, #2 OUT_0) and the
+   hpfp valve on LS 6 (spare slot). Deviations: fan 2 (#1 OUT_3) is not carried over (one fan
+   output in cefi), and boost (#3 OUT_0) and A/C (#3 OUT_1) are cefi choices: rusEFI sets no
+   such pins, they are the next free TLE9104 outputs. Hellen analog divider. */
 #define BOARD_TUNE_DEFAULTS(c) do { \
         int k_; \
         for (k_ = 0; k_ < 4; k_++) { \

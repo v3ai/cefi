@@ -112,6 +112,8 @@ typedef struct b7_in_t {
     const pin *others; int nother;
     const pin *exti; int nexti;
     const pin *safe_hi; int nsafe;
+    const pin *hid; int nhid;        /* Hellen board-ID resistor pins */
+    const pin *inputs; int ninputs;  /* input pins (switches, knock, crank ...) */
     const unsigned char *adc; int nadc;
     pin knock; unsigned knock_ch;
     int can; pin can_rx, can_tx;
@@ -355,6 +357,9 @@ static void b7_check(const char *name, const b7_in_t *b, ce_cfg *c)
             }
         for (j = 0; j < b->nch; j++) {
             CHECK(!b7_same(a, b->ch[j].cs));
+            CHECK(!b7_same(a, b->ch[j].en));
+            CHECK(!b7_same(a, b->ch[j].rst));
+            CHECK(!b7_same(a, b->ch[j].aux1));
             for (n = 0; n < 8; n++)
                 CHECK(!b7_same(a, b->ch[j].io[n]));
         }
@@ -371,6 +376,30 @@ static void b7_check(const char *name, const b7_in_t *b, ce_cfg *c)
             CHECK(!b7_same(b->safe_hi[i], b->outs[j]));
         for (j = 0; j < b->nadc; j++)
             CHECK(!b7_same(b->safe_hi[i], b7_adc1_pin(b->adc[j])));
+        for (j = 0; j < b->ninputs; j++)
+            CHECK(!b7_same(b->safe_hi[i], b->inputs[j]));
+        for (j = 0; j < b->nhid; j++)
+            CHECK(!b7_same(b->safe_hi[i], b->hid[j]));
+    }
+
+    /* the Hellen board-ID resistor pins are used for nothing else */
+    for (i = 0; i < b->nhid; i++) {
+        if (!b7_valid(b->hid[i]))
+            continue;
+        for (j = 0; j < b->nout; j++)
+            CHECK(!b7_same(b->hid[i], b->outs[j]));
+        for (j = 0; j < b->nother; j++)
+            CHECK(!b7_same(b->hid[i], b->others[j]));
+        for (j = 0; j < b->nadc; j++)
+            CHECK(!b7_same(b->hid[i], b7_adc1_pin(b->adc[j])));
+        for (j = 0; j < b->nch; j++) {
+            CHECK(!b7_same(b->hid[i], b->ch[j].cs));
+            CHECK(!b7_same(b->hid[i], b->ch[j].en));
+            CHECK(!b7_same(b->hid[i], b->ch[j].rst));
+            CHECK(!b7_same(b->hid[i], b->ch[j].aux1));
+            for (n = 0; n < 8; n++)
+                CHECK(!b7_same(b->hid[i], b->ch[j].io[n]));
+        }
     }
 
     /* the pins that raise an EXTI interrupt are on different lines */
@@ -444,6 +473,9 @@ static void b7_check(const char *name, const b7_in_t *b, ce_cfg *c)
                                        B7_N2O B7_KNOCKPIN B7_DRV B7_PWR B7_LEDS B7_CANPINS \
                                        B7_SDPINS B7_EXTRA PIN_NONE }; \
         static const pin safe_[] = B7_SAFEHI; \
+        static const pin hid_[] = B7_HID; \
+        static const pin inputs_[] = { PIN_CRANK, PIN_CAM, B7_VSS B7_FLEX B7_SWAC B7_SWCLU \
+                                       B7_N2O B7_KNOCKPIN PIN_NONE }; \
         static const unsigned char adc_[] = BOARD_ADC_CH; \
         static b7_in_t in_; \
         static ce_cfg c_; \
@@ -456,6 +488,8 @@ static void b7_check(const char *name, const b7_in_t *b, ce_cfg *c)
         in_.others = others_; in_.nother = N7(others_) - 1; \
         in_.exti = exti_; in_.nexti = N7(exti_) - 1; \
         in_.safe_hi = safe_; in_.nsafe = N7(safe_); \
+        in_.hid = hid_; in_.nhid = N7(hid_); \
+        in_.inputs = inputs_; in_.ninputs = N7(inputs_) - 1; \
         in_.adc = adc_; in_.nadc = N7(adc_); \
         { static const pin kn_ = B7_KNOCK; in_.knock = kn_; } \
         in_.knock_ch = B7_KNOCKCH; \

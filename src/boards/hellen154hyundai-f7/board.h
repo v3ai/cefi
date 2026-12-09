@@ -51,7 +51,10 @@
 
 /* SPI3 MISO / MOSI / ETB chip select, the wastegate chip select, brake pedal input
    (H144_IN_RES3), accelerometer CS2 */
-#define BOARD_EXTRA_PINS H_SPI3_MISO, H_SPI3_MOSI, H_SPI3_CS, H144_GP_IO6, H144_IN_RES3, \
+/* ADC_MUX_PIN (hellen-common-mega144/176.mk): driven low from reset = the base ADC channels,
+   which are the only ones cefi reads (the +16 pseudo-channels are not) */
+#define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN }
+#define BOARD_EXTRA_PINS HELLEN_ADC_MUX_PIN, H_SPI3_MISO, H_SPI3_MOSI, H_SPI3_CS, H144_GP_IO6, H144_IN_RES3, \
     HELLEN_ACCEL_CS,
 
 #define BOARD_SAFE_HIGH { H144_OUT_PWM1, H_SPI3_CS, H144_GP_IO6, HELLEN_ACCEL_CS }
@@ -60,8 +63,12 @@
 
 /* Factory tune (HELLEN_154_HYUNDAI_COUPE_BK2's board part): injector n on MC33810 OUT n-1,
    coil n on GD n-1, fuel pump OUT_IO9, fan OUT_IO7, main relay OUT_IO3, A/C relay OUT_IO10
-   (K87), MIL OUT_PWM8, VVT 1 on LS_5, wastegate solenoid on LS_7 (boost slot), VVT 2 on the
-   spare slot; 4 cylinders 1-3-4-2, coil on plug. */
+   (K87), MIL OUT_PWM8; 4 cylinders 1-3-4-2, coil on plug. rusEFI sets injectors, coils,
+   fuel pump, fan, main relay and MIL only. Deviations (cefi choices from the output-list
+   labels, rusEFI sets none of them): A/C relay K87 on OUT_IO10, VVT 1 on LS_5 and VVT 2 on
+   LS_6 (spare slot). The boost slot is left 0: BK2 uses the ETB as the wastegate
+   (etbFunctions[1] = DC_Wastegate); the LS_7 "K47 BK1 wastegate solenoid" is not the BK2
+   default. */
 #define BOARD_TUNE_DEFAULTS(c) do { \
         int k_; \
         for (k_ = 0; k_ < 4; k_++) { \
@@ -69,7 +76,7 @@
             (c)->ign_pin[k_] = (p_u8)(13 + k_); \
         } \
         (c)->ign_mode = CE_IGN_COP; \
-        (c)->pin_vvt = 5; (c)->pin_ls7 = 6; (c)->pin_boost = 7; (c)->pin_fan = 8; \
+        (c)->pin_vvt = 5; (c)->pin_ls7 = 6; (c)->pin_boost = 0; (c)->pin_fan = 8; \
         (c)->pin_mainrly = 9; (c)->pin_fp = 10; (c)->pin_ac = 11; (c)->pin_cel = 17; \
         (c)->pin_iacv = 0; (c)->pin_alt = 0; (c)->pin_tach = 0; \
         (c)->map_v0 = 204; (c)->map_p0 = 200; (c)->map_v1 = 4896; (c)->map_p1 = 2500; \
