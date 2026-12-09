@@ -1,0 +1,413 @@
+/* ce_thrm.c - throttle airflow model and modeled-flow idle (universal C).
+ * Translated from rusEFI firmware/controllers/math/throttle_model.cpp/.h/.txt,
+ * firmware/controllers/actuators/idle_thread.cpp (modeledFlowIdle path), firmware/util/math/
+ * biquad.cpp and firmware/libfirmware/util/src/rusefi_math.cpp at 4185dc5, (C) rusEFI
+ * contributors, GPL v3. Changes: C classes become structs with function pointers for the
+ * two virtual methods; sqrtf is ce_fsqrt; the table settings are read in place from their
+ * stored integer types (rusEFI's scaled_channel factor: raw * (div / mul)); rusEFI's
+ * expected<float> is a p_bool plus an out value; the biquad's frequency check (a fatal
+ * error in rusEFI) returns P_FALSE; the verboseQuad printf of Biquad::filter is dropped. */
+#include "ce_thrm.h"
+#include "ce_etb.h"
+#include "ce_fmath.h"
+
+#define CE_PI 3.14159265358979323846f      /* CONST_PI */
+
+/* ------------------------------------------------------------------ helpers */
+
+p_bool ce_newton(ce_newton_fn fx, ce_newton_fn dfx, const void *ctx, float x0, float delta_x,
+                 unsigned max_iter, float *out)
+{
+    float xcur, xnext;
+
+    xnext = x0;
+    do {
+        if (max_iter == 0u) {
+            return P_FALSE;
+        }
+        max_iter--;
+        xcur = xnext;
+        xnext = xcur - fx(ctx, xcur) / dfx(ctx, xcur);
+    } while (ce_fisnan(xnext) ? P_FALSE : ce_fabs(xnext - xcur) > delta_x);
+    /* deviation: a NaN step ends the loop in rusEFI too (the comparison is false) and
+     * returns the NaN; kept, the caller sees it as a result */
+    *out = xnext;
+    return P_TRUE;
+}
+
+float ce_tan_taylor(float x)
+{
+    float x2 = x * x;
+    float x3 = x2 * x;
+    float x4 = x3 * x;
+    float x5 = x4 * x;
+    float x6 = x5 * x;
+    float x8 = x6 * x2;
+    float sin_val = x - (x3 / 6.0f) + (x5 / 120.0f);
+    float cos_val = 1.0f - (x2 / 2.0f) + (x4 / 24.0f) - (x6 / 720.0f) + (x8 / 40320.0f);
+
+    return sin_val / cos_val;
+}
+
+void ce_bq_reset(ce_bq *b)
+{
+    b->z1 = 0.0f;
+    b->z2 = 0.0f;
+}
+
+void ce_bq_init(ce_bq *b)
+{
+    b->a0 = 1.0f;
+    b->a1 = 0.0f;
+    b->a2 = 0.0f;
+    b->b1 = 0.0f;
+    b->b2 = 0.0f;
+    ce_bq_reset(b);
+}
+
+static float bq_k(float fs, float cutoff)
+{
+    return ce_tan_taylor(CE_PI * cutoff / fs);
+}
+
+static float bq_norm(float k, float q)
+{
+    return 1.0f / (1.0f + k / q + k * k);
+}
+
+static p_bool bq_check(float fs, float f)
+{
+    return fs >= 2.5f * f && fs <= 1000.0f * f;
+}
+
+p_bool ce_bq_bandpass(ce_bq *b, float fs, float center, float q)
+{
+    float k, norm;
+
+    if (!bq_check(fs, center)) {
+        return P_FALSE;
+    }
+    k = bq_k(fs, center);
+    norm = bq_norm(k, q);
+    b->a0 = k / q * norm;
+    b->a1 = 0.0f;
+    b->a2 = -b->a0;
+    b->b1 = 2.0f * (k * k - 1.0f) * norm;
+    b->b2 = (1.0f - k / q + k * k) * norm;
+    return P_TRUE;
+}
+
+p_bool ce_bq_lowpass(ce_bq *b, float fs, float cutoff, float q)
+{
+    float k, norm;
+
+    if (!bq_check(fs, cutoff)) {
+        return P_FALSE;
+    }
+    k = bq_k(fs, cutoff);
+    norm = bq_norm(k, q);
+    b->b1 = 2.0f * (k * k - 1.0f) * norm;
+    b->b2 = (1.0f - k / q + k * k) * norm;
+    /* DC gain from the stored feedback coefficients (as rusEFI) */
+    b->a0 = (1.0f + b->b1 + b->b2) / 4.0f;
+    b->a1 = 2.0f * b->a0;
+    b->a2 = b->a0;
+    return P_TRUE;
+}
+
+p_bool ce_bq_highpass(ce_bq *b, float fs, float cutoff, float q)
+{
+    float k, norm;
+
+    if (!bq_check(fs, cutoff)) {
+        return P_FALSE;
+    }
+    k = bq_k(fs, cutoff);
+    norm = bq_norm(k, q);
+    b->a0 = 1.0f * norm;
+    b->a1 = -2.0f * b->a0;
+    b->a2 = b->a0;
+    b->b1 = 2.0f * (k * k - 1.0f) * norm;
+    b->b2 = (1.0f - k / q + k * k) * norm;
+    return P_TRUE;
+}
+
+float ce_bq_filter(ce_bq *b, float input)
+{
+    float result = input * b->a0 + b->z1;
+
+    b->z1 = input * b->a1 + b->z2 - b->b1 * result;
+    b->z2 = input * b->a2 - b->b2 * result;
+    return result;
+}
+
+void ce_bq_cook_steady_state(ce_bq *b, float steady_input)
+{
+    float y = steady_input * (b->a0 + b->a1 + b->a2) / (1.0f + b->b1 + b->b2);
+    float steady_z2 = steady_input * b->a2 - y * b->b2;
+    float steady_z1 = steady_z2 + steady_input * b->a1 - y * b->b1;
+
+    b->z1 = steady_z1;
+    b->z2 = steady_z2;
+}
+
+/* ------------------------------------------------------------------ throttle model */
+
+#define PR_N 28
+static const float pr_bins[PR_N] = {
+    0.53125f, 0.546875f, 0.5625f, 0.578125f, 0.59375f, 0.609375f, 0.625f, 0.640625f,
+    0.65625f, 0.671875f, 0.6875f, 0.703125f, 0.71875f, 0.734375f, 0.750f, 0.765625f,
+    0.78125f, 0.796875f, 0.8125f, 0.828125f, 0.84375f, 0.859375f, 0.875f, 0.890625f,
+    0.90625f, 0.921875f, 0.9375f, 0.953125f };
+static const float pr_values[PR_N] = {
+    1.0f, 0.9993f, 0.998f, 0.995f, 0.991f, 0.986f, 0.979f, 0.972f,
+    0.963f, 0.953f, 0.942f, 0.930f, 0.916f, 0.901f, 0.884f, 0.866f,
+    0.845f, 0.824f, 0.800f, 0.774f, 0.745f, 0.714f, 0.679f, 0.642f,
+    0.600f, 0.553f, 0.449f, 0.449f };
+
+static float pressure_ratio_flow_correction(float pr)
+{
+    if (pr < 0.531f) {
+        return 1.0f;
+    }
+    if (pr > 0.95f) {
+        return 0.449f;
+    }
+    return ce_etb_interp2d(pr, pr_bins, pr_values, PR_N);
+}
+
+static float flow_corrections(float pressure_ratio, float p_up, float iat)
+{
+    float pr_corr = pressure_ratio_flow_correction(pressure_ratio);
+    float temp_corr = ce_fsqrt(CE_THR_C_K_OFFSET / (iat + CE_THR_C_K_OFFSET));
+    float press_corr = p_up / CE_THR_STD_ATMOSPHERE;
+    float density_corr = temp_corr * press_corr;
+
+    return pr_corr * density_corr;
+}
+
+/* rusEFI's table defaults: setLinearCurve(bins, 0, 100) (12 points, rounded to 0.01 %), the
+ * values are 0 */
+static const p_u16 area_bins_default[CE_THR_EST_SIZE] = {
+    0, 91, 182, 273, 364, 455, 546, 636, 727, 818, 909, 1000 };
+static const p_u16 area_values_default[CE_THR_EST_SIZE] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+
+void ce_thr_defaults(ce_thr_cfg *c)
+{
+    c->area_bins = area_bins_default;
+    c->area_values = area_values_default;
+}
+
+float ce_thr_area_table(const void *ctx, float tps)
+{
+    const ce_thr_cfg *c = (const ce_thr_cfg *)ctx;
+    float b[CE_THR_EST_SIZE], v[CE_THR_EST_SIZE];
+    int i;
+
+    /* scaled_channel<uint16_t, 10, 1>: raw * (1 / 10) */
+    for (i = 0; i < CE_THR_EST_SIZE; i++) {
+        b[i] = (float)c->area_bins[i] * (1.0f / 10.0f);
+        v[i] = (float)c->area_values[i] * (1.0f / 10.0f);
+    }
+    return ce_etb_interp2d(tps, b, v, CE_THR_EST_SIZE);
+}
+
+void ce_thr_init(ce_thr *m, const ce_thr_cfg *cfg)
+{
+    m->cfg = cfg;
+    m->area = ce_thr_area_table;
+    m->area_ctx = cfg;
+    m->max_flow = NULL;
+    m->max_ctx = NULL;
+    m->use_wot_model = P_FALSE;
+    m->crossover_angle = 0.0f;
+    m->estimated_flow = 0.0f;
+}
+
+static float max_engine_flow(const ce_thr *m, float map)
+{
+    return m->max_flow != NULL ? m->max_flow(m->max_ctx, map) : 0.0f;
+}
+
+float ce_thr_part_flow_corr(const ce_thr *m, float tps, float flow_correction)
+{
+    return m->area(m->area_ctx, tps) * flow_correction;
+}
+
+float ce_thr_part_flow(const ce_thr *m, float tps, float pressure_ratio, float p_up, float iat)
+{
+    return ce_thr_part_flow_corr(m, tps, flow_corrections(pressure_ratio, p_up, iat));
+}
+
+/* InverseFlowSolver */
+typedef struct inv {
+    const ce_thr *model;
+    float flow_correction;
+    float target;
+} inv;
+
+static float inv_fx(const void *ctx, float x)
+{
+    const inv *s = (const inv *)ctx;
+
+    /* 0 when the estimate equals the target, positive when the estimate is too large */
+    return ce_thr_part_flow_corr(s->model, x, s->flow_correction) - s->target;
+}
+
+static float inv_dfx(const void *ctx, float x)
+{
+    /* finite difference over 0.1 degree, as rusEFI */
+    return (inv_fx(ctx, x + 0.1f) - inv_fx(ctx, x - 0.1f)) / 0.2f;
+}
+
+float ce_thr_position_for_flow(const ce_thr *m, float flow, float pressure_ratio, float p_up,
+                               float iat)
+{
+    float wide_open = ce_thr_part_flow(m, 100.0f, pressure_ratio, p_up, iat);
+    inv s;
+    float r;
+
+    /* more than the throttle can flow: fully open (the solver could diverge) */
+    if (flow > wide_open) {
+        return 100.0f;
+    }
+    s.model = m;
+    s.flow_correction = flow_corrections(pressure_ratio, p_up, iat);
+    s.target = flow;
+    if (!ce_newton(inv_fx, inv_dfx, &s, 50.0f, 0.1f, 20u, &r)) {
+        return 0.0f;                         /* value_or(0) */
+    }
+    return r;
+}
+
+float ce_thr_estimate(ce_thr *m, float tip, float tps, float map, float iat)
+{
+    /* the flow the engine would pull at 0.95 PR */
+    const float crossover_pr = 0.95f;
+    float p95_flow = max_engine_flow(m, tip * crossover_pr);
+    float angle95 = ce_thr_position_for_flow(m, p95_flow, crossover_pr, tip, iat);
+    p_bool use_wot;
+
+    m->crossover_angle = angle95;
+    use_wot = tps > angle95;
+    m->use_wot_model = use_wot;
+
+    if (use_wot) {
+        /* "WOT" model: blend from the P95 point to wide open, where the engine flows its max */
+        float max_possible = max_engine_flow(m, tip);
+
+        return ce_etb_interp_clamped(angle95, p95_flow, 100.0f, max_possible, tps);
+    } else {
+        float pressure_ratio = map / tip;
+
+        return ce_thr_part_flow(m, tps, pressure_ratio, tip, iat);
+    }
+}
+
+p_bool ce_thr_estimate_sensors(ce_thr *m, float map, float tps, p_bool iat_ok, float iat,
+                               p_bool tip_ok, float tip, float *flow)
+{
+    if (!tip_ok || !iat_ok) {
+        return P_FALSE;
+    }
+    *flow = ce_thr_estimate(m, tip, tps, map, iat);
+    return P_TRUE;
+}
+
+void ce_thr_slow(ce_thr *m, float map, float tps, p_bool iat_ok, float iat, p_bool tip_ok,
+                 float tip)
+{
+    float f = 0.0f;
+
+    if (!ce_thr_estimate_sensors(m, map, tps, iat_ok, iat, tip_ok, tip, &f)) {
+        f = 0.0f;
+    }
+    m->estimated_flow = f;
+}
+
+p_bool ce_thr_inlet_pressure(p_bool has_tip, p_bool tip_ok, float tip, p_bool has_baro,
+                             p_bool baro_ok, float baro, float *out)
+{
+    if (has_tip) {
+        *out = tip;
+        return tip_ok;
+    }
+    if (has_baro) {
+        *out = baro;
+        return baro_ok;
+    }
+    *out = CE_THR_STD_ATMOSPHERE;
+    return P_TRUE;
+}
+
+float ce_thr_pressure_ratio(float map, float inlet_pressure)
+{
+    return map / inlet_pressure;
+}
+
+/* ------------------------------------------------------------------ modeled-flow idle */
+
+static const p_u16 z16[CE_MFI_SIZE] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+static const p_u8 z8[CE_MFI_SIZE] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+static const p_s8 zs8[CE_MFI_SIZE] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+
+void ce_mfi_defaults(ce_mfi_cfg *c)
+{
+    c->max_airmass = 0;
+    c->cylinders = 4;
+    c->use_timing_pid = P_FALSE;
+    c->flow_flow = z16;
+    c->flow_position = z8;
+    c->timing_bins = zs8;
+    c->timing_values = zs8;
+}
+
+void ce_mfi_init(ce_mfi *m, const ce_mfi_cfg *cfg)
+{
+    m->cfg = cfg;
+    ce_bq_init(&m->hpf);
+    (void)ce_bq_highpass(&m->hpf, 20.0f, 1.0f, 0.54f);
+    m->timing = 0.0f;
+    m->target_airmass = 0;
+    m->target_flow = 0.0f;
+}
+
+float ce_mfi_position(ce_mfi *m, float iac, p_bool idling, float rpm)
+{
+    const ce_mfi_cfg *c = m->cfg;
+    float total, timing_air, idle_air, kg_per_h;
+    float xb[CE_MFI_SIZE], yb[CE_MFI_SIZE];
+    int i;
+
+    /* idleMaximumAirmass: scaled_channel<uint8_t, 1, 2> = raw * (2 / 1) mg */
+    total = 0.01f * iac * ((float)c->max_airmass * 2.0f);
+    /* static_cast<uint16_t>: clamped here (an out-of-range cast is undefined) */
+    m->target_airmass = (p_u16)ce_f2u(total > 65535.0f ? 65535.0f : total);
+
+    /* extract high frequency content to be handled by timing */
+    timing_air = (c->use_timing_pid && idling) ? ce_bq_filter(&m->hpf, total) : 0.0f;
+
+    /* airmass delta -> timing */
+    for (i = 0; i < CE_MFI_SIZE; i++) {
+        xb[i] = (float)c->timing_bins[i];
+        yb[i] = (float)c->timing_values[i];
+    }
+    m->timing = ce_etb_interp2d(timing_air, xb, yb, CE_MFI_SIZE);
+
+    /* the residual low frequency content goes through airflow */
+    idle_air = total - timing_air;
+    kg_per_h = 3.6f * 0.001f * idle_air * rpm / 60.0f * (float)c->cylinders / 2.0f;
+    m->target_flow = kg_per_h;
+
+    /* desired flow -> idle valve position; scaled_channel<uint16_t, 100, 1> and <uint8_t, 2, 1> */
+    for (i = 0; i < CE_MFI_SIZE; i++) {
+        xb[i] = (float)c->flow_flow[i] * (1.0f / 100.0f);
+        yb[i] = (float)c->flow_position[i] * (1.0f / 2.0f);
+    }
+    return ce_etb_interp2d(kg_per_h, xb, yb, CE_MFI_SIZE);
+}
+
+float ce_mfi_timing(const ce_mfi *m)
+{
+    return m->timing;
+}

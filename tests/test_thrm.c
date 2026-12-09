@@ -1,0 +1,382 @@
+/* test_thrm.c - throttle airflow model, biquad and modeled-flow idle (ce_thrm).
+ * unit_tests/tests/test_throttle_model.cpp (5 tests) and the Biquad tests of
+ * unit_tests/tests/util/test_biquad.cpp are translated with rusEFI's numbers (the rusEFI
+ * binary was run first: all 10 pass). rusEFI has no unit test for modeledFlowIdle: its
+ * numbers here come from running rusEFI's own formulas (idle_thread.cpp lines 506-530,
+ * biquad.cpp, tanf_taylor) as a C++ program with libm, listed in the comments. */
+#include <string.h>
+#include "t.h"
+#include "ce_thrm.h"
+#include "ce_etb.h"
+#include "ce_fmath.h"
+
+static void mix_f(float f)
+{
+    p_u32 u = 0;
+    if (sizeof(float) == 4) {
+        memcpy(&u, &f, 4);
+        t_mix_u32(u);
+    }
+}
+
+static void fnear(float got, float want, float eps, const char *what, int line)
+{
+    float d = got - want;
+    mix_f(got);
+    if (d < 0.0f) {
+        d = -d;
+    }
+    t_check(!ce_fisnan(got) && d <= eps, what, __FILE__, line);
+}
+
+#define FN(got, want, eps) fnear((got), (want), (eps), #got " ~ " #want, __LINE__)
+
+/* From CFD modeled 70mm throttle */
+static const float thr70_bins[11] = { 2, 5, 10, 20, 30, 40, 60, 80, 85, 90, 91 };
+static const float thr70_values[11] = { 0.000095f, 0.002f, 0.0107f, 0.045f, 0.103f, 0.185f,
+                                        0.438f, 0.74f, 0.77f, 0.775f, 0.775f };
+
+/* MockThrottleModel::effectiveArea: table is kg/s, function returns g/s */
+static float mock_area(const void *ctx, float tps)
+{
+    (void)ctx;
+    return 1000.0f * ce_etb_interp2d(tps, thr70_bins, thr70_values, 11);
+}
+
+/* maxEngineFlow: map / 100 * k, k in *ctx */
+static float mock_flow(const void *ctx, float map)
+{
+    return map / 100.0f * *(const float *)ctx;
+}
+
+static float K500 = 500.0f, K200 = 200.0f, K2000 = 2000.0f;
+
+static void mock(ce_thr *m, const float *k)
+{
+    static ce_thr_cfg cfg;
+
+    ce_thr_defaults(&cfg);
+    ce_thr_init(m, &cfg);
+    m->area = mock_area;
+    m->max_flow = mock_flow;
+    m->max_ctx = k;
+}
+
+static void part_throttle(void)
+{
+    ce_thr m;
+
+    mock(&m, &K500);
+    /* Vary throttle at constant PR/temp: 100kPa inlet, 45 kPa MAP, 0C IAT */
+    FN(ce_thr_estimate(&m, 100, 10, 45, 0), 10.56f, 1e-1f);
+    FN(ce_thr_estimate(&m, 100, 20, 45, 0), 44.41f, 1e-1f);
+    FN(ce_thr_estimate(&m, 100, 30, 45, 0), 101.65f, 1e-1f);
+    FN(ce_thr_estimate(&m, 100, 40, 45, 0), 182.58f, 1e-1f);
+    /* Vary inlet pressure */
+    FN(ce_thr_estimate(&m, 100, 20, 45, 0), 1.0f * 44.41f, 1e-1f);
+    FN(ce_thr_estimate(&m, 150, 20, 45, 0), 1.5f * 44.41f, 1e-1f);
+}
+
+static void inverse_low_pr(void)
+{
+    ce_thr m;
+
+    mock(&m, &K500);
+    FN(ce_thr_position_for_flow(&m, 0.3f, 0.3f, 100, 0), 2.329f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 1, 0.3f, 100, 0), 3.446f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 10, 0.3f, 100, 0), 9.674f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 100, 0.3f, 100, 0), 29.711f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 200, 0.3f, 100, 0), 41.395f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 400, 0.3f, 100, 0), 57.415f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 600, 0.3f, 100, 0), 71.255f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 700, 0.3f, 100, 0), 77.965f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 750, 0.3f, 100, 0), 83.323f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 760, 0.3f, 100, 0), 85.070f, 1e-2f);
+    /* Throttle is maxed out here! */
+    FN(ce_thr_position_for_flow(&m, 770, 0.3f, 100, 0), 100.00f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 800, 0.3f, 100, 0), 100.00f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 900, 0.3f, 100, 0), 100.00f, 1e-2f);
+}
+
+static void inverse_high_pr(void)
+{
+    ce_thr m;
+
+    mock(&m, &K500);
+    FN(ce_thr_position_for_flow(&m, 0.3f, 0.9f, 100, 0), 2.626f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 1, 0.9f, 100, 0), 4.437f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 2, 0.9f, 100, 0), 5.738f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 5, 0.9f, 100, 0), 8.571f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 10, 0.9f, 100, 0), 11.670f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 100, 0.9f, 100, 0), 37.473f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 200, 0.9f, 100, 0), 51.348f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 400, 0.9f, 100, 0), 74.510f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 470, 0.9f, 100, 0), 87.093f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 471, 0.9f, 100, 0), 88.737f, 1e-2f);
+    /* Throttle is maxed out here! */
+    FN(ce_thr_position_for_flow(&m, 473, 0.9f, 100, 0), 100.00f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 500, 0.9f, 100, 0), 100.00f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 600, 0.9f, 100, 0), 100.00f, 1e-2f);
+    FN(ce_thr_position_for_flow(&m, 700, 0.9f, 100, 0), 100.00f, 1e-2f);
+}
+
+static void small_engine_big_throttle(void)
+{
+    ce_thr m;
+
+    /* Engine can only flow 200g/s at 100kPa, much less than wide open throttle */
+    mock(&m, &K200);
+    /* part throttle model */
+    FN(ce_thr_estimate(&m, 100, 40, 95, 0), 81.9f, 1e-1f);
+    FN(ce_thr_estimate(&m, 100, 50, 95, 0), 138.0f, 1e-1f);
+    CHECK(!m.use_wot_model);
+    /* this engine does 0.95PR at 59% throttle, as the throttle is very big for the engine */
+    FN(m.crossover_angle, 59.0f, 1.0f);
+    /* blend from part throttle to WOT */
+    FN(ce_thr_estimate(&m, 100, 60, 95, 0), 190.2f, 1e-1f);
+    CHECK(m.use_wot_model);
+    FN(ce_thr_estimate(&m, 100, 70, 95, 0), 192.6f, 1e-1f);
+    FN(ce_thr_estimate(&m, 100, 80, 95, 0), 195.1f, 1e-1f);
+    FN(ce_thr_estimate(&m, 100, 90, 95, 0), 197.5f, 1e-1f);
+    /* WOT */
+    FN(ce_thr_estimate(&m, 100, 100, 95, 0), 200.0f, 1e-3f);
+}
+
+static void big_engine_small_throttle(void)
+{
+    ce_thr m;
+
+    /* Big engine can flow 2000g/s, much more than wide open throttle will support */
+    mock(&m, &K2000);
+    FN(ce_thr_estimate(&m, 100, 40, 95, 0), 82.0f, 1e-1f);
+    FN(ce_thr_estimate(&m, 100, 50, 95, 0), 138.0f, 1e-1f);
+    FN(ce_thr_estimate(&m, 100, 60, 95, 0), 194.1f, 1e-1f);
+    FN(ce_thr_estimate(&m, 100, 70, 95, 0), 261.0f, 1e-1f);
+    FN(ce_thr_estimate(&m, 100, 80, 95, 0), 327.9f, 1e-1f);
+    FN(ce_thr_estimate(&m, 100, 90, 95, 0), 343.4f, 1e-1f);
+    FN(ce_thr_estimate(&m, 100, 100, 95, 0), 343.4f, 1e-1f);
+}
+
+/* the table-based model (ThrottleModel::effectiveArea), sensors and defaults */
+static void table_model(void)
+{
+    static const p_u16 bins[CE_THR_EST_SIZE] = { 0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950, 1000 };
+    static const p_u16 vals[CE_THR_EST_SIZE] = { 0, 10, 50, 120, 250, 400, 600, 800, 1000, 1100, 1150, 1200 };
+    ce_thr_cfg c;
+    ce_thr m;
+    float f = -1.0f, p;
+
+    ce_thr_defaults(&c);
+    EQ(c.area_bins[0], 0);
+    EQ(c.area_bins[5], 455);          /* setLinearCurve(0..100, 12 points): 45.5 % */
+    EQ(c.area_bins[11], 1000);
+    ce_thr_init(&m, &c);
+    FN(ce_thr_area_table(&c, 50.0f), 0.0f, 1e-6f);   /* default values are 0 */
+
+    c.area_bins = bins;
+    c.area_values = vals;
+    ce_thr_init(&m, &c);
+    m.max_flow = mock_flow;
+    m.max_ctx = &K500;
+    FN(ce_thr_area_table(&c, 0.0f), 0.0f, 1e-6f);
+    FN(ce_thr_area_table(&c, 10.0f), 1.0f, 1e-5f);        /* 100 -> 10 */
+    FN(ce_thr_area_table(&c, 15.0f), 3.0f, 1e-5f);        /* between 1.0 and 5.0 g/s */
+    FN(ce_thr_area_table(&c, 100.0f), 120.0f, 1e-3f);
+    FN(ce_thr_area_table(&c, 120.0f), 120.0f, 1e-3f);     /* clamped */
+
+    /* flow corrections: PR below 0.531 gives 1; inlet density correction at 0 C, 101.325 kPa */
+    p = ce_thr_part_flow(&m, 100.0f, 0.3f, CE_THR_STD_ATMOSPHERE, 0.0f);
+    FN(p, 120.0f * ce_fsqrt(273.15f / 273.15f), 1e-3f);
+    p = ce_thr_part_flow(&m, 100.0f, 0.99f, CE_THR_STD_ATMOSPHERE, 0.0f);
+    FN(p, 120.0f * 0.449f, 1e-3f);                         /* PR above 0.95 */
+
+    /* sensors */
+    CHECK(!ce_thr_estimate_sensors(&m, 45, 20, P_FALSE, 0, P_TRUE, 100, &f));
+    CHECK(!ce_thr_estimate_sensors(&m, 45, 20, P_TRUE, 0, P_FALSE, 100, &f));
+    FN(f, -1.0f, 1e-6f);
+    CHECK(ce_thr_estimate_sensors(&m, 45, 20, P_TRUE, 0, P_TRUE, 100, &f));
+    FN(f, ce_thr_estimate(&m, 100, 20, 45, 0), 1e-6f);
+    ce_thr_slow(&m, 45, 20, P_TRUE, 0, P_TRUE, 100);
+    FN(m.estimated_flow, f, 1e-6f);
+    ce_thr_slow(&m, 45, 20, P_FALSE, 0, P_TRUE, 100);
+    FN(m.estimated_flow, 0.0f, 1e-6f);
+
+    /* getThrottleInletPressure: TIP, else baro, else standard atmosphere */
+    CHECK(ce_thr_inlet_pressure(P_TRUE, P_TRUE, 150, P_TRUE, P_TRUE, 90, &p));
+    FN(p, 150.0f, 1e-6f);
+    CHECK(!ce_thr_inlet_pressure(P_TRUE, P_FALSE, 150, P_TRUE, P_TRUE, 90, &p));
+    CHECK(ce_thr_inlet_pressure(P_FALSE, P_FALSE, 0, P_TRUE, P_TRUE, 90, &p));
+    FN(p, 90.0f, 1e-6f);
+    CHECK(ce_thr_inlet_pressure(P_FALSE, P_FALSE, 0, P_FALSE, P_FALSE, 0, &p));
+    FN(p, CE_THR_STD_ATMOSPHERE, 1e-4f);
+    FN(ce_thr_pressure_ratio(50.0f, 100.0f), 0.5f, 1e-6f);
+
+    /* a max flow callback that is NULL gives 0 flow: everything is the WOT blend to 0 */
+    m.max_flow = NULL;
+    FN(ce_thr_estimate(&m, 100, 100, 95, 0), 0.0f, 1e-6f);
+}
+
+/* ---------------------------------------------------------------- biquad (test_biquad.cpp) */
+
+static float measure_dc_gain(float fs, float fc, float input, p_bool start_steady)
+{
+    ce_bq bq;
+    float out = 0.0f;
+    int i;
+
+    ce_bq_init(&bq);
+    CHECK(ce_bq_lowpass(&bq, fs, fc, 0.54f));
+    if (start_steady) {
+        ce_bq_cook_steady_state(&bq, input);
+    }
+    for (i = 0; i < 100000; i++) {
+        out = ce_bq_filter(&bq, input);
+    }
+    return out / input;
+}
+
+static void biquad(void)
+{
+    static const float ins[5] = { 1.0f, 2.5f, 25.0f, 100.0f, -10.0f };
+    static const float cutoffs[3] = { 0.0f, 0.1f, 401.0f };
+    ce_bq b, bq;
+    float filtered = 0.0f, out;
+    int i, j;
+
+    /* util.biQuad: 0.01 means filter bandwidth of ~1hz with ~100hz sensor */
+    ce_bq_init(&b);
+    CHECK(ce_bq_lowpass(&b, 1.0f, 0.01f, 0.54f));
+    for (i = 0; i < 10000; i++) {
+        filtered = ce_bq_filter(&b, 25.0f);
+    }
+    FN(filtered, 25.0f, 0.1f);
+
+    /* LowpassSensorScale */
+    for (i = 0; i < 5; i++) {
+        for (j = 0; j < 2; j++) {
+            FN(measure_dc_gain(1000.0f, 1.0f, ins[i], j), 1.0f, 1e-3f);
+        }
+    }
+    /* LowpassDcGain */
+    FN(measure_dc_gain(500.0f, 200.0f, 2.5f, P_TRUE), 1.0f, 1e-3f);
+    FN(measure_dc_gain(500.0f, 10.0f, 2.5f, P_TRUE), 1.0f, 1e-3f);
+    FN(measure_dc_gain(500.0f, 2.0f, 2.5f, P_TRUE), 1.0f, 1e-3f);
+    FN(measure_dc_gain(500.0f, 0.5f, 2.5f, P_TRUE), 1.0f, 1e-3f);
+    FN(measure_dc_gain(1000.0f, 2.0f, 2.5f, P_TRUE), 1.0f, 1e-3f);
+    FN(measure_dc_gain(1000.0f, 1.0f, 2.5f, P_TRUE), 1.0f, 1e-3f);
+    FN(measure_dc_gain(1.0f, 0.35f, 2.5f, P_TRUE), 1.0f, 1e-3f);
+    FN(measure_dc_gain(1.0f, 0.001f, 2.5f, P_TRUE), 1.0f, 1e-3f);
+
+    /* LowpassSettles: a step stays within [0, 1.01] */
+    ce_bq_init(&bq);
+    CHECK(ce_bq_lowpass(&bq, 1000.0f, 1.0f, 0.54f));
+    for (i = 0; i < 1000000; i++) {
+        out = ce_bq_filter(&bq, 1.0f);
+        if (!(out >= 0.0f && out <= 1.01f)) {
+            CHECK(0);
+            break;
+        }
+    }
+    FN(ce_bq_filter(&bq, 1.0f), 1.0f, 1e-3f);
+
+    /* RejectsUnsupportedCutoff (rusEFI: fatal error) / AcceptsCutoffBoundaries */
+    for (i = 0; i < 3; i++) {
+        ce_bq_init(&bq);
+        CHECK(!ce_bq_lowpass(&bq, 1000.0f, cutoffs[i], 0.54f));
+        CHECK(!ce_bq_highpass(&bq, 1000.0f, cutoffs[i], 0.54f));
+        CHECK(!ce_bq_bandpass(&bq, 1000.0f, cutoffs[i], 3.0f));
+        FN(bq.a0, 1.0f, 1e-9f);               /* untouched: pass-through */
+    }
+    CHECK(ce_bq_lowpass(&bq, 1000.0f, 1.0f, 0.54f));
+    CHECK(ce_bq_highpass(&bq, 1000.0f, 1.0f, 0.54f));
+    CHECK(ce_bq_bandpass(&bq, 1000.0f, 1.0f, 3.0f));
+    CHECK(ce_bq_lowpass(&bq, 1000.0f, 400.0f, 0.54f));
+    CHECK(ce_bq_highpass(&bq, 1000.0f, 400.0f, 0.54f));
+    CHECK(ce_bq_bandpass(&bq, 1000.0f, 400.0f, 3.0f));
+
+    /* from the reference program: tanf_taylor(0.1), the 20 Hz / 1 Hz high-pass and the
+     * 1 kHz / 1 Hz low-pass step response after 1000 samples */
+    FN(ce_tan_taylor(0.1f), 0.100334667f, 1e-7f);
+    ce_bq_init(&bq);
+    CHECK(ce_bq_highpass(&bq, 20.0f, 1.0f, 0.54f));
+    FN(bq.a0, 0.758500874f, 1e-6f);
+    FN(bq.a1, -1.51700175f, 1e-6f);
+    FN(bq.b1, -1.47894681f, 1e-6f);
+    FN(bq.b2, 0.555056691f, 1e-6f);
+    ce_bq_init(&bq);
+    CHECK(ce_bq_lowpass(&bq, 1000.0f, 1.0f, 0.54f));
+    for (i = 0; i < 1000; i++) {
+        out = ce_bq_filter(&bq, 1.0f);
+    }
+    FN(out, 0.996623337f, 1e-5f);
+}
+
+/* ---------------------------------------------------------------- modeled-flow idle */
+
+typedef struct mstep { float iac; p_bool idling; float rpm; p_bool pid; float tgt, air, timing, pos; } mstep;
+
+static void modeled_idle(void)
+{
+    static const p_u16 ff[CE_MFI_SIZE] = { 0, 500, 1000, 2000, 4000, 6000, 8000, 10000 };
+    static const p_u8 fp[CE_MFI_SIZE] = { 0, 10, 20, 40, 60, 80, 100, 200 };
+    static const p_s8 tb[CE_MFI_SIZE] = { -100, -50, -20, 0, 20, 50, 80, 100 };
+    static const p_s8 tv[CE_MFI_SIZE] = { -10, -5, -2, 0, 2, 5, 8, 10 };
+    /* reference program output: iac, idling, rpm, timing pid -> idleTargetAirmass,
+     * high-passed airmass, timing, valve position */
+    static const mstep seq[9] = {
+        { 20, 0, 800, 1, 79, 0.0f, 0.0f, 7.67999983f },
+        { 40, 1, 900, 1, 159, 121.36013f, 10.0f, 4.17310476f },
+        { 40, 1, 900, 1, 159, 58.1250534f, 5.81250525f, 11.0024929f },
+        { 50, 1, 900, 1, 200, 48.9421463f, 4.89421463f, 16.3142509f },
+        { 50, 1, 1200, 1, 200, 9.78007507f, 0.978007495f, 23.6958351f },
+        { 30, 1, 700, 1, 119, -73.381546f, -7.33815479f, 16.2440491f },
+        { 30, 1, 700, 0, 119, 0.0f, 0.0f, 10.0799999f },
+        { 100, 1, 6000, 1, 400, 159.104446f, 10.0f, 100.0f },
+        { 0, 1, 700, 1, 0, -239.742706f, -10.0f, 20.0691948f }
+    };
+    ce_mfi_cfg c;
+    ce_mfi m;
+    float pos;
+    int i;
+
+    /* defaults: all-zero tables, nothing flows */
+    ce_mfi_defaults(&c);
+    EQ(c.cylinders, 4);
+    ce_mfi_init(&m, &c);
+    FN(ce_mfi_position(&m, 50.0f, P_TRUE, 800.0f), 0.0f, 1e-6f);
+    EQ(m.target_airmass, 0);
+    FN(ce_mfi_timing(&m), 0.0f, 1e-6f);
+
+    c.max_airmass = 200;                       /* 400 mg */
+    c.cylinders = 4;
+    c.flow_flow = ff;
+    c.flow_position = fp;
+    c.timing_bins = tb;
+    c.timing_values = tv;
+    c.use_timing_pid = P_TRUE;
+    ce_mfi_init(&m, &c);
+    for (i = 0; i < 9; i++) {
+        c.use_timing_pid = seq[i].pid;
+        pos = ce_mfi_position(&m, seq[i].iac, seq[i].idling, seq[i].rpm);
+        EQ(m.target_airmass, (long)seq[i].tgt);
+        FN(ce_mfi_timing(&m), seq[i].timing, 1e-3f);
+        FN(pos, seq[i].pos, 1e-3f);
+        if (seq[i].pid && seq[i].idling) {
+            /* total airmass minus the high-passed part is what flows */
+            FN(m.target_flow, 3.6f * 0.001f * (0.01f * seq[i].iac * 400.0f - seq[i].air)
+                              * seq[i].rpm / 60.0f * 4.0f / 2.0f, 1e-2f);
+        }
+    }
+}
+
+void test_thrm(void)
+{
+    part_throttle();
+    inverse_low_pr();
+    inverse_high_pr();
+    small_engine_big_throttle();
+    big_engine_small_throttle();
+    table_model();
+    biquad();
+    modeled_idle();
+}
