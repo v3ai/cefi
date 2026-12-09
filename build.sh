@@ -36,6 +36,7 @@
 #                        their QEMU boot, armtest
 #   ./build.sh clean
 #
+# Env: STIMBOOT_WAIT, BLTBOOT_WAIT (seconds the QEMU boot checks wait: raise on a loaded machine)
 # Env: BENCH_OPT (optimisation flag for bench, default -O2), CC (host compiler, default cc), CROSS (default arm-none-eabi-), JOBS, BOARD,
 # WBO_IMAGE (optional wideband controller binary to build in, see wbo_image below), WBO_CAN_IMAGE (the wideband controller's image for the update over CAN),
 # BLT=1 (fw: link behind the bootloader).
@@ -426,8 +427,8 @@ stimboot() {
     st=$(${CROSS}nm $elf | awk '$3 == "st" { print $1 }')
     lo=$(${CROSS}nm $elf | awk '$3 == "main" { print $1 }')
     hi=$(${CROSS}nm $elf | awk '$3 == "Default_Handler" { print $1 }')
-    out=$( (sleep 2; echo "xp /32wx 0x$st"; echo "info registers"; echo quit) |
-        timeout 30 qemu-system-arm -M netduinoplus2 -kernel $elf -nographic -serial none \
+    out=$( (sleep ${STIMBOOT_WAIT:-2}; echo "xp /32wx 0x$st"; echo "info registers"; echo quit) |
+        timeout $((${STIMBOOT_WAIT:-2} + 28)) qemu-system-arm -M netduinoplus2 -kernel $elf -nographic -serial none \
             -monitor stdio 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' ) || true
     echo "$out" | grep -a '^0000' | tail -8
     echo "$out" | grep -aq '0x312d3633' || { echo "stimboot: player state not initialised" >&2; exit 1; }
@@ -487,5 +488,5 @@ case ${1:-fw} in
     tools)   tools ;;
     all)     host_test; tools_test; strict; all_boards; stim; stimboot; blt; bltboot; armtest ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,46p' "$0"; exit 1 ;;
+    *)       sed -n '2,47p' "$0"; exit 1 ;;
 esac
