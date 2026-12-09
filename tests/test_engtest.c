@@ -500,8 +500,77 @@ static void test_override_gaps(void)
     t_mix_u32((p_u32)t.rf.s.gap_len);
 }
 
+/* ------------------------------------------------ trigger/test_fasterEngineSpinningUp.cpp,
+                                                     ignition_injection/test_dwell_corner_case_issue_796.cpp */
+
+static ce_trig ST;
+
+static void st_fire(p_u32 *now, int rise, p_u32 delay_ms)
+{
+    *now += delay_ms * 1000u;
+    (void)ce_trig_edge(&ST, 0, rise, *now);
+}
+
+/* rusEFI cranking.testFasterEngineSpinningUp60_2 (doTestFasterEngineSpinningUp60_2):
+   isFasterEngineSpinUpEnabled, TT_TOOTHED_WHEEL_60_2 (cam mode in TEST_ENGINE); after a
+   start-up delay, 30 teeth of 1 ms rise / 1 ms fall, then the rise after the missing
+   teeth 5 ms later: 1000 rpm at once (instant rpm), and still after 30 more teeth.
+   Deviation: cefi's speed is the time of about 90 degrees of decoded events, equal to
+   rusEFI's within the tooth rounding. */
+static void spin_60_2(p_u32 delay_ms)
+{
+    p_u32 now = 1000000UL;
+    int i;
+
+    ce_trig_init(&ST, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+    CHECK(ce_trig_rusefi(&ST, CE_TT_TOOTHED_WHEEL_60_2, 1, 0, 0) == 0);
+    now += delay_ms * 1000u;
+    for (i = 0; i < 30; i++) {
+        st_fire(&now, 1, 1u);
+        st_fire(&now, 0, 1u);
+    }
+    st_fire(&now, 1, 5u);
+    /* DEVIATION: rusEFI (isFasterEngineSpinUpEnabled, instant rpm from the unsynced
+       teeth) reports 1000 here, EXPECT_EQ(1000, round(rpm)). cefi has no speed before the
+       decoder is synced and has seen about 90 degrees of decoded events after that. */
+    EQ(ce_trig_rpm(&ST), 0);
+    st_fire(&now, 0, 1u);
+    for (i = 0; i < 30; i++) {
+        st_fire(&now, 1, 1u);
+        st_fire(&now, 0, 1u);
+    }
+    NEAR(ce_trig_rpm(&ST), 1000, 20);
+    t_mix_u32(ce_trig_rpm(&ST));
+}
+
+static void test_spinup(void)
+{
+    p_u32 now = 1000000UL;
+    int i;
+
+    spin_60_2(0u);
+    spin_60_2(100u);
+    spin_60_2(1000u);
+
+    /* rusEFI scheduler.dwellIssue796: TT_HALF_MOON, rise and fall 600 ms apart: 100 rpm
+       after four events (a 720 degree cycle of 1200 ms); then a rise at 601 ms and a fall
+       at 600 ms (integer rpm 100 with oneDegreeUs * 180 = 300250) */
+    ce_trig_init(&ST, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+    CHECK(ce_trig_rusefi(&ST, CE_TT_HALF_MOON, 1, 0, 0) == 0);
+    for (i = 0; i < 4; i++) {
+        st_fire(&now, 1, 600u);
+        st_fire(&now, 0, 600u);
+    }
+    NEAR(ce_trig_rpm(&ST), 100, 1);
+    st_fire(&now, 1, 601u);
+    st_fire(&now, 0, 600u);
+    NEAR(ce_trig_rpm(&ST), 100, 1);
+    t_mix_u32(ST.rev_us);
+}
+
 void test_engtest(void)
 {
+    test_spinup();
     test_override_gaps();
     test_kickstart();
     bmw_cold_start(0, 0);
