@@ -79,6 +79,8 @@ int main(void)
     test_board_proteus();
     test_sens();
     test_sensw();
+    test_mapavg();
+    test_gear();
     test_tune_fuzz();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);
