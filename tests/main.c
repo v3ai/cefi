@@ -73,6 +73,7 @@ int main(void)
     test_rfuel();
     test_log();
     test_wbf();
+    test_sdcard();
     test_stim();
     test_board_miata();
     test_board_proteus();
