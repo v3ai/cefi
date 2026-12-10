@@ -1402,10 +1402,8 @@ static int cb_close(void)
 
     cb_calls++;
     r1 = ce_sdw_log_close(cb_s, cb_lg);
-    if (r1 == CE_FS_BUSY)
-        return CE_FAT_BUSY;
-    r2 = ce_sdw_tooth_stop(cb_s, cb_tt);
-    if (r2 == CE_FS_BUSY)
+    r2 = ce_sdw_tooth_stop(cb_s, cb_tt);    /* both every pass: each may hold the file system */
+    if (r1 == CE_FS_BUSY || r2 == CE_FS_BUSY)
         return CE_FAT_BUSY;
     if (r1 < 0 || r2 < 0)
         cb_err++;
@@ -1501,6 +1499,116 @@ static void leave_case(int how, int every)
         EQ(r, 0);
         EQ((int)info.size, src_bytes);
     }
+    leave_cb = 0;
+}
+
+
+/* a log file that is being opened (index file steps) when the card is left: how 0 ignition
+   off, 1 USB in, 2 format. m calls of log_open leave it busy at some step. */
+static int open_steps_seen;
+static void leave_open_case(int how, int every, int m)
+{
+    static ce_sdm s;
+    static ce_sdw_log lg;
+    static ce_sdw_tooth tt;
+    static ce_fs f2;
+    ce_sdm_cfg cfg;
+    int r, i, usb = 0, ign = 1;
+
+    card_reset(20000u);
+    memset(&f2, 0, sizeof(f2));
+    DO(r, ce_fs_mkfs(&f2, rd, wr, 0, 20000u, CE_FS_FMT_ANY, "rusEFI logs"));
+    ce_sdm_cfg_defaults(&cfg);
+    sdm_setup(&s, &cfg);
+    clk = 5000u;
+    hw_leave_busy = 0;
+    hw_leave_rc = 0;
+    spin_until_ecu(&s);
+    memset(&lg, 0, sizeof(lg));
+    memset(&tt, 0, sizeof(tt));
+    cb_s = &s;
+    cb_lg = &lg;
+    cb_tt = &tt;
+    cb_calls = cb_err = 0;
+    leave_cb = cb_close;
+
+    busy_every = every;
+    r = 0;
+    for (i = 0; i < m && (i == 0 || r == CE_FS_BUSY); i++)
+        r = ce_sdw_log_open(&s, &lg, CE_SDLM_MLG);
+    if (r == CE_FS_BUSY && lg.st > 0 && lg.st < 10)
+        open_steps_seen |= 1 << lg.st;
+    if (how == 0)
+        ign = 0;
+    else if (how == 1)
+        usb = 1;
+    else
+        EQ(ce_sdm_request(&s, CE_SDMODE_FORMAT), 0);
+    spin(&s, 800, usb, ign);
+    busy_every = 0;
+    req_act = 0;
+    CHECK(cb_calls > 0);
+    EQ(cb_err, 0);
+    EQ(lg.is_open, 0);
+    EQ(lg.st, 0);
+    EQ(s.owner, 0);
+    EQ(s.failed, 0);
+    /* back to ECU mode: a new log opens and takes data */
+    if (how == 2)
+        EQ(ce_sdm_request(&s, CE_SDMODE_ECU), 0);
+    for (i = 0; i < 4000 && !ce_sdm_ecu_ready(&s); i++)
+        ce_sdm_poll(&s, clk++, 0, 1);
+    CHECK(ce_sdm_ecu_ready(&s));
+    DO(r, ce_sdw_log_open(&s, &lg, CE_SDLM_MLG));
+    EQ(r, 0);
+    CHECK(lg.is_open);
+    fill_big(5);
+    DO(r, ce_sdw_log_write(&s, &lg, big, 700));
+    EQ(r, 0);
+    DO(r, ce_sdw_log_close(&s, &lg));
+    EQ(r, 0);
+    EQ(s.owner, 0);
+    leave_cb = 0;
+}
+
+/* a writer that never gives the file system back does not hold the unmount for ever */
+static void leave_stuck(void)
+{
+    static ce_sdm s;
+    static ce_sdw_log lg;
+    static ce_sdw_tooth tt;
+    static ce_fs f2;
+    ce_sdm_cfg cfg;
+    ce_fs *f;
+    int r;
+
+    card_reset(20000u);
+    memset(&f2, 0, sizeof(f2));
+    DO(r, ce_fs_mkfs(&f2, rd, wr, 0, 20000u, CE_FS_FMT_ANY, "rusEFI logs"));
+    ce_sdm_cfg_defaults(&cfg);
+    sdm_setup(&s, &cfg);
+    clk = 5000u;
+    hw_leave_busy = 0;
+    hw_leave_rc = 0;
+    spin_until_ecu(&s);
+    memset(&lg, 0, sizeof(lg));
+    memset(&tt, 0, sizeof(tt));
+    cb_s = &s;
+    cb_lg = &lg;
+    cb_tt = &tt;
+    cb_calls = cb_err = 0;
+    leave_cb = cb_close;
+    DO(r, ce_sdw_log_open(&s, &lg, CE_SDLM_MLG));
+    EQ(r, 0);
+    EQ(ce_sdm_take(&s, CE_SDO_USER, &f), 0);   /* and never gives it back */
+    spin(&s, 500, 0, 0);
+    EQ(s.sw, 1);                                /* still waiting for the writers */
+    CHECK(!s.failed);
+    spin(&s, 700, 0, 0);
+    EQ(s.sw, 0);                                /* after CE_SDM_FREE_MS: a failed finalization */
+    EQ(s.failed, 1);
+    EQ(s.frozen, 1);
+    EQ(s.mode, CE_SDMODE_ECU);
     leave_cb = 0;
 }
 
@@ -1735,6 +1843,17 @@ static void test_review_fixes(void)
         leave_case(k, 3);
         leave_case(k, 2);
     }
+    open_steps_seen = 0;
+    for (k = 0; k < 3; k++) {
+        int m, e;
+        for (e = 1; e <= 4; e++)
+            for (m = 1; m <= 14; m++)
+                leave_open_case(k, e, m);
+    }
+    /* the card answers busy only where a sector moves: of the open's steps those are 1 (index
+       file lookup) and 7 (closing it, the write-out); the others run to the end within a call */
+    EQ(open_steps_seen & 0x82, 0x82);
+    leave_stuck();
     test_stale();
     test_unlink_order();
     test_boot_window();

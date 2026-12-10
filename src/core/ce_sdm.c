@@ -498,9 +498,15 @@ static int switch_step(ce_sdm *s)
     if (s->sw == SW_LEAVE) {
         if (s->mode == CE_SDMODE_ECU) {
             r = s->hw.ecu_leave ? s->hw.ecu_leave(s->hw.ctx) : 0;
-            if (r == CE_FS_BUSY)
-                return r;
+            if (r == CE_FS_BUSY) {
+                if ((p_u32)(s->now - s->wait_since) < CE_SDM_FREE_MS)
+                    return r;
+                /* rusEFI: f_close waits FF_FS_TIMEOUT (1 s) for the volume lock, fails with
+                   FR_TIMEOUT and sdLoggerFinalizationError follows: same as a failed close */
+                r = CE_FS_EIO;
+            }
             if (r < 0) {
+                s->failed = 1;          /* sdLoggerFinalizationError */
                 s->frozen = 1;          /* a live file must not be unmounted under */
                 s->sw = 0;
                 return 0;
@@ -622,6 +628,7 @@ static void run_iter(ce_sdm *s)
                 s->target = target;
             s->sw = SW_LEAVE;
             s->sw_ret = 0;
+            s->wait_since = s->now;     /* the writers get CE_SDM_FREE_MS to close */
         }
     }
     if (s->sw != 0) {

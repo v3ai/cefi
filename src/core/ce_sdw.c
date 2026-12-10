@@ -73,11 +73,18 @@ static int itoa10(unsigned char *out, p_s32 v)
 
 /* ---------------------------------------------------------------- log file */
 
+/* the file system client id of this object: the tooth writer has its own, so the two never
+   share an owner (the file system is owned per client) */
+static int own(const ce_sdw_log *w)
+{
+    return w->own ? w->own : CE_SDO_LOG;
+}
+
 static int log_fail(ce_sdm *s, ce_sdw_log *w, int r)
 {
     w->st = 0;
     s->err = ce_fs_fresult(r);
-    ce_sdm_give(s, CE_SDO_LOG);
+    ce_sdm_give(s, own(w));
     return r;
 }
 
@@ -88,11 +95,16 @@ int ce_sdw_log_open(ce_sdm *s, ce_sdw_log *w, int logger_mode)
     ce_fs *f;
     int r, n, i;
 
+    if (w->st == 0 && w->is_open && w->file.gen != s->fs.gen) {
+        w->is_open = 0;                 /* a file of an old mount: gone (nothing more to close) */
+        w->file.mode = 0;
+        w->wbusy = 0;
+    }
     if (w->st == 0 && w->is_open)
         return CE_FS_EEXIST;
     /* every call takes the file system, also the continuation of a busy one: a switch may
        have taken it away in between (then the work is dropped) */
-    r = ce_sdm_take(s, CE_SDO_LOG, &f);
+    r = ce_sdm_take(s, own(w), &f);
     if (r) {
         if (r == CE_FS_ESTATE)
             w->st = 0;
@@ -108,7 +120,7 @@ int ce_sdw_log_open(ce_sdm *s, ce_sdw_log *w, int logger_mode)
         w->st = 0;                      /* another mount: the steps so far are void */
         s->jfile.mode = 0;
         w->file.mode = 0;
-        ce_sdm_give(s, CE_SDO_LOG);
+        ce_sdm_give(s, own(w));
         return CE_FS_ESTATE;
     }
     if (w->st == 1) {
@@ -137,7 +149,10 @@ int ce_sdw_log_open(ce_sdm *s, ce_sdw_log *w, int logger_mode)
             if (v == ATOI_ERR)
                 w->index = CE_SDW_MIN_INDEX;    /* absI(logFileIndex) == ATOI_ERROR_CODE */
             else if (v == 2147483647L)
-                w->index = v;              /* deviation: rusEFI's ++ would overflow */
+                w->index = CE_SDW_MIN_INDEX;   /* deviation: rusEFI's ++ would overflow; wrap
+                                                  to the first number, as for a bad index file
+                                                  (staying at INT_MAX would truncate the one
+                                                  re_2147483647 file on every later open) */
             else
                 w->index = v + 1;          /* the next file uses the next number */
         }
@@ -207,8 +222,17 @@ int ce_sdw_log_open(ce_sdm *s, ce_sdw_log *w, int logger_mode)
     w->is_open = 1;
     w->since_sync = 0;
     w->st = 0;
-    ce_sdm_give(s, CE_SDO_LOG);
+    ce_sdm_give(s, own(w));
     return CE_FS_OK;
+}
+
+/* A write or sync on a handle of an old mount (the file system says ESTATE although the
+   manager let us in): the file is gone, drop it so the caller can open a new one. */
+static void drop_stale(ce_sdw_log *w)
+{
+    w->is_open = 0;
+    w->file.mode = 0;
+    w->wbusy = 0;
 }
 
 int ce_sdw_log_write(ce_sdm *s, ce_sdw_log *w, const unsigned char *p, p_u32 n)
@@ -218,12 +242,23 @@ int ce_sdw_log_write(ce_sdm *s, ce_sdw_log *w, const unsigned char *p, p_u32 n)
 
     if (!w->is_open)
         return CE_FS_ESTATE;
-    r = ce_sdm_take(s, CE_SDO_LOG, &f);
-    if (r)
+    r = ce_sdm_take(s, own(w), &f);
+    if (r) {
+        if (r == CE_FS_ESTATE)
+            w->wbusy = 0;               /* the card is gone: a pending write is void */
         return r;
+    }
     r = ce_fs_write(f, &w->file, p, n);
-    if (r != CE_FS_BUSY)
-        ce_sdm_give(s, CE_SDO_LOG);
+    if (r == CE_FS_BUSY) {
+        w->wbusy = 1;                   /* the close finishes it before it closes */
+        w->wp = p;
+        w->wn = n;
+    } else {
+        w->wbusy = 0;
+        if (r == CE_FS_ESTATE)
+            drop_stale(w);
+        ce_sdm_give(s, own(w));
+    }
     return r;
 }
 
@@ -234,23 +269,41 @@ int ce_sdw_log_sync(ce_sdm *s, ce_sdw_log *w)
 
     if (!w->is_open)
         return CE_FS_ESTATE;
-    r = ce_sdm_take(s, CE_SDO_LOG, &f);
+    r = ce_sdm_take(s, own(w), &f);
     if (r)
         return r;
     r = ce_fs_sync(f, &w->file);
-    if (r != CE_FS_BUSY)
-        ce_sdm_give(s, CE_SDO_LOG);
+    if (r != CE_FS_BUSY) {
+        if (r == CE_FS_ESTATE)
+            drop_stale(w);
+        ce_sdm_give(s, own(w));
+    }
     return r;
 }
 
+/* Finishes what is going on first (an unfinished open: the file is created and then
+   closed; an unfinished write), so the file system never gets a second operation while
+   one is busy and the manager's leave never ends with a writer in the middle of one. */
 int ce_sdw_log_close(ce_sdm *s, ce_sdw_log *w)
 {
     ce_fs *f;
     int r;
 
+    if (w->st != 0) {
+        r = ce_sdw_log_open(s, w, w->mode);
+        if (r == CE_FS_BUSY)
+            return r;
+        /* opened (closed below), failed or void (nothing open) */
+    }
+    if (w->is_open && w->wbusy) {
+        r = ce_sdw_log_write(s, w, w->wp, w->wn);
+        if (r == CE_FS_BUSY)
+            return r;
+        w->wbusy = 0;                   /* done, failed or void */
+    }
     if (!w->is_open)
         return CE_FS_OK;
-    r = ce_sdm_take_close(s, CE_SDO_LOG, &f);
+    r = ce_sdm_take_close(s, own(w), &f);
     if (r) {
         if (r == CE_FS_ESTATE) {
             /* the card went away: nothing can be written any more */
@@ -262,7 +315,7 @@ int ce_sdw_log_close(ce_sdm *s, ce_sdw_log *w)
     r = ce_fs_close(f, &w->file);
     if (r != CE_FS_BUSY) {
         w->is_open = 0;
-        ce_sdm_give(s, CE_SDO_LOG);
+        ce_sdm_give(s, own(w));
     }
     return r;
 }
@@ -281,6 +334,7 @@ int ce_sdw_tooth_poll(ce_sdm *s, ce_sdw_tooth *t, const ce_sdw_src *src, int log
 {
     int r;
 
+    t->log.own = CE_SDO_TOOTH;
     if (t->failed)
         return -1;
     for (;;) {
@@ -314,8 +368,13 @@ int ce_sdw_tooth_poll(ce_sdm *s, ce_sdw_tooth *t, const ce_sdw_src *src, int log
         }
         if (t->st == 3) {
             r = ce_sdw_log_write(s, &t->log, t->buf, (p_u32)t->n);
-            if (r == CE_FS_BUSY || r == CE_FS_ESTATE)
+            if (r == CE_FS_BUSY)
                 return 1;
+            if (r == CE_FS_ESTATE) {
+                if (!t->log.is_open)
+                    t->st = 0;          /* the file is gone with its mount: the next burst opens a new one */
+                return 1;
+            }
             if (r) {
                 t->failed = 1;
                 t->st = 4;
@@ -341,6 +400,7 @@ int ce_sdw_tooth_stop(ce_sdm *s, ce_sdw_tooth *t)
 {
     int r;
 
+    t->log.own = CE_SDO_TOOTH;
     /* an unfinished open or write goes on until it is done, then the file is closed: the
        fs is never given two operations at once, and ownership ends with the close */
     if (t->st == 1) {

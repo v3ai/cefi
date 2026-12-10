@@ -18,8 +18,9 @@
  * operations is unfinished, and answers CE_FS_BUSY (1) while it is: call again with the
  * same arguments. CE_FS_ESTATE means the card is not mounted for the ECU (or is being
  * left: the writers' close functions still work then, and a write that was begun may be
- * finished, see ce_sdm_take). Use one log object (ce_sdw_log, or a ce_sdw_tooth) at a
- * time: the file system is owned per client class, not per object.
+ * finished, see ce_sdm_take). The file system is owned per client class: use one
+ * ce_sdw_log at a time (the tooth writer is CE_SDO_TOOTH, so it may run beside one).
+ * ce_sdw_log_close finishes an unfinished open or write first, then closes.
  */
 #ifndef CE_SDW_H
 #define CE_SDW_H
@@ -41,6 +42,10 @@ const char *ce_sdw_ext(int logger_mode);
 /* ---- a log file */
 typedef struct ce_sdw_log {
     int st, mode, is_open, rc;
+    int own;                    /* the file system client id; 0 = CE_SDO_LOG (the tooth writer sets its own) */
+    int wbusy;                  /* a write answered CE_FS_BUSY: wp/wn say which */
+    const unsigned char *wp;
+    p_u32 wn;
     p_s32 index;                /* the number of the file */
     p_u32 got, since_sync, gen;
     ce_fs_file file;            /* the index file is read and written through s->jfile */

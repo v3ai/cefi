@@ -71,6 +71,7 @@ P_BEGIN_DECLS
 #define CE_SDO_DTC    2          /* the DTC freeze frame writer */
 #define CE_SDO_STORE  3          /* tune backup (storage_sd) */
 #define CE_SDO_WBO    4          /* wideband update from a file */
+#define CE_SDO_TOOTH  6          /* the tooth log writer */
 #define CE_SDO_USER   5          /* anything else */
 #define CE_SDO_MGR    8          /* the manager's own jobs */
 
@@ -102,7 +103,7 @@ typedef struct ce_sdm_hw {
     /* the writers close their files (ce_sdw_log_close, ce_sdw_tooth_stop, which work while
        the card is being left) and finish what they have going: 0 all closed and nothing
        going on, CE_FAT_BUSY (called again every pass, for at most CE_SDM_FREE_MS for an
-       owner that is not done), <0 a file could not be closed (the manager then stops, as
+       owner that is not done: after that the leave counts as failed, like rusEFI's FR_TIMEOUT from f_close), <0 a file could not be closed (the manager then stops, as
        rusEFI does after sdLoggerFinalizationError). It must not return 0 while a writer
        is in the middle of an operation. */
     int (*ecu_leave)(void *ctx);
