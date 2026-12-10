@@ -9,7 +9,10 @@ rusEFI's `hw_layer/adc` structure without the RTOS and the driver classes:
 - **Channel numbering** (`CE_ADC_*`, rusEFI `adc_channel_e`) and the **STM32 pin/channel map**
   (`ce_adc_stm32_index`, `_channel_at`, `_pin`, `_from_pin`): positions in the sequence of
   ADC1/2/3, the ADC3-only PF pins, pin to channel and back.
-- **Slow sample buffer** reader (`ce_adc_slow_read`), **completion callbacks**, the **shared
+- **Slow sample buffer** reader (`ce_adc_slow_read`) and **slow averaging**
+  (`ce_adc_slow_average`, rusEFI `readBatch`: `CE_ADC_SLOW_OVERSAMPLE` = 8 DMA rows of
+  16 or 32 channels averaged, sum / 8 truncated; not yet wired into the engine, which goes
+  with the page-2 integration), **completion callbacks**, the **shared
   sampler** (a slow DMA batch that a real-time consumer, the knock window, may preempt),
   the **off-chip ADC registry** (`ce_adc_off`: eight channels, chips are a read callback).
 - **Voltages** (`ce_adc_hub`, `ce_adc_raw_volts`, `ce_adc_scaled_volts`): `adcVcc`, the
@@ -35,9 +38,19 @@ channel in hardware (both edges, CCxP and CCxNP) instead of by the EXTI interrup
 free channels; TIM2 channels 1 and 2 are the output queue and the aux PWM and are never
 given out. The timestamp is `now - ((TIMx_CNT - CCR) mod 2^bits)` with `now` (TIM2) and
 `TIMx_CNT` read together, so the capture timer need not be in phase with TIM2 and 16-bit
-timers work as long as the interrupt is served within 65 ms. rusEFI at 4185dc5 has no ICU
-trigger input, only EXTI, ADC and comparator; the F407 Discovery enables it, Proteus could
-(PC6 is TIM3_CH1, PE11 TIM1_CH2). The level is the pin's at interrupt time, as on EXTI.
+timers work as long as the interrupt is served within about 32 ms: an age above half the
+counter range (`width_mask / 2`) cannot be told from a counter that wrapped the other way and
+is counted as 0 (`ce_icu_stamp`). rusEFI at 4185dc5 has no ICU trigger input, only EXTI, ADC
+and comparator. No board enables it today; the f407-discovery is the intended first hardware
+target, and Proteus could (PC6 is TIM3_CH1, PE11 TIM1_CH2). The level is the pin's at
+interrupt time, as on EXTI.
+
+Ordering: the order of the timestamps reaching the engine, and the cam-first tie rule, are
+guaranteed only when both inputs are captured by the same timer. With one input on EXTI, or
+with both on capture but on different timers (each has its own interrupt, e.g. TIM3 and
+TIM1_CC for the Proteus pins, and at equal priority the NVIC serves TIM1_CC first), a cam
+stamp can reach the engine before an older crank stamp. Pick pins on one timer where the
+board allows.
 
 ## Real-time clock (`ce_rtc.c`, `hwx.c`)
 `hw_rtc_init/get/set` on the RTC (STM32F4) or ERTC (AT32F435) with the LSI/LICK as source
@@ -57,7 +70,9 @@ reports as "not set".
 as rusEFI's `BOR_Set(BOR_Level_1)` does; by default cefi leaves the option bytes alone. `CE_SYS_WRP_REMOVE`
 (TunerStudio `Z` `CE_CMD_SYS` 16, engine stopped) is rusEFI's `remove_wrp`. Only byte 0 of
 `FLASH_OPTCR` (BOR) or the nWRP halfwords are written, as ST's HAL does, so RDP is never
-touched. The new level is active after the next reset.
+touched. The new level is active after the next reset. Programming runs with the watchdog
+stretched to 8 s (`hw_wdg_long`), as the tune sector erase does. Deviation: rusEFI always sets
+BOR level 1, cefi only when the board asks. None of it is tested on hardware.
 
 ## Tune fields these would use
 None are in the tune yet (`ce_cfg.h` is full); the library settings and rusEFI's field

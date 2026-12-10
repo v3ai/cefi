@@ -57,6 +57,10 @@ int ce_adc_hw_input(int ch);
 /* One logical channel from a port's slow sample buffer; -1 for a channel the port does
    not sample (index is the channel minus CE_ADC_0, so NONE gives -1). */
 int ce_adc_slow_read(const volatile p_u16 *samples, size_t count, int index);
+/* readBatch (stm32_adc_v2.cpp): average depth rows of channels DMA samples into out[channel],
+   sum / depth truncated. rusEFI: SLOW_ADC_OVERSAMPLE 8 rows of 16 channels (32 with the mux). */
+#define CE_ADC_SLOW_OVERSAMPLE 8
+void ce_adc_slow_average(const volatile p_u16 *dma, unsigned channels, unsigned depth, p_u16 *out);
 
 /* ---- completion callbacks (adc_callback_utils.h) ---- */
 /* A circular conversion calls back at half and at full; only the full one counts. A linear
@@ -85,7 +89,11 @@ void   ce_adc_shared_cancel(ce_adc_shared *s);   /* preempted: keeps the last co
 void   ce_adc_shared_fail(ce_adc_shared *s);     /* error: the cache is invalid until the next batch */
 /* the DMA buffer is depth rows of channels samples; ignored unless a batch is active */
 void   ce_adc_shared_complete(ce_adc_shared *s, const volatile p_u16 *samples, p_u32 now);
-/* the batch average of a channel, -1 if none, too old (age >= max_age) or from the future */
+/* the batch average of a channel, -1 if none, too old (age >= max_age) or from the future.
+   Time is a wrapping 32-bit tick count (rusEFI uses int64): ages are taken modulo 2^32, so a
+   stale batch looks fresh again after 2^32 ticks. The caller must therefore count in ms
+   (wraps after 49 days, far beyond any knock hold-off) and not in 1 us ticks (71 minutes), or
+   call ce_adc_shared_fail on every timeout so that the cache is invalid by then. */
 int    ce_adc_shared_read(const ce_adc_shared *s, unsigned channel, p_u32 now, p_u32 max_age);
 
 /* ---- off-chip ADC registry (adc_offchip.h) ---- */

@@ -27,6 +27,7 @@ void     hw_drivers(int on);           /* the low-side drivers' shared enable */
 void     hw_leds(int run, int comm, int warn, int err);
 void     hw_wdg_start(void);
 void     hw_wdg_feed(void);
+void     hw_wdg_long(int on);                 /* 8 s watchdog period (1) or the normal 250 ms (0), around flash option-byte programming */
 /* periph.c */
 #include "ce_can.h"
 void     hw_periph_init(void);

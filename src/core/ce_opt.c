@@ -5,7 +5,7 @@
  * (stm32f4xx_hal_flash_ex.c) as rusEFI uses it, at 4185dc5, (C) rusEFI contributors,
  * GPL v3.
  * Changes: the HAL calls (HAL_FLASHEx_OBGetConfig, OBProgram) become arithmetic on the
- * OPTCR value; the programming sequence itself is src/plat/stm32f4/opt.c. rusEFI's
+ * OPTCR value; the programming sequence itself is src/plat/stm32f4/hwx.c. rusEFI's
  * AT32 port has BOR_Get/BOR_Set as stubs (at32_common.cpp: "TODO: Artery"), so there is
  * nothing to carry over for the AT32 boards. */
 #include "ce_opt.h"

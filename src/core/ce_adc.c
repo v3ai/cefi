@@ -140,6 +140,21 @@ int ce_adc_slow_read(const volatile p_u16 *samples, size_t count, int index)
     return (int)samples[index];
 }
 
+/* Translated from rusEFI stm32_adc_v2.cpp readBatch() (the averaging loop) at 4185dc5,
+ * (C) rusEFI contributors, GPL v3. Deviation: sizes are arguments instead of the globals
+ * adcChannelCount and SLOW_ADC_OVERSAMPLE; depth 0 yields zeros instead of dividing by 0. */
+void ce_adc_slow_average(const volatile p_u16 *dma, unsigned channels, unsigned depth, p_u16 *out)
+{
+    unsigned i, j;
+
+    for (i = 0; i < channels; i++) {
+        p_u32 sum = 0u;
+        for (j = 0; j < depth; j++)
+            sum += dma[j * channels + i];
+        out[i] = depth ? (p_u16)(sum / depth) : (p_u16)0;
+    }
+}
+
 /* ---- callbacks ---- */
 p_bool ce_adc_cb_process(p_bool circular, p_bool (*is_complete)(void *ctx), void *ctx)
 {

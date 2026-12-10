@@ -535,6 +535,39 @@ static void t_mcu(void)
     FNEAR(ce_adc_mcu_vref(&m), 1.21f * 4095.0f / 3000.0f, 1e-3f);
 }
 
+/* ---- slow averaging (readBatch): 8 rows of 16 channels ---- */
+static void t_slow_avg(void)
+{
+    volatile p_u16 dma[CE_ADC_SLOW_OVERSAMPLE * 16];
+    p_u16 out[16];
+    unsigned i, j;
+
+    for (j = 0; j < CE_ADC_SLOW_OVERSAMPLE; j++) {
+        for (i = 0; i < 16u; i++)
+            dma[j * 16u + i] = (p_u16)(i * 100u + j);
+        dma[j * 16u + 0u] = (j == 0u) ? 1u : 0u;   /* sum 1 / 8 truncates to 0 */
+        dma[j * 16u + 15u] = 4095u;                /* 8 * 4095 = 32760 does not overflow */
+    }
+    dma[1u * 16u + 1u] = 107u;                     /* channel 1: 100,107,102,103,...,107 */
+    ce_adc_slow_average(dma, 16u, CE_ADC_SLOW_OVERSAMPLE, out);
+    EQ(out[0], 0);
+    /* channel 1: 100 + 107 + 102 + 103 + 104 + 105 + 106 + 107 = 834; 834 / 8 = 104.25 */
+    EQ(out[1], 104);
+    /* channel i: 800 i + 28 over 8 rows = 100 i + 3 (3.5 truncated) */
+    EQ(out[2], 203);
+    EQ(out[9], 903);
+    EQ(out[14], 1403);
+    EQ(out[15], 4095);
+    /* depth 1 is the first row itself, depth 0 gives zeros */
+    ce_adc_slow_average(dma, 16u, 1u, out);
+    EQ(out[1], 100);
+    EQ(out[14], 1400);
+    ce_adc_slow_average(dma, 4u, 0u, out);
+    EQ(out[3], 0);
+    for (i = 0; i < 4u; i++)
+        t_mix_u32((p_u32)out[i]);
+}
+
 void test_adc(void)
 {
     t_callbacks();
@@ -545,4 +578,5 @@ void test_adc(void)
     t_biquad();
     t_subs();
     t_mcu();
+    t_slow_avg();
 }

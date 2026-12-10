@@ -347,7 +347,10 @@ void hw_trigger_start(void)
        and the pin has a timer channel; the others on EXTI. Note: when only one of the two
        is on capture, an EXTI edge is stamped with 'now' in its handler and can reach the
        engine before an older capture of the other input; the order of the timestamps and
-       the 'cam first' tie rule are only guaranteed when both share one timer. */
+       the 'cam first' tie rule are only guaranteed when both share one timer. The same holds
+       with both on capture but on different timers (e.g. PC6 on TIM3 and PE11 on TIM1_CC):
+       each timer has its own interrupt and at equal priority the NVIC may serve the newer
+       stamp first. */
     a = hw_icu_enable(0, p_crank.port, p_crank.bit) ? 0u : exti_route(p_crank, 1, 0);
     b = hw_icu_enable(1, p_cam.port, p_cam.bit) ? 0u : exti_route(p_cam, 1, a);
     c = exti_route(p_vss, 0, a | b);

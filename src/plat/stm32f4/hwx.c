@@ -207,8 +207,13 @@ static int opt_unlock(void)
    BSY is set, which is why this is done only with the engine stopped */
 static int opt_commit(void)
 {
+    int ok;
+
+    hw_wdg_long(1);                                /* programming time is unspecified */
     FLASH_OPTCR |= CE_OPT_OPTSTRT;
-    if (!flash_idle())
+    ok = flash_idle();
+    hw_wdg_long(0);
+    if (!ok)
         return 0;
     FLASH_OPTCR |= CE_OPT_OPTLOCK;
     return 1;

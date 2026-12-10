@@ -134,7 +134,9 @@ void hw_init(void)
             ADC1_SQR1 |= ch << (5u * (i - 12u));
     }
 #if BOARD_ADC_MCU
-    /* the temperature sensor needs 10 us of sampling: 480 cycles on IN16/17/18 (22.9 us at
+    /* Deviation from rusEFI stm32_adc_v2.cpp: its aux group always samples IN16 at 144 cycles.
+       The F42x/F43x have the sensor on IN18 (RM0090) and the sensor needs at least 10 us of
+       sampling, so cefi uses 480 cycles on IN16/17/18 (22.9 us at
        21 MHz); TSVREFE switches the sensor and the reference on. VBAT is not scanned: on the
        F42x/F43x it shares IN18 with the temperature sensor. */
     ADC1_SMPR1 |= (7u << 18) | (7u << 21) | (7u << 24);
@@ -363,7 +365,10 @@ void hw_trigger_start(void)
        and the pin has a timer channel; the others on EXTI. Note: when only one of the two
        is on capture, an EXTI edge is stamped with 'now' in its handler and can reach the
        engine before an older capture of the other input; the order of the timestamps and
-       the 'cam first' tie rule are only guaranteed when both share one timer. */
+       the 'cam first' tie rule are only guaranteed when both share one timer. The same holds
+       with both on capture but on different timers (e.g. PC6 on TIM3 and PE11 on TIM1_CC):
+       each timer has its own interrupt and at equal priority the NVIC may serve the newer
+       stamp first. */
     a = hw_icu_enable(0, p_crank.port, p_crank.bit) ? 0u : exti_route(p_crank, 1, 0);
     b = hw_icu_enable(1, p_cam.port, p_cam.bit) ? 0u : exti_route(p_cam, 1, a);
     c = exti_route(p_vss, 0, a | b);
@@ -407,6 +412,18 @@ void hw_wdg_start(void)
 {
     IWDG_KR = 0xCCCCu;
     wdg_set(3u, 250u);                             /* /32 -> 1 kHz, 250 ms */
+}
+
+/* Option-byte programming has no specified duration on the F4 (the HAL waits up to 50 s). A
+   watchdog reset in the middle could leave the RDP byte invalid (read as level 1, and going
+   back to level 0 mass-erases the flash), so stretch the period to 8 s around it, like the
+   tune sector erase does. Harmless before hw_wdg_start (the counter is not running then). */
+void hw_wdg_long(int on)
+{
+    if (on)
+        wdg_set(6u, 1000u);                        /* /256 -> 125 Hz, 8 s */
+    else
+        wdg_set(3u, 250u);
 }
 
 void hw_wdg_feed(void)
