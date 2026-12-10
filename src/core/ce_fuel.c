@@ -477,6 +477,12 @@ static float flow_gs(const ce_cfg *c)
     return (float)c->inj_flow * (float)c->fuel_density / 60000.0f;
 }
 
+/* the engine cycle in use, cdeg (CE_CYCLE, or one turn on a two-stroke rusEFI shape) */
+static p_s32 fx_cyc(const ce_engine *e)
+{
+    return e->trig.type == CE_TRIG_RUSEFI && e->trig.rf.ok ? e->trig.rf.cyc : CE_CYCLE;
+}
+
 p_s32 ce_fx_wall(ce_engine *e, p_s32 fuel_us)
 {
     const ce_cfg *c = e->cfg;
@@ -484,7 +490,9 @@ p_s32 ce_fx_wall(ce_engine *e, p_s32 fuel_us)
     float fl = flow_gs(c), desired, cmd;
 
     /* WallFuelController::onFastCallback */
-    f->ww_on = ce_fx_wall_params(c, e->next.cranking, (float)e->rpm, !(e->status & CE_ST_CLT_FAIL),
+    /* two-stroke: the engine cycle is one turn, so the wall wetting time constant is
+       against 60 / rpm (rusEFI getEngineCycleDuration): the same formula at twice the rpm */
+    f->ww_on = ce_fx_wall_params(c, e->next.cranking, (float)e->rpm * (float)(CE_CYCLE / fx_cyc(e)), !(e->status & CE_ST_CLT_FAIL),
                                  (float)e->clt10 / 10.0f, !(e->status & CE_ST_MAP_FAIL),
                                  (float)e->map10 / 10.0f, &f->ww_alpha, &f->ww_beta);
     desired = (float)fuel_us * fl / 1000000.0f;          /* us at the reference flow -> g */
@@ -637,6 +645,8 @@ void ce_fx_cycle(ce_engine *e, p_u32 dt_ms, int fuel_cut, int dfco)
     const ce_cfg *c = e->cfg;
     ce_fuelst *f = &e->fx;
     int ncyl = c->cylinders ? c->cylinders : 4, n;
+    int two = fx_cyc(e) != CE_CYCLE;     /* two-stroke: a cycle is one turn */
+    p_u32 cyc_ms = two ? 60000u : 120000u;
     float per_cyl;
 
     if (e->key_on)
@@ -655,14 +665,14 @@ void ce_fx_cycle(ce_engine *e, p_u32 dt_ms, int fuel_cut, int dfco)
         dt_ms = 1000u;
     f->cyc_acc += e->rpm * dt_ms;
     n = 0;
-    while (f->cyc_acc >= 120000u) {
-        f->cyc_acc -= 120000u;
+    while (f->cyc_acc >= cyc_ms) {
+        f->cyc_acc -= cyc_ms;
         n++;
     }
     if (e->next.cranking) {
-        /* cefi cranks in batch: the cranking pulse twice per cycle; mass at the
+        /* cefi cranks in batch: the cranking pulse twice per cycle (once on a two-stroke); mass at the
            reference flow */
-        per_cyl = 2.0f * (float)f->crank_us * flow_gs(c) / 1000000.0f;
+        per_cyl = (two ? 1.0f : 2.0f) * (float)f->crank_us * flow_gs(c) / 1000000.0f;
     } else if (dfco) {
         per_cyl = 0.0f;                  /* rusEFI: the decel cut injects zero mass */
     } else {
@@ -670,7 +680,7 @@ void ce_fx_cycle(ce_engine *e, p_u32 dt_ms, int fuel_cut, int dfco)
     }
     f->cycle_g = fuel_cut && !dfco ? 0.0f : per_cyl * (float)ncyl;
     /* the fuel rate (rusEFI: grams of the last event / time since the one before) */
-    f->trip.rate = f->cycle_g * (float)e->rpm / 120.0f;
+    f->trip.rate = f->cycle_g * (float)e->rpm / (two ? 60.0f : 120.0f);
     for (; n > 0; n--) {
         if (fuel_cut && !dfco)
             continue;                    /* limp cuts: no injection event at all */

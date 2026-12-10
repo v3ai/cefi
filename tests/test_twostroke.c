@@ -16,6 +16,7 @@
 #include "ce_trigrf.h"
 #include "ce_tt.h"
 #include "ce_fmath.h"
+#include "ce_temu.h"
 
 /* ---------------------------------------------------------------- decoder level */
 
@@ -467,6 +468,20 @@ static void engine_two_stroke(void)
     sim_init(s, CE_TT_ARCTIC_CAT, 0, 0, 2, "12");
     CHECK(ce_cfg_check(&s->c) != 0);
     CHECK(ce_cfg_check_tsk(&s->c, &k) == 0);
+    /* two-stroke applies to rusEFI trigger shapes only: another trigger type, wasted
+       spark and batch / simultaneous injection are refused, not run as a four-stroke */
+    sim_init(s, CE_TT_TOOTHED_WHEEL_36_1, 0, 0, 2, "12");
+    s->c.trigger_type = CE_TRIG_WHEEL;
+    CHECK(ce_cfg_check_tsk(&s->c, &k) != 0);
+    sim_init(s, CE_TT_TOOTHED_WHEEL_36_1, 0, 0, 2, "12");
+    CHECK(ce_cfg_check_tsk(&s->c, &k) == 0);
+    s->c.ign_mode = CE_IGN_WASTED;
+    CHECK(ce_cfg_check_tsk(&s->c, &k) != 0);
+    s->c.ign_mode = CE_IGN_COP;
+    s->c.inj_mode = CE_INJ_BATCH;
+    CHECK(ce_cfg_check_tsk(&s->c, &k) != 0);
+    s->c.inj_mode = CE_INJ_SIMUL;
+    CHECK(ce_cfg_check_tsk(&s->c, &k) != 0);
 
     /* Arctic Cat (rusEFI trigger_misc.cpp configureArcticCat), twin, 4500 rpm */
     sim_init(s, CE_TT_ARCTIC_CAT, 0, -1500L, 2, "12");
@@ -530,6 +545,18 @@ static void engine_no_sync(void)
     EQ(accepted, 3);                     /* SOHC 4, Toyota 3 tooth, 2JZ simulation */
     EQ(ran, 3);
 
+    /* a custom 4-0 wheel (no missing tooth: no sync tooth at all) runs at half sync at
+       crank speed without a cam: the tooth is a guess, only the turn is known */
+    sim_init(s, CE_TT_TOOTHED_WHEEL, 0, 0, 4, "1342");
+    s->c.trig_rf_teeth = 4;
+    s->c.trig_rf_skip = 0;
+    CHECK(ce_cfg_check(&s->c) != 0);
+    if (sim_start(s, &k, 0, 3000u)) {
+        play(s, s->npat * 10);
+        CHECK(s->e.trig.sync != CE_SYNC_NONE);
+        NEAR((long)ce_trig_rpm(&s->e.trig), 3000L, 40L);
+    }
+
     /* Mazda SOHC 4 started on its third edge: the decoder takes that edge as event 0, so
        every spark and squirt is two edges' angle (180 deg) later than the tune asks for,
        as in rusEFI; the tune's trigger offset is how a user puts that right */
@@ -549,6 +576,27 @@ static void engine_no_sync(void)
     CHECK(ce_trigrf_check_tsk(CE_TT_TOOTHED_WHEEL, 0, 4, 0, 4, 0, &k) == 0);
 }
 
+/* the trigger emulator on a two-stroke shape: the crank waveform's cycle is one turn
+   (rpm multiplier 1), so 3000 rpm is a 20 ms period; a four-stroke cam shape is 40 ms */
+static void temu_two_stroke(void)
+{
+    static ce_trig T;
+    static ce_temu M;
+    ce_tsk_cfg k;
+
+    ce_tsk_defaults(&k);
+    k.two_stroke = 1;
+    EQ(ce_trig_rusefi_tsk(&T, CE_TT_TOOTHED_WHEEL_36_1, 0, 0, 0, &k), 0);
+    ce_temu_init_trig(&M, &T);
+    EQ(ce_temu_set_rpm(&M, 3000, 5000000UL), 0);
+    NEAR((long)M.ch[0].period_us, 20000L, 2L);
+    ce_tsk_defaults(&k);
+    EQ(ce_trig_rusefi_tsk(&T, CE_TT_TOOTHED_WHEEL_36_1, 1, 0, 0, &k), 0);
+    ce_temu_init_trig(&M, &T);
+    EQ(ce_temu_set_rpm(&M, 3000, 5000000UL), 0);
+    NEAR((long)M.ch[0].period_us, 40000L, 2L);
+}
+
 void test_twostroke(void)
 {
     rpm_multiplier();
@@ -556,4 +604,5 @@ void test_twostroke(void)
     symmetrical();
     engine_two_stroke();
     engine_no_sync();
+    temu_two_stroke();
 }

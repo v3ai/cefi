@@ -302,6 +302,10 @@ const char *ce_cfg_check_tsk(const ce_cfg *c, const ce_tsk_cfg *tsk)
         return why;
     if (c->trigger_type > CE_TRIG_RUSEFI)
         return "unknown trigger type";
+    if (tsk->two_stroke && c->trigger_type != CE_TRIG_RUSEFI)
+        return "a two-stroke engine needs a rusEFI trigger shape";
+    if (tsk->two_stroke && (c->ign_mode == CE_IGN_WASTED || c->inj_mode != CE_INJ_SEQ))
+        return "a two-stroke engine needs coil on plug (or one coil) ignition and sequential injection";
     if (c->trigger_type == CE_TRIG_RUSEFI) {
         const char *m;
         ce_tcam_cfg k;

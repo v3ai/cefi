@@ -65,8 +65,10 @@
  *     several edges per cycle: shapeWithoutTdc shapes such as Mazda SOHC 4, Toyota 3
  *     tooth), and the simulation-only 2JZ shape. The decoder takes the first edge it
  *     sees as the shape's event 0, as rusEFI does, so the position is right only if
- *     that edge is the shape's own first one (or a cam phase moves it: crank-speed
- *     shapes); always refused: shapes that repeat within a crank turn when the tune has
+ *     that edge is the shape's own first one. A crank-speed shape of this kind runs at
+ *     half sync WITHOUT a cam, on a guessed tooth (off by any multiple of 360 / teeth
+ *     for an N-0 wheel); a cam only resolves the turn (which 360), not the tooth: that
+ *     risk is the opt-in of allow_no_sync. Always refused: shapes that repeat within a crank turn when the tune has
  *     no cam input on cam input 1 that syncs the engine;
  *   - rusEFI's board hooks, trigger debounce and noise filter (all off by default),
  *     the tooth logger, the wave chart and the TDC mark are left out.

@@ -9,7 +9,7 @@
 
 /* Cylinders are indexed 0..n-1 (cylinder 1 is index 0). Injector and coil channel k
    belong to cylinder k; the platform maps channels to pins. The firing order gives
-   each cylinder's compression TDC: the i-th cylinder to fire is at i * 720 / n
+   each cylinder's compression TDC: the i-th cylinder to fire is at i * cycle / n
    degrees after cylinder 1's (even fire). */
 
 #define CE_X_OCHFIELD(name, type, off, u, sc, dg) { #name, #type, off, u, sc, dg },
@@ -768,7 +768,7 @@ static p_u32 trim_pw(p_u32 base, p_s32 trim10, p_u32 dead, p_u32 cap)
     return pw < cap ? pw : cap;
 }
 
-/* Ignition. Coil on plug: each cylinder's coil once per cycle (needs 720-degree sync).
+/* Ignition. Coil on plug: each cylinder's coil once per cycle (needs the full engine cycle sync: 720, or 360 on a two-stroke).
    Wasted spark: the coil of the cylinder that fires first in each pair 360 degrees
    apart, once per turn, at the most retarded trim of the pair. One coil (distributor):
    coil 1 at every cylinder's TDC. */
@@ -780,8 +780,9 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
     p_s32 evp, a, trim, dwa = us_ang(g->dwell_us, sc), dwm, cyc = ecyc(e);
 
     /* two-stroke: the cycle is one crank turn, so each cylinder's own coil fires once per
-       turn: coil on plug whatever the mode (no pairs 360 degrees apart to waste a spark
-       on; rusEFI: useOddFireWastedSpark is off on a two-stroke) */
+       turn: coil on plug. ce_cfg_check_tsk refuses wasted spark (rusEFI shares a coil
+       between cylinders n/2 apart; cefi's wiring has no such pairs), batch and simultaneous
+       injection on a two-stroke, so only the distributor mode differs here */
     if (cyc != CE_CYCLE && mode != CE_IGN_SINGLE)
         mode = CE_IGN_COP;
     if (mode == CE_IGN_COP && !full)
@@ -830,7 +831,7 @@ static void schedule(ce_engine *e)
 
     schedule_spark(e, full, win, t0, sc);
 
-    /* knock windows, per cylinder (needs the 720-degree position) */
+    /* knock windows, per cylinder (needs the engine cycle position: 720, or 360 on a two-stroke) */
     if (g->knock && full) {
         a = ce_wrap(t->angle, cyc);
         for (c = 0; c < n; c++)
