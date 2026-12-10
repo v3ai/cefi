@@ -17,6 +17,12 @@ void ce_kick_init(ce_kick *k, const ce_kick_cfg *c)
     k->fire_t = 0u;
 }
 
+void ce_kick_reset(ce_kick *k)
+{
+    k->pending = P_FALSE;
+    k->fire_t = 0u;
+}
+
 p_bool ce_kick_suppress_spark(const ce_kick_cfg *c, p_u32 rpm)
 {
     return c->enabled && rpm < c->max_rpm;
@@ -25,7 +31,8 @@ p_bool ce_kick_suppress_spark(const ce_kick_cfg *c, p_u32 rpm)
 unsigned ce_kick_edge(ce_kick *k, ce_queue *q, int level, p_u32 rpm, p_bool ign_enabled,
                       p_bool spark_allowed, p_u32 dwell_us, p_u32 now)
 {
-    if (k->pending && !ce_time_before(now, k->fire_t))
+    /* strictly after: at now == fire_t the release may still be in the queue */
+    if (k->pending && ce_time_before(k->fire_t, now))
         k->pending = P_FALSE;             /* the release time has passed */
     if (!k->cfg.enabled || !ign_enabled)
         return 0u;

@@ -41,6 +41,11 @@ typedef struct ce_kick {
 void ce_kick_defaults(ce_kick_cfg *c);
 void ce_kick_init(ce_kick *k, const ce_kick_cfg *c);
 
+/* Forget a pending release. MUST be called whenever the action queue is flushed (engine
+   stall, ce_q_init): else the next mark before fire_t charges the coils with no release
+   queued. */
+void ce_kick_reset(ce_kick *k);
+
 /* LimpManager: normal spark scheduling is cut while kick-start mode is active */
 p_bool ce_kick_suppress_spark(const ce_kick_cfg *c, p_u32 rpm);
 

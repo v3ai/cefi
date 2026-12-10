@@ -110,9 +110,11 @@ static void test_noiseless(void)
     nl_cycle(n, 2, 1000, -1, 0, 0, 0);
     EQ(n->t.rf.d.total_errors, 0);
     EQ(n->t.rf.d.index, 0);
-    /* 60 s / (1000 us * 60 teeth) = 1000 rpm. rusEFI: exact; cefi measures the speed
-       over about 90 degrees of decoded events, so allow a rounding */
-    NEAR(ce_trig_rpm(&n->t), 1000, 1);
+    /* the one edge the filter drops with no noise at all: a fall (rusEFI logs it at
+       234000 us); same in cefi */
+    EQ(n->t.nf.drops, 1);
+    /* 60 s / (1000 us * 60 teeth) = 1000 rpm, exact as rusEFI's ASSERT_EQ 1000 */
+    EQ(ce_trig_rpm(&n->t), 1000);
 
     /* noise1 - 1 spike in the middle of the 2nd rising pulse */
     nl_cycle(n, 2, 1000, 2, 10, 500, 1);
@@ -461,6 +463,24 @@ static void test_kickstart(void)
     kk_move(x, 2100u);
     EQ(x->coil[0], 0);
     EQ(x->q.n, 0);
+
+    /* cefi only: the queue is flushed (stall) while a release is pending. Without a
+       reset the next mark would charge with no release queued; ce_kick_reset fixes it. */
+    kk_start(x, P_TRUE);
+    kk_rise(x, 0u, P_TRUE, P_TRUE, 3000u);
+    ce_q_init(&x->q);
+    ce_kick_reset(&x->k);
+    x->coil[0] = 0;
+    x->coil[1] = 0;
+    kk_move(x, 1000u);
+    kk_rise(x, 0u, P_TRUE, P_TRUE, 3000u);
+    EQ(x->coil[0], 1);
+    EQ(x->q.n, 2);
+    /* an edge exactly at the release time: the release is still queued, no re-charge
+       that the stale release would cut at once */
+    x->now += 3000u;                  /* not popped yet */
+    kk_rise(x, 0u, P_TRUE, P_TRUE, 3000u);
+    EQ(x->q.n, 2);
 }
 
 /* ------------------------------------------------ trigger/test_override_gaps.cpp */
@@ -496,6 +516,8 @@ static void test_override_gaps(void)
         d.trigger_type = CE_TT_VVT_SUBARU_7_WITHOUT_6;
         (void)ce_tdec_find_sync(&d, &s);
         CHECK(!s.def_error);
+        /* 6: confirmed against rusEFI (probe of triggerShapeSynchPointIndex on this
+           override in the unit test harness gives 6); rusEFI's own test does not assert it */
         EQ(s.sync_index, 6);
         /* a gap window that never matches is a definition error */
         ce_tw_reset(&s);
@@ -555,8 +577,7 @@ static void st_fire(p_u32 *now, int rise, p_u32 delay_ms)
    isFasterEngineSpinUpEnabled, TT_TOOTHED_WHEEL_60_2 (cam mode in TEST_ENGINE); after a
    start-up delay, 30 teeth of 1 ms rise / 1 ms fall, then the rise after the missing
    teeth 5 ms later: 1000 rpm at once (instant rpm), and still after 30 more teeth.
-   Deviation: cefi's speed is the time of about 90 degrees of decoded events, equal to
-   rusEFI's within the tooth rounding. */
+   Deviation: no instant rpm before the decoder is synced (see the DEVIATION below). */
 static void spin_60_2(p_u32 delay_ms)
 {
     p_u32 now = 1000000UL;
@@ -579,7 +600,7 @@ static void spin_60_2(p_u32 delay_ms)
         st_fire(&now, 1, 1u);
         st_fire(&now, 0, 1u);
     }
-    NEAR(ce_trig_rpm(&ST), 1000, 20);
+    EQ(ce_trig_rpm(&ST), 1000);
     t_mix_u32(ce_trig_rpm(&ST));
 }
 
@@ -592,19 +613,26 @@ static void test_spinup(void)
     spin_60_2(100u);
     spin_60_2(1000u);
 
-    /* rusEFI scheduler.dwellIssue796: TT_HALF_MOON, rise and fall 600 ms apart: 100 rpm
-       after four events (a 720 degree cycle of 1200 ms); then a rise at 601 ms and a fall
-       at 600 ms (integer rpm 100 with oneDegreeUs * 180 = 300250) */
+    /* rusEFI scheduler.dwellIssue796: TT_HALF_MOON, rise and fall 600 ms apart, four
+       pairs: oneDegreeUs * 180 == 300000 +-1; in
+       cefi terms rev_us (one revolution) = 600000, identical to rusEFI's 300000 * 2;
+       rpm 100 exactly. */
     ce_trig_init(&ST, CE_TRIG_RUSEFI, 0, 0, 0, 0);
     CHECK(ce_trig_rusefi(&ST, CE_TT_HALF_MOON, 1, 0, 0) == 0);
     for (i = 0; i < 4; i++) {
         st_fire(&now, 1, 600u);
         st_fire(&now, 0, 600u);
     }
-    NEAR(ce_trig_rpm(&ST), 100, 1);
+    EQ(ST.rev_us, 600000);
+    EQ(ce_trig_rpm(&ST), 100);
     st_fire(&now, 1, 601u);
     st_fire(&now, 0, 600u);
-    NEAR(ce_trig_rpm(&ST), 100, 1);
+    /* DEVIATION: rusEFI asserts oneDegreeUs * 180 == 300250 +-1 (600500 us per
+       revolution) here, the speed averaged over the 720 degree cycle (the point of issue
+       796). cefi takes the speed from the last 360 degree interval: 601000 us after the
+       rise, 600000 us after the fall. rpm is 100 in both, as rusEFI's EXPECT_EQ 100. */
+    EQ(ST.rev_us, 600000);
+    EQ(ce_trig_rpm(&ST), 100);
     t_mix_u32(ST.rev_us);
 }
 
