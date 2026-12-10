@@ -2,9 +2,9 @@
  * Translated from rusEFI firmware/controllers/bench_test.cpp (processCanEcuControl and its
  * helpers) at 4185dc5, (C) rusEFI contributors, GPL v3.
  * Deviations:
- *  - the frame must be a 29 bit id (as ce_bench_decode). Not a behaviour change: rusEFI
- *    compares CAN_EID(frame), which for a standard frame is the 11 bit id and can never equal
- *    0x77000C..0x770012, so a standard frame never matches there either; checking ext makes it explicit;
+ *  - the frame must be a 29 bit id (as ce_bench_decode). rusEFI compares
+ *    CAN_EID(frame) without checking IDE; for a standard frame that is the SID plus stale
+ *    union bits, which can only match by accident; cefi requires an extended frame;
  *  - the float is copied into its bits assuming IEEE binary32 with the byte order of the
  *    integers (implementation-defined representation; as ce_cfg.c; asserted for the size only);
  *  - the hash and the float are written byte by byte, little endian, as the Cortex-M4 holds

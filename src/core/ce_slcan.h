@@ -33,8 +33,9 @@ typedef struct ce_slcan_cfg {
                                                  the platform must set it equal to ce_cb_cfg.nbuses */
 } ce_slcan_cfg;
 
-/* rusEFI's defaults: include_bus on (engine_configuration.cpp), no transmit bus, nothing
-   shown (the bits default to 0), two buses. */
+/* rusEFI's defaults: include_bus on (engine_configuration.cpp), no transmit bus, listen_ours on
+   for every bus (setDefaultCanSettings, engine_configuration.cpp:345), read and
+   handle_injected off, two buses. */
 void ce_slcan_cfg_defaults(ce_slcan_cfg *c);
 
 typedef struct ce_slcan {

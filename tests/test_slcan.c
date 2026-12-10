@@ -168,12 +168,27 @@ static void test_session(void)
         ce_slcan_putc(&s, &c, 'X', resp, &txf);
     EQ(n, 62);
     EQ(ce_slcan_putc(&s, &c, '\r', resp, &txf), 0);
-    /* a NUL byte does not end the line early: it is stored as DEL, the line stays unknown */
+    /* a NUL byte does not end the line early: it is stored as DEL; 'V' DEL is still V */
     ce_slcan_init(&s);
     ce_slcan_putc(&s, &c, 'V', resp, &txf);
     EQ(ce_slcan_putc(&s, &c, 0, resp, &txf), 0);
     n = ce_slcan_putc(&s, &c, '\r', resp, &txf);
+    EQ(n, 6);
     t_mix_u32((p_u32)n);
+    /* NUL first: the line is DEL 'V', which no command accepts (a cut at NUL would be empty) */
+    ce_slcan_init(&s);
+    EQ(ce_slcan_putc(&s, &c, 0, resp, &txf), 0);
+    EQ(ce_slcan_putc(&s, &c, 'V', resp, &txf), 0);
+    n = ce_slcan_putc(&s, &c, '\r', resp, &txf);
+    t_mix_u32((p_u32)n);
+    /* a byte above 127 in the S argument */
+    ce_slcan_init(&s);
+    ce_slcan_putc(&s, &c, 'S', resp, &txf);
+    ce_slcan_putc(&s, &c, 200, resp, &txf);
+    ce_slcan_putc(&s, &c, '6', resp, &txf);
+    n = ce_slcan_putc(&s, &c, '\r', resp, &txf);
+    EQ(n, 1);
+    EQ(resp[0], '\a');
     /* extended and remote frames as shown on bus 2 (no timestamp) */
     c.include_bus = 1;
     ce_slcan_init(&s);
@@ -205,6 +220,13 @@ static void test_transmit(void)
     ce_slcan_cfg_defaults(&c);
     c.nbuses = 2;                        /* rusEFI's unit test build: EFI_CAN_BUS_COUNT == 2 */
     ce_slcan_init(&s);
+    /* PrefixDoesNotBypassClosedOrListenOnlyTerminal: a fresh, never opened sniffer rejects too */
+    c.tx_bus = 1;
+    for (p = 0; p < 4; p++) {
+        strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
+        strcpy(line, pre[p]); strcat(line, "T000001230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
+    }
+    c.tx_bus = 0;
     IS(&s, &c, "S6\r", "\r");
     IS(&s, &c, "O\r", "\r");
 
@@ -281,6 +303,7 @@ static void test_transmit(void)
     IS(&s, &c, "C\r", "\r");
     for (p = 0; p < 4; p++) {
         strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
+        strcpy(line, pre[p]); strcat(line, "T000001230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
     }
     /* InvalidIdentifiersLengthsAndRemoteFramesAreRejected */
     IS(&s, &c, "S6\r", "\r");
@@ -334,8 +357,13 @@ static void test_transmit(void)
     EQ(ce_slcan_putc(&s, &c, '\r', answer, &txf), 1);
     EQ(answer[0], '\r');
     /* which frames the platform shows */
+    ce_slcan_cfg_defaults(&c);
+    EQ(c.listen_ours[0], 1); EQ(c.listen_ours[1], 1); EQ(c.listen_ours[2], 1);
+    EQ(c.read[0], 0); EQ(c.read[1], 0); EQ(c.read[2], 0);
+    EQ(ce_slcan_wants(&c, 0, 1), 1);               /* rusEFI default: our own frames are shown */
     c.nbuses = 3;
     c.read[1] = 1;
+    c.listen_ours[0] = 0; c.listen_ours[1] = 0;
     c.listen_ours[2] = 1;
     EQ(ce_slcan_wants(&c, 1, 0), 1);
     EQ(ce_slcan_wants(&c, 1, 1), 0);

@@ -16,8 +16,9 @@
  *  - a line that overflows (62 characters without CR) is dropped as rusEFI's readLine does,
  *    and what follows starts a new line;
  *  - a byte outside 1..127 (not ASCII; storing it in a plain char would be implementation
- *    defined) is stored as DEL (127), which no command accepts, so the line is answered with
- *    a BELL (or ignored) at its CR; rusEFI stores the raw byte, which fails the same way;
+ *    defined) is stored as DEL (127). A DEL is rejected only where a command parses it (the
+ *    command character, the S/Z argument, transmit id/dlc/data: BELL or no answer); commands
+ *    that ignore trailing bytes (V, N, ...) answer normally, as in rusEFI, which stores the raw byte;
  *  - rusEFI's readLine drops a partial line after 100 ms without a character (chnGetTimeout);
  *    cefi has no clock: the platform calls ce_slcan_idle() after 100 ms of silence;
  *  - ce_slcan_line keeps up to 63 characters (snprintf into line[64] in rusEFI's test
@@ -34,7 +35,7 @@ void ce_slcan_cfg_defaults(ce_slcan_cfg *c)
     c->tx_bus = 0;                  /* CAN_BUS_NONE */
     for (i = 0; i < CE_CB_BUSES; i++) {
         c->read[i] = 0;
-        c->listen_ours[i] = 0;
+        c->listen_ours[i] = 1;          /* setDefaultCanSettings (engine_configuration.cpp:345): true */
         c->handle_injected[i] = 0;
     }
     c->nbuses = 2;
