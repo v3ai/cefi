@@ -57,9 +57,11 @@ static void sim_init(csim *s, int n, const char *order, int ign, int inj)
     memset(s->c.firing_order, 0, sizeof(s->c.firing_order));
     for (k = 0; k < n; k++)
         s->c.firing_order[k] = (p_u8)(order[k] - '0');
-    s->c.ign_mode = (p_u8)ign;
+    s->c.ign_mode = (p_u8)(ign == CE_IGN_TWO ? CE_IGN_WASTED : ign);    /* two coils is the library's mode, not the tune's */
     s->c.inj_mode = (p_u8)inj;
     ce_cyl_defaults(&s->y);
+    if (ign == CE_IGN_TWO)
+        s->y.ign_mode = CE_IGN_TWO;
     s->now = 1000000UL;
     s->next_slow = s->now;
     s->t_ang0 = s->now;
@@ -341,6 +343,34 @@ static void lib_odd(void)
     y.timing_offset[1] = 13.0f;
     CHECK(near_f(ce_cyl_angle_offset(&y, 2, 0, 0, 720.0f), -19.0f, 0.0001f));
     CHECK(near_f(ce_cyl_angle_offset(&y, 2, 1, 1, 720.0f), 373.0f, 0.0001f));
+
+    /* EngineCylinders.getAngleOffset: 1-3-4-2 without offsets, angles 0, 540, 180, 360 for
+       cylinders 1..4 (positions 0, 3, 1, 2); an invalid cylinder count gives 0 */
+    ce_cyl_defaults(&y);
+    EQ(ce_cyl_tdc_cdeg(&y, 4, 0, 0), 0);
+    EQ(ce_cyl_tdc_cdeg(&y, 4, 3, 1), 54000);
+    EQ(ce_cyl_tdc_cdeg(&y, 4, 1, 2), 18000);
+    EQ(ce_cyl_tdc_cdeg(&y, 4, 2, 3), 36000);
+    EQ(ce_cyl_tdc_cdeg(&y, 0, 0, 0), 0);
+    EQ(ce_cyl_tdc_cdeg(&y, CE_NCYL_MAX + 1, 1, 1), 0);
+}
+
+/* ignition.twoCoils (FRANKENSO_BMW_M73_F, 12 cylinders, order 1-7-5-11-3-9-6-12-2-8-4-10):
+   the coil of the events alternates between the coils of cylinders 1 and 7 (rusEFI coil
+   indices 0 and 6), and the spark angles are k * 720 / 12 */
+static void lib_m73(void)
+{
+    static const int fire[12] = { 0, 6, 4, 10, 2, 8, 5, 11, 1, 7, 3, 9 };
+    ce_cyl_cfg y;
+    int i;
+
+    ce_cyl_defaults(&y);
+    for (i = 0; i < 12; i++) {
+        int pos = ce_cyl_coil_index(CE_IGN_TWO, 12, i);
+
+        EQ(fire[pos], i % 2 ? 6 : 0);
+        EQ(ce_cyl_tdc_cdeg(&y, 12, i, fire[i]), i * 6000);
+    }
 }
 
 static void lib_wall(void)
@@ -492,6 +522,7 @@ static void odd_run(int ign)
     S.y.timing_offset[2] = 10.0f;               /* cylinder 3 fires second, ten degrees late */
     S.y.timing_offset[3] = -5.0f;               /* cylinder 4 third, five degrees early */
     warm(&S, 3000, 1);
+    CHECK(S.e.tune_ok);
     mark = S.n;
     run(&S, 3000, 10);
     /* the spark angles of the events, relative to the first: 190, 355, 540 degrees */
@@ -542,8 +573,15 @@ static void crank_only(csim *s, int n, const char *order, int ign, int inj)
 static void own_coils(csim *s, int mark, int n, const char *what)
 {
     unsigned mask[CE_NCYL_MAX];
-    int c;
+    int c, k, ninj = 0;
 
+    /* a setup the firmware really runs: the tune is valid, no cut, the injectors fire */
+    CHECK(s->e.tune_ok);
+    CHECK(!s->e.cur.fuel_cut);
+    for (k = mark; k < s->n; k++)
+        if (CE_IS_INJ(s->lo[k]))
+            ninj++;
+    CHECK(ninj > 0);
     memset(mask, 0, sizeof(mask));
     for (c = 0; c < n; c++)
         mask[c] = 1u << c;
@@ -655,16 +693,19 @@ static void test_hd_nocam(void)
     own_coils(&S, mark, 2, "hd, crank only");
 }
 
-/* odd cylinder counts without a cam: one cylinder (rusEFI issueOneCylinderSpecialCase968: it
-   sparks every turn on crank only) and three cylinders, each at its own angle every turn */
+/* odd cylinder counts. ce_cfg_check refuses a crank-only odd count and wasted spark on an odd
+   count in the tune, so these run on a valid setup: the cam present, the tune on COP, the
+   library's own ign_mode on wasted spark. Every cylinder then fires on its own coil each turn
+   (rusEFI useOddFireWastedSpark; the issueOneCylinderSpecialCase968 analogue is one
+   cylinder with the cam). */
 static void test_odd_count(void)
 {
     int mark, k, n0 = 0;
 
-    crank_only(&S, 1, "1", CE_IGN_COP, CE_INJ_BATCH);
-    sim_start(&S, 1);
-    run(&S, 250, 4);
-    run(&S, 3000, 12);
+    sim_init(&S, 1, "1", CE_IGN_COP, CE_INJ_SEQ);
+    S.y.ign_mode = CE_IGN_WASTED;
+    warm(&S, 3000, 1);
+    EQ(S.e.trig.sync, CE_SYNC_FULL);
     mark = S.n;
     run(&S, 3000, 10);
     own_coils(&S, mark, 1, "one cylinder");
@@ -672,26 +713,102 @@ static void test_odd_count(void)
         if (!S.lon[k] && S.lo[k] == (unsigned char)CE_OUT_IGN(0))
             n0++;
     CHECK(n0 >= 18);
-    /* stock behaviour without the library: no spark on a crank only single */
-    crank_only(&S, 1, "1", CE_IGN_COP, CE_INJ_BATCH);
-    sim_start(&S, 0);
-    run(&S, 250, 4);
-    run(&S, 3000, 12);
-    mark = S.n;
-    run(&S, 3000, 10);
-    n0 = 0;
-    for (k = mark; k < S.n; k++)
-        if (CE_IS_IGN(S.lo[k]))
-            n0++;
-    EQ(n0, 0);
 
-    crank_only(&S, 3, "123", CE_IGN_WASTED, CE_INJ_BATCH);
-    sim_start(&S, 1);
-    run(&S, 250, 4);
-    run(&S, 3000, 12);
+    sim_init(&S, 3, "123", CE_IGN_COP, CE_INJ_SEQ);
+    S.y.ign_mode = CE_IGN_WASTED;
+    warm(&S, 3000, 1);
+    EQ(S.e.trig.sync, CE_SYNC_FULL);
     mark = S.n;
     run(&S, 3000, 10);
     own_coils(&S, mark, 3, "three cylinders");
+}
+
+/* a shared coil with large odd-fire offsets: cylinders 1 and 3 only 140 degrees apart, so the
+   dwell is capped at 40 % of that gap, not of the even spacing */
+static void test_coil_gap(void)
+{
+    sim_init(&S, 4, "1342", CE_IGN_SINGLE, CE_INJ_SEQ);
+    S.y.timing_offset[2] = -40.0f;
+    warm(&S, 6000, 1);
+    S.max_coil_on = 0u;
+    run(&S, 6000, 10);
+    EQ(S.e.cur.coil_gap, 14000);
+    CHECK(S.e.cur.dwell_us > 1600u);                    /* the wanted dwell is longer */
+    CHECK(S.max_coil_on > 0u && S.max_coil_on <= 1600u);   /* 40 % of 140 deg at 6000 rpm (even spacing: 2000) */
+    EQ(S.bad_order, 0);
+}
+
+/* ignition.twoCoils on the engine: 12 cylinders, IM_TWO_COILS; coils 1 and 7 fire alternately,
+   6 sparks per coil per cycle, each at its own cylinder's angle */
+static void test_m73(void)
+{
+    int mark, k, bad = 0, n1 = 0, n7 = 0, other = 0;
+
+    sim_init(&S, 12, "175;396<284:", CE_IGN_TWO, CE_INJ_SEQ);
+    warm(&S, 1500, 1);
+    EQ(S.e.trig.sync, CE_SYNC_FULL);
+    CHECK(S.e.tune_ok);
+    mark = S.n;
+    run(&S, 1500, 10);
+    for (k = mark; k < S.n; k++) {
+        int o = S.lo[k], c;
+
+        if (S.lon[k] || !CE_IS_IGN(o))
+            continue;
+        if (o == CE_OUT_IGN(0))
+            n1++;
+        else if (o == CE_OUT_IGN(6))
+            n7++;
+        else
+            other++;
+        /* fires at a cylinder of its coil's parity: positions 0, 2, 4.. on coil 1 */
+        for (c = 0; c < 12; c++)
+            if (abs_s32(fire_err(&S, k, c)) <= 20 &&
+                ((c == 0 || c == 4 || c == 2 || c == 5 || c == 1 || c == 3) ==
+                 (o == CE_OUT_IGN(0))))
+                break;
+        if (c == 12)
+            bad++;
+    }
+    EQ(other, 0);
+    EQ(bad, 0);
+    CHECK(n1 >= 58 && n1 <= 62);
+    CHECK(n7 >= 58 && n7 <= 62);
+}
+
+/* OddFire.injectionOffsetOfOwnCylinderBatch: batch injection of the odd-fire engine; each
+   injector ends its squirt at its own cylinder's angle (190 / 355 / 540 degrees from the first
+   cylinder, modulo a turn for batch) */
+static void test_odd_batch(void)
+{
+    int k, mark, c, bad = 0, cnt[CE_NCYL_MAX];
+
+    sim_init(&S, 4, "1342", CE_IGN_COP, CE_INJ_BATCH);
+    S.y.timing_offset[2] = 10.0f;
+    S.y.timing_offset[3] = -5.0f;
+    warm(&S, 3000, 1);
+    mark = S.n;
+    run(&S, 3000, 10);
+    EQ(tdc_of(&S, 2) - tdc_of(&S, 0), 19000);
+    EQ(tdc_of(&S, 3) - tdc_of(&S, 0), 35500);
+    EQ(tdc_of(&S, 1) - tdc_of(&S, 0), 54000);
+    memset(cnt, 0, sizeof(cnt));
+    for (k = mark; k < S.n; k++) {
+        p_s32 want, d;
+
+        if (S.lon[k] || !CE_IS_INJ(S.lo[k]))
+            continue;
+        c = S.lo[k];
+        want = ce_wrap(tdc_of(&S, c) - S.e.cur.inj_end, CE_REV);
+        d = ce_wrap(S.la[k] - want + CE_REV / 2, CE_REV) - CE_REV / 2;
+        if (abs_s32(d) <= 20)
+            cnt[c]++;
+        else
+            bad++;
+    }
+    EQ(bad, 0);
+    for (c = 0; c < 4; c++)
+        CHECK(cnt[c] >= 18);
 }
 
 /* the hd test: V twin, -19 / +13 degrees, fixed 1 degree timing; the sparks and the
@@ -951,11 +1068,58 @@ static void test_wall_engine(void)
 /* a tip-out with the decel cut off: the films hold more than the engine asks for, so the
    commands go to 0 for a while. The events must still count, so the films decay and the
    squirts come back (rusEFI adjusts the film at every event, even with a zero mass). */
+/* the delay from the tip-out to the first INJ1 squirt (us), or 0xFFFFFFFF if none in 40
+   cycles. With wall_per_event the events must count even while the global command is 0. */
+static p_u32 tipout_first(int wpe, int *zero_cycles)
+{
+    int k, c, mark;
+    p_u32 t_tip, first = 0xFFFFFFFFUL;
+
+    sim_init(&S, 4, "1342", CE_IGN_COP, CE_INJ_SEQ);
+    S.c.ww_tau = 50;
+    S.c.ww_beta = 30;
+    S.c.dfco_on = 0;
+    S.adc[CE_AN_MAP] = counts(846, 1560);
+    S.y.wall_per_event = (p_u8)wpe;
+    sim_start(&S, 1);
+    run(&S, 250, 3);
+    run(&S, 1500, 1);
+    run(&S, 1500, 40);
+    S.adc[CE_AN_MAP] = counts(426, 1560);
+    t_tip = S.now;
+    mark = S.n;
+    *zero_cycles = 0;
+    for (k = 0; k < 40; k++) {
+        p_u32 c0[CE_NCYL_MAX];
+        int zero0 = S.e.cur.seq_us == 0u;
+
+        memcpy(c0, S.e.inj_cnt, sizeof(c0));
+        run(&S, 1500, 1);
+        if (wpe && zero0) {
+            (*zero_cycles)++;
+            for (c = 0; c < 4; c++)
+                CHECK(S.e.inj_cnt[c] > c0[c]);  /* the events keep counting */
+        }
+    }
+    for (k = mark; k < S.n; k++)
+        if (S.lo[k] == (unsigned char)CE_OUT_INJ(0) && S.lon[k]) {
+            first = ce_time_since(S.lt[k], t_tip);
+            break;
+        }
+    return first;
+}
+
 static void test_wall_tipout(void)
 {
     float f_hi, f_ss, a, b, d;
-    int i, k, mark, zero_seen = 0, cnt[CE_NCYL_MAX];
-    p_u32 w[CE_NCYL_MAX];
+    int i, k, mark, zero_seen = 0, cnt[CE_NCYL_MAX], z;
+    p_u32 w[CE_NCYL_MAX], t_stock, t_pc;
+
+    t_stock = tipout_first(0, &z);
+    t_pc = tipout_first(1, &z);
+    CHECK(z >= 1);                              /* the global command really was 0 */
+    CHECK(t_stock != 0xFFFFFFFFUL && t_pc != 0xFFFFFFFFUL);
+    CHECK(t_pc <= t_stock + 80000UL);           /* at most one cycle (80 ms) later */
 
     sim_init(&S, 4, "1342", CE_IGN_COP, CE_INJ_SEQ);
     S.c.ww_tau = 50;                            /* 0.5 s */
@@ -1077,12 +1241,16 @@ void test_cyl(void)
     lib_masks();
     lib_trim();
     lib_odd();
+    lib_m73();
     lib_wall();
     test_defaults_same();
     test_odd_fire();
     test_odd_wasted();
     test_odd_nocam();
     test_odd_count();
+    test_m73();
+    test_coil_gap();
+    test_odd_batch();
     test_hd();
     test_hd_nocam();
     test_two_coils();

@@ -790,6 +790,8 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
            trim: the firing cylinder's own (rusEFI looks it up by coil). */
         a = ce_wrap(t->angle, CE_CYCLE);
         dwm = smin(dwa, CE_CYCLE * (mode == CE_IGN_SINGLE ? 1 : 2) / n * 4 / 10);
+        if (g->coil_gap > 0)              /* odd fire: the closest two events of one coil */
+            dwm = smin(dwm, g->coil_gap * 4 / 10);
         for (i = 0; i < n; i++) {
             int pos = ce_cyl_coil_index(mode, n, i);
             int out = mode == CE_IGN_SINGLE ? 0 : g->fire[pos];
@@ -891,7 +893,7 @@ static void schedule(ce_engine *e)
     }
     if (base + g->dead_us > cap)
         base = cap > g->dead_us ? cap - g->dead_us : 0u;
-    if (base == 0u)
+    if (base == 0u && !(g->pc_on && !g->cranking))   /* the per-cylinder films do not depend on base */
         return;
     e->squirt_us = g->pc_on && !g->cranking ? 0u : base + g->dead_us;
     a = ce_wrap(t->angle, evp);

@@ -20,6 +20,12 @@
  *  - an event whose film command is 0 still counts as an injection (ce_engine.c schedule()
  *    queues no squirt but counts it), so the film evaporates as rusEFI's does;
  *  - the table trim is applied in every state, cranking included, as rusEFI does;
+ *  - simultaneous injection fires every injector together at tdc 0 once a turn; rusEFI's
+ *    simultaneous events each sit at their own cylinder's offset angle (odd fire included);
+ *  - single point on an even count without the cam injects only the first n/2 firing
+ *    positions, each at its own angle every turn: the other cylinders are fed at their
+ *    partner's angle and their own odd-fire offsets are ignored (their films mirror the
+ *    partner's, so the move to full sync does not jump);
  *  - a decel (DFCO) cut advances every film once per engine cycle with zero mass. */
 #include "ce_engine.h"
 #include "ce_fmath.h"
@@ -87,6 +93,28 @@ void ce_cyl_slow(ce_engine *e)
     g->ev_odd = ce_cyl_is_odd_fire(y, n) || (n & 1);
     g->ev_ign = mode == CE_IGN_TWO || (mode == CE_IGN_SINGLE && ce_cyl_is_odd_fire(y, n));
 
+    /* per-event ignition: the smallest angle between two events on one coil, for the dwell cap
+       (odd fire can bring two events of a shared coil closer than the even spacing) */
+    g->coil_gap = 0;
+    if (g->ev_ign && n >= 1) {
+        p_s32 gap = CE_CYCLE, d;
+        int j;
+
+        for (i = 0; i < n; i++) {
+            for (j = i + 1; j < n; j++) {
+                if (mode != CE_IGN_SINGLE &&
+                    g->fire[ce_cyl_coil_index(mode, n, i)] != g->fire[ce_cyl_coil_index(mode, n, j)])
+                    continue;
+                d = ce_wrap(g->tdc[g->fire[i]] - g->tdc[g->fire[j]], CE_CYCLE);
+                if (d > CE_CYCLE - d)
+                    d = CE_CYCLE - d;
+                if (d < gap)
+                    gap = d;
+            }
+        }
+        g->coil_gap = gap;
+    }
+
     /* single point: the smallest angle between two events, to share the duty cap */
     g->pt_gap[0] = pt_gap(g, n, CE_CYCLE, 0);
     g->pt_gap[1] = pt_gap(g, n, CE_REV, !(n & 1));
@@ -127,6 +155,19 @@ void ce_cyl_slow(ce_engine *e)
         us = (p_s32)ce_fuel_rail(e, us);
         g->pc_seq[i] = ce_fx_pulse(e, (p_u32)us);
         g->pc_batch[i] = ce_fx_pulse(e, ((p_u32)us + 1u) / 2u);
+    }
+    if (g->inj_mode == CE_INJ_POINT && !(n & 1) && e->trig.sync != CE_SYNC_FULL) {
+        /* single point without the cam: only the first n/2 firing positions inject, so the
+           others never count an injection; their film follows their partner's (360 degrees
+           apart), so it does not start from 0 when the cam is seen */
+        for (i = 0; i < n; i++) {
+            int pos = ce_cyl_firing_pos(g->fire, n, i);
+
+            if (pos >= n / 2) {
+                e->cs.wall[i] = e->cs.wall[g->fire[pos - n / 2]];
+                e->cs.seen[i] = e->inj_cnt[i];
+            }
+        }
     }
     g->pc_on = 1;
 }
