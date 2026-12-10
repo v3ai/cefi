@@ -2,8 +2,11 @@
  * Translated from rusEFI firmware/controllers/bench_test.cpp (processCanEcuControl and its
  * helpers) at 4185dc5, (C) rusEFI contributors, GPL v3.
  * Deviations:
- *  - the frame must be a 29 bit id (as ce_bench_decode); rusEFI compares CAN_EID(frame),
- *    which for a standard frame is the 11 bit id;
+ *  - the frame must be a 29 bit id (as ce_bench_decode). Not a behaviour change: rusEFI
+ *    compares CAN_EID(frame), which for a standard frame is the 11 bit id and can never equal
+ *    0x77000C..0x770012, so a standard frame never matches there either; checking ext makes it explicit;
+ *  - the float is copied into its bits assuming IEEE binary32 with the byte order of the
+ *    integers (implementation-defined representation; as ce_cfg.c; asserted for the size only);
  *  - the hash and the float are written byte by byte, little endian, as the Cortex-M4 holds
  *    them in rusEFI's union FloatIntBytes, so the frames do not depend on the host;
  *  - a frame shorter than the packet needs (len < 1, or len < 6 for USER_CONTROL and
@@ -14,6 +17,8 @@
 #include <string.h>
 #include "ce_cecu.h"
 #include "p_util.h"
+
+P_STATIC_ASSERT(sizeof(float) == 4, cecu_float_size);
 
 static void clear(ce_can_frame *f, p_u32 id)
 {
@@ -29,7 +34,7 @@ void ce_cecu_cal_reply(p_u32 hash, float value, ce_can_frame *f)
 {
     p_u32 bits = 0;
     clear(f, CE_ECU_GET_CALIBRATION);
-    /* the IEEE bits of the float: same size (checked by the arm digest), copied */
+    /* the IEEE bits of the float, copied (representation assumption: see the header comment) */
     memcpy(&bits, &value, sizeof(bits) < sizeof(value) ? sizeof(bits) : sizeof(value));
     p_store_u32le(&f->d[4], bits);
     p_store_u32le(&f->d[0], hash);          /* first half: a copy of the hash, so a recipient knows */

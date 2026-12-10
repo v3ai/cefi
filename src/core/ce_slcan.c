@@ -21,7 +21,8 @@
  *  - rusEFI's readLine drops a partial line after 100 ms without a character (chnGetTimeout);
  *    cefi has no clock: the platform calls ce_slcan_idle() after 100 ms of silence;
  *  - ce_slcan_line keeps up to 63 characters (snprintf into line[64] in rusEFI's test
- *    helper); ce_slcan_putc takes at most 62 plus the CR, as readLine does. */
+ *    helper); ce_slcan_putc takes at most 61 characters plus the CR, as readLine does
+ *    (the 62nd character without a CR drops the line). */
 #include "ce_slcan.h"
 
 #define BELL '\a'
@@ -98,7 +99,7 @@ int ce_slcan_frame(const ce_slcan *s, int bus, const ce_can_frame *f, int rtr, p
 
 int ce_slcan_wants(const ce_slcan_cfg *c, int bus, int tx)
 {
-    if (bus < 0 || bus >= CE_CB_BUSES)
+    if (bus < 0 || bus >= CE_CB_BUSES || bus >= (int)c->nbuses)
         return 0;
     return tx ? c->listen_ours[bus] != 0 : c->read[bus] != 0;
 }

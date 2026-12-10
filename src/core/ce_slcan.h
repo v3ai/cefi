@@ -29,7 +29,8 @@ typedef struct ce_slcan_cfg {
     unsigned char read[CE_CB_BUSES];          /* canSniffer[n].read: show frames received on bus n */
     unsigned char listen_ours[CE_CB_BUSES];   /* canSniffer[n].listenOurs: show frames the ECU sent */
     unsigned char handle_injected[CE_CB_BUSES]; /* canSniffer[n].handleInjected: stored; rusEFI 4185dc5 has no code using it */
-    unsigned char nbuses;                     /* EFI_CAN_BUS_COUNT (not a tune field): buses the ECU has, 1 .. CE_CB_BUSES */
+    unsigned char nbuses;                     /* EFI_CAN_BUS_COUNT (not a tune field): buses the ECU has, 1 .. CE_CB_BUSES;
+                                                 the platform must set it equal to ce_cb_cfg.nbuses */
 } ce_slcan_cfg;
 
 /* rusEFI's defaults: include_bus on (engine_configuration.cpp), no transmit bus, nothing

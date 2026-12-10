@@ -155,6 +155,38 @@ static void test_session(void)
     resp[n] = '\0';
     CHECK(strcmp(resp, "V1220\r") == 0);
     t_mix_u32((p_u32)s.baud);
+    /* the line length: 61 characters plus CR run, 62 plus CR do not */
+    ce_slcan_init(&s);
+    ce_slcan_putc(&s, &c, 'V', resp, &txf);
+    for (n = 1; n < CE_SLCAN_LINE - 3; n++)
+        ce_slcan_putc(&s, &c, 'X', resp, &txf);
+    EQ(n, 61);
+    n = ce_slcan_putc(&s, &c, '\r', resp, &txf);
+    EQ(n, 6);
+    ce_slcan_putc(&s, &c, 'V', resp, &txf);
+    for (n = 1; n < CE_SLCAN_LINE - 2; n++)
+        ce_slcan_putc(&s, &c, 'X', resp, &txf);
+    EQ(n, 62);
+    EQ(ce_slcan_putc(&s, &c, '\r', resp, &txf), 0);
+    /* a NUL byte does not end the line early: it is stored as DEL, the line stays unknown */
+    ce_slcan_init(&s);
+    ce_slcan_putc(&s, &c, 'V', resp, &txf);
+    EQ(ce_slcan_putc(&s, &c, 0, resp, &txf), 0);
+    n = ce_slcan_putc(&s, &c, '\r', resp, &txf);
+    t_mix_u32((p_u32)n);
+    /* extended and remote frames as shown on bus 2 (no timestamp) */
+    c.include_bus = 1;
+    ce_slcan_init(&s);
+    IS(&s, &c, "S6\r", "\r");
+    IS(&s, &c, "O\r", "\r");
+    f.id = 0x123; f.ext = 1; f.len = 0;
+    n = ce_slcan_frame(&s, 2, &f, 1, 0, buf);
+    EQ(n, 12);
+    CHECK(strcmp(buf, "$R000001230\r") == 0);
+    f.ext = 0; f.len = 2;
+    n = ce_slcan_frame(&s, 0, &f, 1, 0, buf);
+    CHECK(strcmp(buf, "r1232\r") == 0);
+    mix_str(buf);
 }
 
 /* SlcanTransmit.* */
@@ -302,12 +334,15 @@ static void test_transmit(void)
     EQ(ce_slcan_putc(&s, &c, '\r', answer, &txf), 1);
     EQ(answer[0], '\r');
     /* which frames the platform shows */
+    c.nbuses = 3;
     c.read[1] = 1;
     c.listen_ours[2] = 1;
     EQ(ce_slcan_wants(&c, 1, 0), 1);
     EQ(ce_slcan_wants(&c, 1, 1), 0);
     EQ(ce_slcan_wants(&c, 2, 1), 1);
     EQ(ce_slcan_wants(&c, 3, 1), 0);
+    c.nbuses = 2;
+    EQ(ce_slcan_wants(&c, 2, 1), 0);               /* beyond nbuses */
 }
 
 /* QcDynamicOutputsTest.* */
@@ -482,6 +517,12 @@ static void test_ecu(void)
     EQ(o.f.id, 0x770016UL);
     mk(&f, 0x77000CUL, 1, 8, 0x66, 0, 1, 0, 2, 0);
     EQ(ce_cecu_dispatch(&cb, &ops, &f), 0);
+    mk(&f, 0x770012UL, 1, 6, 0x66, 0, 0x01, 0, 0, 0);
+    EQ(ce_cecu_dispatch(&cb, &ops, &f), 1);
+    EQ(cb.qn[0], 1);
+    ce_cb_pop(&cb, 0, &o);
+    EQ(o.f.id, 0x770010UL);
+    EQ(o.f.d[7], 0xBF);
 }
 
 void test_slcan(void)
