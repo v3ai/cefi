@@ -7,7 +7,7 @@
  * forced (a live edit keeps running), runs the 1 kHz loop for 200 simulated ms with random ADC
  * counts, and for most tunes feeds synthetic crank edges and the measured speed, from cranking
  * to 15000 rpm (7 speeds, so the closed loops, limiters, cranking and the scheduler run).
- * The output block of every tune goes into the digest, so armtest compares it with the host. Under `./build.sh strict` (UBSan and
+ * The output block of the first 20 tunes goes into the digest, so armtest compares it with the host. Under `./build.sh strict` (UBSan and
  * ASan, no recovery) any undefined behaviour, out-of-bounds access or crash fails the run;
  * this host build checks the outputs stay finite. Each library merged into the tree adds its
  * update call here (docs/TUNE_LAYOUT.md, "Adding a library").
@@ -22,6 +22,9 @@
 #define FUZZ_TUNES 2000
 #endif
 #define FUZZ_MS 200
+/* the tunes whose output block goes into the digest: the same on every platform, so the host
+   (FUZZ_TUNES 2000) and the Cortex-M4 run (20) mix the same 20 and armtest can compare them */
+#define FUZZ_DIGEST_TUNES 20
 
 static ce_cfg fz_cfg;
 static ce_engine fz_eng;
@@ -83,7 +86,8 @@ void test_tune_fuzz(void)
         if (rev == 0u || t % 11 == 0)
             (void)ce_engine_stall(&fz_eng, (p_u32)FUZZ_MS * 1000u + 2000000u);
         ce_engine_och(&fz_eng, fz_och);
-        t_mix(fz_och, CE_OCH_SIZE);      /* the output block of every tune is in the digest */
+        if (t < FUZZ_DIGEST_TUNES)
+            t_mix(fz_och, CE_OCH_SIZE);  /* the output block of the first tunes is in the digest */
         for (i = 0; i < CE_OCH_SIZE; i++)
             sum += fz_och[i];
     }
