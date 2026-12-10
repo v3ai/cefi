@@ -3,17 +3,23 @@
  * Libraries read the tune where it is (docs/TUNE_LAYOUT.md, "How libraries get configuration"):
  * a table or curve is a member array of ce_cfg in its stored type (p_s16, p_u16, p_u08, p_s08
  * or float). A value has a scale (units per count, the field's "scale" string as a float; 1 for
- * a float), a bin has a multiplier (counts per unit, 1/scale, rusEFI's float(TMult)/TDiv; 1 for a
- * float). These functions follow rusEFI's interpolate2d and interpolate3d
+ * a float), a bin has a multiplier (counts per unit: pass rusEFI's exact float(TMult)/TDiv constant,
+ * not 1/scale, which differs in the last bit, e.g. for 0.333333; 1 for a float). These functions follow rusEFI's interpolate2d and interpolate3d
  * (firmware/libfirmware/util/include/rusefi/interpolation.h) without copying the table to float:
  *
  *   - as rusEFI's getBin on a scaled_channel, the input is multiplied by the bin multiplier once
  *     (value * (float(TMult) / TDiv)) and compared with the raw bin counts converted to float,
- *     which gives bit-identical results to rusEFI for scaled bins; a value read from the table
+ *     which gives bit-identical results to rusEFI's interpolate2d/interpolate3d for scaled bins
+ *     (not to Map3D, see below); a value read from the table
  *     is the count times its scale (rusEFI's float(TDiv) / TMult), then
  *   - the result is rusEFI's linterp: high * frac + low * (1 - frac), 2-D done row by row.
  *   - below the first bin the first cell is returned, above the last the last cell
  *     (the fraction is clamped to 0 and 1).
+ *
+ * rusEFI's Map3D (table_helper.h: boost, vvt, gppwm, Lua tables, traction control) differs: it
+ * interpolates the raw counts and multiplies by 1/ratio once, so it can differ from ce_tab2 in
+ * the last float bits. A Map3D-style variant is to be added before Step 5 (Lua getTableValue)
+ * and Step 7 (boost/vvt), or recorded as a deviation there.
  *
  * They are total, because the tune only promises each element lies in its lo..hi: bins that do
  * not ascend (x1 <= x0) give the lower cell of the first interval whose upper bin is above the

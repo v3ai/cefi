@@ -114,7 +114,12 @@ p_u32 ce_f32_to_bits(float x)
     int e = 0;
 
     if (!(x < 0.0f) && !(x > 0.0f) && x <= 0.0f)   /* zero: keep its sign, so that what */
-        return 1.0f / x < 0.0f ? 0x80000000u : 0u; /* TunerStudio wrote reads back (-0) */
+    {                                              /* TunerStudio wrote reads back (-0) */
+        p_u32 z;                                   /* IEEE binary32 (asserted above): no division */
+
+        memcpy(&z, &x, sizeof z);
+        return z != 0u ? 0x80000000u : 0u;
+    }
     if (!(a > 0.0f) || !(a <= FLT_MAX))
         return 0u;                           /* NaN, Inf */
     t = a;

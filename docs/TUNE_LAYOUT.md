@@ -132,8 +132,10 @@ to the area's lists, inside the area's byte range. Offsets are relative to the s
 - **Reading a table in place.** `ce_tab.h` interpolates a member array without copying it to
   float, as rusEFI's `interpolate2d` and `interpolate3d` do: `ce_curve_<bins>_<values>` and
   `ce_tab2_<z>_<x>_<y>` for every combination of `s08 u08 s16 u16 f32`, with the value scale (units per
-  count) and the bin multiplier (counts per unit, rusEFI's `float(TMult)/TDiv`) as arguments; the
-  input is scaled once and compared with the raw bins, bit-identical to rusEFI's `getBin`. They are total for any bins (non-ascending bins give the lower cell, NaN gives
+  count) and the bin multiplier (counts per unit: the exact `float(TMult)/TDiv` constant, not `1/scale`) as arguments; the
+  input is scaled once and compared with the raw bins, bit-identical to rusEFI's `interpolate2d`/`interpolate3d`
+  (`getBin`). Not to rusEFI's `Map3D` (`table_helper.h`: boost, vvt, gppwm, Lua tables, traction control), which
+  interpolates raw counts and multiplies by `1/ratio` once; a Map3D-style variant is due before Step 5 and Step 7. They are total for any bins (non-ascending bins give the lower cell, NaN gives
   the first cell), because the tune guarantees only each element's own range.
 - **Generated constants.** `ce_cfg_gen.h` (`./build.sh ini`, from `tools/mkini -h`; committed, and
   `./build.sh test` fails if it is stale) has `CE_N_<f>`, `CE_ROWS_<f>`, `CE_COLS_<f>`,

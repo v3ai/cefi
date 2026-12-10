@@ -291,6 +291,12 @@ armtest() {
     [ -f build/host/test.out ] || host_test >/dev/null
     h=$(grep '^digest' build/host/test.out)
     a=$(grep '^digest' build/armtest/test.out)
+    # a CHECK that fails only on the M4 does not change the digest: require 0 failed too
+    # (the pass counts differ, FUZZ_TUNES differs)
+    if ! grep -q ' 0 failed' build/armtest/test.out; then
+        echo "armtest: the Cortex-M4 run has failed checks" >&2
+        exit 1
+    fi
     if [ "$h" = "$a" ]; then
         echo "armtest: Cortex-M4 output identical to the host ($a)"
     else

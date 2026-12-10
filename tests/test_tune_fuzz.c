@@ -6,7 +6,10 @@
  * limits (an F32 random, finite, within its limits), starts the engine on each with tune_ok
  * forced (a live edit keeps running), runs the 1 kHz loop for 200 simulated ms with random ADC
  * counts, and for most tunes feeds synthetic crank edges and the measured speed, from cranking
- * to 15000 rpm (7 speeds, so the closed loops, limiters, cranking and the scheduler run).
+ * to 15000 rpm (7 speeds). Each ms it also does what tick_1ms does: ce_engine_publish, a stall
+ * check on a third of the tunes late in the run, and a drain of the output queue, so the closed
+ * loops, limiters, cranking and the interrupt-side scheduler (schedule_spark/coil/inj/knock,
+ * trim_pw) run on the tune-derived targets.
  * The output block of the first 20 tunes goes into the digest, so armtest compares it with the host. Under `./build.sh strict` (UBSan and
  * ASan, no recovery) any undefined behaviour, out-of-bounds access or crash fails the run;
  * this host build checks the outputs stay finite. Each library merged into the tree adds its
@@ -77,6 +80,17 @@ void test_tune_fuzz(void)
                     fz_eng.trig.sync = (t & 1) ? CE_SYNC_FULL : CE_SYNC_HALF;
             }
             ce_engine_slow(&fz_eng, (p_u32)ms, (p_u32)ms * 1000u, adc);
+            {
+                /* what tick_1ms does each ms: publish the targets to the interrupt side,
+                   stall check, and drain the output queue */
+                ce_act act;
+
+                (void)ce_engine_publish(&fz_eng, (p_u32)ms * 1000u);
+                while (ce_q_pop_due(&fz_eng.q, (p_u32)ms * 1000u + 1000u, &act)) {
+                }
+                if (ms > 150 && (t % 3) == 0)
+                    (void)ce_engine_stall(&fz_eng, (p_u32)ms * 1000u);
+            }
             if (ms % 50 == 0) {
                 ce_engine_och(&fz_eng, fz_och);
                 for (i = 0; i < CE_OCH_SIZE; i++)
