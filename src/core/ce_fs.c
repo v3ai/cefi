@@ -6,7 +6,7 @@
  *
  * Deviations from FatFs, all deliberate: no FAT12 and no exFAT; ASCII names only (other
  * characters in a long name on the card read as '?'); names of at most 63 characters;
- * one open file and one open directory; the FAT type comes from the cluster count (as in
+ * any number of open files and one open directory; the FAT type comes from the cluster count (as in
  * FatFs); one window for directory sectors and one for the FAT instead of FatFs'
  * single sector window; a file's data goes to the card directly from its own sector
  * buffer, a whole file is written sector by sector (no multi-sector transfers); no free
@@ -981,6 +981,7 @@ static int mount_step(ce_fs *f)
 
     if (f->st == 0) {
         f->mounted = 0;
+        f->gen++;
         f->dir_open = 0;
         f->fb_lba = INVAL;
         f->fb_dirty = 0;
@@ -1073,6 +1074,7 @@ int ce_fs_mount(ce_fs *f, ce_blk_rd rd, ce_blk_wr wr, void *ctx)
 void ce_fs_unmount(ce_fs *f)
 {
     f->mounted = 0;
+    f->gen++;                           /* handles of this mount are stale from now on */
     f->dir_open = 0;
     f->w_dirty = 0;
     f->w_lba = INVAL;
@@ -1083,6 +1085,14 @@ void ce_fs_unmount(ce_fs *f)
 }
 
 /* ---------------------------------------------------------------- files */
+
+/* A handle works only on the mount it was opened on: after ce_fs_unmount, ce_fs_mkfs or
+   a new mount it must not touch the card (it may belong to the PC by now, or be
+   reformatted). Deviation from FatFs, where f_unmount invalidates the open files too. */
+static int stale(const ce_fs *f, const ce_fs_file *fl)
+{
+    return !f->mounted || fl->gen != f->gen;
+}
 
 /* Write fbuf at the file's current sector, allocating its cluster when needed (sub 0),
    then writing (sub 1). The cluster is taken over only when the allocation is complete. */
@@ -1121,6 +1131,7 @@ static void file_init(ce_fs *f, int mode)
     ce_fs_file *fl = f->fp;
 
     fl->mode = mode;
+    fl->gen = f->gen;
     fl->cur = 0;
     fl->sec = 0;
     fl->fill = 0;
@@ -1209,7 +1220,7 @@ static int read_step(ce_fs *f, ce_fs_file *fl, unsigned char *buf, p_u32 n, p_u3
     int r;
     p_u32 off, k, nx, i;
 
-    if (fl->mode != CE_FS_READ)
+    if (fl->mode != CE_FS_READ || stale(f, fl))
         return CE_FS_ESTATE;
     while (f->a_u < n && fl->pos < fl->size) {
         if (!fl->fill) {
@@ -1262,7 +1273,7 @@ static int seek_step(ce_fs *f, ce_fs_file *fl, p_u32 pos)
     p_u32 nx, hop;
     int r;
 
-    if (fl->mode != CE_FS_READ)
+    if (fl->mode != CE_FS_READ || stale(f, fl))
         return CE_FS_ESTATE;
     if (pos > fl->size)
         pos = fl->size;
@@ -1308,7 +1319,7 @@ static int write_step(ce_fs *f, ce_fs_file *fl, const unsigned char *p, p_u32 n)
 {
     int r = CE_FS_OK;
 
-    if (fl->mode != CE_FS_WRITE)
+    if (fl->mode != CE_FS_WRITE || stale(f, fl))
         return CE_FS_ESTATE;
     if (f->a_u == 0u && n > 0xFFFFFFFFUL - fl->size)
         return CE_FS_EFULL;            /* a file is at most 4 GB - 1 */
@@ -1350,6 +1361,8 @@ static int sync_step(ce_fs *f, ce_fs_file *fl)
 
     if (fl->mode != CE_FS_WRITE)
         return fl->mode ? CE_FS_OK : CE_FS_ESTATE;
+    if (stale(f, fl))
+        return CE_FS_ESTATE;
     if (f->st == 0) {
         f->fp = fl;
         f->st = 1;
@@ -1395,6 +1408,10 @@ int ce_fs_close(ce_fs *f, ce_fs_file *fl)
 {
     int r;
 
+    if (fl->mode && stale(f, fl)) {
+        fl->mode = 0;                   /* the mount is gone: drop the handle, write nothing */
+        return end_op(f, CE_FS_ESTATE);
+    }
     if (fl->mode == CE_FS_READ) {
         fl->mode = 0;
         return CE_FS_OK;
@@ -1428,8 +1445,11 @@ int ce_fs_flush(ce_fs *f)
 
 /* ---------------------------------------------------------------- names and directories */
 
-/* st: 1 walking, 2 checking a directory is empty, 3 freeing the clusters, 4 marking the
-   entries deleted, 5 writing them out. di2/a_i keep the set of entries, a_u the cluster. */
+/* st: 1 walking, 2 checking a directory is empty, 3 marking the entries deleted, 4 writing
+   them out, 5 freeing the clusters, 6 writing the FAT. di2/a_i keep the set of entries,
+   a_u the cluster. As FatFs' f_unlink the entries go first (dir_remove) and the chain
+   after (remove_chain): a power cut in between only leaks clusters, it never leaves a
+   live entry that points at free ones. A read-only entry is refused (FR_DENIED). */
 static int unlink_step(ce_fs *f, const char *path)
 {
     int r;
@@ -1450,12 +1470,15 @@ static int unlink_step(ce_fs *f, const char *path)
             return CE_FS_ENAME;
         if (!f->sc_found)
             return CE_FS_ENOENT;
+        if (f->ent[11] & CE_FS_AM_RDO)
+            return CE_FS_EISDIR;        /* FR_DENIED: read-only */
         f->a_u = ent_clus(f, f->ent);
         f->di2 = f->grp;
         f->a_i = f->grp_n;
         f->b_u = (f->ent[11] & CE_FS_AM_DIR) ? 1u : 0u;
         f->st = f->b_u ? 2 : 3;
         f->sc_st = 0;
+        f->cr_k = 0;
     }
     if (f->st == 2) {
         f->sc_dir = f->a_u;
@@ -1466,16 +1489,10 @@ static int unlink_step(ce_fs *f, const char *path)
             return r;
         if (f->sc_found)
             return CE_FS_ENOTEMPTY;
+        f->cr_k = 0;
         f->st = 3;
     }
     if (f->st == 3) {
-        r = free_chain(f, f->a_u);
-        if (r)
-            return r;
-        f->cr_k = 0;
-        f->st = 4;
-    }
-    if (f->st == 4) {
         for (;;) {
             r = win_get(f, f->di2.lba);
             if (r)
@@ -1490,11 +1507,20 @@ static int unlink_step(ce_fs *f, const char *path)
                 return r == EEND ? CE_FS_EBAD : r;
             f->cr_k++;
         }
+        f->st = 4;
+    }
+    if (f->st == 4) {
+        r = win_flush(f);
+        if (r)
+            return r;
         f->st = 5;
     }
-    r = win_flush(f);
-    if (r)
-        return r;
+    if (f->st == 5) {
+        r = free_chain(f, f->a_u);
+        if (r)
+            return r;
+        f->st = 6;
+    }
     return fat_flush(f);
 }
 

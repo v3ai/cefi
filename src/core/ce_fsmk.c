@@ -51,8 +51,8 @@ static int mk_layout(p_u32 sectors, int fmt, mk_lay *L)
     }
     if (L->sz_vol < 128u)
         return CE_FS_EPARAM;
-    if (sectors >= 0x80000000UL && fmt != CE_FS_FMT_FAT32)
-        fat32 = 1;                      /* FatFs: exFAT from 32 GB */
+    if (L->sz_vol >= 0x4000000UL && fmt != CE_FS_FMT_FAT32)
+        fat32 = 1;                      /* FatFs would make exFAT from 0x4000000 sectors (32 GB) */
     for (;;) {
         pau = sz_au;
         if (fat32) {
@@ -270,6 +270,7 @@ int ce_fs_mkfs(ce_fs *f, ce_blk_rd rd, ce_blk_wr wr, void *ctx, p_u32 sectors, i
         f->wr = wr;
         f->ctx = ctx;
         f->mounted = 0;
+        f->gen++;
         f->dir_open = 0;
         f->w_dirty = 0;
         f->w_lba = MK_INVAL;

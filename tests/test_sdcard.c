@@ -8,7 +8,7 @@
  * run were compared with FatFs the same way, and the images checked with fsck.fat, by
  * a scratch program (not part of the build); the cases below are what that run found
  * interesting. rusEFI's own unit test for this area is test_sd_log_file_extension.cpp,
- * and the static_assert table of safe_atoi (efistringutil.h) for the index file's number.
+ * and the libc atoi semantics of the index file's number.
  */
 #include <string.h>
 #include "t.h"
@@ -651,6 +651,15 @@ static void test_edges(void)
         EQ(r, 0);
         DO(r, ce_fs_unlink(&f, "chain.bin"));
         EQ(r, CE_FS_EBAD);
+        /* as FatFs' f_unlink the entry is removed first: the file is gone, its clusters leak */
+        EQ(read_file(&f, "chain.bin", big2, sizeof(big2), &got), CE_FS_ENOENT);
+        fill_big(1);
+        EQ(write_file(&f, "chain.bin", 30000, 1, 30000), 0);
+        e = raw_entry(&f, "CHAIN   BIN");
+        CHECK(e != 0);
+        c1 = ce_rd16le(e + 26);
+        rd_sec(f.fat0 + c1 / 256u, sec);
+        c2 = ce_rd16le(sec + (c1 % 256u) * 2u);
         ce_wr16le(sec + (c2 % 256u) * 2u, 0xFFF0u);         /* past the end of the volume */
         wr_sec(f.fat0 + c2 / 256u, sec);
         ce_fs_unmount(&f);
@@ -699,6 +708,7 @@ static void h_stop(void *c) { (void)c; hw_stop_calls++; }
 static p_u32 h_secs(void *c) { (void)c; return card_secs; }
 static void h_attach(void *c) { (void)c; hw_attach++; }
 static void h_detach(void *c) { (void)c; hw_detach++; }
+static int (*leave_cb)(void);
 static int h_leave(void *c)
 {
     (void)c;
@@ -706,6 +716,8 @@ static int h_leave(void *c)
         hw_leave_busy--;
         return CE_FAT_BUSY;
     }
+    if (leave_cb)
+        return leave_cb();
     return hw_leave_rc;
 }
 static p_u32 h_bk_load(void *c) { (void)c; return hw_backup; }
@@ -1013,45 +1025,31 @@ static void test_sdm(void)
 
 static void test_atoi(void)
 {
-    /* the static_assert table of rusEFI's safe_atoi (efistringutil.h), Prod mode: the
-       error code stands for all its Test-mode variants */
-    const p_s32 E = -311223344L;
-
+    /* the libc atoi that incLogFileName calls: blanks, a sign, digits, the rest ignored;
+       saturating where libc is undefined */
     EQ(ce_sdw_atoi("1234567"), 1234567);
     EQ(ce_sdw_atoi("  -1234567890"), -1234567890L);
     EQ(ce_sdw_atoi("  +1234567890"), 1234567890L);
-    EQ(ce_sdw_atoi("  -1234567890 "), -1234567890L);      /* trailing: allowAll, as incLogFileName uses it */
-    EQ(ce_sdw_atoi(0), E);
-    EQ(ce_sdw_atoi(""), E);
-    EQ(ce_sdw_atoi("a123"), E);
-    EQ(ce_sdw_atoi("-a123"), E);
-    EQ(ce_sdw_atoi("- 123"), E);
-    EQ(ce_sdw_atoi(" + 123"), E);
-    EQ(ce_sdw_atoi("+ 42"), E);
-    EQ(ce_sdw_atoi("       123"), E);                     /* seven blanks */
-    EQ(ce_sdw_atoi("     "), E);
-    EQ(ce_sdw_atoi("+"), E);
-    EQ(ce_sdw_atoi("-"), E);
-    EQ(ce_sdw_atoi("12345678901"), E);
-    EQ(ce_sdw_atoi("111111111111111"), E);
+    EQ(ce_sdw_atoi("  -1234567890 "), -1234567890L);
+    EQ(ce_sdw_atoi(0), 0);
+    EQ(ce_sdw_atoi(""), 0);
+    EQ(ce_sdw_atoi("a123"), 0);
+    EQ(ce_sdw_atoi("-a123"), 0);
+    EQ(ce_sdw_atoi("- 123"), 0);
+    EQ(ce_sdw_atoi("+"), 0);
+    EQ(ce_sdw_atoi("     "), 0);
+    EQ(ce_sdw_atoi("       123"), 123);                   /* any number of blanks */
+    EQ(ce_sdw_atoi("      25"), 25);                      /* six blanks: 26 is the next file */
+    EQ(ce_sdw_atoi("\t\n\v\f\r 7"), 7);
     EQ(ce_sdw_atoi("2147483647"), 2147483647L);
-    EQ(ce_sdw_atoi("00000000000000000002147483647"), 2147483647L);
-    EQ(ce_sdw_atoi("+00000000000000000002147483647"), 2147483647L);
-    EQ(ce_sdw_atoi("2147483648"), E);
-    EQ(ce_sdw_atoi("2147483657"), E);
-    EQ(ce_sdw_atoi("99999999999999999"), E);
+    EQ(ce_sdw_atoi("2147483648"), 2147483647L);           /* saturates */
+    EQ(ce_sdw_atoi("99999999999999999"), 2147483647L);
     EQ(ce_sdw_atoi("-2147483648"), -2147483647L - 1L);
-    EQ(ce_sdw_atoi("-00000000000000000002147483648"), -2147483647L - 1L);
-    EQ(ce_sdw_atoi("-2147483649"), E);
-    EQ(ce_sdw_atoi("-2147483658"), E);
-    EQ(ce_sdw_atoi("-99999999999999999"), E);
+    EQ(ce_sdw_atoi("-2147483649"), -2147483647L - 1L);
     EQ(ce_sdw_atoi("+0"), 0);
     EQ(ce_sdw_atoi("-0"), 0);
-    EQ(ce_sdw_atoi("0"), 0);
-    EQ(ce_sdw_atoi(" 0 "), 0);
     EQ(ce_sdw_atoi("123abc"), 123);
-    EQ(ce_sdw_atoi("     42"), 42);                       /* five blanks are allowed */
-    EQ(ce_sdw_atoi("      42"), E);                       /* six are not */
+    EQ(ce_sdw_atoi("     42"), 42);
 }
 
 static void test_ext(void)
@@ -1152,6 +1150,14 @@ static void test_writers(void)
     ce_sdm_give(&s, CE_SDO_USER);
     do { r = ce_sdw_log_open(&s, &lg, CE_SDLM_TOOTH_BIN); } while (r == CE_FS_BUSY);
     CHECK(strcmp(lg.name, "re_11.teethbin") == 0);
+    EQ(ce_sdw_log_close(&s, &lg), 0);
+    /* libc atoi: six blanks before the number are fine (a safe_atoi would refuse them) */
+    ce_sdm_take(&s, CE_SDO_USER, &f);
+    memcpy(big, "      25", 8);
+    EQ(write_file(f, "index.txt", 8, 0, 8), 0);
+    ce_sdm_give(&s, CE_SDO_USER);
+    do { r = ce_sdw_log_open(&s, &lg, CE_SDLM_MLG); } while (r == CE_FS_BUSY);
+    CHECK(strcmp(lg.name, "re_26.mlg") == 0);
     EQ(ce_sdw_log_close(&s, &lg), 0);
     ce_sdm_take(&s, CE_SDO_USER, &f);
     memcpy(big, "1500", 4);
@@ -1381,6 +1387,360 @@ static void test_wbsd(void)
     EQ(bad_contract, 0);
 }
 
+
+/* ---------------------------------------------------------------- review fixes */
+
+static int src_bytes;
+static ce_sdm *cb_s;
+static ce_sdw_log *cb_lg;
+static ce_sdw_tooth *cb_tt;
+static int cb_calls, cb_err;
+/* the ecu_leave hook of a real board: close the writers' files */
+static int cb_close(void)
+{
+    int r1, r2;
+
+    cb_calls++;
+    r1 = ce_sdw_log_close(cb_s, cb_lg);
+    if (r1 == CE_FS_BUSY)
+        return CE_FAT_BUSY;
+    r2 = ce_sdw_tooth_stop(cb_s, cb_tt);
+    if (r2 == CE_FS_BUSY)
+        return CE_FAT_BUSY;
+    if (r1 < 0 || r2 < 0)
+        cb_err++;
+    return 0;
+}
+
+static int src2_next(void *c, unsigned char *buf, unsigned cap, int first)
+{
+    int n = src_next(c, buf, cap, first);
+
+    if (n > 0)
+        src_bytes += n;
+    return n;
+}
+
+/* the files must reach the card when the card is left: how 0 ignition off, 1 USB in, 2 format */
+static void leave_case(int how, int every)
+{
+    static ce_sdm s;
+    static ce_sdw_log lg;
+    static ce_sdw_tooth tt;
+    static ce_fs f2;
+    ce_sdm_cfg cfg;
+    ce_sdw_src src;
+    ce_fs_info info;
+    char tname[40];
+    int r, i, usb = 0, ign = 1;
+
+    card_reset(20000u);
+    memset(&f2, 0, sizeof(f2));
+    DO(r, ce_fs_mkfs(&f2, rd, wr, 0, 20000u, CE_FS_FMT_ANY, "rusEFI logs"));
+    ce_sdm_cfg_defaults(&cfg);
+    sdm_setup(&s, &cfg);
+    clk = 5000u;
+    hw_leave_busy = 0;
+    hw_leave_rc = 0;
+    spin_until_ecu(&s);
+    memset(&lg, 0, sizeof(lg));
+    memset(&tt, 0, sizeof(tt));
+    cb_s = &s;
+    cb_lg = &lg;
+    cb_tt = &tt;
+    cb_calls = cb_err = 0;
+    leave_cb = cb_close;
+
+    DO(r, ce_sdw_log_open(&s, &lg, CE_SDLM_MLG));
+    EQ(r, 0);
+    fill_big(5);
+    DO(r, ce_sdw_log_write(&s, &lg, big, 2500));
+    EQ(r, 0);
+    /* a tooth file too, with data that is not on the card yet */
+    memset(&src, 0, sizeof(src));
+    src.has_data = src_has_data;
+    src.next = src2_next;
+    src_has = 1;
+    src_left = 6;
+    src_bytes = 0;
+    for (i = 0; i < 4; i++)
+        EQ(ce_sdw_tooth_poll(&s, &tt, &src, CE_SDLM_TOOTH_CSV), 1);
+    CHECK(tt.log.is_open);
+    strcpy(tname, tt.log.name);
+    CHECK(src_bytes > 0);
+
+    busy_every = every;
+    if (how == 0) {
+        ign = 0;
+    } else if (how == 1) {
+        usb = 1;
+    } else {
+        EQ(ce_sdm_request(&s, CE_SDMODE_FORMAT), 0);
+    }
+    spin(&s, 600, usb, ign);
+    busy_every = 0;
+    req_act = 0;
+    CHECK(cb_calls > 0);
+    EQ(cb_err, 0);
+    EQ(lg.is_open, 0);
+    EQ(tt.log.is_open, 0);
+    EQ(s.owner, 0);
+    EQ(s.failed, 0);
+    if (how == 2) {
+        EQ(s.mode, CE_SDMODE_FORMAT);
+    } else {
+        EQ(s.mode, how == 0 ? CE_SDMODE_UNMOUNT : CE_SDMODE_PC);
+        /* the card as the PC sees it: the files have what the writers put in them */
+        memset(&f2, 0, sizeof(f2));
+        DO(r, ce_fs_mount(&f2, rd, wr, 0));
+        EQ(r, 0);
+        DO(r, ce_fs_stat(&f2, "re_10.mlg", &info));
+        EQ(r, 0);
+        EQ(info.size, 2500);
+        DO(r, ce_fs_stat(&f2, tname, &info));
+        EQ(r, 0);
+        EQ((int)info.size, src_bytes);
+    }
+    leave_cb = 0;
+}
+
+/* a file handle does not outlive its mount */
+static void test_stale(void)
+{
+    static ce_fs f;
+    static ce_fs_file fl, fr;
+    p_u32 w0, got;
+    int r;
+    unsigned char b[16];
+
+    card_reset(20000u);
+    memset(&f, 0, sizeof(f));
+    DO(r, ce_fs_mkfs(&f, rd, wr, 0, 20000u, CE_FS_FMT_ANY, "x"));
+    DO(r, ce_fs_mount(&f, rd, wr, 0));
+    EQ(r, 0);
+    fill_big(3);
+    memset(&fl, 0, sizeof(fl));
+    memset(&fr, 0, sizeof(fr));
+    EQ(write_file(&f, "r.bin", 100, 1, 100), 0);
+    DO(r, ce_fs_open(&f, &fl, "w.bin", CE_FS_WRITE));
+    EQ(r, 0);
+    DO(r, ce_fs_write(&f, &fl, big, 1500));
+    EQ(r, 0);
+    DO(r, ce_fs_open(&f, &fr, "r.bin", CE_FS_READ));
+    EQ(r, 0);
+    ce_fs_unmount(&f);
+    w0 = n_wr;
+    DO(r, ce_fs_write(&f, &fl, big, 10));
+    EQ(r, CE_FS_ESTATE);
+    DO(r, ce_fs_sync(&f, &fl));
+    EQ(r, CE_FS_ESTATE);
+    DO(r, ce_fs_read(&f, &fr, b, 16, &got));
+    EQ(r, CE_FS_ESTATE);
+    DO(r, ce_fs_seek(&f, &fr, 4));
+    EQ(r, CE_FS_ESTATE);
+    DO(r, ce_fs_close(&f, &fl));
+    EQ(r, CE_FS_ESTATE);
+    EQ(fl.mode, 0);                                         /* the handle is dropped */
+    DO(r, ce_fs_close(&f, &fr));
+    EQ(r, CE_FS_ESTATE);
+    EQ(fr.mode, 0);
+    EQ(n_wr, w0);                                           /* nothing reached the card */
+    /* a new mount does not revive an old handle either */
+    DO(r, ce_fs_mount(&f, rd, wr, 0));
+    EQ(r, 0);
+    DO(r, ce_fs_open(&f, &fl, "w2.bin", CE_FS_WRITE));
+    EQ(r, 0);
+    DO(r, ce_fs_write(&f, &fl, big, 10));
+    EQ(r, 0);
+    ce_fs_unmount(&f);
+    DO(r, ce_fs_mount(&f, rd, wr, 0));
+    EQ(r, 0);
+    w0 = n_wr;
+    DO(r, ce_fs_close(&f, &fl));
+    EQ(r, CE_FS_ESTATE);
+    EQ(n_wr, w0);
+}
+
+/* set / clear attribute bits of the directory entry with this 8.3 name (a raw edit) */
+static void set_attr_of(const char *sfn11, unsigned char mask, int set)
+{
+    int i, e;
+
+    for (i = 0; i < nslot; i++)
+        for (e = 0; e < 512; e += 32)
+            if (memcmp(slot[i].d + e, sfn11, 11) == 0) {
+                if (set)
+                    slot[i].d[e + 11] = (unsigned char)(slot[i].d[e + 11] | mask);
+                else
+                    slot[i].d[e + 11] = (unsigned char)(slot[i].d[e + 11] & ~mask);
+            }
+}
+
+/* read-only entries are refused, and the entry goes before the chain */
+static void test_unlink_order(void)
+{
+    static ce_fs f;
+    static ce_fs_info info;
+    int r, n, whole = 0;
+    p_u32 got;
+
+    card_reset(20000u);
+    memset(&f, 0, sizeof(f));
+    DO(r, ce_fs_mkfs(&f, rd, wr, 0, 20000u, CE_FS_FMT_ANY, "x"));
+    DO(r, ce_fs_mount(&f, rd, wr, 0));
+    fill_big(2);
+    EQ(write_file(&f, "ro.txt", 700, 2, 700), 0);
+    ce_fs_unmount(&f);
+    set_attr_of("RO      TXT", 0x01, 1);
+    DO(r, ce_fs_mount(&f, rd, wr, 0));
+    DO(r, ce_fs_unlink(&f, "ro.txt"));
+    EQ(r, CE_FS_EISDIR);                                    /* FR_DENIED */
+    ce_fs_unmount(&f);
+    set_attr_of("RO      TXT", 0x01, 0);
+    DO(r, ce_fs_mount(&f, rd, wr, 0));
+    DO(r, ce_fs_unlink(&f, "ro.txt"));
+    EQ(r, 0);
+
+    /* power cut after n sector writes of the delete: a file that is still listed has all
+       its data (a chain freed under a live entry could be handed to another file) */
+    for (n = 0; n < 8; n++) {
+        card_reset(20000u);
+        memset(&f, 0, sizeof(f));
+        DO(r, ce_fs_mkfs(&f, rd, wr, 0, 20000u, CE_FS_FMT_ANY, "x"));
+        DO(r, ce_fs_mount(&f, rd, wr, 0));
+        fill_big(4);
+        EQ(write_file(&f, "big.bin", 20000, 4, 20000), 0);
+        DO(r, ce_fs_flush(&f));
+        writes_left = n;
+        DO(r, ce_fs_unlink(&f, "big.bin"));
+        writes_left = -1;
+        ce_fs_unmount(&f);
+        memset(&f, 0, sizeof(f));
+        DO(r, ce_fs_mount(&f, rd, wr, 0));
+        EQ(r, 0);
+        DO(r, ce_fs_stat(&f, "big.bin", &info));
+        if (r == 0) {
+            EQ(read_file(&f, "big.bin", big2, sizeof(big2), &got), 0);
+            EQ(got, 20000);
+            whole++;
+        } else {
+            EQ(r, CE_FS_ENOENT);
+        }
+    }
+    CHECK(whole > 0);                                       /* the early cuts leave it whole */
+    CHECK(whole < 8);
+}
+
+/* the window after the first mount: only the tune backup and the DTC writer */
+static void test_boot_window(void)
+{
+    static ce_sdm s;
+    static ce_sdw_log lg;
+    static ce_fs f0;
+    ce_sdm_cfg cfg;
+    ce_fs *f;
+    int r, i;
+
+    card_reset(20000u);
+    memset(&f0, 0, sizeof(f0));
+    DO(r, ce_fs_mkfs(&f0, rd, wr, 0, 20000u, CE_FS_FMT_ANY, "rusEFI logs"));
+    ce_sdm_cfg_defaults(&cfg);
+    sdm_setup(&s, &cfg);
+    clk = 5000u;
+    leave_cb = 0;
+    for (i = 0; i < 4000 && s.ph != 5; i++)
+        ce_sdm_poll(&s, clk++, 0, 1);
+    EQ(s.ph, 5);                                            /* the second after the mount */
+    CHECK(ce_sdm_ecu_ready(&s));
+    memset(&lg, 0, sizeof(lg));
+    EQ(ce_sdw_log_open(&s, &lg, CE_SDLM_MLG), CE_FS_ESTATE);
+    EQ(lg.is_open, 0);
+    EQ(ce_sdm_take(&s, CE_SDO_WBO, &f), CE_FS_ESTATE);
+    EQ(ce_sdm_take(&s, CE_SDO_USER, &f), CE_FS_ESTATE);
+    /* the restore of the tune backup works */
+    fill_big(6);
+    do { r = ce_sdm_store(&s, CE_STORE_LTFT, big, 600); } while (r == CE_FS_BUSY);
+    EQ(r, CE_STO_OK);
+    do { r = ce_sdm_load(&s, CE_STORE_LTFT, big2, 600); } while (r == CE_FS_BUSY);
+    EQ(r, CE_STO_OK);
+    CHECK(memcmp(big, big2, 600) == 0);
+    EQ(ce_sdm_take(&s, CE_SDO_DTC, &f), 0);                 /* the DTC writer too */
+    /* an owner with an operation going finishes it while the unmount waits; others are out */
+    for (i = 0; i < 4000 && s.ph != 6; i++)
+        ce_sdm_poll(&s, clk++, 0, 1);
+    EQ(s.ph, 6);
+    EQ(ce_sdm_ecu_ready(&s), 0);
+    EQ(ce_sdm_take(&s, CE_SDO_LOG, &f), CE_FS_ESTATE);
+    EQ(ce_sdm_take(&s, CE_SDO_STORE, &f), CE_FS_ESTATE);
+    EQ(ce_sdm_take(&s, CE_SDO_DTC, &f), 0);                 /* the owner may go on */
+    ce_sdm_poll(&s, clk++, 0, 1);
+    EQ(s.ph, 6);                                            /* still waiting for it */
+    ce_sdm_give(&s, CE_SDO_DTC);
+    for (i = 0; i < 20 && s.ph != 7; i++)
+        ce_sdm_poll(&s, clk++, 0, 1);
+    EQ(s.ph, 7);
+    EQ(ce_sdm_take(&s, CE_SDO_DTC, &f), CE_FS_ESTATE);      /* unmounted: no writer gets it */
+    spin_until_ecu(&s);
+    EQ(ce_sdm_take(&s, CE_SDO_LOG, &f), 0);
+    ce_sdm_give(&s, CE_SDO_LOG);
+}
+
+/* a delete that fails leaves the report flag set (errorHandlerCheckReportFiles again) */
+static void test_report_recheck(void)
+{
+    static ce_sdm s;
+    static ce_fs f0;
+    static ce_fs_info info;
+    ce_sdm_cfg cfg;
+    ce_fs *f;
+    int r, i, e;
+
+    card_reset(20000u);
+    memset(&f0, 0, sizeof(f0));
+    DO(r, ce_fs_mkfs(&f0, rd, wr, 0, 20000u, CE_FS_FMT_ANY, "rusEFI logs"));
+    DO(r, ce_fs_mount(&f0, rd, wr, 0));
+    fill_big(1);
+    EQ(write_file(&f0, "a_HardFault.txt", 10, 1, 10), 0);
+    EQ(write_file(&f0, "b_Watchdog.txt", 10, 1, 10), 0);
+    ce_fs_unmount(&f0);
+    /* make the first one read-only: its short entry (the long name's entries are 0x0F) */
+    for (i = 0; i < nslot; i++)
+        for (e = 0; e < 512; e += 32)
+            if (memcmp(slot[i].d + e, "A_HARD", 6) == 0 && slot[i].d[e + 11] != 0x0F)
+                slot[i].d[e + 11] = (unsigned char)(slot[i].d[e + 11] | 1u);
+    ce_sdm_cfg_defaults(&cfg);
+    sdm_setup(&s, &cfg);
+    leave_cb = 0;
+    clk = 5000u;
+    spin(&s, 1200, 0, 1);
+    CHECK(s.has_report);
+    EQ(ce_sdm_ts_command(&s, CE_TS_SD_DELETE_REPORTS), 1);
+    spin(&s, 400, 0, 1);
+    CHECK(!s.rm_reports);
+    CHECK(s.has_report);                                    /* the read-only one is still there */
+    EQ(ce_sdm_take(&s, CE_SDO_USER, &f), 0);
+    DO(r, ce_fs_stat(f, "b_Watchdog.txt", &info));
+    EQ(r, CE_FS_ENOENT);
+    DO(r, ce_fs_stat(f, "a_HardFault.txt", &info));
+    EQ(r, 0);
+    ce_sdm_give(&s, CE_SDO_USER);
+}
+
+static void test_review_fixes(void)
+{
+    int k;
+
+    for (k = 0; k < 3; k++) {
+        leave_case(k, 0);
+        leave_case(k, 3);
+        leave_case(k, 2);
+    }
+    test_stale();
+    test_unlink_order();
+    test_boot_window();
+    test_report_recheck();
+}
+
 void test_sdcard(void)
 {
     bad_contract = 0;
@@ -1391,5 +1751,6 @@ void test_sdcard(void)
     test_sdm();
     test_writers();
     test_wbsd();
+    test_review_fixes();
     EQ(bad_contract, 0);
 }

@@ -99,8 +99,12 @@ typedef struct ce_sdm_hw {
     p_u32 (*card_sectors)(void *ctx);                /* capacity, for a format */
     void (*msd_attach)(void *ctx);                   /* attachMsdSdCard: the PC gets the card */
     void (*msd_detach)(void *ctx);                   /* deattachMsdSdCard */
-    /* the writers close their files: 0 all closed, CE_FAT_BUSY, <0 a file could not be
-       closed (the manager then stops, as rusEFI does after sdLoggerFinalizationError) */
+    /* the writers close their files (ce_sdw_log_close, ce_sdw_tooth_stop, which work while
+       the card is being left) and finish what they have going: 0 all closed and nothing
+       going on, CE_FAT_BUSY (called again every pass, for at most CE_SDM_FREE_MS for an
+       owner that is not done), <0 a file could not be closed (the manager then stops, as
+       rusEFI does after sdLoggerFinalizationError). It must not return 0 while a writer
+       is in the middle of an operation. */
     int (*ecu_leave)(void *ctx);
     /* a hook that returns 0 (card idle), 1 (writing) or 2 (reading), for sd_active_wr / _rd */
     int (*activity)(void *ctx);
@@ -145,12 +149,12 @@ typedef struct ce_sdm {
     p_u32 past_got;
     ce_dtc_past past_snap;
     char past_csv[CE_DTC_CSV_SIZE + 1];
-    ce_fs_file jfile;               /* the manager's own file */
+    ce_fs_file jfile;               /* the one shared handle: the manager's jobs, the tune backup and
+                                       the log index file; only the owner of the file system uses it */
     ce_fs_info jinfo;
     /* tune backup */
-    int sto_st;
-    p_u32 sto_got;
-    ce_fs_file sfile;
+    int sto_st, sto_op;
+    p_u32 sto_got, sto_gen;
     /* scratch for names */
     char jname[CE_FS_NAME + 1];
 } ce_sdm;
@@ -186,8 +190,14 @@ const char *ce_sdm_mode_name(int mode);     /* "Idle", "ECU/logging", "PC/MSD", 
 const char *ce_sdm_status_name(int status); /* "INIT", "MOUNTED", ... */
 
 /* the file system for a run of operations; see above. CE_FS_OK (*fs set), CE_FS_BUSY
-   (another client has it: try again), CE_FS_ESTATE (not mounted for the ECU) */
+   (another client has it: try again), CE_FS_ESTATE (not mounted for the ECU, or being
+   left: from the start of a switch only the current owner may go on, and a file is closed
+   through ce_sdm_take_close; in the second after the first mount only CE_SDO_STORE and
+   CE_SDO_DTC get it). Call it for every operation, also the continuation of a busy one. */
 int  ce_sdm_take(ce_sdm *s, int who, ce_fs **fs);
+/* the same for closing a file: also allowed while the card is being left, which is when the
+   ecu_leave hook closes the writers' files (take only lets the current owner go on then) */
+int  ce_sdm_take_close(ce_sdm *s, int who, ce_fs **fs);
 void ce_sdm_give(ce_sdm *s, int who);
 /* 1 when the card is mounted for the ECU and no format or switch is going on */
 int  ce_sdm_ecu_ready(const ce_sdm *s);

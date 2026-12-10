@@ -12,7 +12,13 @@
  * storage are hooks; one operation at a time on the file system (ce_sdm_take) where
  * rusEFI's FatFs is thread safe and counts its users; the crash report file text is
  * given by the caller; the logger itself (ce_mlg.c, the SD writers of ce_sdw.c) is a
- * client, not part of this file.
+ * client, not part of this file. initMmc does not mount the card when a firmware error
+ * is set (and it is not a watchdog reset): not ported, cefi has no such state here, the
+ * caller leaves ce_sdm_poll out (or sets cfg.enabled = 0) when it wants that. A failed
+ * close of the past-codes file is sdLoggerFinalizationError in rusEFI, which latches
+ * sdLoggerFinalizationFailed and stops all further mode work until reboot; here it sets
+ * s->failed (ce_sdm_set_failed clears it) and the mode work goes on, because ce_fs_close
+ * drops the handle on failure so nothing stays open on a card that is being switched.
  */
 #include "ce_sdm.h"
 #include "p_util.h"
@@ -26,6 +32,15 @@
 #define PH_UNMOUNT 6
 #define PH_RUN     7
 #define PH_DEAD    8
+
+
+#define SW_LEAVE  1
+#define SW_WAIT   2
+#define SW_UNMNT  3
+#define SW_ENTER  4
+#define SW_MKFS   5
+#define SW_VERIFY 6
+#define SW_DONE   7
 
 #define PAST_NAME "past-codes.csv"
 
@@ -220,22 +235,57 @@ void ce_sdm_outputs(const ce_sdm *s, ce_sdm_out *o)
 
 int ce_sdm_ecu_ready(const ce_sdm *s)
 {
-    /* during the second the card stays mounted after the first mount, the writers (the
-       tune backup restore) may use it, as rusEFI's storage manager does */
-    if (s->ph == PH_WAIT || s->ph == PH_UNMOUNT)
+    /* in the second the card stays mounted after the first mount, the tune backup restore
+       and the DTC writer may use it (rusEFI's storage manager does); nothing else is
+       allowed there, rusEFI's logger only runs from the card thread in ECU mode */
+    if (s->ph == PH_WAIT)
         return 1;
+    if (s->ph < PH_RUN)
+        return 0;
     return s->mode == CE_SDMODE_ECU && s->status == CE_SDST_MOUNTED && s->sw == 0 && !s->frozen;
 }
 
-int ce_sdm_take(ce_sdm *s, int who, ce_fs **fs)
+/* closing: the caller closes a file the writers still hold (the ecu_leave hook) */
+static int take(ce_sdm *s, int who, ce_fs **fs, int closing)
 {
-    if (!ce_sdm_ecu_ready(s))
+    if (s->ph == PH_WAIT) {
+        if (who != CE_SDO_STORE && who != CE_SDO_DTC)
+            return CE_FS_ESTATE;
+    } else if (s->ph == PH_UNMOUNT) {
+        /* the unmount is waiting for the owner; nobody else starts, nobody at all once
+           the flush has started (the owner is cleared then) */
+        if (s->owner == 0 || s->owner != who)
+            return CE_FS_ESTATE;
+    } else if (s->ph < PH_RUN) {
         return CE_FS_ESTATE;
+    } else {
+        if (s->mode != CE_SDMODE_ECU || s->status != CE_SDST_MOUNTED || s->frozen)
+            return CE_FS_ESTATE;
+        if (s->sw != 0) {
+            /* leaving ECU mode: the writers close their files and finish what they have
+               going (rusEFI: sdLoggerStop before unmountMmc). New work is refused; from
+               the unmount on, everything is. */
+            if (s->sw != SW_LEAVE && s->sw != SW_WAIT)
+                return CE_FS_ESTATE;
+            if (!closing && s->owner != who)
+                return CE_FS_ESTATE;
+        }
+    }
     if (s->owner != 0 && s->owner != who)
         return CE_FS_BUSY;
     s->owner = who;
     *fs = &s->fs;
     return CE_FS_OK;
+}
+
+int ce_sdm_take(ce_sdm *s, int who, ce_fs **fs)
+{
+    return take(s, who, fs, 0);
+}
+
+int ce_sdm_take_close(ce_sdm *s, int who, ce_fs **fs)
+{
+    return take(s, who, fs, 1);
 }
 
 void ce_sdm_give(ce_sdm *s, int who)
@@ -309,6 +359,7 @@ static int past_job(ce_sdm *s)
     if (s->past_st == 0) {
         if (s->past_retry && (p_u32)(s->now - s->past_retry_ms) < CE_SDM_RETRY_MS)
             return 0;
+        s->jfile.mode = 0;              /* nothing else has it now: forget a handle a switch left */
         s->past_rc = 0;
         s->past_st = s->past_loaded ? 5 : 1;
         if (s->past_st == 5 && !ce_dtc_past_dirty(h, &s->past_snap))
@@ -436,13 +487,6 @@ static int selector(const ce_sdm *s)
     return CE_SDMODE_ECU;
 }
 
-#define SW_LEAVE  1
-#define SW_WAIT   2
-#define SW_UNMNT  3
-#define SW_ENTER  4
-#define SW_MKFS   5
-#define SW_VERIFY 6
-#define SW_DONE   7
 
 /* the switch to s->target: returns CE_FS_BUSY while it goes on; 0 when finished (mode set,
    or the failure handled) */
@@ -571,7 +615,7 @@ static void run_iter(ce_sdm *s)
             return;
         s->hold = 0;
     }
-    if (s->sw == 0) {
+    if (s->sw == 0 && s->owner != CE_SDO_MGR) {   /* a manager job in the middle finishes first */
         target = selector(s);
         if (target != CE_SDMODE_IDLE && s->mode != target) {
             if (s->target_req == 0)
@@ -592,13 +636,20 @@ static void run_iter(ce_sdm *s)
     /* ECU mode: the manager's own jobs, when no writer has an operation going */
     if (s->owner == 0 || s->owner == CE_SDO_MGR) {
         if (s->rm_reports) {
+            /* rm_reports 1: delete the report files, 2: errorHandlerCheckReportFiles again
+               ("update"), as errorHandlerDeleteReports does, so has_report stays set when a
+               file could not be deleted */
             s->owner = CE_SDO_MGR;
-            r = rep_job(s, 1);
+            r = rep_job(s, s->rm_reports == 1);
             if (r != CE_FS_BUSY) {
-                s->rm_reports = 0;
                 s->rm_i = 0;
                 s->rm_st = 0;
-                s->has_report = 0;
+                if (s->rm_reports == 1) {
+                    s->has_report = 0;
+                    s->rm_reports = 2;
+                } else {
+                    s->rm_reports = 0;
+                }
                 s->owner = 0;
             }
             return;
@@ -755,8 +806,49 @@ const char *ce_sdm_store_name(int id)
     }
 }
 
-/* sto_st: 0 not started, 1 opening, 2 writing / reading, 3 closing. sto_got keeps the
-   first failure (a CE_STO_ code) and the bytes read. */
+/* The item is written / read through the manager's jfile handle: only the owner of the file
+   system (CE_SDO_STORE) uses it, so nothing else is going on with it. The call takes the
+   file system every time, so after a switch (the mount changed under an unfinished call:
+   sto_gen differs) it gives up with CE_STO_NOT_AVAILABLE instead of carrying on with a
+   stale handle. sto_st: 0 not started, 1 opening, 2 writing / reading, 3 closing; sto_op
+   says which of store / load is unfinished: the other one is refused (CE_FS_BUSY) until
+   then. sto_got keeps the first failure (a CE_STO_ code) and, for load, nothing else. */
+static int sto_enter(ce_sdm *s, int op, ce_fs **f)
+{
+    int r;
+
+    if (s->sto_st != 0 && s->sto_op != op)
+        return CE_FS_BUSY;
+    r = ce_sdm_take(s, CE_SDO_STORE, f);
+    if (r == CE_FS_BUSY)
+        return r;
+    if (r || (s->sto_st != 0 && s->sto_gen != s->fs.gen)) {
+        if (r == 0) {                   /* ours, but the mount is another one: drop the handle */
+            s->jfile.mode = 0;
+            ce_sdm_give(s, CE_SDO_STORE);
+        }
+        s->sto_st = 0;
+        return CE_STO_NOT_AVAILABLE;
+    }
+    if (s->sto_st == 0) {
+        s->sto_op = op;
+        s->sto_gen = s->fs.gen;
+        s->sto_got = CE_STO_OK;
+        s->jfile.mode = 0;
+        s->sto_st = 1;
+    }
+    return CE_FS_OK;
+}
+
+static int sto_end(ce_sdm *s)
+{
+    int rc = (int)s->sto_got;
+
+    s->sto_st = 0;
+    ce_sdm_give(s, CE_SDO_STORE);
+    return rc;
+}
+
 int ce_sdm_store(ce_sdm *s, int id, const unsigned char *data, p_u32 size)
 {
     const char *name = ce_sdm_store_name(id);
@@ -765,30 +857,22 @@ int ce_sdm_store(ce_sdm *s, int id, const unsigned char *data, p_u32 size)
 
     if (!name)
         return CE_STO_NOT_SUPPORTED;
-    if (s->sto_st == 0) {
-        r = ce_sdm_take(s, CE_SDO_STORE, &f);
-        if (r == CE_FS_BUSY)
-            return CE_FS_BUSY;
-        if (r)
-            return CE_STO_NOT_AVAILABLE;
-        s->sto_got = CE_STO_OK;
-        s->sto_st = 1;
-    }
-    f = &s->fs;
+    r = sto_enter(s, 1, &f);
+    if (r)
+        return r;
     if (s->sto_st == 1) {
-        r = ce_fs_open(f, &s->sfile, name, CE_FS_WRITE);
+        r = ce_fs_open(f, &s->jfile, name, CE_FS_WRITE);
         if (r == CE_FS_BUSY)
             return r;
         if (r) {
-            s->sto_st = 0;
             s->err = ce_fs_fresult(r);
-            ce_sdm_give(s, CE_SDO_STORE);
-            return CE_STO_FAILED;
+            s->sto_got = CE_STO_FAILED;
+            return sto_end(s);
         }
         s->sto_st = 2;
     }
     if (s->sto_st == 2) {
-        r = ce_fs_write(f, &s->sfile, data, size);
+        r = ce_fs_write(f, &s->jfile, data, size);
         if (r == CE_FS_BUSY)
             return r;
         if (r)
@@ -796,58 +880,45 @@ int ce_sdm_store(ce_sdm *s, int id, const unsigned char *data, p_u32 size)
         s->sto_st = 3;
     }
     /* f_close also syncs: a failure here means the data is not on the card */
-    r = ce_fs_close(f, &s->sfile);
+    r = ce_fs_close(f, &s->jfile);
     if (r == CE_FS_BUSY)
         return r;
     if (r)
         s->sto_got = CE_STO_FAILED;
-    s->sto_st = 0;
-    ce_sdm_give(s, CE_SDO_STORE);
-    return (int)s->sto_got;
+    return sto_end(s);
 }
 
 int ce_sdm_load(ce_sdm *s, int id, unsigned char *data, p_u32 size)
 {
     const char *name = ce_sdm_store_name(id);
     ce_fs *f;
-    int r, rc;
+    int r;
     p_u32 got = 0;
 
     if (!name)
         return CE_STO_NOT_SUPPORTED;
-    if (s->sto_st == 0) {
-        r = ce_sdm_take(s, CE_SDO_STORE, &f);
-        if (r == CE_FS_BUSY)
-            return CE_FS_BUSY;
-        if (r)
-            return CE_STO_NOT_AVAILABLE;
-        s->sto_got = 0;
-        s->sto_st = 1;
-    }
-    f = &s->fs;
+    r = sto_enter(s, 2, &f);
+    if (r)
+        return r;
     if (s->sto_st == 1) {
-        r = ce_fs_open(f, &s->sfile, name, CE_FS_READ);
+        r = ce_fs_open(f, &s->jfile, name, CE_FS_READ);
         if (r == CE_FS_BUSY)
             return r;
         if (r) {
-            s->sto_st = 0;
-            ce_sdm_give(s, CE_SDO_STORE);
-            return CE_STO_NOT_FOUND;
+            s->sto_got = CE_STO_NOT_FOUND;
+            return sto_end(s);
         }
         s->sto_st = 2;
     }
     if (s->sto_st == 2) {
-        r = ce_fs_read(f, &s->sfile, data, size, &got);
+        r = ce_fs_read(f, &s->jfile, data, size, &got);
         if (r == CE_FS_BUSY)
             return r;
         s->sto_got = (r == 0 && got == size) ? CE_STO_OK : CE_STO_FAILED;
         s->sto_st = 3;
     }
-    r = ce_fs_close(f, &s->sfile);
+    r = ce_fs_close(f, &s->jfile);
     if (r == CE_FS_BUSY)
         return r;
-    rc = (int)s->sto_got;
-    s->sto_st = 0;
-    ce_sdm_give(s, CE_SDO_STORE);
-    return rc;
+    return sto_end(s);
 }

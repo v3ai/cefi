@@ -25,6 +25,10 @@
  * except ce_fs_mkfs, which gives control back every CE_FS_MKFS_QUANTUM sectors written.
  * Do not start another operation on the same ce_fs while one is busy.
  *
+ * A file belongs to the mount it was opened on: after ce_fs_unmount, ce_fs_mkfs or a new
+ * mount, read, write, seek, sync and close return CE_FS_ESTATE and touch nothing, and
+ * close drops the handle.
+ *
  * Memory: the struct holds two 512-byte sectors (directory window, FAT window) and a few
  * hundred bytes of state; each open file is a ce_fs_file of 512 bytes and a few fields. There
  * is no other allocation.
@@ -91,6 +95,7 @@ typedef struct ce_fs_di {
 /* An open file. Zero it before the first ce_fs_open. Any number can be open at once. */
 typedef struct ce_fs_file {
     int mode;                     /* 0 closed, CE_FS_READ, CE_FS_WRITE */
+    p_u32 gen;                    /* the ce_fs mount it was opened on */
     p_u32 first, cur, size, pos;
     int sec;                      /* sector within cur (spc: the next cluster is needed) */
     int fill;                     /* write: bytes in fbuf; read: 1 when fbuf holds the sector */
@@ -104,6 +109,7 @@ typedef struct ce_fs {
     ce_blk_wr wr;
     void *ctx;
     int mounted, fat16, nfats, spc;
+    p_u32 gen;                    /* bumped by every mount, unmount and format: stale handles fail */
     p_u32 part, fat0, fat_sz, root_lba, root_secs, data0, nclus, root, free_hint;
     p_u16 date, time;             /* stamped on new and changed entries; default 2026-01-01 00:00 */
 

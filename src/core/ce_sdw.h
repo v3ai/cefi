@@ -16,7 +16,10 @@
  *
  * Every function takes the file system from the manager for as long as one of its
  * operations is unfinished, and answers CE_FS_BUSY (1) while it is: call again with the
- * same arguments. CE_FS_ESTATE means the card is not mounted for the ECU.
+ * same arguments. CE_FS_ESTATE means the card is not mounted for the ECU (or is being
+ * left: the writers' close functions still work then, and a write that was begun may be
+ * finished, see ce_sdm_take). Use one log object (ce_sdw_log, or a ce_sdw_tooth) at a
+ * time: the file system is owned per client class, not per object.
  */
 #ifndef CE_SDW_H
 #define CE_SDW_H
@@ -39,8 +42,8 @@ const char *ce_sdw_ext(int logger_mode);
 typedef struct ce_sdw_log {
     int st, mode, is_open, rc;
     p_s32 index;                /* the number of the file */
-    p_u32 got, since_sync;
-    ce_fs_file idxf, file;
+    p_u32 got, since_sync, gen;
+    ce_fs_file file;            /* the index file is read and written through s->jfile */
     unsigned char ibuf[16];
     char name[28];
 } ce_sdw_log;
@@ -53,7 +56,7 @@ int ce_sdw_log_sync(ce_sdm *s, ce_sdw_log *w);
 int ce_sdw_log_close(ce_sdm *s, ce_sdw_log *w);
 /* 1 when n more bytes would take an MLG file past 32 MB: close it and open the next */
 int ce_sdw_log_full(const ce_sdw_log *w, p_u32 n);
-/* the atoi of rusEFI's index file: the number, or -311223344 for text that is not one */
+/* the libc atoi incLogFileName uses on the index file (saturating); 0 for text that is not a number */
 p_s32 ce_sdw_atoi(const char *s);
 
 /* ---- tooth log. The data comes from the tooth logger through these hooks. */
