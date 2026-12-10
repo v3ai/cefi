@@ -560,6 +560,92 @@ static void test_nobaud(void)
     t_mix_u32(s.baud);
 }
 
+/* a maximum-size 'C' write (256 data bytes, a 269-byte frame) arriving through a circular
+   DMA buffer of dma_size bytes, which the driver drains once per loop pass into the
+   256-byte ring: a burst bigger than the ring must wait in the DMA buffer, not be lost */
+static void big_frame(size_t dma_size, size_t piece)
+{
+    static ce_tsch c;
+    static sim s;
+    unsigned char dma[512], cmd[263], fr[269];
+    size_t i, fn, sent = 0, wpos = 0, pass;
+    p_u32 ms = 100;
+
+    setup_one(&c, &s);
+    memset(page, 0, sizeof(page));
+    memset(dma, 0, sizeof(dma));
+    cmd[0] = 'C';
+    ce_wr16le(cmd + 1, 0);
+    ce_wr16le(cmd + 3, 100);
+    ce_wr16le(cmd + 5, 256);
+    for (i = 0; i < 256u; i++)
+        cmd[7 + i] = (unsigned char)(i * 3u + 1u);
+    fn = frame(fr, cmd, 263);
+    EQ(fn, 269);
+    for (pass = 0; pass < 20u && sent < fn; pass++) {
+        size_t k = fn - sent < piece ? fn - sent : piece;
+
+        for (i = 0; i < k; i++)
+            dma[(wpos + i) % dma_size] = fr[sent + i];
+        wpos += k;
+        sent += k;
+        (void)ce_tsch_dma_sync(&c, dma, dma_size, dma_size - (wpos % dma_size));
+        (void)ce_tsch_service(&c, ms++);
+    }
+    for (pass = 0; pass < 4u; pass++) {            /* the rest waiting in the DMA buffer */
+        (void)ce_tsch_dma_sync(&c, dma, dma_size, dma_size - (wpos % dma_size));
+        (void)ce_tsch_service(&c, ms++);
+    }
+    EQ(take(&s, 0, 0), CE_TS_OK);
+    EQ(c.rx.overflow, 0);
+    for (i = 0; i < 256u; i++)
+        EQ(page[100 + i], (unsigned char)(i * 3u + 1u));
+    EQ(page[99], 0);
+    EQ(page[356], 0);
+    t_mix(page + 100, 256u);
+}
+
+static void test_big_frame(void)
+{
+    big_frame(64u, 60u);       /* 60-byte DMA pieces synced one by one (a whole buffer between two syncs is a lap) */
+    big_frame(512u, 269u);     /* the whole frame in one burst, 512-byte DMA buffer (tsuart.c) */
+    big_frame(512u, 100u);
+}
+
+/* a second request after a setup that ended in CE_BT_NOBAUD reuses the channel's ce_bt (no
+   ce_bt_init): it must still run, here against a module that is reachable the second time */
+static void test_rerequest(void)
+{
+    static ce_tsch c;
+    static sim s;
+    static ce_bt bt;
+    p_u32 ms = 5000;
+    int i;
+
+    setup_one(&c, &s);
+    ce_tsch_bt_attach(&c, &bt, 38400UL);
+    s.module = 1;
+    s.module_baud = 1u;
+    EQ(ce_tsch_bt_request(&c, CE_BT_HC05, 38400UL, "x", "1234"), CE_BT_REQ_OK);
+    for (i = 0; i < 100000 && (ce_tsch_bt_active(&c) || i == 0); i++)
+        (void)ce_tsch_service(&c, ms++);
+    EQ(bt.result, CE_BT_NOBAUD);
+    EQ(ce_tsch_bt_active(&c), 0);
+    EQ(s.baud, 38400UL);
+    /* the module is plugged in at 9600 now */
+    s.module_baud = 9600UL;
+    s.log[0] = '\0';
+    EQ(ce_tsch_bt_request(&c, CE_BT_HC05, 38400UL, "x", "1234"), CE_BT_REQ_OK);
+    EQ(ce_tsch_bt_active(&c), 1);
+    ms += 2000u;
+    for (i = 0; i < 100000 && (ce_tsch_bt_active(&c) || i == 0); i++)
+        (void)ce_tsch_service(&c, ms++);
+    EQ(ce_tsch_bt_active(&c), 0);
+    EQ(bt.result, CE_BT_OK);
+    CHECK(strstr(s.log, "AT") != 0);
+    t_mix_u32(s.baud);
+}
+
 void test_tsch(void)
 {
     test_two_channels();
@@ -568,4 +654,6 @@ void test_tsch(void)
     test_dma();
     test_bluetooth();
     test_nobaud();
+    test_big_frame();
+    test_rerequest();
 }

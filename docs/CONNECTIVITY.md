@@ -73,8 +73,8 @@ Ethernet); a framing or CRC error, a half frame or a blocked transmitter on one 
 others. The driver puts bytes in with `ce_tsch_rx_put()` or, for a circular DMA buffer,
 `ce_tsch_dma_sync()` (rusEFI's `copyDataFromDMA`), and `ce_tsch_service()` runs the protocol.
 
-`src/plat/stm32f4/tsuart.c`: USART1-3, UART4/5, USART6 with a circular receive DMA stream (64
-bytes, drained by the main loop on every pass) and a transmit DMA stream. A board names them in
+`src/plat/stm32f4/tsuart.c`: USART1-3, UART4/5, USART6 with a circular receive DMA stream (512
+bytes, 44 ms at 115200 baud, longer than any TS frame; drained by the main loop on every pass into the 256-byte ring, a full ring leaves the rest in the DMA buffer) and a transmit DMA stream. A board names them in
 `board.h`: `BOARD_TS_UART1 { usart, tx, rx }` (primary, speed `uartConsoleSerialSpeed`, default
 115200) and `BOARD_TS_UART2` (secondary, speed `tunerStudioSerialSpeed`, default 38400, pins
 `binarySerialTx/RxPin` from the tune, whose default is the board's pins
@@ -100,7 +100,7 @@ Pins as rusEFI's board files give them (hardware-correct: USART2 TX is PD5, RX P
 
 Differences from rusEFI: the DMA buffer is drained by polling, not from the half/full transfer
 and idle-line interrupts (the vector table stays as it is); the transmit path copies the
-response into the channel's buffer; there is no `Serial` (non-DMA) variant. Not tried on
+response into the channel's own buffer (DMA buffers are separate statics, for the RAM plan's DMA RAM section); a secondary UART that shares a USART or a DMA stream with the primary, or uses USART3 on a board with the on-board wideband, is refused at start; there is no `Serial` (non-DMA) variant. Not tried on
 hardware.
 
 ## Ethernet (rusEFI `controllers/modules/ethernet_console`, lwIP)

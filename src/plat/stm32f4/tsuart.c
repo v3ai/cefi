@@ -11,9 +11,10 @@
  * into the channel's ring with ce_tsch_dma_sync (rusEFI's copyDataFromDMA). rusEFI also
  * drains from the DMA half and full transfer interrupts and the UART idle interrupt;
  * here the main loop does it on every pass, so the vector table stays untouched and the
- * ring has one context writing it. The DMA buffer holds about 5.5 ms of data at 115200 baud (16.7 ms
- * at 38400), so a stall of the loop longer than that (a flash write, a long SD access) loses bytes; the
- * protocol answers with a CRC error or the host repeats the request.
+ * ring has one context writing it. The DMA buffer is 512 bytes (44 ms at 115200 baud), more than any
+ * TS frame, and the drain stops when the ring is full without consuming, so a stall of the
+ * loop (flash write, SD access) of any length leaves the unread request intact in the DMA
+ * buffer as long as the host waits for the response, which TS does.
  * Transmit: the response is copied into the channel's buffer and sent by a DMA stream;
  * a second write is refused (returns 0) until the first is out.
  * Reception errors (overrun, framing, noise) are left to the hardware (on the F4 an overrun
@@ -23,7 +24,11 @@
 
 #if defined(BOARD_TS_UART1) || defined(BOARD_TS_UART2)
 
-#define TS_DMA_BUFFER_SIZE 64u         /* a power of two (rusEFI: 32) */
+#define TS_DMA_BUFFER_SIZE 512u        /* a power of two (rusEFI: 32). More than a longest TS frame
+                                          (CE_TS_RXMAX, 300), so however long the main loop stalls
+                                          (flash erase on a burn, SD hand-off) the DMA cannot lap
+                                          an unread request: the loop drains it in ring-sized
+                                          pieces afterwards */
 #define TS_TX_BUFFER_SIZE  CE_TS_TXMAX
 
 #define DMA1_BASE 0x40026000u
@@ -63,16 +68,21 @@ static const usart_desc usarts[7] = {
 typedef struct chan {
     const usart_desc *u;
     uint8_t on;
-    uint8_t dma[TS_DMA_BUFFER_SIZE];
-    uint8_t tx[TS_TX_BUFFER_SIZE];
+    uint32_t dflt_baud;        /* used for a speed of 0 */
+    uint8_t *dma;              /* DMA-touched buffers are separate statics (RAM plan R7: they */
+    uint8_t *tx;               /* must sit in DMA-capable RAM, not CCM), see dma1/tx1, dma2/tx2 */
     ce_tsch ch;
 } chan;
 
 #ifdef BOARD_TS_UART1
 static chan c1;
+static uint8_t dma1[TS_DMA_BUFFER_SIZE];   /* CE_RAM_DMA when the RAM plan lands */
+static uint8_t tx1[TS_TX_BUFFER_SIZE];
 #endif
 #ifdef BOARD_TS_UART2
 static chan c2;
+static uint8_t dma2[TS_DMA_BUFFER_SIZE];
+static uint8_t tx2[TS_TX_BUFFER_SIZE];
 static ce_bt bt2;
 #else
 #ifdef BOARD_TS_UART1
@@ -124,6 +134,11 @@ static void set_baud(chan *c, uint32_t baud)
     const usart_desc *u = c->u;
     uint32_t clk = u->apb == 1u ? 42000000u : 84000000u;
 
+    /* the tune allows 0..1000000: 0 means the default, and BRR stays at 16 or more */
+    if (baud == 0u)
+        baud = c->dflt_baud;
+    if (baud > clk / 16u)
+        baud = clk / 16u;
     US_CR1(u->base) &= ~(1u << 13);                       /* UE off: stop at the old speed */
     US_BRR(u->base) = (clk + baud / 2u) / baud;           /* 16x oversampling: BRR = fck / baud */
     US_CR1(u->base) |= 1u << 13;
@@ -141,8 +156,8 @@ static size_t io_write(void *ctx, const unsigned char *p, size_t n)
 
     if (DMA_CR(b, s) & 1u)
         return 0u;                         /* the last response is still going out */
-    if (n > sizeof(c->tx))
-        n = sizeof(c->tx);
+    if (n > TS_TX_BUFFER_SIZE)
+        n = TS_TX_BUFFER_SIZE;
     for (k = 0; k < n; k++)
         c->tx[k] = p[k];
     dma_clear(b, s);
@@ -154,12 +169,18 @@ static size_t io_write(void *ctx, const unsigned char *p, size_t n)
     return n;
 }
 
-static void chan_open(chan *c, unsigned usart, pin tx, pin rx, uint32_t baud)
+static uint32_t sane_baud(uint32_t baud, uint32_t dflt)
+{
+    return baud == 0u ? dflt : baud;
+}
+
+static void chan_open(chan *c, unsigned usart, pin tx, pin rx, uint32_t baud, uint32_t dflt)
 {
     const usart_desc *u = &usarts[usart];
     uint32_t b = dma_base(u);
 
     c->u = u;
+    c->dflt_baud = dflt;
     if (u->apb == 1u) {
         RCC_APB1ENR |= 1u << u->en_bit;
         (void)RCC_APB1ENR;
@@ -200,6 +221,26 @@ static void chan_drain(chan *c)
 }
 
 #ifdef BOARD_TS_UART2
+/* A conflict that a preprocessor test cannot see (the board gives the USART inside a brace
+   initializer), so it is refused when the channel starts: the secondary shares the USART or
+   its receive DMA stream with the primary (USART1 and USART6 both receive on DMA2 stream
+   2), or sits on USART3 on a board whose on-board wideband uses it (polled, periph.c). */
+static int uart2_conflict(unsigned u2)
+{
+#ifdef BOARD_TS_UART1
+    static const struct { unsigned u; pin tx, rx; } d1 = BOARD_TS_UART1;
+
+    if (u2 == d1.u || (usarts[u2].dma == usarts[d1.u].dma && usarts[u2].rx_stream == usarts[d1.u].rx_stream)
+        || (usarts[u2].dma == usarts[d1.u].dma && usarts[u2].tx_stream == usarts[d1.u].tx_stream))
+        return 1;
+#endif
+#if BOARD_HAS_WBO
+    if (u2 == 3u)
+        return 1;
+#endif
+    return u2 < 1u || u2 > 6u;
+}
+
 /* code: 0 none, else 1 + 16 x port (A = 0) + bit. Ports above I (GPIOI, index 8) are not
    GPIO: the address would land on CRC, RCC or the flash interface, so a code from a
    corrupt tune is treated as none. */
@@ -247,6 +288,8 @@ int tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg)
     {
         static const struct { unsigned u; pin tx, rx; } d1 = BOARD_TS_UART1;
 
+        c1.dma = dma1;
+        c1.tx = tx1;
         io.ctx = &c1;
         io.write = io_write;
         io.set_baud = io_set_baud;
@@ -256,9 +299,9 @@ int tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg)
            primary. Deviation: the speed restored when no module answers is the primary's
            own (console speed); rusEFI restores tunerStudioSerialSpeed even here, which
            would leave the primary channel at the wrong speed. */
-        ce_tsch_bt_attach(&c1.ch, &bt1, cfg->console_speed);
+        ce_tsch_bt_attach(&c1.ch, &bt1, sane_baud((uint32_t)cfg->console_speed, 115200u));
 #endif
-        chan_open(&c1, d1.u, d1.tx, d1.rx, (uint32_t)cfg->console_speed);
+        chan_open(&c1, d1.u, d1.tx, d1.rx, (uint32_t)cfg->console_speed, 115200u);
         n++;
     }
 #endif
@@ -270,13 +313,15 @@ int tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg)
         /* rusEFI: no secondary channel unless binarySerialTxPin is valid (so the user can
            use the peripheral for something else, e.g. K-line). The board's pins are only
            the default of the tune field (tsuart_cfg_defaults). */
-        if (tx.port) {
+        if (tx.port && !uart2_conflict(d2.u)) {
+            c2.dma = dma2;
+            c2.tx = tx2;
             io.ctx = &c2;
             io.write = io_write;
             io.set_baud = io_set_baud;
             ce_tsch_init(&c2.ch, h, &io);
-            ce_tsch_bt_attach(&c2.ch, &bt2, cfg->ts_speed);
-            chan_open(&c2, d2.u, tx, rx, (uint32_t)cfg->ts_speed);
+            ce_tsch_bt_attach(&c2.ch, &bt2, sane_baud((uint32_t)cfg->ts_speed, CE_TSCH_DEFAULT_TS_SPEED));
+            chan_open(&c2, d2.u, tx, rx, (uint32_t)cfg->ts_speed, CE_TSCH_DEFAULT_TS_SPEED);
             n++;
         }
     }
