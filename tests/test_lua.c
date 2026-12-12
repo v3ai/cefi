@@ -2072,11 +2072,11 @@ static const char *probe_nested_fn(int d)
 #define PROBE_PAINT 0xA5A5A5A5UL
 #define PROBE_SPAN (24u * 1024u)
 
-static unsigned long probe_sp(void)
+static void probe_sp(unsigned long *out)
 {
     volatile unsigned long x = 0;
 
-    return (unsigned long)&x;
+    *out = (unsigned long)&x;
 }
 
 /* the lowest word below `top` that is no longer the paint: the bytes of stack used */
@@ -2097,9 +2097,10 @@ static unsigned long probe_run(const char *script, int *ok)
     static ce_lua r;
     ce_lua_region reg[2];
     ce_lua_host h;
-    unsigned long top = probe_sp();
+    unsigned long top = 0;
     unsigned long used = 0;
 
+    probe_sp(&top);
     memset(&h, 0, sizeof h);
     h.ctx = &M;
     h.now_us = k_now;

@@ -196,7 +196,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   | `tune` (`ce_tune`: the 768-byte hold (step 4d; 1024 before), **64 ranges** (plan: 32), counters) | 1316 | measured (see below) |
   | `eng` (`ce_engine` 21188 (+52 for the MAP window dedupe at step 4b); **moved here at step 3**) + diag's 5000 inside `ce_trig` | 26188 | measured |
   | `sens_rt` (`ce_sensors` 7304 + `ce_scfg` 808 + 20 with the 4-byte settings hash, + 444 for the step 4b state: `ce_mapavg` 232, `ce_gear` 108, the Rpm and VehicleSpeed stand-ins, flags) | 8576 | measured |
-  | Lua runtime (`ce_lua_eng` 7328 minus the settings now in the tune) | 4716 | measured |
+  | Lua runtime (`ce_lua_eng`, step 5: the settings are tune fields) | 4800 | measured |
   | Lua heap, region 1 (what is left) | 5280 | measured, step 4d |
 
   **SRAM, 131072**
@@ -293,10 +293,30 @@ curves about 2 KB, the Lua script 8000 bytes.
   the real heap ASSERT (`ce_lua_heap_min` 55296) should use these, and any growth of a library's statics or
   of the output channels eats the +344 directly.
   Firmware (`./build.sh fw`): text 205248, data 8, bss 60248.
-  **Step 5 integration list (deferred from 4d)**: a factory reset or a preset must re-default the Lua
-  script page as rusEFI's `resetExtraPages` does (`luaConfigPageSetDefaults`), not only page 4;
-  `ce_cfg_defaults` / `ce_presets` do page 4 today because the page-3 script text is not in the tune.
-  Step 5 adds the call and a test that a preset leaves the script page at its default.
+  **Step 5 (Lua)**: the Lua port is merged and linked in every firmware (no `LUA_FW` switch, no built-in
+  script, no `LUA_HEAP`). The settings left the library: `ce_lua_cfg` (2612 bytes) is gone; the script
+  settings, the six curves, the four tables, their names, `vinNumber`, `engineShutDownPeriod`, the two CAN
+  bits and the pins are page-2 fields with rusEFI's names, storage types and limits (area `lua`
+  12288 + 1664 declared bytes: `scriptSetting` F32[8], `scriptCurve1..6` and their bins F32, `scriptTable1,2` F32 8x8,
+  `scriptTable3,4` U08, the 8 table bin axes S16, `luaOutputPins` and `luaDigitalInputPins` U16[8],
+  `luaDigitalInputPinModes` U08[8], three name arrays U08[n][16] (units `ASCII`: the `.ini` writes them
+  as strings `scriptSettingName1..8`), `engineShutDownPeriod` F32; `vinNumber` U08[17] in `misc`; `luaCanRxWorkaround` and
+  `enableExtendedCanBroadcast` BITs at the end of `can`), all revision 2 (`CE_TUNE_REV` 2,
+  `tests/tune_fields_rev2.txt`). The library reads them in place (`ce_tab` for the curves and tables, `CE_B` for the
+  bits); a script writes the two bits through `ce_tune_set`. `ce_lua_opt` keeps the runtime's own options
+  (script, time limits). Real sizes: `ce_lua_eng` 4800 (CCM); `./build.sh fw`: text 324592, data 88, bss 66760
+  (`.ccm` 36 KB), Lua heap with every branch merged **SRAM 50272 + CCM 5176 = 55448**, **+152** over
+  `CE_LUA_HEAP_MIN` (55296; step 4d had +344: the runtime is 84 bytes larger than its stand-in, and the new
+  statics took 88). The link assert is on in every link (`ce_lua_heap_min` 55296). The heap is two regions
+  (`ce_lua_region`, first fit, a block remembers its region), the script is read from its flash record in
+  place (`ce_lua_start_reader`) or from the edit buffer, `LUAI_MAXCCALLS` is 32 (`luaconf.h`), and
+  `tests/test_lua.c` `test_memory_plan` paints the stack on the Cortex-M4: the dense script of about 8100 bytes starts in
+  55296 bytes (regions 49152 + 6144) and the stack used stays under 10240 bytes at the nesting limit.
+  A factory reset or a preset empties the script page as an edit (`ce_p3_defaults`, rusEFI `resetExtraPages`).
+  New output channels 800 - 853 (`luaInvocationCounter`, `luaLastCycleDuration`, `luaMaxCycleDuration`,
+  `luaMemoryUsed`, `luaGauge1..8`, `luaState`, `luaDash`, `luaCanTxDropped`, `luaCanRxDropped`), published by
+  `ce_lua_eng` into `ce_engine.lua`. Still to come: `canBaudRate` and `can2BaudRate` (the CAN port),
+  the shared PID (`ce_fpid`, step 7), `CE_SYS_LUA_RESET` stays 5.
 
   - **The big buffer** (`ce_bigbuf.h`): one 8192-byte block lent to one user at a time, as rusEFI's
     `BigBuffer`. `ce_cfg_check` borrows it (`CE_BB_TRIGCHECK`) for the milliseconds the trigger
