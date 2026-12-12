@@ -53,6 +53,7 @@ typedef struct sim {
     size_t client_n;
     int bind_status;
     int resets;
+    int mute;                   /* 1: no bind event, 2: no listen event, 4: no send-done event */
 } sim;
 
 static sim S;
@@ -220,7 +221,8 @@ static void fw_message(unsigned char group, unsigned char op, const unsigned cha
         r[0] = pl[0];
         r[1] = (unsigned char)S.bind_status;
         r[2] = 0;
-        to_host(0x7E, 0x82, r, 3);
+        if (!(S.mute & 1))
+            to_host(0x7E, 0x82, r, 3);
         break;
     }
     case 3: {
@@ -230,7 +232,8 @@ static void fw_message(unsigned char group, unsigned char op, const unsigned cha
         r[0] = pl[0];
         r[1] = 0;
         r[2] = 0;
-        to_host(0x7E, 0x83, r, 3);
+        if (!(S.mute & 2))
+            to_host(0x7E, 0x83, r, 3);
         break;
     }
     case 4:
@@ -251,7 +254,8 @@ static void fw_message(unsigned char group, unsigned char op, const unsigned cha
         r[0] = pl[0];
         r[1] = 0;
         r[2] = 0;
-        to_host(0x7E, 0x86, r, 3);
+        if (!(S.mute & 4))
+            to_host(0x7E, 0x86, r, 3);
         break;
     }
     case 7:
@@ -443,8 +447,13 @@ static void sp_select(void *ctx, int on)
 {
     (void)ctx;
     S.sel = on;
-    if (on)
+    if (on) {
         S.n_sel++;
+    } else {                                             /* chip select released: the chip drops */
+        S.phase = 0;                                     /* a half-received command and its answer */
+        S.in_pk = 0;
+        S.oh = S.ot = 0;
+    }
 }
 
 static void sp_xfer(void *ctx, const unsigned char *tx, unsigned char *rx, size_t n)
@@ -676,12 +685,6 @@ static void t_hif_send(void)
     r.ctrl[0] = 0xAA; r.ctrl[1] = 0xBB; r.ctrl[2] = 0xCC; r.ctrl[3] = 0xDD;
     r.ctrl_n = 4;
     EQ(ce_winc_hif_send(&W, &r), 0);
-    /* the whole documented sequence; only the last register write (clearing the wake bit) is
-       checked below, apart from the log prefix */
-    CHECK(strstr(S.log, "C4 80 01 00\nC3 80 01 00 00 00 03\nC4 80 0F 00\nC9 00 10 74 00 00 56 78\n"
-                        "C9 00 10 8C 00 0C 30 01\nC9 00 10 78 00 00 00 02\nCA 00 10 78\nCA 15 04 00\n"
-                        "C7 03 7A A0 00 00 08\nF3\nC7 03 7A A8 00 00 04\nF3\n"
-                        "C9 00 10 6C 00 0D EA 82\nC9 00 10 74 00 00 43 21\nC4 80 01 00\n") == S.log);
     CHECK(strcmp(S.log, expect) == 0);
     EQ(S.mem[0x037AA0], 1);
     EQ(S.mem[0x037AA1], 0x30);
@@ -691,6 +694,31 @@ static void t_hif_send(void)
     EQ(S.regs[1], 1);                                    /* the chip may sleep again */
     EQ(W.n_tx, 1);
     t_mix((const unsigned char *)S.log, strlen(S.log));
+    /* a data buffer that starts beyond the control buffer: header length 8 + 12 + 3 = 23 */
+    setup(0, 0, 1024);
+    r.data = (const unsigned char *)"xyz";
+    r.data_n = 3;
+    r.data_off = 12;
+    EQ(ce_winc_hif_send(&W, &r), 0);
+    EQ(S.mem[0x037AA2], 23);
+    EQ(S.mem[0x037AA3], 0);
+    EQ(S.mem[0x037AA8], 0xAA);                           /* control buffer at +8 */
+    EQ(S.mem[0x037AAB], 0xDD);
+    EQ(S.mem[0x037AAC], 0);                              /* the gap stays untouched */
+    EQ(S.mem[0x037AB3], 0);
+    EQ(S.mem[0x037AB4], 'x');                            /* data at +8 + 12 */
+    EQ(S.mem[0x037AB6], 'z');
+    CHECK(strstr(S.log, "C9 00 10 8C 00 17 30 01\n") != 0);      /* the length word */
+    CHECK(strstr(S.log, "C7 03 7A B4 00 00 03\n") != 0);
+    /* data_off below ctrl_n is not an overlap: the data follows the control buffer */
+    setup(0, 0, 1024);
+    r.data_off = 2;
+    EQ(ce_winc_hif_send(&W, &r), 0);
+    EQ(S.mem[0x037AA2], 15);
+    EQ(S.mem[0x037AAC], 'x');
+    r.data = 0;
+    r.data_n = 0;
+    r.data_off = 0;
     /* the chip never clears the request bit */
     setup(0, 0, 1024);
     S.ctrl2_stuck = 1;
@@ -758,12 +786,16 @@ static void t_hif_recv(void)
         wr32mem(0x1070u, S.regs[0]);
         wr32mem(0x1084u, 0x037AB0UL);
         S.irq = 1;
-        EQ(ce_winc_hif_recv(&W, &m), CE_WINC_ERR_SIZE);
+        EQ(ce_winc_hif_recv(&W, &m), CE_WINC_RECV_SKIPPED);
         CHECK(strstr(S.log, "C9 00 10 70 00 00 0A 4A") != 0);
+        EQ(W.n_drop, 1);
+        EQ(W.n_rx, 0);
     }
 }
 
 /* ---- the socket service with the test's own message layout */
+
+static int pr_no_accept;
 
 static int pr_build(void *ctx, int kind, const ce_winc_cfg *c, int sock, unsigned arg,
                     ce_winc_req *r)
@@ -771,6 +803,8 @@ static int pr_build(void *ctx, int kind, const ce_winc_cfg *c, int sock, unsigne
     (void)ctx;
     r->group = 0x7E;
     r->op = (unsigned char)kind;
+    if (kind == CE_WINC_RQ_ACCEPT && pr_no_accept)
+        return 2;                                        /* a real profile has no such message */
     switch (kind) {
     case CE_WINC_RQ_AP:
         r->ctrl[0] = c->channel;
@@ -793,6 +827,19 @@ static int pr_build(void *ctx, int kind, const ce_winc_cfg *c, int sock, unsigne
     return 1;
 }
 
+/* two's complement decoding without out-of-range conversions */
+static int sbyte(unsigned char b)
+{
+    return b >= 0x80u ? (int)b - 0x100 : (int)b;
+}
+
+static int s16(unsigned char lo, unsigned char hi)
+{
+    unsigned v = (unsigned)lo | ((unsigned)hi << 8);
+
+    return v >= 0x8000u ? (int)v - 0x10000 : (int)v;
+}
+
 static void pr_parse(void *ctx, const ce_winc_msg *m, ce_winc_ev *ev)
 {
     (void)ctx;
@@ -804,12 +851,12 @@ static void pr_parse(void *ctx, const ce_winc_msg *m, ce_winc_ev *ev)
     case 0x83: ev->kind = CE_WINC_EV_LISTEN; ev->status = m->payload[1]; break;
     case 0x84:
         ev->kind = CE_WINC_EV_ACCEPT;
-        ev->sock = (signed char)m->payload[0];
+        ev->sock = sbyte(m->payload[0]);
         break;
     case 0x85:                                           /* recv: sock, n(2), remaining(2), data */
         ev->kind = CE_WINC_EV_RECV;
-        ev->sock = m->payload[0];
-        ev->n = (int)(short)(m->payload[1] | (m->payload[2] << 8));
+        ev->sock = sbyte(m->payload[0]);
+        ev->n = s16(m->payload[1], m->payload[2]);
         ev->remaining = (unsigned)(m->payload[3] | (m->payload[4] << 8));
         ev->data = m->payload + 5;
         break;
@@ -1000,13 +1047,6 @@ static void t_service(void)
     S.client_n = 0;
     S.n_sends = 0;
     {
-        unsigned char rd[16];
-
-        rd[0] = 'O';                                     /* output channels: 'O' needs the
-                                                            TS framing of the test hooks */
-        (void)rd;
-    }
-    {
         unsigned char big[300];
         size_t k;
 
@@ -1084,6 +1124,191 @@ static void t_service_fail(void)
     run(100);
     EQ(W.state, CE_WINC_ST_OFF);
     EQ(S.n_sel, 0);
+}
+
+
+/* bring the service up to a connected client on socket 3 */
+static void bring_up(void)
+{
+    ce_winc_start(&W, now);
+    run(10 + 10 + W.cfg.boot_ms + 20);
+    client_connect(3);
+    run(5);
+}
+
+static void recv_event(int sock, const unsigned char *p, size_t n, unsigned remaining)
+{
+    unsigned char r[5 + 600];
+
+    r[0] = (unsigned char)sock;
+    r[1] = (unsigned char)(n & 0xFFu);
+    r[2] = (unsigned char)(n >> 8);
+    r[3] = (unsigned char)(remaining & 0xFFu);
+    r[4] = (unsigned char)(remaining >> 8);
+    if (n)
+        memcpy(r + 5, p, n);
+    to_host(0x7E, 0x85, r, 5 + n);
+    present();
+    run(3);
+}
+
+/* a profile without an accept message, a second client, big and odd events */
+static void t_service_misc(void)
+{
+    static unsigned char buf[700];
+    unsigned char r[1];
+    size_t i;
+
+    setup_service();
+    pr_no_accept = 1;
+    bring_up();
+    EQ(W.state, CE_WINC_ST_UP);
+    EQ(W.n_err, 0);
+    EQ(S.accept_wait, 0);                                /* no accept request went out */
+    EQ(S.rx_want, 1);
+
+    /* an event for another socket is ignored, so is a send-done with nothing outstanding */
+    buf[0] = 'a';
+    recv_event(5, buf, 1, 0);
+    EQ(W.rx_n, 0);
+    EQ(S.n_recv_req, 1);
+    to_host(0x7E, 0x86, buf, 3);
+    present();
+    run(3);
+    EQ(W.state, CE_WINC_ST_UP);
+    EQ(W.sending, 0);
+    EQ(W.n_err, 0);
+
+    /* remaining 1000: the next recv asks for 512 at most */
+    recv_event(3, buf, 1, 1000);
+    EQ(W.rx_n, 1);
+    EQ(S.rx_want, 512);
+    /* the queue holds 512 bytes, the rest is dropped (rusEFI: iqPutI on a full queue) */
+    for (i = 0; i < 600; i++)
+        buf[i] = (unsigned char)i;
+    recv_event(3, buf, 500, 0);
+    EQ(W.rx_n, 501);
+    recv_event(3, buf, 100, 0);
+    EQ(W.rx_n, 512);
+    CHECK(memcmp(W.rxq + 501, buf, 11) == 0);
+    EQ(W.state, CE_WINC_ST_UP);
+
+    /* a message of 650 payload bytes is not fatal: acknowledged, counted, the link stays up */
+    memset(buf, 7, sizeof buf);
+    to_host(0x7E, 0x85, buf, 650);
+    present();
+    run(5);
+    EQ(W.state, CE_WINC_ST_UP);
+    EQ(W.n_drop, 1);
+    EQ(W.n_err, 0);
+    EQ(W.rx_n, 512);
+    to_host(0x7E, 0x99, buf, 650);                       /* an unrelated big event too */
+    present();
+    run(5);
+    EQ(W.state, CE_WINC_ST_UP);
+    EQ(W.n_drop, 2);
+    EQ(W.n_err, 0);
+    recv_event(3, buf, 1, 0);                            /* and it still works */
+    EQ(S.n_recv_req, 5);
+
+    /* a second client replaces the first: the old socket is closed, the queue starts over */
+    r[0] = 4;
+    to_host(0x7E, 0x84, r, 1);
+    present();
+    run(5);
+    EQ(W.csock, 4);
+    EQ(S.closed, 1);
+    EQ(W.rx_n, 0);
+    EQ(W.state, CE_WINC_ST_UP);
+    /* the new client goes away: back to waiting, still no accept message */
+    r[0] = 4; buf[0] = 4; buf[1] = 0xFF; buf[2] = 0xFF; buf[3] = 0; buf[4] = 0;
+    to_host(0x7E, 0x85, buf, 5);
+    present();
+    run(5);
+    EQ(W.state, CE_WINC_ST_ACCEPT);
+    EQ(S.accept_wait, 0);
+    EQ(W.n_err, 0);
+    client_connect(6);
+    run(5);
+    EQ(W.csock, 6);
+    EQ(W.state, CE_WINC_ST_UP);
+    pr_no_accept = 0;
+}
+
+/* the waits have a limit */
+static void t_service_timeout(void)
+{
+    unsigned char r[1];
+
+    setup_service();
+    S.mute = 1;                                          /* no bind event */
+    ce_winc_start(&W, now);
+    run(10 + 10 + W.cfg.boot_ms + 20);
+    EQ(W.state, CE_WINC_ST_BIND);
+    run(W.cfg.event_ms - 100);
+    EQ(W.state, CE_WINC_ST_BIND);
+    run(150);
+    EQ(W.state, CE_WINC_ST_FAIL);
+    EQ(W.last_err, CE_WINC_ERR_TIMEOUT);
+
+    setup_service();
+    S.mute = 2;                                          /* no listen event */
+    ce_winc_start(&W, now);
+    run(10 + 10 + W.cfg.boot_ms + 20);
+    EQ(W.state, CE_WINC_ST_LISTEN);
+    run(W.cfg.event_ms + 20);
+    EQ(W.state, CE_WINC_ST_FAIL);
+    EQ(W.last_err, CE_WINC_ERR_TIMEOUT);
+
+    setup_service();
+    S.mute = 4;                                          /* a send-done event that never comes */
+    bring_up();
+    EQ(W.state, CE_WINC_ST_UP);
+    EQ(ce_winc_write(&W, (const unsigned char *)"hi", 2), 2);
+    EQ(ce_winc_tx_ready(&W), 0);
+    run(W.cfg.event_ms - 100);
+    EQ(W.state, CE_WINC_ST_UP);
+    run(150);
+    EQ(W.state, CE_WINC_ST_FAIL);
+    EQ(W.last_err, CE_WINC_ERR_TIMEOUT);
+    EQ(ce_winc_tx_ready(&W), 0);
+    /* an idle connection never times out */
+    setup_service();
+    bring_up();
+    run(3 * W.cfg.event_ms);
+    EQ(W.state, CE_WINC_ST_UP);
+    (void)r;
+}
+
+/* the CRC setting is probed at boot */
+static void t_service_probe(void)
+{
+    setup_service();
+    ce_winc_start(&W, now);
+    run(10 + 10 + W.cfg.boot_ms + 20);
+    EQ(W.crc_probe, 1);                                  /* the sim answers without CRC */
+    EQ(W.cfg.crc, 0);
+    EQ(W.state, CE_WINC_ST_ACCEPT);
+
+    setup_service();
+    S.crc = 1;                                           /* a module with CRC on */
+    ce_winc_start(&W, now);
+    run(10 + 10 + W.cfg.boot_ms + 20);
+    EQ(W.crc_probe, 2);
+    EQ(W.cfg.crc, 1);
+    EQ(W.state, CE_WINC_ST_ACCEPT);                      /* and the whole bring-up works with it */
+    client_connect(3);
+    run(5);
+    EQ(W.state, CE_WINC_ST_UP);
+
+    setup_service();
+    S.silent = 1;                                        /* no answer either way */
+    ce_winc_start(&W, now);
+    run(10 + 10 + W.cfg.boot_ms + 5);
+    EQ(W.crc_probe, -1);
+    EQ(W.state, CE_WINC_ST_FAIL);
+    EQ(W.last_err, CE_WINC_ERR_RSP);
+    EQ(W.cfg.crc, 0);
 }
 
 /* ---- the firmware updater protocol */
@@ -1190,6 +1415,18 @@ static void t_updater(void)
     t_mix(u.out, u.on);
     u.on = 0;
 
+    /* a READ that carries a payload: rusEFI reads and discards it, the answer is the same */
+    {
+        unsigned char junk[4] = { 9, 9, 9, 9 };
+
+        n = upd_pkt(f, 0x01, 0x120, 200, junk, 4);
+        EQ(ce_wupd_rx(&u, f, n), n);
+        EQ(u.on, 202);
+        CHECK(memcmp(u.out, pl, 200) == 0);
+        CHECK(memcmp(u.out + 200, "OK", 2) == 0);
+        u.on = 0;
+    }
+
     /* while a reply is pending no more input is taken */
     n = upd_pkt(f, 0x50, 0, 0, 0, 0);
     memcpy(f + n, f, n);
@@ -1227,7 +1464,7 @@ static void t_updater(void)
     n = upd_pkt(f, 0x77, 0, 0, 0, 0);                    /* unknown command: silent */
     ce_wupd_rx(&u, f, n);
     EQ(u.on, 0);
-    EQ(u.n_cmd, 12);
+    EQ(u.n_cmd, 13);
 }
 
 void test_winc(void)
@@ -1240,5 +1477,8 @@ void test_winc(void)
     t_hif_recv();
     t_service();
     t_service_fail();
+    t_service_misc();
+    t_service_timeout();
+    t_service_probe();
     t_updater();
 }

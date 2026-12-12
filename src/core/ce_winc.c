@@ -4,10 +4,21 @@
  * protocol chapter 14, HIF chapter 13); it contains no code from Microchip's driver and none
  * of it was read. The behaviour of rusEFI's console/wifi_console.cpp (translated, GPL v3, at
  * 4185dc5, (C) rusEFI contributors): open access point, TCP port 17999, one client, the
- * receive queue, one send at a time in chunks. Deviations from rusEFI: the service is a polled
- * state machine instead of a thread with semaphores; after a client disconnects it accepts
- * again (rusEFI closes the socket and never accepts another one); after a failure it starts
- * over after cfg.retry_ms (rusEFI's setupChannel() gives up and returns null).
+ * receive queue, one send at a time in chunks. rusEFI keeps the listener open and every accept
+ * event re-arms the channel (new connection socket, new recv); cefi does the same, without an
+ * explicit accept request (accept() is a no-op in Microchip's socket API).
+ * Deviations from rusEFI:
+ *  - the service is a polled state machine instead of a thread with semaphores, and the
+ *    interrupt line is polled (hw.irq) instead of being an interrupt handler;
+ *  - after a failure it starts over after cfg.retry_ms (rusEFI's setupChannel() gives up);
+ *  - a bind or listen event, or a send-done event, that does not come within cfg.event_ms
+ *    fails the link (rusEFI waits forever);
+ *  - a new accept event while a client is connected closes the old connection socket first
+ *    (rusEFI leaves it open);
+ *  - at boot the service probes whether the module wants CRC on the SPI link (the guide only
+ *    says CRC is optional), see ce_winc_probe();
+ *  - a received message too big for ce_winc_msg is acknowledged and dropped (n_drop), it does
+ *    not stop the link.
  */
 #include <string.h>
 #include "ce_winc.h"
@@ -25,6 +36,7 @@ void ce_winc_cfg_defaults(ce_winc_cfg *c)
     c->reset_ms = 10u;               /* wifi_bsp.cpp nm_bus_init: 10 ms low, 10 ms high */
     c->boot_ms = 100u;               /* not in rusEFI (the driver polls the chip); see docs/WIFI.md */
     c->retry_ms = 5000u;
+    c->event_ms = 2000u;             /* not in rusEFI, see the header comment */
     c->data_packet = 1024u;          /* the SPI protocol's default DATA_PACKET_SIZE */
     c->poll_max = 1000u;
     c->crc = 0;
@@ -386,11 +398,12 @@ static int hif_send_awake(ce_winc *w, const ce_winc_req *r)
 {
     unsigned char h[CE_WINC_HIF_HDR];
     p_u32 v = 0, dma;
-    size_t total = CE_WINC_HIF_HDR + r->ctrl_n + r->data_n;
+    size_t doff = r->data_off < r->ctrl_n ? r->ctrl_n : r->data_off;
+    size_t total = CE_WINC_HIF_HDR + doff + r->data_n;
     unsigned i;
     int e;
 
-    if (total > 0xFFFFu)
+    if (total > 0xFFFFu || r->data_n > 0xFFFFu || r->ctrl_n > 0xFFFFu || doff > 0xFFFFu)
         return CE_WINC_ERR_SIZE;
     /* Frame Transmit step 2: the 4-byte header into NMI_STATE_REG (the example writes length
        0x0C, opcode 0x30, group 0x01 as the word 0x000C3001), then the interrupt request */
@@ -414,7 +427,8 @@ static int hif_send_awake(ce_winc *w, const ce_winc_req *r)
     if (e != CE_WINC_OK)
         return e;
     /* step 4: header (8 bytes), control buffer, data buffer. The byte order inside the
-       header and where a data buffer starts are not in the public pages: see docs/WIFI.md */
+       header is not in the public pages (docs/WIFI.md); the data buffer goes where the
+       profile says (data_off), by default directly behind the control buffer */
     memset(h, 0, sizeof h);
     h[0] = r->group;
     h[1] = r->op;
@@ -429,7 +443,7 @@ static int hif_send_awake(ce_winc *w, const ce_winc_req *r)
             return e;
     }
     if (r->data_n) {
-        e = ce_winc_dma_write(w, dma + CE_WINC_HIF_HDR + (p_u32)r->ctrl_n, r->data, r->data_n);
+        e = ce_winc_dma_write(w, dma + CE_WINC_HIF_HDR + (p_u32)doff, r->data, r->data_n);
         if (e != CE_WINC_OK)
             return e;
     }
@@ -463,6 +477,8 @@ int ce_winc_hif_recv(ce_winc *w, ce_winc_msg *m)
     e = ce_winc_wake(w);
     if (e != CE_WINC_OK)
         goto out;
+    /* deviation from the guide's RX example, which reads RCV_CTRL_0 twice: once is enough here,
+       the value read is the one used for the new-message bit and the size */
     e = ce_winc_read32(w, CE_WINC_REG_RCV_CTRL_0, &v);
     if (e != CE_WINC_OK)
         goto out;
@@ -478,8 +494,10 @@ int ce_winc_hif_recv(ce_winc *w, ce_winc_msg *m)
     if (e != CE_WINC_OK)
         goto out;
     if (size < CE_WINC_HIF_HDR) {
-        e = CE_WINC_ERR_SIZE;
+        e = CE_WINC_RECV_SKIPPED;
+        w->n_drop++;
     } else {
+        /* the header is read as 8 bytes (the guide says 4 or 8; see docs/WIFI.md) */
         e = ce_winc_dma_read(w, addr, h, sizeof h);
         if (e == CE_WINC_OK) {
             m->group = h[0];
@@ -489,7 +507,9 @@ int ce_winc_hif_recv(ce_winc *w, ce_winc_msg *m)
             if (m->len > size || m->len < CE_WINC_HIF_HDR)
                 m->len = size;
             if (m->len - CE_WINC_HIF_HDR > CE_WINC_MSG_MAX) {
-                e = CE_WINC_ERR_SIZE;
+                e = CE_WINC_RECV_SKIPPED;    /* acknowledged below, not delivered */
+                w->n_drop++;
+                m->payload_n = 0;
             } else if (m->len > CE_WINC_HIF_HDR) {
                 m->payload_n = m->len - CE_WINC_HIF_HDR;
                 e = ce_winc_dma_read(w, addr + CE_WINC_HIF_HDR, m->payload, m->payload_n);
@@ -532,6 +552,7 @@ void ce_winc_start(ce_winc *w, p_u32 ms)
     w->csock = -1;
     w->sending = 0;
     w->rx_n = 0;
+    w->ts_off = 0;
     w->n_start++;
     if (w->hw.reset)
         w->hw.reset(w->hw.ctx, 0);
@@ -557,12 +578,14 @@ static int request(ce_winc *w, int kind, int sock, unsigned arg, const unsigned 
     if (!w->prof.build)
         return CE_WINC_ERR_PROFILE;
     memset(&w->req, 0, sizeof w->req);
-    if (!w->prof.build(w->prof.ctx, kind, &w->cfg, sock, arg, &w->req))
+    e = w->prof.build(w->prof.ctx, kind, &w->cfg, sock, arg, &w->req);
+    if (e == 2)
+        return CE_WINC_OK;                       /* nothing to send for this one */
+    if (e != 1)
         return CE_WINC_ERR_PROFILE;
     w->req.data = data;
     w->req.data_n = n;
-    e = ce_winc_hif_send(w, &w->req);
-    return e;
+    return ce_winc_hif_send(w, &w->req);
 }
 
 static unsigned recv_len(unsigned remaining)
@@ -572,6 +595,42 @@ static unsigned recv_len(unsigned remaining)
     if (remaining > 512u)
         return 512u;
     return remaining;
+}
+
+/* try one command with the CRC setting as it is; reg 0x01 answers without the clock */
+static int probe_one(ce_winc *w, unsigned char crc)
+{
+    p_u32 v;
+
+    w->cfg.crc = crc;
+    return ce_winc_reg_read(w, 0x01u, &v);
+}
+
+/* The guide says CRC on the SPI link is optional but not whether it is on after a hardware
+   reset. Ask a clockless register without CRC first, then with CRC, and keep whichever the
+   module answers to. A module that answers neither leaves crc_probe = -1 and fails. */
+static int probe(ce_winc *w)
+{
+    unsigned char keep = w->cfg.crc;
+
+    if (probe_one(w, 0) == CE_WINC_OK) {
+        w->crc_probe = 1;
+        return CE_WINC_OK;
+    }
+    if (probe_one(w, 1) == CE_WINC_OK) {
+        w->crc_probe = 2;
+        return CE_WINC_OK;
+    }
+    w->cfg.crc = keep;
+    w->crc_probe = -1;
+    return CE_WINC_ERR_RSP;
+}
+
+static void connected(ce_winc *w, int sock)
+{
+    w->csock = sock;
+    w->rx_n = 0;
+    w->sending = 0;
 }
 
 static void event(ce_winc *w, const ce_winc_ev *ev)
@@ -589,6 +648,7 @@ static void event(ce_winc *w, const ce_winc_ev *ev)
         }
         e = request(w, CE_WINC_RQ_LISTEN, w->lsock, 1u, NULL, 0);
         w->state = CE_WINC_ST_LISTEN;
+        w->t_ev = w->now;
         break;
     case CE_WINC_EV_LISTEN:
         if (w->state != CE_WINC_ST_LISTEN)
@@ -597,19 +657,19 @@ static void event(ce_winc *w, const ce_winc_ev *ev)
             fail(w, CE_WINC_ERR_STATE);
             break;
         }
+        /* accept events come unsolicited from the listener; the request is a no-op in
+           Microchip's API and a profile has no message for it (build() returns 2) */
         e = request(w, CE_WINC_RQ_ACCEPT, w->lsock, 0, NULL, 0);
         w->state = CE_WINC_ST_ACCEPT;
         break;
     case CE_WINC_EV_ACCEPT:
-        if (w->state != CE_WINC_ST_ACCEPT)
+        if (w->state != CE_WINC_ST_ACCEPT && w->state != CE_WINC_ST_UP)
             break;
-        if (ev->sock < 0) {                        /* nothing accepted: ask again */
-            e = request(w, CE_WINC_RQ_ACCEPT, w->lsock, 0, NULL, 0);
-            break;
-        }
-        w->csock = ev->sock;
-        w->rx_n = 0;
-        w->sending = 0;
+        if (ev->sock < 0 || ev->sock == w->csock)
+            break;                                 /* nothing accepted: keep waiting */
+        if (w->state == CE_WINC_ST_UP)             /* a new client: rusEFI re-arms the channel too */
+            (void)request(w, CE_WINC_RQ_CLOSE, w->csock, 0, NULL, 0);
+        connected(w, ev->sock);
         e = request(w, CE_WINC_RQ_RECV, w->csock, 1u, NULL, 0);   /* rusEFI: recv(.., 1, 0) */
         w->state = CE_WINC_ST_UP;
         break;
@@ -618,12 +678,13 @@ static void event(ce_winc *w, const ce_winc_ev *ev)
             break;
         if (ev->n > 0 && ev->data) {
             room = CE_WINC_RXQ - w->rx_n;
-            k = (size_t)ev->n < room ? (size_t)ev->n : room;
+            k = (size_t)ev->n < room ? (size_t)ev->n : room;   /* a full queue drops, as rusEFI */
             memcpy(w->rxq + w->rx_n, ev->data, k);
             w->rx_n += k;
             e = request(w, CE_WINC_RQ_RECV, w->csock, recv_len(ev->remaining), NULL, 0);
         } else {
-            /* closed: rusEFI closes the socket and drops the queue; we then accept again */
+            /* closed: rusEFI closes the socket and drops the queue; the listener stays open
+               and the next accept event serves the next client */
             (void)request(w, CE_WINC_RQ_CLOSE, w->csock, 0, NULL, 0);
             w->csock = -1;
             w->rx_n = 0;
@@ -668,6 +729,11 @@ void ce_winc_poll(ce_winc *w, p_u32 ms)
     case CE_WINC_ST_BOOT:
         if (ms - w->t0 < w->cfg.boot_ms)
             return;
+        e = probe(w);
+        if (e != CE_WINC_OK) {
+            fail(w, e);                       /* last_err = CE_WINC_ERR_RSP, crc_probe = -1 */
+            return;
+        }
         if (w->prof.check && w->prof.check(w->prof.ctx, w) != 0) {
             fail(w, CE_WINC_ERR_PROFILE);
             return;
@@ -678,8 +744,10 @@ void ce_winc_poll(ce_winc *w, p_u32 ms)
             e = request(w, CE_WINC_RQ_BIND, w->lsock, 0, NULL, 0);
         if (e != CE_WINC_OK)
             fail(w, e);
-        else
+        else {
             w->state = CE_WINC_ST_BIND;
+            w->t_ev = ms;
+        }
         return;
     case CE_WINC_ST_FAIL:
         if (ms - w->t0 >= w->cfg.retry_ms)
@@ -697,12 +765,18 @@ void ce_winc_poll(ce_winc *w, p_u32 ms)
             fail(w, e);
             return;
         }
+        if (e == CE_WINC_RECV_SKIPPED)               /* counted in n_drop, the link goes on */
+            continue;
         if (w->prof.parse)
             w->prof.parse(w->prof.ctx, &w->msg, &ev);
         event(w, &ev);
         if (w->state == CE_WINC_ST_FAIL)
             return;
     }
+    /* deviation: rusEFI waits for these events forever */
+    if ((w->state == CE_WINC_ST_BIND || w->state == CE_WINC_ST_LISTEN ||
+         (w->state == CE_WINC_ST_UP && w->sending)) && ms - w->t_ev >= w->cfg.event_ms)
+        fail(w, CE_WINC_ERR_TIMEOUT);
 }
 
 int ce_winc_connected(const ce_winc *w)
@@ -745,7 +819,20 @@ size_t ce_winc_write(ce_winc *w, const unsigned char *p, size_t n)
         return 0;
     }
     w->sending = 1;
+    w->t_ev = w->now;
     return n;
+}
+
+/* send the rest of ts->tx, one chunk per send-done event; ts_off marks what has gone out */
+static void ts_flush(ce_winc *w, ce_ts *ts)
+{
+    if (ts->txn) {
+        w->ts_off += ce_winc_write(w, ts->tx + w->ts_off, ts->txn - w->ts_off);
+        if (w->ts_off >= ts->txn) {
+            w->ts_off = 0;
+            ts->txn = 0;
+        }
+    }
 }
 
 void ce_winc_ts_service(ce_winc *w, ce_ts *ts, p_u32 ms)
@@ -756,28 +843,17 @@ void ce_winc_ts_service(ce_winc *w, ce_ts *ts, p_u32 ms)
     if (w->state != CE_WINC_ST_UP) {
         ts->rxn = 0;                              /* nothing half-received survives a disconnect */
         ts->txn = 0;
+        w->ts_off = 0;
         return;
     }
-    if (ts->txn) {
-        k = ce_winc_write(w, ts->tx, ts->txn);
-        if (k) {
-            memmove(ts->tx, ts->tx + k, ts->txn - k);
-            ts->txn -= k;
-        }
-        if (ts->txn)
-            return;
-    }
+    ts_flush(w, ts);
+    if (ts->txn)
+        return;
     ce_ts_tick(ts, ms);
     k = ce_winc_rx_peek(w, &p);
     if (k) {
         used = ce_ts_rx(ts, p, k, ms);
         ce_winc_rx_drop(w, used);
     }
-    if (ts->txn) {
-        k = ce_winc_write(w, ts->tx, ts->txn);
-        if (k) {
-            memmove(ts->tx, ts->tx + k, ts->txn - k);
-            ts->txn -= k;
-        }
-    }
+    ts_flush(w, ts);
 }

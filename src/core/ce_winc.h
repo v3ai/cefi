@@ -36,6 +36,9 @@ P_BEGIN_DECLS
 #define CE_WINC_ERR_PROFILE (-5)  /* no profile, or it refused */
 #define CE_WINC_ERR_SIZE   (-6)   /* message too big */
 #define CE_WINC_ERR_CRC    (-7)   /* data CRC16 mismatch */
+/* ce_winc_hif_recv only: a message was acknowledged but not delivered (too big for ce_winc_msg,
+   or a bogus size); not an error of the link */
+#define CE_WINC_RECV_SKIPPED 2
 
 /* SPI client commands (Command Format: CMD Type, with the start nibble 1100 in front) */
 #define CE_WINC_CMD_DMA_WRITE       0xC1u
@@ -91,9 +94,11 @@ typedef struct ce_winc_cfg {
     unsigned reset_ms;         /* reset low time and settle time, rusEFI: 10 */
     unsigned boot_ms;          /* wait for the firmware after reset */
     unsigned retry_ms;         /* after a failure start over (rusEFI gives up) */
+    unsigned event_ms;         /* longest wait for a bind/listen event or a send-done event */
     unsigned data_packet;      /* SPI DATA_PACKET_SIZE, a power of two 256..8192, 1024 */
     unsigned poll_max;         /* tries of a register poll */
-    unsigned char crc;         /* protect commands and data with CRC7/CRC16 (optional in the protocol) */
+    unsigned char crc;         /* CRC7/CRC16 on commands and data; the service probes at boot and
+                                  overwrites this with what the module answers to */
     unsigned char rd_lsb_first; /* byte order of 32-bit read data on the wire (docs unclear) */
 } ce_winc_cfg;
 
@@ -104,6 +109,10 @@ typedef struct ce_winc_req {
     size_t ctrl_n;
     const unsigned char *data;
     size_t data_n;
+    /* where the data buffer starts, counted from the end of the 8 byte header; it must be
+       >= ctrl_n. 0 (not set) means directly behind the control buffer (= ctrl_n). The bytes
+       between are left as the module had them. The header length word is 8 + data_off + data_n. */
+    size_t data_off;
 } ce_winc_req;
 
 typedef struct ce_winc_msg {
@@ -117,7 +126,7 @@ typedef struct ce_winc_msg {
 #define CE_WINC_RQ_AP      1   /* start the access point (cfg) */
 #define CE_WINC_RQ_BIND    2   /* bind the listener to cfg.port */
 #define CE_WINC_RQ_LISTEN  3
-#define CE_WINC_RQ_ACCEPT  4
+#define CE_WINC_RQ_ACCEPT  4   /* a no-op in Microchip's socket API: build() should return 2 */
 #define CE_WINC_RQ_RECV    5   /* arg = bytes wanted */
 #define CE_WINC_RQ_SEND    6   /* data and data_n set by the service */
 #define CE_WINC_RQ_CLOSE   7
@@ -144,7 +153,9 @@ struct ce_winc;
 
 /* The part that needs Microchip's message numbers and layouts, which the public pages do not
    give. A board supplies it. sock is the listener for BIND/LISTEN/ACCEPT and the connection
-   for RECV/SEND/CLOSE. Return 1 when a request was built, 0 if not. */
+   for RECV/SEND/CLOSE. build() returns 1 when a request was built, 2 when no message is needed
+   for this request (it is treated as done; ACCEPT is such a request: the module sends the
+   accept events on its own), 0 when it cannot build it (the link fails). */
 typedef struct ce_winc_profile {
     void *ctx;
     int (*build)(void *ctx, int kind, const ce_winc_cfg *cfg, int sock, unsigned arg,
@@ -175,12 +186,15 @@ typedef struct ce_winc {
     p_u32 t0, now;
     int lsock, csock;
     int sending;                    /* a send is outstanding */
+    p_u32 t_ev;                     /* when the event we wait for (bind, listen, send) was asked */
+    size_t ts_off;                  /* bytes of ts->tx already sent */
+    int crc_probe;                  /* 0 not probed, 1 answers without CRC, 2 with CRC, -1 neither */
     unsigned char rxq[CE_WINC_RXQ];
     size_t rx_n;
     ce_winc_req req;
     ce_winc_msg msg;
     int last_err;
-    p_u32 n_tx, n_rx, n_err, n_start;
+    p_u32 n_tx, n_rx, n_err, n_start, n_drop;
 } ce_winc;
 
 void ce_winc_cfg_defaults(ce_winc_cfg *c);
@@ -200,7 +214,8 @@ unsigned ce_winc_crc16(const unsigned char *p, size_t n);
 int ce_winc_wake(ce_winc *w);
 int ce_winc_sleep(ce_winc *w);
 int ce_winc_hif_send(ce_winc *w, const ce_winc_req *r);          /* wakes and sleeps the chip */
-/* if the chip signals a message, take it: 1 got one, 0 none, < 0 error */
+/* if the chip signals a message, take it: 1 got one, 0 none, CE_WINC_RECV_SKIPPED when it was
+   acknowledged but is too big for ce_winc_msg (not delivered), < 0 error */
 int ce_winc_hif_recv(ce_winc *w, ce_winc_msg *m);
 
 /* --- layer 3: the socket service for the TunerStudio link --- */
