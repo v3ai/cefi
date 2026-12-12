@@ -1,23 +1,135 @@
-# The tune layout: three pages
+# The tune layout: the pages
 
-The tune is three byte pages. Pages 1 and 2 are fields of the one `ce_cfg` struct the engine
+The tune is the pages below. Pages 1, 2 and 4 are fields of the one `ce_cfg` struct the engine
 code reads (`cfg->rev_limit` and `cfg->knock_x` look alike). Page 3 is the Lua script text,
 plain bytes that are not in `ce_cfg` (rusEFI also keeps `luaScript` on a TunerStudio page of its
-own, `page5_s`, so it does not eat the main page's budget).
+own, `page5_s`, so it does not eat the main page's budget). Page 4 is rusEFI's `page4_s`, the second
+tables. The TunerStudio page identifiers are rusEFI's; see "Step 4d" below.
 
-| | Page 1 | Page 2 | Page 3 |
-|---|---|---|---|
-| Holds | the original tune | every new setting and table | the Lua script text (zero-terminated; rusEFI allows 8000 bytes by default, boards up to 48000) |
-| Declared in | `src/core/ce_cfg.h` (`CE_CFG_SCALARS`, `CE_CFG_ARRAYS`) | `src/core/ce_p2_<area>.h`, joined by `src/core/ce_cfg2.h` | no fields: one string, `luaScript` of `CE_PAGE3_SIZE - 1` = 8191 bytes (`@LUASIZE@` in `cefi.ini.in`) |
-| Size | 4096 bytes (`CE_PAGE_SIZE`), **full** | 20480 bytes (`CE_PAGE2_SIZE`) | 8192 bytes (`CE_PAGE3_SIZE`) |
-| Layout number | `CE_CFG_LAYOUT`, field `tune_layout` at 4092 | `CE_CFG2_LAYOUT`, field `tune2_layout` at 8190 | none (text) |
-| In RAM | `ce_cfg` members only (CCM): the one decoded copy | the same copy | **not resident on the F405**: read from its flash record, edited in the big buffer (`CE_BB_LUA_EDIT`); resident on the F7, H7 and AT32 (`CE_PAGE3_SIZE` per board) |
-| TunerStudio | `page = 1` (wire id bytes `00 00` = 0x0000) | `page = 2` (`00 01` = 0x0100) | `page = 3` (`00 02` = 0x0200) |
-| Flash record | magic `CEFI`, 4096 bytes | magic `CEF2`, trailing zeros trimmed | magic `CEF3`, trailing zeros trimmed |
-| msq2cefi | the `.msq` page 0 | the `.msq` page 1 | the `.msq` page 2: constant `luaScript` |
+| | Page 1 | Page 2 | Page 3 | Page 4 |
+|---|---|---|---|---|
+| Holds | the original tune | every new setting and table (28 areas) | the Lua script text (zero-terminated; rusEFI allows 8000 bytes by default, boards up to 48000) | the second VE and ignition tables, the torque table (rusEFI `page4_s`) |
+| Declared in | `src/core/ce_cfg.h` (`CE_CFG_SCALARS`, `CE_CFG_ARRAYS`) | `src/core/ce_p2_<area>.h`, joined by `src/core/ce_cfg2.h` | no fields: one string, `luaScript` of `CE_PAGE3_SIZE - 1` = 8191 bytes (`@LUASIZE@` in `cefi.ini.in`) | `src/core/ce_p4_second.h` |
+| Size | 4096 bytes (`CE_PAGE_SIZE`), **full** | 26624 bytes (`CE_PAGE2_SIZE`) | 8192 bytes (`CE_PAGE3_SIZE`) | 1268 bytes (`CE_P4_SIZE`), record 1272 |
+| Layout number | `CE_CFG_LAYOUT`, field `tune_layout` at 4092 | `CE_CFG2_LAYOUT`, field `tune2_layout` at 8190 | none (text) | `CE_P4_LAYOUT`, `tune4_layout` at 1268 of the record |
+| Revision stamp | `tune1_rev` at 4088 | `tune2_rev` at 8188 | none | `tune4_rev` at 1270 of the record |
+| In RAM | `ce_cfg` members only (CCM): the one decoded copy | the same copy | **not resident on the F405**: read from its flash record, edited in the big buffer (`CE_BB_LUA_EDIT`); resident on the F7, H7 and AT32 (`CE_PAGE3_SIZE` per board) | the same copy |
+| TunerStudio | `page = 1` (wire id `00 00` = 0x0000) | `page = 4` (`00 05` = 0x0500) | `page = 3` (`00 04` = 0x0400) | `page = 2` (`00 03` = 0x0300) |
+| Flash record | magic `CEFI`, 4096 bytes | magic `CEF2`, trailing zeros trimmed | magic `CEF3`, trailing zeros trimmed | magic `CEF4`, 1272 bytes whole |
+| msq2cefi | the `.msq` page 0 | the `.msq` page 3 | the `.msq` page 2: constant `luaScript` | the `.msq` page 1 |
 
 Page 1's offsets never change (stored tunes and `msq2cefi` depend on them). **New fields go on
 page 2.** The ranges that existed before page 2 grew (0 - 8191) never move either.
+
+## Step 4d: pages, revisions, BIT fields (RAM_PLAN amendment A)
+
+**The page table.** TunerStudio's page identifiers are rusEFI's (`tunerstudio.h TS_PAGE_*`); cefi's
+second settings page takes 0x0500, which rusEFI does not use. The firmware's pages are one table,
+`ce_page_table` in `ce_pagetab.c`, read by `ce_ts` (the sizes it answers with), by mkini (the `.ini`'s
+`nPages`, `pageSize`, `pageIdentifier`, the commands, and the ordinal of each `page = N`) and by
+`msq2cefi` (the `<page number>` of a `.msq` is the 0-based position in the `.ini`'s page list). A page
+that has no size is not in the `.ini` (rusEFI's TSProjectConsumer rule).
+
+| wire id | ini page | internal index | content | TS size | flash record | in ce_cfg |
+|---:|---:|---:|---|---:|---|---|
+| 0x0000 | 1 | `CE_PG_SET1` 0 | settings page 1 (offsets frozen) | 4096 | `CEFI` 4108 | yes |
+| 0x0100 | (6) | `CE_PG_SCATTER` 5 | tooth log scatter offsets | 256 | none | no (tslog port) |
+| 0x0200 | (6) | `CE_PG_LTFT` 4 | LTFT trims | 2048 | `CEF5` | no (fuel2 port) |
+| 0x0300 | 2 | `CE_PG_SECOND` 3 | the second tables, rusEFI `page4_s` byte for byte | 1268 | `CEF4` 1284 | yes, 1272 |
+| 0x0400 | 3 | `CE_PG_LUA` 2 | the Lua script text | 8192 | `CEF3` | no |
+| 0x0500 | 4 | `CE_PG_SET2` 1 | settings page 2 (28 areas) | 26624 | `CEF2` up to 26636 | yes |
+
+Pages 0x0100 and 0x0200 are in the table with size 0: their ports set the size and the `.ini` and
+`.msq` then list them (the `.msq` page numbers become 0, 2, 3, 4 and then 0, 3, 4, 5). The internal
+index is what the hooks (`page_read`, `page_write`, `burn`), `ce_tune`, `ce_tune_hold` and the store
+use; `ce_ts_pg_of_id` (its own inverse) converts. The signature lists the pages' sizes in the `.ini`
+order: `p4096+1268+8192+26624`.
+
+**Second tables (page 4).** `src/core/ce_p4_second.{h,c}`: the 19 fields of rusEFI's `page4_s` at its
+offsets and with its names (`secondVeTable`, `secondVeLoadBins`, ..., `torqueTable`, `torqueRpmBins`,
+`torqueLoadBins`), checked against rusEFI's `.ini` by `tests/ini_test.sh` (the fixture
+`tests/fixtures/rusefi_page4.ini`). The flash record is 1272 bytes: the page and two stamps,
+`tune4_layout` (1268) and `tune4_rev` (1270), which are not on the TunerStudio page and not in the
+`.ini`. The defaults are rusEFI's `secondTablesSetDefaults`: the primary tables and axes copied (the
+load axes from 0.1 kPa to 1 kPa, rounded), linear blend curves 0..100, the torque table zero. The torque
+axes keep `setRpmTableBin` and 0..100 (PARITY D7). Page 4 is judged after pages 1 and 2 and on its own: a
+valid `CEF4` survives a refused page 1 or page 2; with none, or a refused one, it is copied from the
+page 1 that is in RAM then. `secondVeTableInput` and `secondIgnitionTableInput` are restart fields (a pin
+number as a plain number: rusEFI lists the pin names).
+
+**Blends.** Area `blend` (20480, 2816 bytes): rusEFI's 14 `blend_table_s` (188 bytes each, 8x8 table,
+the load and rpm axes, the parameter and y-axis override, the blend bins and values) in rusEFI's order
+(`ignBlends1-4`, `veBlends1-4`, `boostOpenLoopBlends1-2`, `boostClosedLoopBlends1-2`,
+`targetAfrBlends1-2`), each member at its `blend_table_s` offset (`tests/fixtures/rusefi_blend_table_s.txt`).
+Defaults are rusEFI's. `accel`, `act`, `tcu`, `trigio` and `spare2` are empty areas with their budgets;
+`boost2` has none (its blends moved to `blend`).
+
+**BIT fields.** A boolean of page 2 or 4 is a `BIT` (rusEFI's bit members), listed in
+`CE_P2_<AREA>_BITS(X)` as `X(name, byte, bit, "off label", "on label", since)`. Its value is one bit
+of `ce_cfg.cbits` (`CE_B(c, name)`, set with `CE_SETB`; the enum `CE_BI_<name>` is made from the lists,
+not generated), the page byte and bit are in the field table (`offset` is the byte: no bit address is
+ever kept, it would not fit a 16-bit `int`). The codec reads and writes the bit and keeps its
+neighbours; TunerStudio writes a byte and every BIT in it takes its bit. The `.ini` line is
+`bits, U08, <byte>, [<bit>:<bit>], "off", "on"`. Page 1 keeps its U08 booleans (its offsets are
+frozen). Lints in `tests/test_gen.c`: no page-2 or page-4 U08 with two options (L-BIT1), a byte that holds a
+restart bit holds only restart bits (L-BIT2). A restart BIT is refused at compile time until `ce_tune`'s
+hold carries a whole byte (`CE_P2_<AREA>_RESTART_BITS`). The 25 two-option U08 of the sensors area are
+BITs at (their byte, bit 0).
+
+**Alignment-ordered members.** `ce_cfg` members are emitted 4-byte types first, then 2-byte, then
+bytes (token-pasted per-type macros over the same lists), so nothing is lost to padding; the wire
+offsets are in the field table and the codec uses `offsetof`. `CE_CFG_PAD_ALLOW` (16) bounds
+`sizeof(ce_cfg)` minus the declared bytes (a test).
+
+**The budget rule** (replaces the plain sum): page 1 declared + the 28 area budgets + page 4 declared +
+`CE_CFG_PAD_ALLOW` <= `CE_CFG_RAM_MAX`. At 4d: 3901 + 14264 + 1272 + 16 = 19453 against 19456 on the
+F405/F407 (the cap moved from 18432; the other MCUs stay at 24576), and the `build.sh` link grows `cfg` to the cap.
+
+**Tune revisions.** `CE_TUNE_REV` (ce_cfg.h) is one counter for every stored page. Each page record
+carries the revision it was written with in a read-only field (`tune1_rev` at 4088, `tune2_rev` at 8188,
+`tune4_rev` at 1270 of the record); a burn writes `CE_TUNE_REV`, TunerStudio and `ce_tune_set` cannot
+change them, `mkini` does not list them and no `.msq` carries one. A field is tagged with the revision
+that added it, in the area's `CE_P2_<AREA>_SINCE(X)` list (`X(name, rev)`; `CE_CFG_SINCE`, `CE_P4_SINCE`;
+a BIT carries its own). `ce_tune_load` decodes a stored page only for the fields whose revision is not
+above the stored one; the others keep their factory default, **not 0**: so a field added inside an
+existing area never loads as zero (this replaces "a field added in free space reads 0"). **Revision 0
+is the rusefi-port field set** (`tests/tune_fields_rev0.txt`); every sensor field, the blends, page 4 and the
+stamps are revision 1. `tests/tune_fields_rev<N>.txt` is the field set at revision N (a field not in
+the previous snapshot must carry its revision; `tests/tune_fields_retired.txt` lists the removed ones),
+checked by `tests/ini_test.sh`. A merge that adds or changes fields adds 1 to `CE_TUNE_REV`, tags them,
+adds a migrate hook for a changed range or meaning, stays inside the area budget and adds the new
+booleans as BITs.
+
+Rules that follow: a field added after revision 0 may use only bytes no earlier layout assigned to
+another field (never retired page-1 bytes, never 8064 - 8091 where `demo_*` lived: an older firmware reads
+them as the old fields); a stored revision newer than the firmware loads (the fields it knows are decoded
+under this firmware's meaning, the others skipped; a migrate hook that changed a range or meaning is a
+downgrade hazard, listed here per revision: none yet); a page refused by its checks resets only itself.
+
+Upgrade and downgrade (tested in `tests/test_p4.c`, `tests/test_rev.c`, `tests/test_store2.c`):
+
+| stored | result |
+|---|---|
+| main (CEFI only) | page 1 loads; settings 2 and page 4 get factory defaults |
+| rusefi-port (CEF2 8204 bytes, the `demo_*` bytes, no revision) | revision 0: every field that is revision 1 (all sensor fields, the blends, the stamps) gets its default, no zero (bias resistor 0 ohm, `vssFilterReciprocal` 0); the demo bytes are ignored |
+| port-integ development, steps 4 - 4c (CEF2 with sensor fields, no revision) | indistinguishable from rusefi-port by revision, so its sensor fields are defaults too. Accepted (not a released format): re-enter or re-import the `.msq` |
+| no `CEF4` / no `CEF5` | page 4 copied from page 1 / zero trims |
+| downgrade to before 4d | that firmware refuses a `CEF2` longer than 20480 and uses the factory settings 2; its compaction drops `CEF4`. Erase the tune sectors or re-burn before going back |
+| downgrade between post-4d revisions | unknown fields skipped, known ones decoded under the older meaning: safe for appended fields; the meaning changes of a revision are listed above |
+
+**Storage.** The magic family is `CEFI` (id 0) and `CEF2` .. `CEF9` (ids 1 .. 8): settings 2, Lua, second
+tables (`CEF4`), LTFT (`CEF5`, not here yet). `CE_STORE_NPAGES` is 5, `CE_STORE_NIDS` 9. A record of an id this
+firmware does not know (6 .. 8) is checked, stepped over and **carried through a compaction** by
+`ce_store2_save` (never offered to a reader, never in `ce_store2_index`), so a later page survives a
+downgrade to a firmware that has this rule. (`ce_store_save`, the one-sector writer, cannot: its
+sector is erased before the pages are rewritten from the caller.) Worst newest set on the F405: 4108 +
+26636 + 8204 + 1284 + 2060 (LTFT) = 42292 of 131068 usable per sector.
+
+**Bench check A5** (to do on the bench, not by a test): open a cefi `.msq` saved before 4d in TunerStudio
+with the new `.ini` and confirm that every settings-1, settings-2 and Lua value is restored. TunerStudio
+matches `.msq` constants by name, not by page ordinal or identifier; if it does not, keep the firmware
+identifiers and have mkini list settings 2 as `.ini` page 2 (an `.ini`-only change) and run old `.msq` files through
+`msq2cefi`.
 
 ## Why these sizes
 
@@ -26,8 +138,8 @@ presets, GDI, VVT per cam, more ignition, idle and boost tables) need roughly 12
 space beyond the first plan. rusEFI's own sizes, for scale: ETB about 1.5 KB, Lua tables and
 curves about 2 KB, the Lua script 8000 bytes.
 
-- **Page 2 is 20480 bytes** (`CE_PAGE2_SIZE`): the old 8192 plus 12288 for the new areas (table
-  below). A reserved range costs only the TunerStudio page buffer, not `ce_cfg` members:
+- **Page 2 is 26624 bytes** (`CE_PAGE2_SIZE`): the old 8192 plus 12288 for the first new areas and 6144
+  for blend, accel, act, tcu, trigio and a reserve (step 4d; table below). A reserved range costs only the TunerStudio page buffer, not `ce_cfg` members:
   `ce_cfg` holds only the fields that are declared, so an area that is not written yet costs 0
   bytes in the one decoded copy (`cfg`).
 - **Page 3 is the Lua script, 8192 bytes** (`CE_PAGE3_SIZE`), not a field of `ce_cfg`: 8000 bytes
@@ -47,8 +159,8 @@ curves about 2 KB, the Lua script 8000 bytes.
   generation` and then the record log. A record is `12 + n` bytes: page 1 is 4108. Pages 2 and 3
   are stored **without their trailing zero words** (`ce_store_trim`; a shorter record reads back
   zero-filled, as `ce_store_load` always did): page 3 costs the length of the script (a 2 KB script
-  is a 2 KB record, not 8 KB) and page 2 costs up to its last used byte. Today `tune2_layout` at
-  byte 8190 makes page 2 8204 bytes; with every area written it is up to 20492. A burn writes one
+  is a 2 KB record, not 8 KB) and page 2 costs up to its last used byte. Without the blends `tune2_layout` at
+  byte 8190 makes page 2 8204 bytes; the blend defaults (non-zero up to about byte 22000) make it about 22 KB today, and up to 26636 with every area written. A burn writes one
   page only, so tuning a page-1 table is about 30 burns per sector. When the active sector is full
   the **other sector is erased** (1-2 s with the CPU stalled, engine stopped), the newest valid
   record of every other page is **copied from flash to flash**, the new record is appended, and
@@ -57,7 +169,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   a compaction). Nothing of a page is kept in RAM for this, so a page that lives only in flash (the
   script on the F405) survives, and an edit that was not burned is not burned along with another
   page (the old single-sector log rewrote the other pages from the caller's RAM copies). Worst
-  case 4108 + 20492 + 8204 = 32.8 KB of 131068 per sector. A log written by the first firmware
+  case 4108 + 26636 + 8204 + 1284 (the second tables) + 2060 (LTFT, later) = 42.3 KB of 131068 per sector (3 full settings-2 burns between compactions). A log written by the first firmware
   (sector 11 only, records from offset 0, no sequence word) is read as generation 0 and is
   upgraded by the first compaction (into sector 10); the downgrade note below applies.
 - RAM (STM32F405: 128 KB SRAM = 131072 + 64 KB CCM = 65536). **The tune exists once**: `cfg`, the
@@ -67,7 +179,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   stays within its limits, restart fields change only with the engine stopped, interrupts never
   read the tune). **A field costs its declared bytes once**; the reserved ranges of the 20 KB page
   cost nothing. Each area has a budget (`CE_P2_<AREA>_BUDGET`), and page 1's declared bytes plus
-  the budgets must fit `CE_CFG_RAM_MAX` (18432 on the F405, `ce_cfg2.h`; rusEFI's
+  the budgets must fit `CE_CFG_RAM_MAX` (19456 on the F405 and F407 since step 4d, `ce_cfg2.h`; rusEFI's
   `persistent_config` is 17680): a test checks it, and the budget link below grows `cfg` to it.
   Placement is `src/plat/stm32f4/board_ram.h`: `CE_RAM_CPU` is the CCM (CPU only: **no DMA can
   reach it, interrupts may use it**; `.ccm` is NOLOAD, so `main()` initialises what lives there),
@@ -80,12 +192,12 @@ curves about 2 KB, the Lua script 8000 bytes.
 
   | Item | Bytes | |
   |---|---:|---|
-  | `cfg`, the one tune (cap `CE_CFG_RAM_MAX`; 4364 today) | 18432 | cap |
-  | `tune` (`ce_tune`: the 1024-byte hold, **64 ranges** (plan: 32), counters) | 1572 | measured (see below) |
+  | `cfg`, the one tune (cap `CE_CFG_RAM_MAX`, 19456 since step 4d; `sizeof(ce_cfg)` 8512 today) | 19456 | cap |
+  | `tune` (`ce_tune`: the 768-byte hold (step 4d; 1024 before), **64 ranges** (plan: 32), counters) | 1316 | measured (see below) |
   | `eng` (`ce_engine` 21188 (+52 for the MAP window dedupe at step 4b); **moved here at step 3**) + diag's 5000 inside `ce_trig` | 26188 | measured |
   | `sens_rt` (`ce_sensors` 7304 + `ce_scfg` 808 + 20 with the 4-byte settings hash, + 444 for the step 4b state: `ce_mapavg` 232, `ce_gear` 108, the Rpm and VehicleSpeed stand-ins, flags) | 8576 | measured |
   | Lua runtime (`ce_lua_eng` 7328 minus the settings now in the tune) | 4716 | measured |
-  | Lua heap, region 1 (what is left) | about 6800 | |
+  | Lua heap, region 1 (what is left) | 5280 | measured, step 4d |
 
   **SRAM, 131072**
 
@@ -101,9 +213,9 @@ curves about 2 KB, the Lua script 8000 bytes.
   | derived caches of all the libraries | 3000 | estimate |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
   | `ce_ram_margin`, never allocated | 4096 | design |
-  | Lua heap, region 0 (what is left) | about 50200 | |
+  | Lua heap, region 0 (what is left) | 50104 | measured, step 4d |
 
-  The Lua heap is the two leftovers added: **57000 bytes** against `CE_LUA_HEAP_MIN` 55296 (the
+  The Lua heap is the two leftovers added (the plan's figure; step 4d measured **55384**, below): **57000 bytes** against `CE_LUA_HEAP_MIN` 55296 (the
   measured need of an 8270-byte dense script; an 8000-byte one needs about 54.1 KB). Off on the
   F405, as in rusEFI: the knock spectrogram, the perf trace, the histograms (11176 + 3616) and
   `ce_net`.
@@ -155,6 +267,22 @@ curves about 2 KB, the Lua script 8000 bytes.
   merged: SRAM 50128 + CCM 6040 = 56168 against the least allowed 55296 (+872; step 4 had +1376).
   At the planned `CE_CFG_RAM_MAX` 19456 this row's +496 turns the plan's +332 into about -170: a
   lever (docs of the plan, L0 - L7) is needed before that cap is raised.
+
+  **Step 4d (the tune cap 19456, the page table)**: `CE_CFG_RAM_MAX` rises from 18432 to 19456 (the 28 area
+  budgets are 14264, page 1 3901, page 4 1272, padding 16: 19453); `sizeof(ce_cfg)` is 8512 today, the
+  budget link grows `cfg` to the cap. The page tables add 28 bytes of SRAM (`ce_ts` page sizes 3 to 6, the store
+  index 3 to 5 pages). The cap alone took the Lua heap of step 4b (SRAM 50128 + CCM 6040 = 56168) to
+  SRAM 50104 + CCM 5024 = **55128**, 168 bytes below `CE_LUA_HEAP_MIN` (55296), so the link ASSERT
+  failed, as the amendment said it might (its figure, 55628, was for the step-4 tree, before the 496 bytes of
+  step 4b). **Lever taken: `CE_HOLD_BYTES` 1024 to 768** (+256 of CCM). The hold keeps the largest table
+  (512 bytes, page 1 or page 4) and every restart field (about 170 bytes) at once; it is not the amendment's
+  L1 (`CE_HOLD_RANGES` 64 to 32), which would put a whole-`.msq` load of the 82 restart fields back into the
+  busy livelock of step 3. Measured (`./build.sh fw`, miata-ecus): **Lua heap SRAM 50104 + CCM 5280 = 55384**
+  against the least allowed 55296: **+88 bytes** of headroom (the plan's 332 less the 496 of step 4b, plus the 256
+  of the lever, less the 28 of page tables), plus the untouched 4096-byte margin. CCM: `sens_rt` 8576, `eng` 21188,
+  `sa_diag_trig` 5000, `cfg` + growth 19456, `tune` 1316, `sa_lua_ccm` 4716. The retirement ratchet (cap back to
+  18432 after batches R7 - R9, a separate commit) is worth +1024; the next levers are the plan's (L2 - L7).
+  Firmware (`./build.sh fw`): text 206464, data 8, bss 60248.
 
   - **The big buffer** (`ce_bigbuf.h`): one 8192-byte block lent to one user at a time, as rusEFI's
     `BigBuffer`. `ce_cfg_check` borrows it (`CE_BB_TRIGCHECK`) for the milliseconds the trigger
@@ -258,14 +386,21 @@ to the area's lists, inside the area's byte range. Offsets are relative to the s
 - A rusEFI setting: map it in `tools/msq2cefi.c` with `store`, `copy_num`, `map_curve`, `map_table`
   exactly as for page 1 (they find a field on either page). A constant of the input named like a
   page-2 field is carried over as it is.
+- A rusEFI field's `.ini` line is the guide: its type and scale are the field's, its `bits` members are
+  BITs, its `bits` lists are lists. A table of rusEFI's is read with the `ce_tab` helpers, in place.
 - Tests: add checks in a `tests/test_<area>.c` (register it in `tests/main.c` and `tests/t.h`).
   `tests/test_page2.c` already checks that every field is inside its area and nothing overlaps.
 - Nothing else: no change to storage, the TunerStudio protocol or `main.c`.
 
-A field added in free space needs no layout bump (an older tune reads it as 0, or as its range's
-check allows: make 0 a valid value, or set the default in `ce_p2_<area>_defaults` and have the
-check accept the old value). **Bump `CE_CFG2_LAYOUT`** only when a page-2 field moves or changes
-meaning; a stored page 2 of another layout is replaced by the factory page 2 (page 1 is kept).
+A field added in free space needs no layout bump, **but a revision**: add 1 to `CE_TUNE_REV`
+(ce_cfg.h), tag the new fields in the area's `CE_P2_<AREA>_SINCE(X)` (a BIT row carries its own
+revision), and add the field names to a new `tests/tune_fields_rev<N>.txt`. An older stored page then
+loads with the new fields at their factory defaults (set in `ce_p2_<area>_defaults`), not 0; the field
+may use only bytes no earlier layout assigned. A field whose range or meaning changes gets a migrate hook
+and a revision, and is listed in "Step 4d" as a downgrade hazard. Booleans are BITs
+(`CE_P2_<AREA>_BITS`, row `X(name, byte, bit, "off", "on", since)`; the test lint refuses a two-option
+U08). **Bump `CE_CFG2_LAYOUT`** only when a page-2 field moves; a stored page 2 of another layout is
+replaced by the factory page 2 (page 1 is kept).
 
 **Page 1**: only for a field that must live beside existing ones and fits in a gap of
 `CE_CFG_SCALARS` / `CE_CFG_ARRAYS` (about 196 bytes are left in small gaps; nothing existing may
@@ -299,7 +434,7 @@ test fails otherwise); ask before borrowing from a neighbour.
 | Boost | `ce_p2_boost` | 6912 - 7679 | 768 | 448 - 479 | 32 |
 | Tooth / composite logger | `ce_p2_log` | 7680 - 7807 | 128 | 480 - 495 | 16 |
 | Instant rpm / misc | `ce_p2_misc` | 7808 - 8063 | 256 | 496 - 511 | 16 |
-| System and demonstration | `ce_p2_sys` | 8064 - 8191 | 128 | none | 0 |
+| System (revision stamp, layout; 8064 - 8091 retired) | `ce_p2_sys` | 8064 - 8191 | 128 | none | 0 |
 | Electronic throttle (2 throttles, pedal map, PID, bias tables, autocal, sensor calibration) | `ce_p2_etb` | 8192 - 10239 | 2048 | 512 - 607 | 96 |
 | CAN core (buses, bit rates, OBD, CAN sensors, CAN VSS) | `ce_p2_can` | 10240 - 11007 | 768 | 608 - 671 | 64 |
 | CAN dashes and devices (protocol selectors, AEM / MS io box, IMU) | `ce_p2_candash` | 11008 - 11519 | 512 | 672 - 735 | 64 |
@@ -311,7 +446,13 @@ test fails otherwise); ask before borrowing from a neighbour.
 | More ignition tables (extends Ignition) | `ce_p2_ign2` | 16896 - 17919 | 1024 | none | 0 |
 | More idle tables (extends Idle) | `ce_p2_idle2` | 17920 - 18431 | 512 | none | 0 |
 | More boost tables (extends Boost) | `ce_p2_boost2` | 18432 - 19455 | 1024 | none | 0 |
-| Spare (headroom, unassigned) | `ce_p2_spare` | 19456 - 20479 | 1024 | none | 0 |
+| Spare (headroom, unassigned; budget 216) | `ce_p2_spare` | 19456 - 20479 | 1024 | none | 0 |
+| Blend tables (rusEFI's 14 `blend_table_s`, 188 bytes each, 2604 declared) | `ce_p2_blend` | 20480 - 23295 | 2816 | none | 0 |
+| Transient fuel (accel enrichment, wall wetting) | `ce_p2_accel` | 23296 - 24319 | 1024 | none | 0 |
+| Actuators (fans, A/C, fuel pump, alternator, tach, GPPWM, aux) | `ce_p2_act` | 24320 - 25343 | 1024 | none | 0 |
+| Transmission control | `ce_p2_tcu` | 25344 - 26111 | 768 | none | 0 |
+| Trigger I/O (emulator, VR, comparator, scope) | `ce_p2_trigio` | 26112 - 26367 | 256 | none | 0 |
+| Reserve (the next append) | `ce_p2_spare2` | 26368 - 26623 | 256 | none | 0 |
 
 The Sensors area uses page-2 bytes 4352 - 5158 (207 fields, 4352 - 4991 the sensor layer and 4992 - 5158 MAP averaging and the gear detector; the rest of its 1024 is free) and output channels 336 - 406. Its fields carry rusEFI's names (`clt_tempC_1`, `oilPressure_v1`, `tpsMax`, ...), scaled integers where rusEFI has floats; `sens_en` (offset 4352) switches the whole layer on, `sens_use_*` let it replace the engine's own readings.
 
@@ -331,17 +472,16 @@ Output channel bytes 992 - 1023 are unassigned. The areas for which the sizes we
   areas stay as they were.
 
 
-`ce_p2_sys` holds `tune2_layout` (8190, never moves) and the `demo_*` fields (bytes 8064 - 8091)
-that exercise every kind of page-2 field for the tests; delete the demos once real fields cover
-the same cases. Stored tunes keep the demo values in those bytes, so **8064 - 8091 stay reserved
-after the demos are deleted**: reuse them for a real field only together with a bump of
-`CE_CFG2_LAYOUT` (an older page 2 is then refused and replaced by the factory page 2). The
+`ce_p2_sys` holds `tune2_layout` (8190, never moves) and `tune2_rev` (8188). The `demo_*` fields that
+were at 8064 - 8091 are deleted (step 4d); stored tunes keep their values in those bytes, so **8064 - 8091
+stay unused for good** (an older firmware reads them as the old fields). The
 area table lives in `ce_cfg2.c` (`ce_p2_areas`) and is what the `.ini` generator and the tests
 use. If an area runs out, give it the `spare` bytes (shrink `ce_p2_spare`, extend the area into
 them only if they are adjacent, otherwise add a `<area>2` area as `ign2` / `idle2` / `boost2`
 do), or grow `CE_PAGE2_SIZE` and put the new bytes at the end of the page (do not move another
 area's range). Adding an area: copy a `ce_p2_<area>.[ch]` skeleton, add it to `ce_cfg2.h` (the
-include, the three lists, `CE_P2_NAREAS`) and `ce_cfg2.c` (`ce_p2_areas`, defaults, check, och).
+include, the lists of every kind: scalars, arrays, bits, restart, restart bits, since, F, och; `CE_P2_NAREAS`) and
+`ce_cfg2.c` (the field-range macros, `ce_p2_areas`, defaults, check, och).
 
 ## Platform ports (F7, H7, others)
 
@@ -380,8 +520,8 @@ their DMA RAM a non-cacheable SRAM (MPU), as in rusEFI.
   After running this firmware, erase the tune sector (or re-burn the tune) before going back to
   older firmware.
 - Signature: `CE_SIGNATURE` (`ce_version.h`) spells out the page sizes and the output channel
-  block (`p4096+20480+8192 och1024`); change it with them (a test checks), so TunerStudio sees a
-  mismatch instead of reading page ids an old firmware does not know.
+  block (`p4096+1268+8192+26624 och1024`: the sizes of the pages in the `.ini`'s order); change it with
+  them (a test checks), so TunerStudio sees a mismatch instead of reading page ids an old firmware does not know.
 - Page-2 factory values must pass `ce_cfg_check` beside any valid page 1: an accepted page 1 is
   judged together with the factory page 2, so a default that conflicts with a user's page 1 (an
   output pin already used by a page-1 aux output, a feature that needs another setting) would
@@ -394,14 +534,16 @@ their DMA RAM a non-cacheable SRAM (MPU), as in rusEFI.
   board- and year-specific page-2 values in the board hook and `ce_cfg_preset`.
 - TunerStudio (`ce_ts.c`): `R`, `C`, `B`, `k` take the page identifier in their first argument:
   the two bytes of the `.ini`'s `pageIdentifier` as sent, read little-endian as rusEFI does.
-  `"\x00\x00"` is 0x0000 (page 1), `"\x00\x01"` is 0x0100 (page 2, `CE_TS_PAGE_ID(1)`) and
-  `"\x00\x02"` is 0x0200 (page 3, the Lua script). Offsets restart in each page; any other id
-  answers "out of range". The `.ini` declares `nPages = 3`, per-page sizes, the identifiers and the per-page commands. TunerStudio burns each
+  `"\x00\x00"` is 0x0000 (page 1), 0x0300 the second tables, 0x0400 the Lua script and 0x0500
+  settings page 2 (`CE_TS_PAGE_ID(internal index)`; 0x0100 and 0x0200 are rusEFI's scatter and LTFT pages,
+  not here yet). Offsets restart in each page; any other id answers "out of range". The `.ini` declares
+  `nPages = 4`, per-page sizes, the identifiers and the per-page commands, from `ce_pagetab.c`. TunerStudio burns each
   page it changed with its own `B`. `R` and `C` go through the `page_read` / `page_write` hooks
   (the tune is not in RAM as bytes); `k` (CRC of a range) is worked on 256 bytes per `ce_ts_tick`
   and answered when done, so a 20 KB page takes about 80 ms and no main-loop pass is long.
   Bytes of a page that no field covers are not kept: they read back as zero (rusEFI keeps them). `tests/tools/tsid_check.c` (run by `msq2cefi_test.sh`) reads
   the identifiers from `ini/cefi.ini` and drives R, C, k and B with them on all three pages.
   Page 3 changes do not touch `ce_cfg` (the Lua port reads the text from the flash record, or from the big buffer once edited).
-- Adding page 4 later: `CE_STORE_NPAGES`, `CE_TS_NPAGES`, `CE_NPAGES`, a new magic, the `.ini`
-  `nPages` lists and one `ce_cfg_page_size` case; `ce_store_save` and `ce_ts` are generic.
+- Adding a page: a row of `ce_page_table` with its size (the `.ini`, the signature and the `.msq` follow),
+  a `CE_PG_*` index and its record magic (`CE_STORE_MAGIC<n>`; ids 5 .. 8 are kept by compaction without
+  being offered), and the hooks of the platform; `ce_store2_save` and `ce_ts` are generic.

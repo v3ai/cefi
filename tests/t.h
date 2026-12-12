@@ -65,6 +65,7 @@ void test_gear(void);
 void test_tune(void);
 void test_bit(void);
 void test_rev(void);
+void test_p4(void);
 void test_store2(void);
 void test_f32(void);
 void test_tab(void);

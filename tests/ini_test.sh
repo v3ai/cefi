@@ -70,6 +70,79 @@ if awk -v m="${nrev:-0}" '$2 + 0 > m + 0 { print "FAIL ini: " $1 " has a revisio
     fail=$((fail + 1))
 fi
 
+# 7. the second tables (cefi's page = 2) are rusEFI's page4_s: every constant of rusEFI's "page = 4"
+#    (tests/fixtures/rusefi_page4.ini, from 4185dc5), same name, type, offset and shape; the scale,
+#    units and limits too where rusEFI writes plain numbers. Two inputs are pin numbers here, as numbers
+#    (rusEFI lists its pin names): same offset and type, a scalar for bits.
+sed -n '/^page = 2/,/^page = 3/p' "$T/cefi.ini" | grep -v '^page' > "$T/p4.cefi"
+if awk -F, '
+function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t\r]+$/, "", x); return x }
+function kv(line,   n, a, k) { n = index(line, "="); return trim(substr(line, 1, n - 1)) }
+FNR == NR { line = $0; if (line ~ /^[ \t]*$/) next; nm = kv(line); body = substr(line, index(line, "=") + 1)
+            nf = split(body, a, ","); for (k = 1; k <= nf; k++) r[nm, k] = trim(a[k]); rn[nm] = nf
+            rexpr[nm] = (body ~ /\{/); next }
+{ line = $0; if (line ~ /^[ \t]*$/ || line ~ /^[ \t]*;/) next; nm = kv(line); body = substr(line, index(line, "=") + 1)
+  nf = split(body, a, ","); for (k = 1; k <= nf; k++) c[nm, k] = trim(a[k]); cn[nm] = nf; seen[nm] = 1 }
+END {
+    for (nm in rn) {
+        if (!(nm in seen)) { print "FAIL ini: second tables: " nm " is not in the .ini"; bad++; continue }
+        pin = (nm == "secondVeTableInput" || nm == "secondIgnitionTableInput")
+        if (r[nm, 1] != c[nm, 1] && !(pin && r[nm, 1] == "bits" && c[nm, 1] == "scalar")) { print "FAIL ini: " nm " kind " c[nm, 1] " want " r[nm, 1]; bad++ }
+        if (r[nm, 2] != c[nm, 2]) { print "FAIL ini: " nm " type " c[nm, 2] " want " r[nm, 2]; bad++ }
+        if (r[nm, 3] != c[nm, 3]) { print "FAIL ini: " nm " offset " c[nm, 3] " want " r[nm, 3]; bad++ }
+        if (r[nm, 1] == "array" && r[nm, 4] != c[nm, 4]) { print "FAIL ini: " nm " shape " c[nm, 4] " want " r[nm, 4]; bad++ }
+        if (r[nm, 1] == "array" && !rexpr[nm])
+            for (k = 5; k <= 10; k++)
+                if (r[nm, k] != c[nm, k]) { print "FAIL ini: " nm " field " k ": " c[nm, k] " want " r[nm, k]; bad++ }
+        if (r[nm, 1] == "bits" && !pin && r[nm, 4] != c[nm, 4]) { print "FAIL ini: " nm " bits " c[nm, 4] " want " r[nm, 4]; bad++ }
+        n++
+    }
+    for (nm in seen) if (!(nm in rn)) { print "FAIL ini: second tables: " nm " is not in rusEFI page4_s"; bad++ }
+    if (n != 19) { print "FAIL ini: " n " constants of page4_s compared, want 19"; bad++ }
+    exit bad > 0
+}' tests/fixtures/rusefi_page4.ini "$T/p4.cefi"; then :; else
+    fail=$((fail + 1))
+fi
+
+# 8. the blend instances: 14 of them, 188 bytes apart in rusEFI's order, each member at its blend_table_s
+#    offset (tests/fixtures/rusefi_blend_table_s.txt)
+awk '
+FNR == NR { if ($0 !~ /^#/ && NF == 2) off[$1] = $2; next }
+/^   [A-Za-z0-9]*Blends[0-9]_[A-Za-z]* *= *(array|bits)/ {
+    split($0, a, ","); nm = $1; i = index(nm, "Blends"); inst = substr(nm, 1, i + 5) substr(nm, i + 6, 1)
+    mem = substr(nm, i + 8); o = a[3] + 0
+    if (!(inst in base)) { base[inst] = -1 }
+    n++
+    ord[inst] = ord[inst] "," mem ":" o
+    seenm[inst, mem] = o
+}
+END {
+    split("ignBlends1 ignBlends2 ignBlends3 ignBlends4 veBlends1 veBlends2 veBlends3 veBlends4 boostOpenLoopBlends1 boostOpenLoopBlends2 boostClosedLoopBlends1 boostClosedLoopBlends2 targetAfrBlends1 targetAfrBlends2", want, " ")
+    for (k = 1; k <= 14; k++) {
+        inst = want[k]; b = seenm[inst, "table"]
+        if (b == "") { print "FAIL ini: blend instance " inst " missing"; bad++; continue }
+        if (b != (k - 1) * off["size"] + seenm["ignBlends1", "table"]) { print "FAIL ini: " inst " starts at " b ", not 188 after the one before"; bad++ }
+        for (m in off) if (m != "size" && seenm[inst, m] != b + off[m]) { print "FAIL ini: " inst "_" m " at " seenm[inst, m] ", want " b + off[m]; bad++ }
+    }
+    if (n != 98) { print "FAIL ini: " n " blend constants, want 98"; bad++ }
+    exit bad > 0
+}' tests/fixtures/rusefi_blend_table_s.txt "$T/cefi.ini" || fail=$((fail + 1))
+
+# 9. every page of the page table has a size and an ordinal in the .ini, in ascending identifier order,
+#    and the ordinals of `page = N` are 1..nPages in file order
+np=$(sed -n 's/^   nPages *= *//p' "$T/cefi.ini")
+nsz=$(sed -n 's/^   pageSize *= *//p' "$T/cefi.ini" | tr ',' '\n' | grep -c .)
+nid=$(sed -n 's/^   pageIdentifier *= *//p' "$T/cefi.ini" | tr ',' '\n' | grep -c .)
+npg=$(grep -c '^page = ' "$T/cefi.ini")
+if [ "$np" = "$nsz" ] && [ "$np" = "$nid" ] && [ "$np" = "$npg" ]; then :; else
+    echo "FAIL ini: nPages $np, pageSize $nsz, pageIdentifier $nid, page = $npg do not agree"
+    fail=$((fail + 1))
+fi
+if [ "$(grep '^page = ' "$T/cefi.ini" | tr -d 'page= \n')" = "$(seq 1 "$np" | tr -d '\n')" ]; then :; else
+    echo "FAIL ini: the page = N sections are not numbered 1 .. nPages in order"
+    fail=$((fail + 1))
+fi
+
 awk '
 function strip(s,    i, c, q, r) {   # drop a ; comment that is outside quotes
     q = 0; r = ""

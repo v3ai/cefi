@@ -1,0 +1,10 @@
+# rusEFI 4185dc5 firmware/controllers/generated/engine_configuration_generated_structures_*.h: blend_table_s
+# (188 bytes): the offset of each member within one instance
+table 0
+loadBins 128
+rpmBins 144
+blendParameter 160
+yAxisOverride 161
+blendBins 162
+blendValues 178
+size 188

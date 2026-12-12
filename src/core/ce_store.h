@@ -7,7 +7,8 @@
  *     u32 magic | u32 length | page bytes | u32 CRC-32 of the page bytes   (little-endian)
  *
  * The magic names the page: CE_STORE_MAGIC1 is page 1 (the format that firmware without
- * page 2 wrote, so an old stored tune is still found), CE_STORE_MAGIC2 is page 2, CE_STORE_MAGIC3 is page 3. The
+ * page 2 wrote, so an old stored tune is still found), CE_STORE_MAGIC2 is page 2, CE_STORE_MAGIC3 the
+ * Lua script, then the second tables and the LTFT trims (CEF4, CEF5); CEF6..CEF9 are kept for later pages. The
  * newest valid record of each page wins; a record whose CRC fails (or that was torn by a
  * power cut: the magic is programmed last) is skipped, which falls back to the record
  * before it. A record of one page never hides another page's. When the sector is full it
@@ -28,10 +29,15 @@ typedef struct ce_rec {
     size_t n;
 } ce_rec;
 
-#define CE_STORE_NPAGES  3
-#define CE_STORE_MAGIC1  0x43454649UL   /* page 1 (the magic the first firmware used) */
-#define CE_STORE_MAGIC2  0x43454632UL   /* "CEF2": page 2 */
-#define CE_STORE_MAGIC3  0x43454633UL   /* "CEF3": page 3 (the Lua script) */
+#define CE_STORE_NPAGES  5              /* the pages this firmware keeps (the internal page indices of ce_cfg.h) */
+#define CE_STORE_NIDS    9              /* the ids the family names: a firmware keeps the records of ids it does not know */
+#define CE_STORE_MAGIC1  0x43454649UL   /* "CEFI": page 1 (the magic the first firmware used), id 0 */
+#define CE_STORE_MAGIC2  0x43454632UL   /* "CEF2": page 2, id 1 */
+#define CE_STORE_MAGIC3  0x43454633UL   /* "CEF3": the Lua script, id 2 */
+#define CE_STORE_MAGIC4  0x43454634UL   /* "CEF4": the second tables (rusEFI page4_s), id 3 */
+#define CE_STORE_MAGIC5  0x43454635UL   /* "CEF5": the LTFT trims, id 4 */
+/* "CEF2" .. "CEF9" are ids 1 .. 8 (id = magic - 0x43454631): a record of an id past CE_STORE_NPAGES is
+   checked, stepped over and carried through a compaction (ce_store2_save), never offered to a reader */
 #define CE_STORE_HEAD    8              /* magic, length */
 #define CE_STORE_OVERHEAD 12            /* magic, length, CRC */
 

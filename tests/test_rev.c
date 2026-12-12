@@ -12,14 +12,7 @@ static ce_cfg c, d, def;
 /* load page 1 and a page 2 record of n2 bytes */
 static int load2(ce_cfg *out, size_t n2)
 {
-    ce_rec rec[CE_STORE_NPAGES];
-
-    memset(rec, 0, sizeof(rec));
-    rec[0].p = r1;
-    rec[0].n = CE_PAGE_SIZE;
-    rec[1].p = r2;
-    rec[1].n = n2;
-    return ce_tune_load(out, rec, 0);
+    return t_tune_load(out, r1, CE_PAGE_SIZE, r2, n2, 0);
 }
 
 static void since_lists(void)

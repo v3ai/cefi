@@ -11,13 +11,18 @@
 typedef void (*field_cb)(void *st, int fi, const ce_field *f);
 
 /* Call cb for every field of page pg that may overlap bytes [off, off+n): page 1 scans its
-   fields; page 2 scans the fields of the areas whose byte range overlaps the window. */
+   fields, page 4 its; page 2 scans the fields of the areas whose byte range overlaps the window. */
 static void scan_fields(int pg, size_t off, size_t n, field_cb cb, void *st)
 {
     int i, a;
 
-    if (pg == 0) {
+    if (pg == CE_PG_SET1) {
         for (i = 0; i < ce_cfg_nfields1; i++)
+            cb(st, i, &ce_cfg_fields[i]);
+        return;
+    }
+    if (pg == CE_PG_SECOND) {
+        for (i = ce_cfg_nfields2; i < ce_cfg_nfields; i++)
             cb(st, i, &ce_cfg_fields[i]);
         return;
     }
@@ -234,6 +239,19 @@ static void read_cb(void *st, int fi, const ce_field *f)
     }
 }
 
+/* a page of the tune: the three that are fields of ce_cfg */
+static int tune_page(int pg)
+{
+    return pg == CE_PG_SET1 || pg == CE_PG_SET2 || pg == CE_PG_SECOND;
+}
+
+/* the bytes ce_tune_read gives of a page: the TunerStudio page, and for page 4 the record's two
+   revision stamps after it (the flash record is 4 bytes longer than the page TunerStudio has) */
+static size_t read_len(int pg)
+{
+    return pg == CE_PG_SECOND ? (size_t)CE_P4_RECORD_SIZE : (size_t)ce_cfg_page_size(pg);
+}
+
 void ce_tune_read(const ce_tune *t, int pg, size_t off, unsigned char *out, size_t n)
 {
     read_st r;
@@ -242,10 +260,10 @@ void ce_tune_read(const ce_tune *t, int pg, size_t off, unsigned char *out, size
     int i;
 
     memset(out, 0, n);
-    if (pg < 0 || pg > 1 || off >= (size_t)ce_cfg_page_size(pg))
+    if (!tune_page(pg) || off >= read_len(pg))
         return;
-    if (n > (size_t)ce_cfg_page_size(pg) - off)
-        n = (size_t)ce_cfg_page_size(pg) - off;
+    if (n > read_len(pg) - off)
+        n = read_len(pg) - off;
     r.t = t;
     r.off = off;
     r.n = n;
@@ -371,8 +389,8 @@ int ce_tune_write(ce_tune *t, int pg, size_t off, const unsigned char *in, size_
 {
     write_st w;
 
-    if (pg < 0 || pg > 1 || off >= (size_t)ce_cfg_page_size(pg))
-        return CE_TS_OK;
+    if (!tune_page(pg) || off >= (size_t)ce_cfg_page_size(pg))
+        return CE_TS_OK;                 /* (page 4's revision stamps, past its page, are not writable) */
     if (n > (size_t)ce_cfg_page_size(pg) - off)
         n = (size_t)ce_cfg_page_size(pg) - off;
     w.t = t;
@@ -620,7 +638,8 @@ static int rec_rev(const unsigned char *rec, size_t n, size_t at)
    a later revision than `rev` added keep what the struct holds (the factory default) */
 static void decode_record(ce_cfg *c, int pg, const unsigned char *rec, size_t n, int rev)
 {
-    int i, k, i0 = pg == 0 ? 0 : ce_cfg_nfields1, i1 = pg == 0 ? ce_cfg_nfields1 : ce_cfg_nfields2;
+    int i, k, i0 = pg == CE_PG_SET1 ? 0 : (pg == CE_PG_SET2 ? ce_cfg_nfields1 : ce_cfg_nfields2);
+    int i1 = pg == CE_PG_SET1 ? ce_cfg_nfields1 : (pg == CE_PG_SET2 ? ce_cfg_nfields2 : ce_cfg_nfields);
     unsigned char e[4];
     size_t sz, eo;
     const ce_field *f;
@@ -672,10 +691,11 @@ static int factory(ce_cfg *c, void (*board)(ce_cfg *), int year)
 int ce_tune_load(ce_cfg *c, const ce_rec rec[CE_STORE_NPAGES], void (*board)(ce_cfg *))
 {
     int flags = CE_LOAD_DEFAULTS, year = 0, p2 = 0;
-    const unsigned char *r1 = rec[0].p, *r2 = rec[1].p;
-    size_t n2 = rec[1].n;
-    int have1 = r1 != 0 && rec[0].n == (size_t)CE_PAGE_SIZE;
+    const unsigned char *r1 = rec[CE_PG_SET1].p, *r2 = rec[CE_PG_SET2].p, *r4 = rec[CE_PG_SECOND].p;
+    size_t n2 = rec[CE_PG_SET2].n, n4 = rec[CE_PG_SECOND].n;
+    int have1 = r1 != 0 && rec[CE_PG_SET1].n == (size_t)CE_PAGE_SIZE;
     int have2 = r2 != 0 && n2 > 0u && n2 <= (size_t)CE_PAGE2_SIZE;
+    int have4 = r4 != 0 && n4 > 0u && n4 <= (size_t)CE_P4_RECORD_SIZE, p4 = 0;
 
     if (have1) {
         decode_p1(c, r1);
@@ -707,8 +727,25 @@ int ce_tune_load(ce_cfg *c, const ce_rec rec[CE_STORE_NPAGES], void (*board)(ce_
     }
     if (!p2)
         flags |= CE_LOAD_P2_DEFAULTS;
+    /* page 4 last: its defaults copy the page 1 that is in c now (rusEFI's loadExtraPages runs after
+       loadConfiguration, so a valid second-table record survives a refused page 1 and a refused
+       settings page) */
+    ce_p4_defaults(c);
+    if (have4) {
+        decode_record(c, CE_PG_SECOND, r4, n4, rec_rev(r4, n4, CE_TUNE4_REV_OFF));
+        if (c->tune4_layout == CE_P4_LAYOUT && ce_cfg_check(c) == 0) {
+            p4 = 1;
+        } else {
+            flags |= CE_LOAD_P4_BAD;
+            ce_p4_defaults(c);
+        }
+    }
+    if (!p4)
+        flags |= CE_LOAD_P4_DEFAULTS;
     c->tune1_rev = CE_TUNE_REV;           /* what a burn writes: the revision of this firmware */
     c->tune2_rev = CE_TUNE_REV;
+    c->tune4_rev = CE_TUNE_REV;
+    c->tune4_layout = CE_P4_LAYOUT;
     return flags;
 }
 
@@ -718,20 +755,24 @@ static size_t src_len(void *ctx, int id)
 {
     ce_tune_src *s = (ce_tune_src *)ctx;
 
-    if (id == 0)
+    if (id == CE_PG_SET1)
         return (size_t)CE_PAGE_SIZE;
-    if (id == 1)
-        return ce_store_trim_src(&s->src, 1, (size_t)CE_PAGE2_SIZE);
-    return s->p3 != 0 ? ce_store_trim(s->p3, (size_t)CE_PAGE3_SIZE) : 0u;
+    if (id == CE_PG_SET2)
+        return ce_store_trim_src(&s->src, CE_PG_SET2, (size_t)CE_PAGE2_SIZE);
+    if (id == CE_PG_SECOND)
+        return (size_t)CE_P4_RECORD_SIZE;          /* whole: the revision stamps end it */
+    if (id == CE_PG_LUA)
+        return s->p3 != 0 ? ce_store_trim(s->p3, (size_t)CE_PAGE3_SIZE) : 0u;
+    return 0u;                                     /* the LTFT trims are not the tune's (the firmware saves them) */
 }
 
 static void src_read(void *ctx, int id, size_t off, unsigned char *buf, size_t n)
 {
     ce_tune_src *s = (ce_tune_src *)ctx;
 
-    if (id < 2)
+    if (id == CE_PG_SET1 || id == CE_PG_SET2 || id == CE_PG_SECOND)
         ce_tune_read(s->t, id, off, buf, n);
-    else if (s->p3 != 0)
+    else if (id == CE_PG_LUA && s->p3 != 0)
         memcpy(buf, s->p3 + off, n);
     else
         memset(buf, 0, n);

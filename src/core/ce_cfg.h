@@ -25,7 +25,17 @@ P_BEGIN_DECLS
 
 #define CE_PAGE_SIZE 4096     /* page 1, this file; page 2 (CE_PAGE2_SIZE) is ce_cfg2.h */
 #define CE_PAGE3_SIZE 8192    /* page 3: the Lua script text (not in ce_cfg; docs/TUNE_LAYOUT.md) */
-#define CE_NPAGES    3
+/* The pages TunerStudio knows, by internal index (ce_tune, the flash records, the hold): the wire page
+   identifiers are rusEFI's (ce_ts.h, ce_ts_pg_of_id) and are not these. Only 0, 1 and 3 are fields of
+   ce_cfg; 2 is the Lua script text; 4 (the LTFT trims) and 5 (the tooth log offsets) are added by
+   their ports. The flash record of page i has the magic CE_STORE_MAGIC<i+1> (ce_store.h). */
+#define CE_PG_SET1    0     /* settings page 1 (cefi's first page, offsets frozen) */
+#define CE_PG_SET2    1     /* settings page 2 (the areas of ce_cfg2.h) */
+#define CE_PG_LUA     2     /* the Lua script text */
+#define CE_PG_SECOND  3     /* rusEFI page4_s: the second VE and ignition tables, the torque table */
+#define CE_PG_LTFT    4     /* the LTFT trims (not here yet) */
+#define CE_PG_SCATTER 5     /* the tooth log scatter offsets (not here yet) */
+#define CE_NPAGES    6
 
 /* trigger_type */
 #define CE_TRIG_NA_CAS 0     /* 1990-97: CAS with 4 SGT + 2 SGC windows per cam turn */
@@ -598,8 +608,9 @@ typedef struct ce_field {
 extern const ce_field ce_cfg_fields[];
 extern const int ce_cfg_nfields;
 extern const int ce_cfg_nfields1;     /* how many of them are page 1's */
-extern const int ce_cfg_nfields2;     /* page 1's and page 2's: the fields before page 4's */
-/* bytes in page 0 (page 1), 1 (page 2) or 2 (page 3, the Lua script); 0 for any other number */
+extern const int ce_cfg_nfields2;     /* page 1's and page 2's: page 4's fields follow */
+/* bytes of the TunerStudio page: 0 CE_PAGE_SIZE, 1 CE_PAGE2_SIZE, 2 CE_PAGE3_SIZE (the Lua script),
+   3 CE_P4_SIZE; 0 for any other number */
 int ce_cfg_page_size(int page);
 
 int  ce_type_size(const char *type);
@@ -660,6 +671,11 @@ void ce_cfg_encode(const ce_cfg *c, unsigned char *page);
 /* the same for page 2 (CE_PAGE2_SIZE bytes) */
 void ce_cfg2_decode(ce_cfg *c, const unsigned char *page);
 void ce_cfg2_encode(const ce_cfg *c, unsigned char *page);
+/* and page 4 (CE_P4_RECORD_SIZE bytes: the TunerStudio page and the record's revision stamps) */
+void ce_cfg4_decode(ce_cfg *c, const unsigned char *page);
+void ce_cfg4_encode(const ce_cfg *c, unsigned char *page);
+/* every page-4 member of c to 0 (the rest untouched) */
+void ce_cfg4_zero(ce_cfg *c);
 /* every page-2 member of c to 0 (page 1 untouched); ce_cfg2_defaults expects this */
 void ce_cfg2_zero(ce_cfg *c);
 /* every page-2 member of src into dst (page 1 of dst untouched) */
@@ -710,7 +726,7 @@ int ce_field_readonly(int field);
 #define CE_LOAD_PRESET   4   /* the factory tune got the refused tune's year preset */
 #define CE_LOAD_P2_DEFAULTS 8   /* page 2 is not the stored one (none, or refused) */
 #define CE_LOAD_P2_BAD   16  /* a stored page 2 was refused (layout or checks) */
-#define CE_LOAD_P4_DEFAULTS 32  /* page 4 is not the stored one (none, or refused) */
+#define CE_LOAD_P4_DEFAULTS 32  /* page 4 is not the stored one (none, or refused): copied from page 1 */
 #define CE_LOAD_P4_BAD   64  /* a stored page 4 was refused (layout or checks) */
 
 /* The board output number (1..32, 0 = none) of each auxiliary slot, in CE_AUX_* order

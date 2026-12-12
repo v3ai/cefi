@@ -119,6 +119,10 @@ P_BEGIN_DECLS
 
 struct ce_cfg;
 struct ce_engine;
+/* rusEFI's setLinearCurve(0, 100) as the blend bins (x0.1) and blend values (x0.5) store it: the
+   defaults of every blend curve, page 4's included */
+extern const p_s16 ce_blend_bins_default[8];
+extern const p_u8 ce_blend_values_default[8];
 /* set this area's fields in a factory tune (called by ce_cfg_defaults) */
 void ce_p2_blend_defaults(struct ce_cfg *c);
 /* NULL if this area's settings are usable, else a short reason (ce_cfg_check) */

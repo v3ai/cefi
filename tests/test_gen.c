@@ -174,8 +174,7 @@ static void bit_lints(void)
                         !ce_field_restart(j))
                         bad2++;
                 }
-        } else if (i >= ce_cfg_nfields1 && f->ty == CE_T_U08 && f->rows == 0 && f->opts[0] != '\0' &&
-                   strcmp(f->name, "demo_mode") != 0 /* a demonstration field, deleted with them */) {
+        } else if (i >= ce_cfg_nfields1 && f->ty == CE_T_U08 && f->rows == 0 && f->opts[0] != '\0') {
             /* two options (four quotes) on a byte: L-BIT1 */
             o1 = 0;
             for (j = 0; f->opts[j] != '\0'; j++)

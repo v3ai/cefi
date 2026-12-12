@@ -2,16 +2,18 @@
  *
  * Copies the template (argv[1]) to stdout, replacing these tokens:
  *   @SIGNATURE@  the firmware signature (ce_version.h)
- *   @PAGESIZE@   CE_PAGE_SIZE (page 1)
- *   @PAGESIZE2@  CE_PAGE2_SIZE (page 2)
- *   @PAGESIZE3@  CE_PAGE3_SIZE (page 3, the Lua script)
  *   @LUASIZE@    CE_PAGE3_SIZE - 1: the luaScript string, one byte short of the page so
  *                TunerStudio never writes the last byte, which stays the terminator
  *   @OCHSIZE@    CE_OCH_SIZE
  *   @OFFSET:name@ the page offset of the tune field name
  * and these whole lines:
+ *   @PAGETABLE@  nPages, pageSize, pageIdentifier and the per-page commands of [Constants], from the page
+ *                table (ce_pagetab.c): the pages that have a size, by ascending identifier (rusEFI's
+ *                TSProjectConsumer rule), so a page the firmware does not have is not in the .ini
+ *   @PAGE:<n>@   `page = <ordinal>` for the page with internal index n (CE_PG_*); the ordinal is computed
  *   @CONSTANTS@  one line per page-1 field of ce_cfg_fields
  *   @CONSTANTS2@ one line per page-2 field (offsets within page 2)
+ *   @CONSTANTS4@ one line per page-4 field (rusEFI page4_s: offsets within page 4, the TunerStudio page)
  *   @SETTINGS@   the settings dialogs, one per group of page-1 scalars (by name prefix),
  *                then one per page-2 area (ce_p2_areas) that has scalars
  *   @SETMENU@    a menu entry per settings dialog
@@ -29,6 +31,7 @@
 #include "ce_engine.h"
 #include "ce_version.h"
 #include "ce_tt.h"
+#include "ce_pagetab.h"
 
 /* ---------------------------------------------------------------- constants */
 
@@ -84,6 +87,53 @@ static void constants(FILE *o, int page)
         } else {
             fprintf(o, "   %-16s = scalar, %s, %4d, \"%s\", %s, 0, %s, %s, %d\n", f->name,
                     f->type, f->offset, f->units, f->scale, f->lo, f->hi, f->digits);
+        }
+    }
+}
+
+/* ---------------------------------------------------------------- the page table */
+
+/* the page lists of [Constants], one entry per page that has a size, in ascending identifier order */
+static void pagetable(FILE *o)
+{
+    static const struct { const char *key, *cmd; } lists[] = {
+        { "pageReadCommand",   "R%2i%2o%2c" },
+        { "pageChunkWrite",    "C%2i%2o%2c%v" },
+        { "crc32CheckCommand", "k%2i%2o%2c" }
+    };
+    int w, k, first;
+
+    fprintf(o, "   nPages                = %d\n", ce_page_count());
+    fputs("   pageSize              = ", o);
+    for (w = 0, first = 1; w < CE_TS_NPAGES; w++)
+        if (ce_page_table[w].size != 0u) {
+            fprintf(o, "%s%lu", first ? "" : ", ", (unsigned long)ce_page_table[w].size);
+            first = 0;
+        }
+    fputs("\n   pageIdentifier        = ", o);
+    for (w = 0, first = 1; w < CE_TS_NPAGES; w++)
+        if (ce_page_table[w].size != 0u) {
+            fprintf(o, "%s\"\\x%02x\\x%02x\"", first ? "" : ", ", ce_page_table[w].wire & 0xFFu,
+                    ce_page_table[w].wire >> 8);
+            first = 0;
+        }
+    fputc('\n', o);
+    for (k = 0; k < 3; k++) {
+        fprintf(o, "   %-22s= ", lists[k].key);
+        for (w = 0, first = 1; w < CE_TS_NPAGES; w++)
+            if (ce_page_table[w].size != 0u) {
+                fprintf(o, "%s\"%s\"", first ? "" : ", ", lists[k].cmd);
+                first = 0;
+            }
+        fputc('\n', o);
+        if (k == 1) {                      /* the burn command sits between the write and the CRC, as before */
+            fprintf(o, "   %-22s= ", "burnCommand");
+            for (w = 0, first = 1; w < CE_TS_NPAGES; w++)
+                if (ce_page_table[w].size != 0u) {
+                    fprintf(o, "%s\"%s\"", first ? "" : ", ", ce_page_table[w].burn);
+                    first = 0;
+                }
+            fputc('\n', o);
         }
     }
 }
@@ -307,12 +357,14 @@ static int line_out(FILE *o, const char *s, long lineno)
         n = (size_t)(end - at - 1);
         if (n == 9 && memcmp(at + 1, "SIGNATURE", n) == 0)
             fputs(CE_SIGNATURE, o);
-        else if (n == 8 && memcmp(at + 1, "PAGESIZE", n) == 0)
-            fprintf(o, "%d", CE_PAGE_SIZE);
-        else if (n == 9 && memcmp(at + 1, "PAGESIZE2", n) == 0)
-            fprintf(o, "%d", CE_PAGE2_SIZE);
-        else if (n == 9 && memcmp(at + 1, "PAGESIZE3", n) == 0)
-            fprintf(o, "%d", CE_PAGE3_SIZE);
+        else if (n == 6 && memcmp(at + 1, "PAGE:", 5) == 0 && at[6] >= '0' && at[6] <= '9') {
+            int ord = ce_page_ordinal(at[6] - '0');
+            if (ord < 0) {
+                fprintf(stderr, "mkini: line %ld: page %c is not in this firmware\n", lineno, at[6]);
+                return 0;
+            }
+            fprintf(o, "page = %d", ord + 1);
+        }
         else if (n == 7 && memcmp(at + 1, "LUASIZE", n) == 0)
             fprintf(o, "%d", CE_PAGE3_SIZE - 1);
         else if (n == 7 && memcmp(at + 1, "OCHSIZE", n) == 0)
@@ -371,10 +423,14 @@ int main(int argc, char **argv)
     }
     while (ok && fgets(buf, (int)sizeof(buf), in)) {
         lineno++;
-        if (strncmp(buf, "@CONSTANTS@", 11) == 0)
+        if (strncmp(buf, "@PAGETABLE@", 11) == 0)
+            pagetable(stdout);
+        else if (strncmp(buf, "@CONSTANTS@", 11) == 0)
             constants(stdout, 0);
         else if (strncmp(buf, "@CONSTANTS2@", 12) == 0)
             constants(stdout, 1);
+        else if (strncmp(buf, "@CONSTANTS4@", 12) == 0)
+            constants(stdout, 3);
         else if (strncmp(buf, "@SETTINGS@", 10) == 0)
             settings(stdout);
         else if (strncmp(buf, "@SETMENU@", 9) == 0)

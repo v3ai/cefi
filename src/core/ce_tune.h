@@ -36,7 +36,9 @@
 
 P_BEGIN_DECLS
 
-#define CE_HOLD_BYTES  1024
+/* 768: the largest table (512 bytes, page 1 or 4) with every restart field held at once (about 170 bytes) and
+   some to spare; step 4d took the other 256 of the CCM for the F405 tune cap (docs/TUNE_LAYOUT.md, "RAM") */
+#define CE_HOLD_BYTES  768
 #define CE_HOLD_RANGES 64
 enum { CE_HOLD_RANGE = 1, CE_HOLD_RESTART = 2 };   /* why bytes are held */
 
@@ -69,8 +71,9 @@ typedef struct ce_tune {
 
 void ce_tune_init(ce_tune *t, ce_cfg *c);
 
-/* Encode bytes [off, off+n) of page pg (0: page 1, 1: page 2) into out, held bytes laid
-   over; bytes no field covers are 0. Out of range windows are clipped (the rest is 0). */
+/* Encode bytes [off, off+n) of page pg (CE_PG_SET1, CE_PG_SET2 or CE_PG_SECOND) into out, held bytes
+   laid over; bytes no field covers are 0. Out of range windows are clipped (the rest is 0). Page 4
+   reads on to its record's 4 revision bytes (CE_P4_RECORD_SIZE), which TunerStudio does not have. */
 void ce_tune_read(const ce_tune *t, int pg, size_t off, unsigned char *out, size_t n);
 
 /* Apply bytes [off, off+n) of page pg, element by element (see above for what each
@@ -101,20 +104,25 @@ void ce_tune_replaced(ce_tune *t);
 
 /* The tune to run at power-up, decoded in place into c from the stored records rec[0..CE_STORE_NPAGES-1]
    (by store index: 0 page 1, which must be exactly CE_PAGE_SIZE bytes, 1 page 2 of at most CE_PAGE2_SIZE,
-   a shorter one reads zero-filled; the others are not tune pages here; a record with p == NULL is none).
+   a shorter one reads zero-filled; 3 the second tables, exactly CE_P4_RECORD_SIZE; the others are not tune
+   pages here; a record with p == NULL is none).
    The pages are judged one after the other, each on its own, and a refusal resets that page only:
      page 1  used when its layout is this firmware's and the tune passes ce_cfg_check; otherwise (or with
              nothing stored) it is the factory tune, adjusted for the board by `board` (may be 0), and for
              the car by the refused tune's year_preset if it names one.
      page 2  used when its tune2_layout is this firmware's and the whole tune passes; otherwise (or with
              nothing stored) it is the factory page 2 for this board and year.
+     page 4  used when its tune4_layout is this firmware's and the whole tune passes; otherwise (or with
+             nothing stored) it is copied from the primary tables of page 1 as they are now (rusEFI's
+             secondTablesSetDefaults). Page 4 is judged after the other two and does not depend on
+             them: a valid record survives a refused page 1 or page 2, as rusEFI's loadExtraPages.
    A stored page is decoded only for the fields of the tune revision it was written with (CE_TUNE_REV in
    ce_cfg.h): a field added later keeps its factory default. A tune stored before page 2 existed is a
    page 1 alone. Returns CE_LOAD_* flags. The records stay mapped and are read twice; no copy of the
    tune is made. */
 int ce_tune_load(ce_cfg *c, const ce_rec rec[CE_STORE_NPAGES], void (*board)(ce_cfg *));
 
-/* The flash source for ce_store_save: the tune's two pages as they are now (encoded on the
+/* The flash source for ce_store_save: the tune's pages (1, 2 and 4) as they are now (encoded on the
    way, with the held bytes laid over as ce_tune_read does, so burn only when
    ce_tune_burn_check says so), and the
    third page from `p3` (CE_PAGE3_SIZE bytes of RAM; 0: no page 3). Pages 2 and 3 are trimmed

@@ -47,32 +47,47 @@ static void tx_raw(ce_ts *s, const char *str)
     s->txn = n;
 }
 
-/* the page index for the page identifier in p[1..2] (the wire bytes 00 00 are page 1,
-   00 01 are page 2, 00 02 page 3); -1 if there is no such page */
-static int get_page(const ce_ts *s, const unsigned char *p)
-{
-    p_u32 id = ce_rd16le(p + 1), pg;
+/* the wire identifier >> 8 (rusEFI's TS_PAGE_*) to the internal page index, and back (the same
+   permutation): see ce_ts.h */
+const unsigned char ce_ts_pg_of_id[CE_TS_NPAGES] = { 0, 5, 4, 3, 2, 1 };
 
-    if ((id & 0xFFu) != 0u)                  /* ids are 0x0000, 0x0100, ... (as rusEFI) */
+/* the wire page number (identifier >> 8) of the identifier in p[1..2], -1 if there is no such page
+   in this firmware (ids are 0x0000, 0x0100, ... as rusEFI's) */
+static int get_wire(const ce_ts *s, const unsigned char *p)
+{
+    p_u32 id = ce_rd16le(p + 1), w;
+
+    if ((id & 0xFFu) != 0u)
         return -1;
-    pg = id >> 8;
-    if (pg >= (p_u32)CE_TS_NPAGES || s->h.page_size[pg] == 0)
+    w = id >> 8;
+    if (w >= (p_u32)CE_TS_NPAGES || s->h.page_size[w] == 0)
         return -1;
-    return (int)pg;
+    return (int)w;
 }
 
-/* page, offset, count from p[1..6]; P_FALSE if the range is outside the page */
+/* the internal page index for the identifier in p[1..2]; -1 if there is no such page */
+static int get_page(const ce_ts *s, const unsigned char *p)
+{
+    int w = get_wire(s, p);
+
+    return w < 0 ? -1 : (int)ce_ts_pg_of_id[w];
+}
+
+/* page (internal index), offset, count from p[1..6]; P_FALSE if the range is outside the page */
 static p_bool get_range(ce_ts *s, const unsigned char *p, size_t n, int *pg, size_t *off,
                         size_t *cnt)
 {
+    int w;
+
     if (n < 7)
         return P_FALSE;
-    *pg = get_page(s, p);
-    if (*pg < 0)
+    w = get_wire(s, p);
+    if (w < 0)
         return P_FALSE;
+    *pg = (int)ce_ts_pg_of_id[w];
     *off = (size_t)ce_rd16le(p + 3);
     *cnt = (size_t)ce_rd16le(p + 5);
-    return (p_bool)(*off <= s->h.page_size[*pg] && *cnt <= s->h.page_size[*pg] - *off);
+    return (p_bool)(*off <= s->h.page_size[w] && *cnt <= s->h.page_size[w] - *off);
 }
 
 static void command(ce_ts *s, const unsigned char *p, size_t n)

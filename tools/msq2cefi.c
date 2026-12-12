@@ -29,6 +29,7 @@
 #include "ce_cfg.h"
 #include "ce_version.h"
 #include "ce_tt.h"
+#include "ce_pagetab.h"
 #include "ce_trigrf.h"
 
 #define MAX_FILE   (64L * 1024L * 1024L)
@@ -537,15 +538,16 @@ static int get_str(const char *name, char *out, size_t cap)
 
 /* ================================================================ the cefi tune */
 
-/* the two tune pages (page 1, page 2); a field's f->page says which, f->offset is within it */
+/* the tune pages (page 1, page 2, page 4); a field's f->page says which, f->offset is within it */
 static unsigned char page[CE_PAGE_SIZE];
 static unsigned char page2[CE_PAGE2_SIZE];
+static unsigned char page4[CE_P4_RECORD_SIZE];
 static ce_trigchk_scratch chk_scr;           /* ce_trigrf_check's work space (the firmware lends the big buffer) */
 static unsigned char page3[CE_PAGE3_SIZE];   /* the Lua script text, zero-terminated (not a ce_cfg page) */
 
 static unsigned char *page_of(const ce_field *f)
 {
-    return f->page ? page2 : page;
+    return f->page == CE_PG_SECOND ? page4 : (f->page ? page2 : page);
 }
 
 static const ce_field *field(const char *name)
@@ -2282,6 +2284,8 @@ static void map_lua_script(void)
    copy_num / map_curve / store_bins exactly as for page 1. Here: a constant of the input
    that is named like a page-2 field is carried over as it is (a cefi .msq read back, or a
    tune prepared by hand), with the field's limits applied. */
+static int p4_carried;                  /* page-4 constants taken from the file */
+
 static void map_page2(void)
 {
     int i, j;
@@ -2295,6 +2299,8 @@ static void map_page2(void)
 
         if (ce_field_readonly(i) || !has(f->name))      /* the revision stamps are never imported */
             continue;
+        if (f->page == CE_PG_SECOND)
+            p4_carried++;
         if (f->rows) {
             if (!get_vec(f->name, &x, &n, &r, &c, NULL))
                 continue;
@@ -2303,13 +2309,13 @@ static void map_page2(void)
             for (j = 0; j < n; j++)
                 store(f->name, j, x[j]);
             free(x);
-            mapped(f->name, f->name, "page 2");
+            mapped(f->name, f->name, f->page == CE_PG_SECOND ? "page 4" : "page 2");
         } else if (f->opts[0]) {
             if (!get_str(f->name, s, sizeof(s)))
                 continue;
             if (f->ty == CE_T_BIT && (!strcmp(s, "true") || !strcmp(s, "false"))) {
                 store(f->name, 0, s[0] == 't' ? 1.0 : 0.0);        /* a bit also reads true / false */
-                mapped(f->name, f->name, "page 2");
+                mapped(f->name, f->name, f->page == CE_PG_SECOND ? "page 4" : "page 2");
                 continue;
             }
             for (j = 0; j < opt_count(f->opts); j++)
@@ -2319,7 +2325,7 @@ static void map_page2(void)
                         t[k] = (char)tolower((unsigned char)t[k]);
                     if (!strcmp(s, t)) {
                         store(f->name, 0, (double)j);
-                        mapped(f->name, f->name, "page 2");
+                        mapped(f->name, f->name, f->page == CE_PG_SECOND ? "page 4" : "page 2");
                         break;
                     }
                 }
@@ -2337,7 +2343,7 @@ static void map_page2(void)
                               !strcmp(f->name, "baroSensor_lowValue") || !strcmp(f->name, "baroSensor_highValue")))
                 axis_convert(&v, 1, k->units, AX_PRESS);
             store(f->name, 0, v);
-            mapped(f->name, f->name, "page 2");
+            mapped(f->name, f->name, f->page == CE_PG_SECOND ? "page 4" : "page 2");
         }
     }
     /* rusEFI's per-gear constants gearRatio1..10 are one array here (ratios, 0.01 steps) */
@@ -2391,17 +2397,21 @@ static void xml_out(FILE *o, const char *s)
 
 static void write_msq(FILE *o)
 {
-    int i, j, k, pg;
+    int i, j, k, pg, wp, num;
     char opt[128];
 
     fputs("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n", o);
     fputs("<msq xmlns=\"http://www.msefi.com/:msq\">\n", o);
     fputs("    <bibliography author=\"msq2cefi\" writeDate=\"imported\"/>\n", o);
-    fprintf(o, "    <versionInfo fileFormat=\"5.0\" firmwareInfo=\"cefi %s\" nPages=\"3\" signature=\"%s\"/>\n",
-            CE_VERSION, CE_SIGNATURE);
-    for (pg = 0; pg < CE_NPAGES; pg++) {
-        fprintf(o, "    <page number=\"%d\" size=\"%d\">\n", pg, ce_cfg_page_size(pg));
-        if (pg == 2) {                    /* page 3: the Lua script text (a string constant) */
+    fprintf(o, "    <versionInfo fileFormat=\"5.0\" firmwareInfo=\"cefi %s\" nPages=\"%d\" signature=\"%s\"/>\n",
+            CE_VERSION, ce_page_count(), CE_SIGNATURE);
+    /* the pages of the .ini in its order (ce_pagetab.c); <page number> is the 0-based position in that list */
+    for (wp = 0, num = 0; wp < CE_TS_NPAGES; wp++) {
+        if (ce_page_table[wp].size == 0u)
+            continue;
+        pg = ce_page_table[wp].pg;
+        fprintf(o, "    <page number=\"%d\" size=\"%lu\">\n", num++, (unsigned long)ce_page_table[wp].size);
+        if (pg == CE_PG_LUA) {            /* the Lua script text (a string constant) */
             fputs("        <constant name=\"luaScript\">", o);
             xml_out(o, (const char *)page3);
             fputs("</constant>\n    </page>\n", o);
@@ -2540,6 +2550,8 @@ int main(int argc, char **argv)
     ce_cfg_encode(&cfg, page);
     memset(page2, 0, sizeof(page2));
     ce_cfg2_encode(&cfg, page2);
+    memset(page4, 0, sizeof(page4));
+    ce_cfg4_encode(&cfg, page4);
 
     memset(page3, 0, sizeof(page3));
     map_lua_script();
@@ -2558,6 +2570,13 @@ int main(int argc, char **argv)
 
     ce_cfg_decode(&cfg, page);
     ce_cfg2_decode(&cfg, page2);
+    ce_cfg4_decode(&cfg, page4);
+    if (p4_carried == 0) {
+        /* no second tables in the file: they are copies of the primary tables as imported (rusEFI
+           secondTablesSetDefaults), not of the factory tables */
+        ce_p4_defaults(&cfg);
+        ce_cfg4_encode(&cfg, page4);
+    }
     bad = ce_cfg_check(&cfg);
 
     rep = strcmp(out, "-") ? stdout : stderr;

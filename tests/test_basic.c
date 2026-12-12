@@ -159,7 +159,7 @@ void test_cfg(void)
 {
     static unsigned char page[CE_PAGE_SIZE], page2[CE_PAGE_SIZE];
     static ce_cfg c, d;
-    static unsigned char used[2][CE_PAGE2_SIZE];
+    static unsigned char used[4][CE_PAGE2_SIZE];
     int i, k, size, end, ok = 1, psize;
 
     test_cfg_load();
@@ -170,7 +170,7 @@ void test_cfg(void)
         const ce_field *f = &ce_cfg_fields[i];
         size = ce_type_size(f->type) * (f->rows ? f->rows * f->cols : 1);
         end = f->offset + size;
-        psize = ce_cfg_page_size(f->page);
+        psize = f->page == CE_PG_SECOND ? CE_P4_RECORD_SIZE : ce_cfg_page_size(f->page);   /* page 4: its record */
         if (size <= 0 || end > psize || (f->page == 0) != (i < ce_cfg_nfields1)) {
             printf("field %s out of the page\n", f->name);
             ok = 0;
@@ -181,17 +181,18 @@ void test_cfg(void)
             ok = 0;
         }
         for (k = f->offset; k < end; k++) {
-            if (used[f->page][k]) {
+            /* bits may share a byte with other bits (2), nothing else shares */
+            if (used[f->page][k] && !(f->ty == CE_T_BIT && used[f->page][k] == 2)) {
                 printf("field %s overlaps\n", f->name);
                 ok = 0;
                 break;
             }
-            used[f->page][k] = 1;
+            used[f->page][k] = (unsigned char)(f->ty == CE_T_BIT ? 2 : 1);
         }
     }
     CHECK(ok);
     EQ(ce_cfg_nfields1, 356 + 1);                  /* + tune1_rev */
-    EQ(ce_cfg_nfields, 356 + 1 + 2 + 190 + 17 + 98);   /* + tune1_rev; page 2: tune2_rev and tune2_layout, the sensor area (ce_p2_sens.h) with its MAP averaging and gear fields (step 4b), the 14 blend instances */
+    EQ(ce_cfg_nfields, 356 + 1 + 2 + 190 + 17 + 98 + 21);   /* + tune1_rev; page 2: tune2_rev and tune2_layout, the sensor area (ce_p2_sens.h) with its MAP averaging and gear fields (step 4b), the 14 blend instances; page 4: the 19 fields of rusEFI page4_s and its two record stamps */
     /* 274 + tune_layout, year_preset + 25 cam inputs (ce_tcam) + 51 fuel-model fields + 4 rusEFI trigger (ce_trigrf) */
 
     ce_cfg_defaults(&c);

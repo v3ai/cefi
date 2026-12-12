@@ -6,20 +6,19 @@
 
 #define BLANK 0xFFFFFFFFUL
 
+/* CEFI is id 0; "CEF2".."CEF9" are 1..8 */
 static p_u32 magic_of(int id)
 {
-    return id == 0 ? (p_u32)CE_STORE_MAGIC1 : (id == 1 ? (p_u32)CE_STORE_MAGIC2 : (p_u32)CE_STORE_MAGIC3);
+    return id == 0 ? (p_u32)CE_STORE_MAGIC1 : (p_u32)CE_STORE_MAGIC2 + (p_u32)(id - 1);
 }
 
-/* 0, 1 or 2 for a record magic, else -1 */
+/* 0 .. CE_STORE_NIDS - 1 for a record magic, else -1 */
 static int id_of(p_u32 m)
 {
     if (m == (p_u32)CE_STORE_MAGIC1)
         return 0;
-    if (m == (p_u32)CE_STORE_MAGIC2)
-        return 1;
-    if (m == (p_u32)CE_STORE_MAGIC3)
-        return 2;
+    if (m >= (p_u32)CE_STORE_MAGIC2 && m < (p_u32)CE_STORE_MAGIC2 + (p_u32)(CE_STORE_NIDS - 1))
+        return (int)(m - (p_u32)CE_STORE_MAGIC2) + 1;
     return -1;
 }
 
@@ -38,14 +37,14 @@ static int rest_blank(const unsigned char *img, size_t a, size_t size)
    whole: it is stepped over by its length whether or not its CRC matches (bit rot in an
    older record must not make the walk lose its place in the data and miss the newer
    records). Only a record whose CRC matches is remembered. */
-static size_t scan(const unsigned char *img, size_t size, size_t last[CE_STORE_NPAGES],
-                   size_t len[CE_STORE_NPAGES])
+static size_t scan(const unsigned char *img, size_t size, size_t last[CE_STORE_NIDS],
+                   size_t len[CE_STORE_NIDS])
 {
     size_t a = 0, l;
     p_u32 m, w;
     int id;
 
-    for (id = 0; id < CE_STORE_NPAGES; id++) {
+    for (id = 0; id < CE_STORE_NIDS; id++) {
         last[id] = size;
         len[id] = 0;
     }
@@ -78,7 +77,7 @@ static size_t scan(const unsigned char *img, size_t size, size_t last[CE_STORE_N
 
 int ce_store_load(const unsigned char *img, size_t size, int id, unsigned char *page, size_t n)
 {
-    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES];
+    size_t last[CE_STORE_NIDS], len[CE_STORE_NIDS];
 
     if (id < 0 || id >= CE_STORE_NPAGES)
         return 0;
@@ -104,7 +103,7 @@ size_t ce_store_trim(const unsigned char *page, size_t n)
 
 size_t ce_store_free(const unsigned char *img, size_t size)
 {
-    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES];
+    size_t last[CE_STORE_NIDS], len[CE_STORE_NIDS];
 
     return scan(img, size, last, len);
 }
@@ -135,7 +134,7 @@ size_t ce_store_trim_src(const ce_store_src *src, int id, size_t n)
 
 const unsigned char *ce_store_find(const unsigned char *img, size_t size, int id, size_t *len)
 {
-    size_t last[CE_STORE_NPAGES], l[CE_STORE_NPAGES];
+    size_t last[CE_STORE_NIDS], l[CE_STORE_NIDS];
 
     if (id < 0 || id >= CE_STORE_NPAGES)
         return 0;
@@ -175,7 +174,7 @@ static int put(const ce_store_io *io, size_t off, int id, const ce_store_src *sr
 int ce_store_save(const unsigned char *img, size_t size, const ce_store_io *io, int id,
                   const ce_store_src *src)
 {
-    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES], sz[CE_STORE_NPAGES], off, need;
+    size_t last[CE_STORE_NIDS], len[CE_STORE_NIDS], sz[CE_STORE_NPAGES], off, need;
     int o, ok = 1;
 
     if (id < 0 || id >= CE_STORE_NPAGES)
@@ -276,7 +275,7 @@ static int sec_active(const ce_store2_map *m, sec_info *ia, sec_info *ib)
 {
     unsigned d;
     int a, o, k;
-    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES];
+    size_t last[CE_STORE_NIDS], len[CE_STORE_NIDS];
     sec_info *i[2];
 
     i[0] = ia;
@@ -289,7 +288,7 @@ static int sec_active(const ce_store2_map *m, sec_info *ia, sec_info *ib)
                 p_load_u32le(m->sec[k] + 4) != 0u && p_load_u32le(m->sec[k] + 4) <= m->size &&
                 (p_load_u32le(m->sec[k] + 4) & 3u) == 0u) {   /* the shape of a torn first record */
                 (void)scan(m->sec[k], m->size, last, len);
-                for (o = 0; o < CE_STORE_NPAGES; o++)
+                for (o = 0; o < CE_STORE_NIDS; o++)
                     if (last[o] < m->size)
                         i[k]->ok = 1;
             }
@@ -338,7 +337,7 @@ const unsigned char *ce_store2_find(const ce_store2_map *m, int id, size_t *len)
 void ce_store2_index_build(const ce_store2_map *m, ce_store2_index *x)
 {
     sec_info i[2];
-    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES], room;
+    size_t last[CE_STORE_NIDS], len[CE_STORE_NIDS], room;
     int a = sec_active(m, &i[0], &i[1]), o;
 
     for (o = 0; o < CE_STORE_NPAGES; o++) {
@@ -405,7 +404,7 @@ static int copy_rec(const ce_store_io *io, size_t off, const unsigned char *from
 int ce_store2_save(const ce_store2_map *m, const ce_store2_io *io2, int id, const ce_store_src *src)
 {
     sec_info inf[2];
-    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES], sz, off, need, room;
+    size_t last[CE_STORE_NIDS], len[CE_STORE_NIDS], sz, off, need, room;
     int a, t, o, ok = 1;
     ce_store_io lio;
     sec_io sio;
@@ -447,7 +446,7 @@ int ce_store2_save(const ce_store2_map *m, const ce_store2_io *io2, int id, cons
         }
         t = 1 - a;
         need = 4u + CE_STORE_OVERHEAD + sz;
-        for (o = 0; o < CE_STORE_NPAGES; o++)
+        for (o = 0; o < CE_STORE_NIDS; o++)           /* the pages of ids this firmware does not know too */
             if (o != id && last[o] < room)
                 need += CE_STORE_OVERHEAD + len[o];
     } else {
@@ -465,7 +464,7 @@ int ce_store2_save(const ce_store2_map *m, const ce_store2_io *io2, int id, cons
     if (!sec_clean(m, t))
         ok = io2->erase(io2->ctx, t);
     off = 0;
-    for (o = 0; ok && a >= 0 && o < CE_STORE_NPAGES; o++)
+    for (o = 0; ok && a >= 0 && o < CE_STORE_NIDS; o++)
         if (o != id && last[o] < room) {
             ok = copy_rec(&lio, off, ra + last[o], len[o]);
             off += CE_STORE_OVERHEAD + len[o];

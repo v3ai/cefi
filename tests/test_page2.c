@@ -10,6 +10,7 @@
 #include "ce_store.h"
 #include "ce_ts.h"
 #include "ce_tune.h"
+#include "ce_pagetab.h"
 #include "p_util.h"
 
 /* The tests of a page-2 scalar, a list and a table used the demo_* fields (deleted at tune revision 1);
@@ -47,7 +48,7 @@ static void test_layout(void)
     EQ(expect, CE_PAGE2_SIZE);                      /* the areas are all of page 2 */
     CHECK(och_end <= CE_OCH_SIZE);
 
-    for (i = ce_cfg_nfields1; i < ce_cfg_nfields; i++) {
+    for (i = ce_cfg_nfields1; i < ce_cfg_nfields2; i++) {
         const ce_field *f = &ce_cfg_fields[i];
         EQ(f->page, 1);
         sz = ce_type_size(f->type) * (f->rows ? f->rows * f->cols : 1);
@@ -109,17 +110,21 @@ static void test_layout(void)
         EQ(CE_PAGE2_SIZE, 26624);
         EQ(CE_P2_NAREAS, 28);
         EQ(CE_PAGE3_SIZE, 8192);
-        EQ(CE_NPAGES, 3);
+        EQ(CE_NPAGES, 6);                               /* the pages TunerStudio knows (rusEFI's ids 0x0000 .. 0x0500) */
         CHECK(sizeof(ce_cfg) <= CE_CFG_RAM_MAX);        /* the one copy must fit the CCM budget */
-        EQ(CE_STORE_NPAGES, CE_NPAGES);
+        EQ(CE_STORE_NPAGES, 5);                         /* CEFI, CEF2 .. CEF5 */
         EQ(CE_TS_NPAGES, CE_NPAGES);
+        EQ(CE_P4_SIZE, 1268);                           /* rusEFI sizeof(page4_s) */
+        EQ(CE_P4_RECORD_SIZE, 1272);
         CHECK(CE_TS_TXMAX >= CE_OCH_SIZE + 6);
         CHECK(CE_TS_OCHMAX >= CE_OCH_SIZE);
     }
     EQ(ce_cfg_page_size(0), CE_PAGE_SIZE);
     EQ(ce_cfg_page_size(1), CE_PAGE2_SIZE);
     EQ(ce_cfg_page_size(2), CE_PAGE3_SIZE);
-    EQ(ce_cfg_page_size(3), 0);
+    EQ(ce_cfg_page_size(3), CE_P4_SIZE);
+    EQ(ce_cfg_page_size(4), 0);
+    EQ(ce_cfg_page_size(-1), 0);
 }
 
 /* ---------------------------------------------------------------- defaults, check, codec */
@@ -127,13 +132,20 @@ static void test_layout(void)
 int t_tune_load(ce_cfg *c, const unsigned char *r1, size_t n1, const unsigned char *r2, size_t n2,
                 void (*board)(ce_cfg *))
 {
+    static unsigned char r4[CE_P4_RECORD_SIZE];
+    static ce_cfg fresh;
     ce_rec rec[CE_STORE_NPAGES];
 
+    /* a stored, valid second-tables record (the factory one), so the flags are those of pages 1 and 2 */
+    ce_cfg_defaults(&fresh);
+    ce_cfg4_encode(&fresh, r4);
     memset(rec, 0, sizeof(rec));
     rec[0].p = r1;
     rec[0].n = n1;
     rec[1].p = r2;
     rec[1].n = n2;
+    rec[CE_PG_SECOND].p = r4;
+    rec[CE_PG_SECOND].n = sizeof(r4);
     return ce_tune_load(c, rec, board);
 }
 
@@ -348,10 +360,30 @@ static void test_load(void)
    the page sizes and the output channel block size, so a change cannot leave it stale */
 static void test_signature(void)
 {
-    char want[32];
+    char want[96], one[40];
+    int w, first = 1;
 
-    sprintf(want, "p%d+%d+%d", CE_PAGE_SIZE, CE_PAGE2_SIZE, CE_PAGE3_SIZE);
+    /* the sizes of the pages the firmware has, in ascending wire-identifier order (the .ini's order) */
+    strcpy(want, "p");
+    for (w = 0; w < CE_TS_NPAGES; w++)
+        if (ce_page_table[w].size != 0u) {
+            sprintf(one, "%s%lu", first ? "" : "+", (unsigned long)ce_page_table[w].size);
+            strcat(want, one);
+            first = 0;
+        }
     CHECK(strstr(CE_SIGNATURE, want) != 0);
+    EQ(ce_page_count(), 4);
+    EQ(ce_page_ordinal(CE_PG_SET1), 0);
+    EQ(ce_page_ordinal(CE_PG_SECOND), 1);
+    EQ(ce_page_ordinal(CE_PG_LUA), 2);
+    EQ(ce_page_ordinal(CE_PG_SET2), 3);
+    EQ(ce_page_ordinal(CE_PG_LTFT), -1);
+    EQ(ce_page_ordinal(CE_PG_SCATTER), -1);
+    for (w = 0; w < CE_TS_NPAGES; w++) {                 /* rusEFI's identifiers, and the permutation of ce_ts.h */
+        EQ(ce_page_table[w].wire, (unsigned)(w << 8));
+        EQ(ce_ts_pg_of_id[ce_page_table[w].pg], w);
+        EQ(CE_TS_PAGE_ID(ce_page_table[w].pg), (unsigned)(w << 8));
+    }
     sprintf(want, "och%d", CE_OCH_SIZE);
     CHECK(strstr(CE_SIGNATURE, want) != 0);
     CHECK(strstr(CE_SIGNATURE, CE_VERSION) != 0);
@@ -437,8 +469,8 @@ static unsigned char sc[CE_PAGE3_SIZE], lc[CE_PAGE3_SIZE];
 
 static int save(int id)
 {
-    const unsigned char *const pages[3] = { sa, sb, 0 };
-    size_t sizes[3] = { 0, 0, 0 };
+    const unsigned char *const pages[CE_STORE_NPAGES] = { sa, sb, 0 };
+    size_t sizes[CE_STORE_NPAGES] = { 0, 0, 0, 0, 0 };
     sizes[0] = sizeof(sa);
     sizes[1] = P2REC;
     return t_store_save(sim, sizeof(sim), &sim_io, id, pages, sizes);
@@ -623,8 +655,8 @@ static void test_store(void)
 
     /* a page that cannot be kept beside this one refuses the save; nothing is erased */
     {
-        const unsigned char *const pages[3] = { sa, sb, 0 };
-        size_t sizes[3] = { 0, 0, 0 };
+        const unsigned char *const pages[CE_STORE_NPAGES] = { sa, sb, 0 };
+        size_t sizes[CE_STORE_NPAGES] = { 0, 0, 0, 0, 0 };
         sizes[0] = sizeof(sa);
         sizes[1] = P2REC;
         sim_erases = 0;
@@ -663,8 +695,8 @@ static void test_store(void)
 
     /* bad arguments */
     {
-        const unsigned char *const pages[3] = { sa, 0, 0 };
-        size_t sizes[3] = { 0, 0, 0 };
+        const unsigned char *const pages[CE_STORE_NPAGES] = { sa, 0, 0 };
+        size_t sizes[CE_STORE_NPAGES] = { 0, 0, 0, 0, 0 };
         sizes[0] = sizeof(sa);
         sizes[1] = 0;
         EQ(t_store_save(sim, sizeof(sim), &sim_io, 1, pages, sizes), 0);
@@ -678,8 +710,8 @@ static void test_store(void)
 static unsigned char s3[CE_PAGE2_SIZE];
 static int save3(int id, int trim)
 {
-    const unsigned char *const pages[3] = { sa, s3, sc };
-    size_t sizes[3];
+    const unsigned char *const pages[CE_STORE_NPAGES] = { sa, s3, sc };
+    size_t sizes[CE_STORE_NPAGES];
     sizes[0] = sizeof(sa);
     sizes[1] = trim ? ce_store_trim(s3, sizeof(s3)) : sizeof(s3);
     sizes[2] = trim ? ce_store_trim(sc, sizeof(sc)) : sizeof(sc);
@@ -776,8 +808,8 @@ static void test_store3(void)
 
     /* the three pages cannot all be kept beside the one burnt: refused, nothing erased */
     {
-        const unsigned char *const pages[3] = { sa, s3, sc };
-        size_t sizes[3];
+        const unsigned char *const pages[CE_STORE_NPAGES] = { sa, s3, sc };
+        size_t sizes[CE_STORE_NPAGES];
         sizes[0] = sizeof(sa);
         sizes[1] = sizeof(s3);
         sizes[2] = sizeof(sc);
@@ -861,13 +893,20 @@ static int ask(ce_ts *s, const unsigned char *cmd, size_t n, unsigned char *out,
     return reply(s, out, outn);
 }
 
-static size_t rw(unsigned char *cmd, int op, unsigned pg, unsigned off, unsigned cnt)
+/* a read / write / crc command for the wire page identifier id */
+static size_t rwid(unsigned char *cmd, int op, unsigned id, unsigned off, unsigned cnt)
 {
     cmd[0] = (unsigned char)op;
-    ce_wr16le(cmd + 1, CE_TS_PAGE_ID(pg));
+    ce_wr16le(cmd + 1, id);
     ce_wr16le(cmd + 3, off);
     ce_wr16le(cmd + 5, cnt);
     return 7;
+}
+
+/* the same for the internal page index pg (CE_PG_*): its rusEFI identifier is CE_TS_PAGE_ID(pg) */
+static size_t rw(unsigned char *cmd, int op, unsigned pg, unsigned off, unsigned cnt)
+{
+    return rwid(cmd, op, CE_TS_PAGE_ID(pg), off, cnt);
 }
 
 static void test_ts_pages(void)
@@ -879,9 +918,9 @@ static void test_ts_pages(void)
     int i;
 
     memset(&h, 0, sizeof(h));
-    h.page_size[0] = CE_PAGE_SIZE;
-    h.page_size[1] = CE_PAGE2_SIZE;
-    h.page_size[2] = CE_PAGE3_SIZE;
+    h.page_size[ce_ts_pg_of_id[CE_PG_SET1]] = CE_PAGE_SIZE;     /* by wire identifier: 0x0000 */
+    h.page_size[ce_ts_pg_of_id[CE_PG_SET2]] = CE_PAGE2_SIZE;    /* 0x0500 */
+    h.page_size[ce_ts_pg_of_id[CE_PG_LUA]] = CE_PAGE3_SIZE;     /* 0x0400 */
     h.signature = "cefi test";
     h.och = ts_och;
     h.page_read = ts_rd;
@@ -938,7 +977,7 @@ static void test_ts_pages(void)
     n = rw(cmd, 'k', 3, 0, 4);
     EQ(ask(&s, cmd, n, out, &outn), CE_TS_RANGE);
 
-    /* page 3 (the Lua script text) is its own page: wire id 00 02 = 0x0200, 8192 bytes */
+    /* the Lua script text is its own page: rusEFI's TS_PAGE_LUA, wire id bytes 00 04 = 0x0400, 8192 bytes */
     n = rw(cmd, 'C', 2, 0, 12);
     memcpy(cmd + n, "print('hi')\0", 12);
     EQ(ask(&s, cmd, n + 12, out, &outn), CE_TS_OK);
@@ -955,14 +994,14 @@ static void test_ts_pages(void)
     n = rw(cmd, 'R', 2, CE_PAGE3_SIZE - 4, 4);
     EQ(ask(&s, cmd, n, out, &outn), CE_TS_OK);
     cmd[0] = 'B';
-    cmd[1] = 0;                                     /* the bytes 00 02 */
-    cmd[2] = 2;
+    cmd[1] = 0;                                     /* the bytes 00 04 */
+    cmd[2] = 4;
     EQ(ask(&s, cmd, 3, out, &outn), CE_TS_BURN_OK);
     EQ(ts_burn_page, 2);
     ts_burn_n--;
     memset(tsp[2], 0, CE_PAGE3_SIZE);
     ts_chg_n--;
-    n = rw(cmd, 'C', 7, 0, 1);
+    n = rwid(cmd, 'C', 0x0700u, 0, 1);              /* no such identifier */
     cmd[n] = 1;
     EQ(ask(&s, cmd, n + 1, out, &outn), CE_TS_RANGE);
     EQ(ts_chg_n, 2);
@@ -978,18 +1017,24 @@ static void test_ts_pages(void)
     EQ(ts_burn_n, 2);
     ce_wr16le(cmd + 1, 2);
     EQ(ask(&s, cmd, 3, out, &outn), CE_TS_RANGE);
-    ce_wr16le(cmd + 1, 1);                          /* the bytes 01 00 are not page 2 */
+    ce_wr16le(cmd + 1, 1);                          /* the bytes 01 00 are no page */
     EQ(ask(&s, cmd, 3, out, &outn), CE_TS_RANGE);
     ce_wr16le(cmd + 1, 0x0101);
     EQ(ask(&s, cmd, 3, out, &outn), CE_TS_RANGE);
+    ce_wr16le(cmd + 1, 0x0100);                     /* rusEFI's scatter offsets: this firmware has none */
+    EQ(ask(&s, cmd, 3, out, &outn), CE_TS_RANGE);
+    ce_wr16le(cmd + 1, 0x0200);                     /* the LTFT trims: not yet */
+    EQ(ask(&s, cmd, 3, out, &outn), CE_TS_RANGE);
+    ce_wr16le(cmd + 1, 0x0300);                     /* the second tables: not in this test's hooks */
+    EQ(ask(&s, cmd, 3, out, &outn), CE_TS_RANGE);
     EQ(ts_burn_n, 2);
-    cmd[1] = 0;                                     /* the bytes 00 01, ini "\x00\x01" */
-    cmd[2] = 1;
+    cmd[1] = 0;                                     /* the bytes 00 05, ini "\x00\x05": settings page 2 */
+    cmd[2] = 5;
     EQ(ask(&s, cmd, 3, out, &outn), CE_TS_BURN_OK);
     EQ(ts_burn_page, 1);
 
     /* a page that is not there (page_size 0, no buffer) answers out of range */
-    h.page_size[1] = 0;
+    h.page_size[ce_ts_pg_of_id[CE_PG_SET2]] = 0;
     ce_ts_init(&s, &h);
     n = rw(cmd, 'R', 1, 0, 4);
     EQ(ask(&s, cmd, n, out, &outn), CE_TS_RANGE);

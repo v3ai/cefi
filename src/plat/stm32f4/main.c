@@ -14,6 +14,7 @@
 #include "ce_page3.h"
 #include "ce_bigbuf.h"
 #include "ce_tune.h"
+#include "ce_pagetab.h"
 #include "ce_wbf.h"
 #include "ce_version.h"
 
@@ -57,8 +58,9 @@ static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
         buf[i] = off + i < CE_OCH_SIZE ? all[off + i] : 0;
 }
 
-/* the tuner's pages: 1 and 2 are the decoded tune, encoded and applied on the way (ce_tune.h);
-   3, the Lua script, is bytes: not resident (rusEFI keeps it in RAM; the F405 cannot spare 8 KB),
+/* the tuner's pages, by internal index (CE_PG_*; the wire identifiers are ce_ts.h's): settings 1, settings 2
+   and the second tables are the decoded tune, encoded and applied on the way (ce_tune.h);
+   the Lua script is bytes: not resident (rusEFI keeps it in RAM; the F405 cannot spare 8 KB),
    it reads from its flash record (zero past the end of the record), and the first write takes the
    big buffer (CE_BB_LUA_EDIT), copies the record in and edits it there until it is burned. While
    the buffer is the script's, the tooth log and scope are not running, and the other way round:
@@ -66,18 +68,18 @@ static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
 static void ts_page_read(void *ctx, int pg, size_t off, unsigned char *out, size_t n)
 {
     (void)ctx;
-    if (pg < 2)
-        ce_tune_read(&tune, pg, off, out, n);
-    else
+    if (pg == CE_PG_LUA)
         ce_p3_read(&p3, off, out, n);      /* the record index: no walk of the store per chunk */
+    else
+        ce_tune_read(&tune, pg, off, out, n);
 }
 
 static int ts_page_write(void *ctx, int pg, size_t off, const unsigned char *in, size_t n)
 {
     (void)ctx;
-    if (pg < 2)
-        return ce_tune_write(&tune, pg, off, in, n, ms_now);
-    return ce_p3_write(&p3, off, in, n);
+    if (pg == CE_PG_LUA)
+        return ce_p3_write(&p3, off, in, n);
+    return ce_tune_write(&tune, pg, off, in, n, ms_now);
 }
 
 /* stopped, and no output pulse (a bench test, a priming squirt) still to end */
@@ -114,7 +116,7 @@ static int ts_burn(void *ctx, int pg)
     if (!ce_p3_burn(&p3, &tune, tune_save, 0))
         return CE_TS_BUSY;
     /* the Lua port starts the new script at rpm 0 (CMD_LUA_RESET); not merged yet */
-    if (pg == 2)
+    if (pg == CE_PG_LUA)
         return CE_TS_BURN_OK;
     /* edits still waiting for the quiet check or for a stopped engine take effect now */
     tune_service(ms_now + 2u);
@@ -426,9 +428,8 @@ int main(void)
         can_up = hw_can_init();       /* no transceiver or bus: CAN stays off */
 
     memset(&h, 0, sizeof(h));
-    h.page_size[0] = CE_PAGE_SIZE;
-    h.page_size[1] = CE_PAGE2_SIZE;
-    h.page_size[2] = CE_PAGE3_SIZE;
+    for (sp = 0; sp < CE_TS_NPAGES; sp++)
+        h.page_size[sp] = ce_page_table[sp].size;     /* by wire identifier: the pages this firmware has */
     h.page_read = ts_page_read;
     h.page_write = ts_page_write;
     h.signature = CE_SIGNATURE;

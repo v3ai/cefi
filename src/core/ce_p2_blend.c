@@ -9,14 +9,14 @@
    interpolation rounded to 0.01 (efiRound) and stored in the channel's scale (raw = round(value * 10) for
    blendBins, round(value * 2) for blendValues), as the table of integers below. */
 static const p_u16 load_bins[8] = { 0u, 10u, 30u, 40u, 60u, 70u, 90u, 100u };
-static const p_s16 blend_bins[8] = { 0, 143, 286, 429, 571, 714, 857, 1000 };
-static const p_u8 blend_values[8] = { 0u, 29u, 57u, 86u, 114u, 143u, 171u, 200u };
+const p_s16 ce_blend_bins_default[8] = { 0, 143, 286, 429, 571, 714, 857, 1000 };
+const p_u8 ce_blend_values_default[8] = { 0u, 29u, 57u, 86u, 114u, 143u, 171u, 200u };
 
 #define BL_RPM(P) \
     for (i = 0; i < 8; i++) { \
         c->P##_rpmBins[i] = (p_u16)(1000 * i); \
-        c->P##_blendBins[i] = blend_bins[i]; \
-        c->P##_blendValues[i] = blend_values[i]; \
+        c->P##_blendBins[i] = ce_blend_bins_default[i]; \
+        c->P##_blendValues[i] = ce_blend_values_default[i]; \
     }
 #define BL_LOAD(P) \
     for (i = 0; i < 8; i++) \

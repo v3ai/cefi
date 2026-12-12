@@ -17,6 +17,7 @@ names=$(
         sed -n '/#define CE_CFG_RESTART(X)/,/^$/p' src/core/ce_cfg.h
         # an area's list continues over the lines that end in a backslash
         sed -n '/#define CE_P2_[A-Z0-9]*_RESTART(X)/,/[^\\]$/p' src/core/ce_p2_*.h
+        sed -n '/#define CE_P4_RESTART(X)/,/[^\\]$/p' src/core/ce_p4_second.h
     } | grep -o 'X([A-Za-z0-9_]*)' | sed 's/^X(//; s/)$//' | grep -vx name | sort -u
 )
 if [ -z "$names" ]; then
@@ -36,7 +37,7 @@ alt=$(echo "$names" | tr '\n' '|' | sed 's/|$//')
 bad=0
 for f in $(find src -name '*.c' -o -name '*.h' | sort); do
     case $f in
-        src/core/ce_cfg*.c|src/core/ce_tune.c|src/core/ce_presets.c|src/core/ce_p2_*.c) continue ;;
+        src/core/ce_cfg*.c|src/core/ce_tune.c|src/core/ce_presets.c|src/core/ce_p2_*.c|src/core/ce_p4_second.c) continue ;;
         src/core/ce_cfg_gen.h) continue ;;
         src/boards/*) continue ;;
     esac

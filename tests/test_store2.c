@@ -66,7 +66,7 @@ static void fill(int id, unsigned seed)
 static size_t s_len(void *ctx, int id)
 {
     (void)ctx;
-    return plen[id];
+    return id >= 0 && id < NP ? plen[id] : 0u;     /* the pages past the three of these tests: not kept */
 }
 
 static void s_read(void *ctx, int id, size_t off, unsigned char *buf, size_t n)
@@ -682,6 +682,203 @@ static void t_page3(void)
     EQ(ce_bigbuf_owner(), CE_BB_NONE);
 }
 
+
+/* ---------------------------------------------------------------- the five pages and the id family */
+
+/* five pages (CEFI, CEF2 .. CEF5) of their own sizes, and a record of an id this firmware does not
+   know (CEF7) that a compaction carries along */
+#define NP5 5
+static unsigned char pg5[NP5][1280];
+static const size_t plen5[NP5] = { 600, 400, 300, CE_P4_RECORD_SIZE, 200 };
+
+static void fill5(int id, unsigned seed)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(pg5[id]); i++)
+        pg5[id][i] = (unsigned char)((i * 5u + seed * 29u + (unsigned)id * 3u) | 1u);
+}
+
+static size_t len5(void *ctx, int id)
+{
+    (void)ctx;
+    return id >= 0 && id < NP5 ? plen5[id] : 0u;
+}
+
+static void read5(void *ctx, int id, size_t off, unsigned char *buf, size_t n)
+{
+    (void)ctx;
+    memcpy(buf, pg5[id] + off, n);
+}
+
+static const ce_store_src src5 = { 0, len5, read5 };
+
+static int save5(int id, unsigned seed)
+{
+    fill5(id, seed);
+    return ce_store2_save(&map, &io, id, &src5);
+}
+
+static int has5(int id, unsigned seed)
+{
+    unsigned char want[1280];
+    const unsigned char *r;
+    size_t n, i;
+
+    r = ce_store2_find(&map, id, &n);
+    if (r == 0 || n != plen5[id])
+        return 0;
+    for (i = 0; i < n; i++)
+        want[i] = (unsigned char)((i * 5u + seed * 29u + (unsigned)id * 3u) | 1u);
+    return memcmp(r, want, n) == 0;
+}
+
+/* append a record of magic `m` (any id of the family) to the active sector's log, programmed as the
+   store does, the magic last */
+static void put_unknown(p_u32 m, unsigned char fillb, size_t len)
+{
+    unsigned char b[64];
+    int a = ce_store2_active(&map);
+    size_t at = ce_store_free(sec[a] + 4, SSZ - 4) + 4, k;
+
+    memset(b, fillb, sizeof(b));
+    p_store_u32le(sec[a] + at + 4, (p_u32)len);
+    for (k = 0; k < len; k++)
+        sec[a][at + 8 + k] = fillb;
+    p_store_u32le(sec[a] + at + 8 + len, ce_crc32(0, b, len));
+    p_store_u32le(sec[a] + at, m);
+}
+
+/* 1 if the active sector holds a valid record of magic m of `len` bytes, all `fillb` */
+static int has_unknown(p_u32 m, unsigned char fillb, size_t len)
+{
+    unsigned char b[64];
+    int a = ce_store2_active(&map);
+    size_t at = 4, l;
+
+    memset(b, fillb, sizeof(b));
+    while (a >= 0 && at + 12 <= SSZ) {
+        l = (size_t)p_load_u32le(sec[a] + at + 4);
+        if (p_load_u32le(sec[a] + at) == 0xFFFFFFFFUL && l == 0xFFFFFFFFUL)
+            return 0;
+        if (l > SSZ || (l & 3u) != 0u || at + 12 + l > SSZ) {
+            at += 4;
+            continue;
+        }
+        if (p_load_u32le(sec[a] + at) == m && l == len &&
+            p_load_u32le(sec[a] + at + 8 + l) == ce_crc32(0, b, len) && memcmp(sec[a] + at + 8, b, len) == 0)
+            return 1;
+        at += 12 + l;
+    }
+    return 0;
+}
+
+static void t_ids(void)
+{
+    ce_store2_index x;
+    size_t n;
+    int i, id, bad = 0;
+    long total, k, cuts = 0;
+    static unsigned char s0[SSZ], s1[SSZ];
+
+    /* the magic family: CEFI, then CEF2 .. CEF9 are the ids 1 .. 8 */
+    CHECK(CE_STORE_MAGIC2 == 0x43454632UL && CE_STORE_MAGIC3 == 0x43454633UL);
+    CHECK(CE_STORE_MAGIC4 == 0x43454634UL && CE_STORE_MAGIC5 == 0x43454635UL);
+    EQ(CE_STORE_NPAGES, 5);
+    EQ(CE_STORE_NIDS, 9);
+
+    /* a CEF4 and a CEF5 round trip, found by id, each in a record of its own length */
+    blank();
+    for (id = 0; id < NP5; id++)
+        EQ(save5(id, 1), 1);
+    for (id = 0; id < NP5; id++)
+        CHECK(has5(id, 1));
+    CHECK(p_load_u32le(sec[0] + 4 + 600 + 12 + 400 + 12 + 300 + 12) == (p_u32)CE_STORE_MAGIC4);
+    EQ(save5(3, 2), 1);
+    CHECK(has5(3, 2) && has5(0, 1) && has5(4, 1));
+
+    /* the index has the five pages; an id past them is no page */
+    ce_store2_index_build(&map, &x);
+    for (id = 0; id < NP5; id++)
+        CHECK(ce_store2_index_find(&x, id, &n) != 0 && n == plen5[id]);
+    CHECK(ce_store2_index_find(&x, 5, &n) == 0);
+    CHECK(ce_store2_index_find(&x, 7, &n) == 0);
+    EQ((int)(sizeof(x.p) / sizeof(x.p[0])), 5);
+    CHECK(ce_store2_find(&map, 7, &n) == 0);
+    CHECK(ce_store2_find(&map, 5, &n) == 0);
+
+    /* a record of CEF7 (an id this firmware does not know): it never reaches a reader, the walk steps
+       over it, and a compaction carries it into the other sector */
+    put_unknown(0x43454637UL, 0x5A, 40);
+    CHECK(has_unknown(0x43454637UL, 0x5A, 40));
+    CHECK(has5(0, 1) && has5(3, 2));
+    ce_store2_index_build(&map, &x);
+    CHECK(ce_store2_index_find(&x, 7, &n) == 0);
+    for (i = 0; i < 200 && ce_store2_active(&map) == 0; i++)      /* appends until the sector is full */
+        EQ(save5(2, 3u + (unsigned)i), 1);
+    EQ(ce_store2_active(&map), 1);
+    CHECK(has_unknown(0x43454637UL, 0x5A, 40));                   /* carried through the compaction */
+    for (id = 0; id < NP5; id++)
+        if (id != 2)
+            CHECK(has5(id, id == 3 ? 2u : 1u));
+    /* and through the next one */
+    for (i = 0; i < 200 && ce_store2_active(&map) == 1; i++)
+        EQ(save5(2, 100u + (unsigned)i), 1);
+    EQ(ce_store2_active(&map), 0);
+    CHECK(has_unknown(0x43454637UL, 0x5A, 40));
+    /* a newer record of the same unknown id replaces the older one */
+    put_unknown(0x43454637UL, 0x33, 40);
+    CHECK(has_unknown(0x43454637UL, 0x33, 40));
+
+    /* a power cut at every word of a compaction that carries it: the old sector or the new one, each
+       whole, with every page and the unknown record */
+    blank();
+    for (id = 0; id < NP5; id++)
+        EQ(save5(id, 1), 1);
+    put_unknown(0x43454637UL, 0x5A, 40);
+    for (i = 0; i < 400; i++) {        /* save until the next one would compact */
+        memcpy(s0, sec[0], SSZ);
+        memcpy(s1, sec[1], SSZ);
+        budget = -1;
+        EQ(save5(2, 7u + (unsigned)i), 1);
+        if (ce_store2_active(&map) == 1) {          /* that save compacted: go back to before it */
+            memcpy(sec[0], s0, SSZ);
+            memcpy(sec[1], s1, SSZ);
+            break;
+        }
+    }
+    CHECK(i < 400);
+    memcpy(s0, sec[0], SSZ);
+    memcpy(s1, sec[1], SSZ);
+    budget = 1000000L;
+    fill5(2, 5000);
+    EQ(ce_store2_save(&map, &io, 2, &src5), 1);
+    total = 1000000L - budget;
+    CHECK(total > 100);
+    for (k = 0; k <= total; k++) {
+        int p, okp = 1;
+
+        memcpy(sec[0], s0, SSZ);
+        memcpy(sec[1], s1, SSZ);
+        budget = k;
+        fill5(2, 5000);
+        (void)ce_store2_save(&map, &io, 2, &src5);
+        budget = -1;
+        cuts++;
+        for (p = 0; p < NP5; p++)
+            if (p != 2)
+                okp = okp && has5(p, 1u);
+        okp = okp && ce_store2_find(&map, 2, &n) != 0;
+        okp = okp && has_unknown(0x43454637UL, 0x5A, 40);
+        if (!okp) {
+            bad++;
+            printf("  power cut after %ld of %ld words: five-page log not consistent\n", k, total);
+        }
+    }
+    EQ(bad, 0);
+    CHECK(cuts > 100);
+}
+
 void test_store2(void)
 {
     t_bigbuf();                  /* first: it leaves 36 and 60 in the trigger check's memory */
@@ -695,4 +892,5 @@ void test_store2(void)
     t_cut(0);
     t_cut(1);
     t_cut(2);
+    t_ids();
 }

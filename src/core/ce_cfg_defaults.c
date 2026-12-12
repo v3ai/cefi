@@ -520,4 +520,5 @@ void ce_cfg_defaults(ce_cfg *c)
     }
     fuel_models(c);
     ce_cfg2_defaults(c);                  /* page 2 */
+    ce_p4_defaults(c);                    /* page 4: the second tables, copies of the tables of page 1 above */
 }

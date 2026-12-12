@@ -63,6 +63,7 @@ int main(void)
     test_tune();
     test_bit();
     test_rev();
+    test_p4();
     test_store2();
     test_f32();
     test_tab();

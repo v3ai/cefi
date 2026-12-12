@@ -31,16 +31,25 @@ P_STATIC_ASSERT(CE_N_firing_order >= CE_MAXCYL, firing_order_array);
     { #name, #type, off, 0, 0, u, sc, lo, hi, dg, opts, 1, (p_u16)offsetof(ce_cfg, name), CE_T_##type, 0, 0 },
 #define CE_X_AFIELD2(name, type, off, rows, cols, u, sc, lo, hi, dg) \
     { #name, #type, off, rows, cols, u, sc, lo, hi, dg, "", 1, (p_u16)offsetof(ce_cfg, name), CE_T_##type, 0, 0 },
+#define CE_X_SFIELD4(name, type, off, u, sc, lo, hi, dg, opts) \
+    { #name, #type, off, 0, 0, u, sc, lo, hi, dg, opts, 3, (p_u16)offsetof(ce_cfg, name), CE_T_##type, 0, 0 },
+#define CE_X_AFIELD4(name, type, off, rows, cols, u, sc, lo, hi, dg) \
+    { #name, #type, off, rows, cols, u, sc, lo, hi, dg, "", 3, (p_u16)offsetof(ce_cfg, name), CE_T_##type, 0, 0 },
+#define CE_X_BFIELD4(name, byte, bit, off, on, since) \
+    { #name, "BIT", byte, 0, 0, "", "1", "0", "1", 0, "\"" off "\", \"" on "\"", 3, (p_u16)CE_BI_##name, CE_T_BIT, bit, since },
 #define CE_X_BFIELD2(name, byte, bit, off, on, since) \
     { #name, "BIT", byte, 0, 0, "", "1", "0", "1", 0, "\"" off "\", \"" on "\"", 1, (p_u16)CE_BI_##name, CE_T_BIT, bit, since },
 
-/* page 1's fields, then page 2's (scalars, arrays, bits) */
+/* page 1's fields, then page 2's, then page 4's (scalars, arrays, bits) */
 const ce_field ce_cfg_fields[] = {
     CE_CFG_SCALARS(CE_X_SFIELD)
     CE_CFG_ARRAYS(CE_X_AFIELD)
     CE_CFG2_SCALARS(CE_X_SFIELD2)
     CE_CFG2_ARRAYS(CE_X_AFIELD2)
     CE_CFG2_BITS(CE_X_BFIELD2)
+    CE_P4_SCALARS(CE_X_SFIELD4)
+    CE_P4_ARRAYS(CE_X_AFIELD4)
+    CE_P4_BITS(CE_X_BFIELD4)
     { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
 };
 const int ce_cfg_nfields = (int)(sizeof(ce_cfg_fields) / sizeof(ce_cfg_fields[0])) - 1;
@@ -58,7 +67,7 @@ const int ce_cfg_nfields1 = (int)(0
 
 int ce_cfg_page_size(int page)
 {
-    return page == 0 ? CE_PAGE_SIZE : (page == 1 ? CE_PAGE2_SIZE : (page == 2 ? CE_PAGE3_SIZE : 0));
+    return page == 0 ? CE_PAGE_SIZE : (page == 1 ? CE_PAGE2_SIZE : (page == 2 ? CE_PAGE3_SIZE : (page == 3 ? CE_P4_SIZE : 0)));
 }
 
 int ce_type_size(const char *type)
@@ -356,6 +365,8 @@ int ce_field_since(int field)
 static const p_u16 readonly_members[] = {
     (p_u16)offsetof(ce_cfg, tune1_rev),
     (p_u16)offsetof(ce_cfg, tune2_rev),
+    (p_u16)offsetof(ce_cfg, tune4_layout),
+    (p_u16)offsetof(ce_cfg, tune4_rev),
     0xFFFFu
 };
 
@@ -371,6 +382,30 @@ int ce_field_readonly(int field)
         if (readonly_members[i] == m)
             return 1;
     return 0;
+}
+
+void ce_cfg4_decode(ce_cfg *c, const unsigned char *page)
+{
+    int i;
+    CE_P4_SCALARS(CE_X_SDEC)
+    CE_P4_ARRAYS(CE_X_ADEC)
+    CE_P4_BITS(CE_X_BDEC)
+}
+
+void ce_cfg4_encode(const ce_cfg *c, unsigned char *page)
+{
+    int i;
+    CE_P4_SCALARS(CE_X_SENC)
+    CE_P4_ARRAYS(CE_X_AENC)
+    CE_P4_BITS(CE_X_BENC)
+}
+
+void ce_cfg4_zero(ce_cfg *c)
+{
+    int i;
+    CE_P4_SCALARS(CE_X_SZERO)
+    CE_P4_ARRAYS(CE_X_AZERO)
+    CE_P4_BITS(CE_X_BZERO)
 }
 
 /* every reader/writer is used by some field; keep the unused ones quiet */
@@ -576,6 +611,7 @@ static const p_u16 restart_members[] = {
 #define CE_X_RS(name) (p_u16)offsetof(ce_cfg, name),
     CE_CFG_RESTART(CE_X_RS)
     CE_CFG2_RESTART(CE_X_RS)
+    CE_P4_RESTART(CE_X_RS)
 #undef CE_X_RS
     0xFFFFu
 };
@@ -878,5 +914,8 @@ const char *ce_cfg_check(const ce_cfg *c)
     why = ce_tcam_check(c);
     if (why != 0)
         return why;
-    return ce_cfg2_check(c);
+    why = ce_cfg2_check(c);
+    if (why != 0)
+        return why;
+    return ce_p4_check(c);
 }

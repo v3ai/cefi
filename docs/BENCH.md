@@ -173,6 +173,28 @@ tested on the host (`./build.sh test`), where the player is run against a simula
 the same code is built into the firmware. What no test has covered is the register-level
 set-up of TIM2 and the pins and the USB link on a real board.
 
+## Bench checks for the tune pages (step 4d)
+
+The host tests and the QEMU run cannot say what TunerStudio does with the `.ini`; these are done once on
+the bench, with a board and TunerStudio (the ECU, not the stimulator):
+
+1. **A5: an old `.msq` loads by name.** Save an `.msq` from a firmware before 4d (three pages), connect
+   to the 4d firmware with the new `.ini` (four pages: settings 1 at 0x0000, the second tables at
+   0x0300, the Lua script at 0x0400, settings 2 at 0x0500), and open that `.msq`. Every settings-1,
+   settings-2 and Lua value must be restored: TunerStudio has to match constants by name, not by page
+   ordinal or identifier. If it does not, keep the firmware identifiers and have mkini list settings 2
+   as `.ini` page 2 (an `.ini`-only change, `@PAGE:` order in `tools/cefi.ini.in`), and run old
+   `.msq` files through `msq2cefi`.
+2. **Signature.** TunerStudio asks for a new project on connect (`p4096+1268+8192+26624`): the old
+   `.ini` must be refused, not silently used.
+3. **Every page round trip.** Connect, let TunerStudio read all four pages (about 40 KB: 0.85 s at 115200
+   baud, less on USB), then burn each page once; reconnect and confirm the CRC check (`k`) of each page
+   passes without a resync. The second tables and the settings-2 burn are separate records (`CEF4`,
+   `CEF2`).
+4. **Upgrade from a stored rusefi-port or main tune.** Flash 4d over a board that holds one: it must
+   start with the stored page 1, the factory settings 2 (a rusefi-port settings 2 loses its sensor
+   fields to defaults, as designed) and second tables copied from page 1.
+
 ## Porting to another board
 
 Change `src/plat/stim/board.h`: the crystal (`BOARD_HSE_HZ`), the two output pins and the

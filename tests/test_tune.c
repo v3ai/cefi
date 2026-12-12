@@ -81,6 +81,8 @@ static void random_tune(ce_cfg *c)
     }
     c->tune1_rev = CE_TUNE_REV;          /* the revision stamps are the firmware's, not a tune's */
     c->tune2_rev = CE_TUNE_REV;
+    c->tune4_layout = CE_P4_LAYOUT;
+    c->tune4_rev = CE_TUNE_REV;
 }
 
 static int same_cfg(const ce_cfg *a, const ce_cfg *b)
@@ -89,13 +91,14 @@ static int same_cfg(const ce_cfg *a, const ce_cfg *b)
 }
 
 /* the reference whole pages */
-static unsigned char ref_pg[2][CE_PAGE2_SIZE];
+static unsigned char ref_pg[4][CE_PAGE2_SIZE];       /* by internal page index (2, the Lua page, is not here) */
 
 static void ref_pages(const ce_cfg *c)
 {
     memset(ref_pg, 0, sizeof(ref_pg));
     ce_cfg_encode(c, ref_pg[0]);
     ce_cfg2_encode(c, ref_pg[1]);
+    ce_cfg4_encode(c, ref_pg[CE_PG_SECOND]);
 }
 
 /* ---------------------------------------------------------------- the field table */
@@ -123,7 +126,7 @@ static void test_fields(void)
 
     /* every page-2 field is in the scalar, array or bit run of the area that owns its bytes */
     ok = 1;
-    for (i = ce_cfg_nfields1; i < ce_cfg_nfields; i++) {
+    for (i = ce_cfg_nfields1; i < ce_cfg_nfields2; i++) {
         f = &ce_cfg_fields[i];
         sc = f->rows == 0;
         for (a = 0; a < CE_P2_NAREAS; a++)
@@ -154,6 +157,7 @@ static void test_fields(void)
         k = ce_p2_areas[a].b_end;
     }
     EQ(k, ce_cfg_nfields2);
+    EQ(ce_cfg_nfields2 + 21, ce_cfg_nfields);          /* page 4: rusEFI's 19 fields and the record's two stamps */
 
     /* the restart lists: every name is a field, flagged; nothing else is */
     n_restart_names = 0;
@@ -161,9 +165,10 @@ static void test_fields(void)
         CHECK(fi_ >= 0); CHECK(fi_ >= 0 && ce_field_restart(fi_)); }
     CE_CFG_RESTART(CHK_RS)
     CE_CFG2_RESTART(CHK_RS)
+    CE_P4_RESTART(CHK_RS)
 #undef CHK_RS
     EQ(nrs, n_restart_names);
-    EQ(n_restart_names, 48 + 32);                  /* today's layout_changed + cams + outputs, and the firing order; + the 32 sensor inputs */
+    EQ(n_restart_names, 48 + 32 + 2);                  /* today's layout_changed + cams + outputs, and the firing order; + the 32 sensor inputs, + the two inputs that switch the second tables */
     CHECK(ce_field_restart(ce_tune_find("rev_limit")) == 0);
     EQ(ce_tune_find("no_such_field"), -1);
 }
@@ -196,7 +201,9 @@ static void test_windows(void)
         else
             random_tune(&c);
         ref_pages(&c);
-        for (pg = 0; pg < 2; pg++) {
+        for (pg = 0; pg < 4; pg++) {
+            if (pg == CE_PG_LUA)
+                continue;
             size = (size_t)ce_cfg_page_size(pg);
             /* every offset, short windows */
             for (off = 0; off < size; off += 1)
@@ -216,12 +223,19 @@ static void test_windows(void)
             /* a window past the end is clipped, the rest is zero */
             memset(w, 0xA5, sizeof(w));
             ce_tune_read(&t, pg, size - 2, w, 8);
-            EQ(w[2], 0);
+            if (pg == CE_PG_SECOND) {               /* page 4's record goes on for 4 bytes: the stamps */
+                EQ(w[2], CE_P4_LAYOUT);
+                EQ(w[4], CE_TUNE_REV);
+            } else {
+                EQ(w[2], 0);
+            }
             EQ(w[7], 0);
         }
         /* write(read) is the identity: nothing changes, nothing is held, no edit counted */
         d = c;
-        for (pg = 0; pg < 2; pg++) {
+        for (pg = 0; pg < 4; pg++) {
+            if (pg == CE_PG_LUA)
+                continue;
             size = (size_t)ce_cfg_page_size(pg);
             for (off = 0; off < size; off += CE_TS_BLOCK) {
                 n = size - off < CE_TS_BLOCK ? size - off : CE_TS_BLOCK;
@@ -249,7 +263,9 @@ static void test_page_transfer(void)
     ref_pages(&a);
     ce_cfg_defaults(&b);
     ce_tune_init(&t, &b);
-    for (pg = 0; pg < 2; pg++) {
+    for (pg = 0; pg < 4; pg++) {
+            if (pg == CE_PG_LUA)
+                continue;
         size = (size_t)ce_cfg_page_size(pg);
         for (off = 0; off < size; off += CE_TS_BLOCK) {
             n = size - off < CE_TS_BLOCK ? size - off : CE_TS_BLOCK;
