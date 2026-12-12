@@ -69,6 +69,7 @@ void ce_p2_lua_defaults(ce_cfg *c)
     rpm_bins(c->scriptTable3RpmBins, 8);
     rpm_bins(c->scriptTable4RpmBins, 10);
     c->engineShutDownPeriod = 3.0f;
+    CE_SETB(c, enableExtendedCanBroadcast, 1);   /* default_base_engine.cpp: true */
 }
 
 /* every number is within its limits (ce_cfg_check); the library is total for any bins and any

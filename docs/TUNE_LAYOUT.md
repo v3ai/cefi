@@ -196,8 +196,8 @@ curves about 2 KB, the Lua script 8000 bytes.
   | `tune` (`ce_tune`: the 768-byte hold (step 4d; 1024 before), **64 ranges** (plan: 32), counters) | 1316 | measured (see below) |
   | `eng` (`ce_engine` 21188 (+52 for the MAP window dedupe at step 4b); **moved here at step 3**) + diag's 5000 inside `ce_trig` | 26188 | measured |
   | `sens_rt` (`ce_sensors` 7304 + `ce_scfg` 808 + 20 with the 4-byte settings hash, + 444 for the step 4b state: `ce_mapavg` 232, `ce_gear` 108, the Rpm and VehicleSpeed stand-ins, flags) | 8576 | measured |
-  | Lua runtime (`ce_lua_eng`, step 5: the settings are tune fields) | 4800 | measured |
-  | Lua heap, region 1 (what is left) | 5280 | measured, step 4d |
+  | Lua runtime (`ce_lua_eng`, step 5: the settings are tune fields; 4816 before the review fix shrank the message ring) | 4672 | measured |
+  | Lua heap, region 1 (what is left) | 5320 | measured, step 5 (5280 at step 4d) |
 
   **SRAM, 131072**
 
@@ -304,15 +304,27 @@ curves about 2 KB, the Lua script 8000 bytes.
   `enableExtendedCanBroadcast` BITs at the end of `can`), all revision 2 (`CE_TUNE_REV` 2,
   `tests/tune_fields_rev2.txt`). The library reads them in place (`ce_tab` for the curves and tables, `CE_B` for the
   bits); a script writes the two bits through `ce_tune_set`. `ce_lua_opt` keeps the runtime's own options
-  (script, time limits). Real sizes: `ce_lua_eng` 4800 (CCM); `./build.sh fw`: text 324592, data 88, bss 66760
-  (`.ccm` 36 KB), Lua heap with every branch merged **SRAM 50272 + CCM 5176 = 55448**, **+152** over
-  `CE_LUA_HEAP_MIN` (55296; step 4d had +344: the runtime is 84 bytes larger than its stand-in, and the new
-  statics took 88). The link assert is on in every link (`ce_lua_heap_min` 55296). The heap is two regions
+  (script, time limits). Real sizes: `ce_lua_eng` 4816, 4672 after the review fix (CCM); `./build.sh fw`: text 324592, data 88, bss 66760
+  (`.ccm` 36 KB), Lua heap with every branch merged **SRAM 50272 + CCM 5176 = 55448**, which was **+152** over
+  `CE_LUA_HEAP_MIN` (55296) before the review fix (step 4d had +344: `lua`, the real `ce_lua_eng`, is **4816**
+  bytes in the link, 100 above its 4716 stand-in, 52 of them the `ce_lua_stat` copy; newlib's `_impure_data` and
+  `_impure_ptr` (80) came in through libm's errno once `-lm` was linked; and three words of statics).
+  **Review fix**: `__errno` is the platform's own one int (`main.c`), so the reentrancy block is out of the link
+  (+80), and the script message ring is 4 x 64 bytes instead of 4 x 100 (+144; a debugger aid, the lines are
+  cut at 63 characters). Measured: **SRAM 50344 + CCM 5320 = 55664, +368** (the amendment's plan: +332), with text
+  324720, data 8, bss 66624. `build.sh` now checks that no object of the core, the Lua runtime or the platform
+  references libm or `__errno` (only the interpreter's own objects, the Lua math library, may). The link assert is on in every link (`ce_lua_heap_min` 55296). The heap is two regions
   (`ce_lua_region`, first fit, a block remembers its region), the script is read from its flash record in
   place (`ce_lua_start_reader`) or from the edit buffer, `LUAI_MAXCCALLS` is 32 (`luaconf.h`), and
   `tests/test_lua.c` `test_memory_plan` paints the stack on the Cortex-M4: the dense script of about 8100 bytes starts in
-  55296 bytes (regions 49152 + 6144) and the stack used stays under 10240 bytes at the nesting limit.
-  A factory reset or a preset empties the script page as an edit (`ce_p3_defaults`, rusEFI `resetExtraPages`).
+  55296 bytes (region 1 the link's CCM leftover 5320, region 0 the rest of the 55296 minimum) and the stack used stays under 10240 bytes; the script is the
+  page's full 8191 bytes, and nesting depths 28 (the deepest that loads), 30 (the most stack used) and past the
+  limit are all measured.
+  A factory reset or a preset empties the script page (`ce_p3_defaults`, rusEFI `resetExtraPages`) without
+  holding the big buffer: a page that is already empty is left alone, a stored script marks page 3 `cleared`
+  (reads give zeros, `ce_p3_text` no script, a burn stores the shortest record, a write starts from zeros), so a
+  second preset before a burn, the tooth log and the trigger check are not blocked. `tests/test_store2.c`
+  covers it.
   New output channels 800 - 853 (`luaInvocationCounter`, `luaLastCycleDuration`, `luaMaxCycleDuration`,
   `luaMemoryUsed`, `luaGauge1..8`, `luaState`, `luaDash`, `luaCanTxDropped`, `luaCanRxDropped`), published by
   `ce_lua_eng` into `ce_engine.lua`. Still to come: `canBaudRate` and `can2BaudRate` (the CAN port),

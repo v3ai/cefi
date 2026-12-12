@@ -19,7 +19,7 @@ void ce_p3_read(const ce_p3 *p, size_t off, unsigned char *out, size_t n)
         memcpy(out, p->edit + off, n);
         return;
     }
-    rec = ce_store2_index_find(&p->idx, 2, &len);
+    rec = p->cleared ? 0 : ce_store2_index_find(&p->idx, 2, &len);
     for (i = 0; i < n; i++)
         out[i] = (rec != 0 && off + i < len) ? rec[off + i] : 0u;
 }
@@ -32,6 +32,8 @@ const char *ce_p3_text(const ce_p3 *p, size_t *len)
     if (p->edit != 0) {
         rec = (const unsigned char *)p->edit;
         n = CE_PAGE3_SIZE;
+    } else if (p->cleared) {
+        rec = 0;
     } else {
         rec = ce_store2_index_find(&p->idx, 2, &n);
     }
@@ -48,15 +50,22 @@ const char *ce_p3_text(const ce_p3 *p, size_t *len)
 
 int ce_p3_defaults(ce_p3 *p)
 {
-    ce_bigbuf *bb;
+    const unsigned char *rec;
+    size_t len = 0, i;
 
-    if (p->edit == 0) {
-        bb = ce_bigbuf_take(CE_BB_LUA_EDIT);
-        if (bb == 0)
-            return CE_TS_BUSY;
-        p->edit = bb->lua;
+    if (p->edit != 0) {
+        memset(p->edit, 0, CE_PAGE3_SIZE);
+        return CE_TS_OK;
     }
-    memset(p->edit, 0, CE_PAGE3_SIZE);
+    if (p->cleared)
+        return CE_TS_OK;
+    rec = ce_store2_index_find(&p->idx, 2, &len);
+    for (i = 0; rec != 0 && i < len; i++) {
+        if (rec[i] != 0u) {
+            p->cleared = 1;               /* worth a burn; the buffer is not held for it */
+            break;
+        }
+    }
     return CE_TS_OK;
 }
 
@@ -71,10 +80,11 @@ int ce_p3_write(ce_p3 *p, size_t off, const unsigned char *in, size_t n)
         if (bb == 0)
             return CE_TS_BUSY;
         memset(bb->lua, 0, sizeof(bb->lua));
-        rec = ce_store2_index_find(&p->idx, 2, &len);
+        rec = p->cleared ? 0 : ce_store2_index_find(&p->idx, 2, &len);
         if (rec != 0 && len <= (size_t)CE_PAGE3_SIZE)
             memcpy(bb->lua, rec, len);
         p->edit = bb->lua;
+        p->cleared = 0;
     }
     memcpy(p->edit + off, in, n);
     /* page 3 (the Lua script) is not a ce_cfg page. The .ini string is one byte shorter than
@@ -88,12 +98,16 @@ int ce_p3_burn(ce_p3 *p, const ce_tune *t, ce_p3_save_fn save, void *ctx)
 {
     ce_tune_src src;
 
-    if (p->edit == 0)
+    if (p->edit == 0 && !p->cleared)
         return 1;
     ce_tune_src_init(&src, t, (const unsigned char *)p->edit);
+    src.empty3 = p->edit == 0;                       /* no edit: the shortest record, no script */
     if (!save(ctx, 2, &src.src))
         return 0;
-    p->edit = 0;
-    ce_bigbuf_give(CE_BB_LUA_EDIT);
+    p->cleared = 0;
+    if (p->edit != 0) {
+        p->edit = 0;
+        ce_bigbuf_give(CE_BB_LUA_EDIT);
+    }
     return 1;
 }

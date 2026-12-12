@@ -122,7 +122,7 @@ static int ts_burn(void *ctx, int pg)
     /* the script being edited is stored first, for page 1 and 2 as well (TunerStudio burns them
        before page 3): the buffer is then free for the check below, which a restart edit needs.
        Page 3 itself: nothing edited, nothing to store; the tune's checks are not its business. */
-    had = p3.edit != 0;
+    had = p3.edit != 0 || p3.cleared;
     if (!ce_p3_burn(&p3, &tune, tune_save, 0))
         return CE_TS_BUSY;
     if (had)
@@ -152,6 +152,7 @@ static void restart_engine(void)
     hw_map_outputs(&cfg);
     ce_engine_init(&eng, &cfg);
     eng.sr = &sens_rt;
+    eng.lua = &lua.stat;                   /* the platform pointers: ce_engine_init cleared them */
     eng.ext_status = ext;
     ce_trig_level(&eng.trig, 0, hw_in(0));
     ce_trig_level(&eng.trig, 1, hw_in(1));
@@ -501,7 +502,6 @@ int main(void)
     lua.rt.opt.reader = lua_rd;            /* page 3, in place */
     ce_lua_use_timer(&lua.rt, 1);          /* the count hook costs +66% run time: arm it only when due */
     lua.rt.host.alarm = lua_alarm;         /* the slice ends at its limit: a one-shot TIM2 compare */
-    eng.lua = &lua.stat;                   /* the output channels */
     hw_systick_start(lua_tick_isr);
     ce_wbf_init(&wbf);
     if (cfg.can_on)
@@ -538,4 +538,13 @@ int main(void)
             ts_service();
         }
     }
+}
+
+/* libm wrappers (exp, pow, log, ... for the Lua math library) set errno through __errno; newlib's own
+pulls in its 76-byte reentrancy block (_impure_data) with it. The firmware has no use for the value: one int. */
+int *__errno(void)
+{
+    static int err;
+
+    return &err;
 }

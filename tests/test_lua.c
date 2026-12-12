@@ -1269,6 +1269,8 @@ static void test_defaults(void)
     /* engine_configuration.cpp: setDefaultScriptParameters and setDefaultEngineConfiguration;
        setLinearCurve(bins, 20, 120, 10) over 8 cells, setRpmTableBin = setRpmBin(800, 7000) */
     ce_cfg_defaults(&c);
+    CHECK(CE_B(&c, enableExtendedCanBroadcast));   /* default_base_engine.cpp: true */
+    CHECK(!CE_B(&c, luaCanRxWorkaround));
     EQ(c.scriptTable1LoadBins[0], 20);
     EQ(c.scriptTable1LoadBins[1], 30);
     EQ(c.scriptTable1LoadBins[2], 50);
@@ -2031,7 +2033,10 @@ static void test_can_starve(void)
    rest). On the host the objects are larger (64-bit pointers), so only "no crash, a clean error"
    is checked. The probe script follows tools in the RAM plan (judge/ls/stack.c). */
 #define PROBE_HEAP_MIN 55296u
-#define PROBE_R0 49152u
+/* the firmware's regions as the budget link prints them: region 1 is the CCM leftover (5320), region 0 the
+   rest of 55296 (build.sh, docs/TUNE_LAYOUT.md) */
+#define PROBE_R1 5320u
+#define PROBE_R0 (PROBE_HEAP_MIN - PROBE_R1)
 static union { double d; unsigned char b[PROBE_HEAP_MIN]; } probe_mem;
 static char probe_buf[12 * 1024];
 
@@ -2051,6 +2056,13 @@ static const char *probe_dense(size_t target)
         i++;
     }
     n += (size_t)sprintf(probe_buf + n, "function onTick()\n  local x = getSensor('CLT') or 0\n  data[3] = x\nend\n");
+    /* pad with a comment to the page's 8191 bytes: the largest script it holds */
+    if (target >= 8191u && n + 3u <= 8191u) {
+        n += (size_t)sprintf(probe_buf + n, "--");
+        memset(probe_buf + n, 'x', 8191u - n);
+        n = 8191u;
+        probe_buf[n] = '\0';
+    }
     return probe_buf;
 }
 
@@ -2141,9 +2153,9 @@ static void test_memory_plan(void)
     size_t len;
 
     setup();
-    /* the reference dense script: 8000 bytes and over, up to the page's 8191 */
-    len = strlen(probe_dense(8100u));
-    CHECK(len >= 8000u && len <= 8191u);
+    /* the reference dense script: the page's 8191 bytes */
+    len = strlen(probe_dense(8191u));
+    EQ((long)len, 8191L);
     used = probe_run(probe_buf, &ok);
 #if defined(__arm__)
     CHECK(sizeof(void *) == 4u);
@@ -2158,6 +2170,20 @@ static void test_memory_plan(void)
     used = probe_run(probe_nested_fn(8), &ok);
     CHECK(ok);
 #if defined(__arm__)
+    CHECK(used <= 10240u);
+#endif
+    /* depth 28 is the deepest that loads (8372 bytes of stack on the M4), 30 is the one that fails
+       using the most stack (8900): both in the reserve */
+    used = probe_run(probe_nested_fn(28), &ok);
+#if defined(__arm__)
+    CHECK(ok);
+    CHECK(used <= 10240u);
+#else
+    (void)used;
+#endif
+    used = probe_run(probe_nested_fn(30), &ok);
+#if defined(__arm__)
+    CHECK(!ok);
     CHECK(used <= 10240u);
 #endif
     for (d = 48; d <= 120; d += 72) {

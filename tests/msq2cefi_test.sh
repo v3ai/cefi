@@ -497,6 +497,15 @@ eq "lua page 3" "$(sed -n '/<page number="2"/,/<\/page>/p' $T/lua.out | grep -c 
 eq "lua entity" "$(grep -c "if 1 &lt; 2 then print('x') end" $T/lua.out)" 1
 report_has lua "$T/lua.rep" 'luaScript.*page 3'
 eq "lua default empty" "$(grep -c 'name="luaScript"></constant>' $T/p2.out)" 1
+# string constants (names, VIN) are unescaped on import and escaped again on output
+cat > $T/str.msq <<'EOF'
+<msq><page><constant name="scriptSettingName1">"A&amp;B &lt;x&gt;"</constant>
+<constant name="vinNumber">"V&amp;N"</constant></page></msq>
+EOF
+run $T/str.msq $T/str.out $T/str.rep
+eq "str status" "$rc" 0
+eq "str name roundtrip" "$(grep -c 'name="scriptSettingName1">A&amp;B &lt;x&gt;</constant>' $T/str.out)" 1
+eq "str vin roundtrip" "$(grep -c 'name="vinNumber">V&amp;N</constant>' $T/str.out)" 1
 
 # a script longer than page 3 (8191 bytes) is not carried over: page 3 stays empty and the report warns
 {

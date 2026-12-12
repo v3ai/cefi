@@ -130,6 +130,7 @@ int ce_tune_load(ce_cfg *c, const ce_rec rec[CE_STORE_NPAGES], void (*board)(ce_
 typedef struct ce_tune_src {
     const ce_tune *t;
     const unsigned char *p3;
+    int empty3;                      /* p3 is 0 and page 3 is saved as the shortest record (an empty script) */
     ce_store_src src;
 } ce_tune_src;
 void ce_tune_src_init(ce_tune_src *s, const ce_tune *t, const unsigned char *p3);

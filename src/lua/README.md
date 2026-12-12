@@ -65,7 +65,7 @@ always-on hook (checks the clock every 100 instructions) and the timer mode in
 does the job).
 
 Messages (`print()`, script errors, tick-rate and filter messages, burnconfig not supported)
-go to `ce_lua_eng.log` if set and always into `log_ring` (the last four lines, `log_n`
+go to `ce_lua_eng.log` if set and always into `log_ring` (the last four lines, 63 characters each, `log_n`
 counts them); the firmware has no console, so a debugger or a channel reads that. On the
 firmware the burnconfig message therefore only lands in `log_ring`.
 

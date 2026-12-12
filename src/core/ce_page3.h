@@ -18,6 +18,8 @@ P_BEGIN_DECLS
 typedef struct ce_p3 {
     ce_store2_index idx;       /* where the records are (rebuilt by the platform after a save) */
     char *edit;               /* the page being edited: the big buffer, or NULL */
+    int cleared;              /* no edit, but the page was reset to its default: reads give zeros, a burn
+                                 stores an empty script; no buffer is held for it */
 } ce_p3;
 
 void ce_p3_init(ce_p3 *p);
@@ -32,8 +34,9 @@ void ce_p3_read(const ce_p3 *p, size_t off, unsigned char *out, size_t n);
 const char *ce_p3_text(const ce_p3 *p, size_t *len);
 
 /* A factory reset or a preset: the script page back to rusEFI's default (luaConfigPageSetDefaults, an
-   empty script), as the edit that a burn then stores. CE_TS_OK, or CE_TS_BUSY when the big buffer is
-   another user's. */
+   empty script). Nothing is held: a page that is already empty (no record, or all zeros) is left alone,
+   else it is marked cleared (reads give zeros, ce_p3_text no script, the next burn stores an empty
+   record, the next write starts from zeros); an open edit is zeroed. Always CE_TS_OK. */
 int ce_p3_defaults(ce_p3 *p);
 
 /* CE_TS_OK, or CE_TS_BUSY when the big buffer is another user's */

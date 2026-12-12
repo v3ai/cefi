@@ -680,6 +680,59 @@ static void t_page3(void)
     EQ(ce_bigbuf_owner(), CE_BB_LUA_EDIT);
     EQ(ce_p3_burn(&p3, &t, p3_save, 0), 1);
     EQ(ce_bigbuf_owner(), CE_BB_NONE);
+    /* a preset's defaults (ce_p3_defaults): the buffer is never held for them */
+    {
+        const char *txs;
+        size_t tl = 99;
+
+        txs = ce_p3_text(&p3, &tl);                      /* a stored script */
+        CHECK(txs != 0 && tl > 0);
+        CHECK(ce_bigbuf_take(CE_BB_SCOPE) != 0);         /* the buffer is another user's */
+        EQ(ce_p3_defaults(&p3), CE_TS_OK);
+        EQ(ce_p3_defaults(&p3), CE_TS_OK);               /* a second preset before a burn */
+        EQ(ce_bigbuf_owner(), CE_BB_SCOPE);
+        ce_bigbuf_give(CE_BB_SCOPE);
+        EQ(p3.edit == 0, 1);
+        ce_p3_read(&p3, 0, b, sizeof(b));
+        for (i = 0; i < sizeof(b); i++)
+            CHECK(b[i] == 0);
+        txs = ce_p3_text(&p3, &tl);
+        CHECK(txs == 0 && tl == 0);
+        CHECK(ce_bigbuf_take(CE_BB_SCOPE) != 0);         /* a write needs the buffer: busy, still cleared */
+        EQ(ce_p3_write(&p3, 0, txt, 1), CE_TS_BUSY);
+        ce_bigbuf_give(CE_BB_SCOPE);
+        EQ(ce_p3_burn(&p3, &t, p3_save, 0), 1);          /* stores an empty record */
+        EQ(ce_bigbuf_owner(), CE_BB_NONE);
+        EQ(p3.cleared, 0);
+        ce_p3_read(&p3, 0, b, sizeof(b));
+        for (i = 0; i < sizeof(b); i++)
+            CHECK(b[i] == 0);
+        txs = ce_p3_text(&p3, &tl);
+        CHECK(tl == 0);
+        /* empty or absent: left alone (no record, then the empty one just stored) */
+        EQ(ce_p3_defaults(&p3), CE_TS_OK);
+        EQ(p3.cleared, 0);
+        blank();
+        ce_store2_index_build(&map, &p3.idx);
+        EQ(ce_p3_defaults(&p3), CE_TS_OK);
+        EQ(p3.cleared, 0);
+        EQ(ce_bigbuf_owner(), CE_BB_NONE);
+        /* an open edit is zeroed in place; the next write after a clear starts from zeros */
+        EQ(ce_p3_write(&p3, 0, txt, sizeof(txt)), CE_TS_OK);
+        EQ(ce_p3_defaults(&p3), CE_TS_OK);
+        txs = ce_p3_text(&p3, &tl);
+        CHECK(txs != 0 && tl == 0);
+        EQ(ce_p3_burn(&p3, &t, p3_save, 0), 1);
+        EQ(save(2, 3), 1);
+        ce_store2_index_build(&map, &p3.idx);
+        EQ(ce_p3_defaults(&p3), CE_TS_OK);
+        EQ(p3.cleared, 1);
+        EQ(ce_p3_write(&p3, 4, txt, 1), CE_TS_OK);
+        ce_p3_read(&p3, 0, b, 8);
+        CHECK(b[0] == 0 && b[3] == 0 && b[4] == txt[0] && b[5] == 0);
+        EQ(p3.cleared, 0);
+        EQ(ce_p3_burn(&p3, &t, p3_save, 0), 1);
+    }
 }
 
 

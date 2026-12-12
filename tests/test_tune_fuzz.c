@@ -24,6 +24,7 @@
 #include "ce_p2_sens.h"
 #ifdef CE_LUA
 #include "ce_lua.h"
+#include "ce_lua_eng.h"
 #endif
 
 #ifndef FUZZ_TUNES
@@ -83,6 +84,50 @@ static p_u32 fz_lua_run(const ce_cfg *c)
     fz_lua.stop_t_us = 0;
     acc += (p_u32)ce_lua_stop_window(&fz_lua);
     ce_lua_stop(&fz_lua);
+    return acc;
+}
+/* The engine glue: aux digital inputs through luaDigitalInputPins, getCalibration / setCalibration
+   of a random tune field through ce_tune, the channels (publish_stat), and ce_lua_eng_apply onto the
+   targets. Run on a copy of the tune and of the engine so that the fuzz that follows is unchanged. */
+static ce_cfg fz_gcfg;
+static ce_tune fz_gtune;
+static ce_engine fz_geng;
+static ce_lua_eng fz_gl;
+
+static p_u32 fz_lua_eng_run(const ce_cfg *c, const ce_engine *e, p_u32 seed)
+{
+    ce_lua_region r;
+    char script[900];
+    const ce_field *fl = &ce_cfg_fields[seed % (p_u32)ce_cfg_nfields];
+    char nm[80];
+    p_u32 acc = 0;
+    int i;
+
+    memcpy(&fz_gcfg, c, sizeof fz_gcfg);
+    memcpy(&fz_geng, e, sizeof fz_geng);
+    fz_geng.rpm = 0;                                  /* a start waits for rpm 0 (ce_lua_eng_poll) */
+    ce_tune_init(&fz_gtune, &fz_gcfg);
+    r.p = fz_heap.b;
+    r.n = sizeof fz_heap.b;
+    ce_lua_eng_init(&fz_gl, &fz_geng, &fz_gtune, &r, 1, 0);
+    if (fl->rows != 0)
+        sprintf(nm, "%s[%d]", fl->name, (int)(seed >> 8) % fl->rows);
+    else
+        sprintf(nm, "%s", fl->name);
+    sprintf(script,
+        "setTickRate(200) local n = 0 "
+        "function onTick() for i = 0, 7 do if getAuxDigital(i) then n = n + 1 end end "
+        "local v = getCalibration('%s') if v then setCalibration('%s', v * 1.5 + 1, true) end "
+        "setCalibration('%s', 1e9) setCalibration('%s', -1e9) setCalibration('%s', 0 / 0) "
+        "setFuelMult(1e9) setTimingAdd(-1e9) setFuelAdd(0 / 0) end", nm, nm, nm, nm, nm);
+    fz_gl.rt.opt.script = script;
+    ce_lua_reset(&fz_gl.rt);
+    for (i = 0; i < 6; i++) {
+        ce_lua_eng_apply(&fz_gl);
+        ce_lua_eng_poll(&fz_gl, (p_u32)i * 5000u, (p_u32)i * 5u);
+        acc += fz_gl.stat.invocations + fz_gl.stat.state + fz_gl.stat.tx_dropped;
+    }
+    ce_lua_stop(&fz_gl.rt);
     return acc;
 }
 #endif
@@ -172,7 +217,7 @@ void test_tune_fuzz(void)
             (void)ce_engine_stall(&fz_eng, (p_u32)FUZZ_MS * 1000u + 2000000u);
 #ifdef CE_LUA
         {
-            p_u32 lr = fz_lua_run(&fz_cfg);
+            p_u32 lr = fz_lua_run(&fz_cfg) + fz_lua_eng_run(&fz_cfg, &fz_eng, seed);
 
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(lr);

@@ -35,7 +35,7 @@ typedef struct ce_lua_eng {
     const ce_cfg *cfg;               /* tune->c, read in place */
     ce_lua_stat stat;                /* the output channels' view of the runtime (ce_engine.lua points here) */
     p_u32 now_us, ms;
-    char log_ring[4][100];           /* the last script messages (print(), errors), newest last */
+    char log_ring[4][64];          /* the last script messages (print(), errors), newest last */
     unsigned long log_n;             /* messages in all */
     p_u32 (*clock_us)(void);         /* real clock, see ce_lua_eng_init */
     /* sensors made by scripts (Sensor.new) */

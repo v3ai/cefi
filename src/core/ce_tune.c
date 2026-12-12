@@ -765,7 +765,7 @@ static size_t src_len(void *ctx, int id)
     if (id == CE_PG_SECOND)
         return (size_t)CE_P4_RECORD_SIZE;          /* whole: the revision stamps end it */
     if (id == CE_PG_LUA)
-        return s->p3 != 0 ? ce_store_trim(s->p3, (size_t)CE_PAGE3_SIZE) : 0u;
+        return s->p3 != 0 ? ce_store_trim(s->p3, (size_t)CE_PAGE3_SIZE) : (s->empty3 ? 4u : 0u);
     return 0u;                                     /* the LTFT trims are not the tune's (the firmware saves them) */
 }
 
@@ -785,6 +785,7 @@ void ce_tune_src_init(ce_tune_src *s, const ce_tune *t, const unsigned char *p3)
 {
     s->t = t;
     s->p3 = p3;
+    s->empty3 = 0;
     s->src.ctx = s;
     s->src.len = src_len;
     s->src.read = src_read;

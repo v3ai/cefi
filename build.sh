@@ -232,6 +232,13 @@ firmware() {
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
         -Isrc/core -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS -c $PLAT/*.c
     mv ./*.o "$FW"/
+    # No libm in the core, the Lua runtime or the platform (docs/UNIVERSAL_C.md): only the interpreter's
+    # own objects (the Lua math library, $FW/lua) may use it, which is why -lm is on the link line.
+    lm=$(${CROSS}nm "$FW"/*.o | awk '$1 == "U" && $2 ~ /^(sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|pow|exp|exp2|expm1|log|log2|log10|log1p|sqrt|cbrt|floor|ceil|round|trunc|fmod|fabs|hypot|ldexp|frexp|modf|__errno)f?$/ { print $2 }' | sort -u | tr '\n' ' ')
+    if [ -n "$lm" ]; then
+        echo "build.sh: libm in the core, the runtime or the platform: $lm" >&2
+        exit 1
+    fi
     wbo_image
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/wbo_image.c" -o "$FW/wbo_image.o"
     # shellcheck disable=SC2086
