@@ -26,6 +26,10 @@
  *   - keeps H->heater_control current (rusEFI: engine->engineState.heaterControlEnabled);
  *   - calls ce_rcan_request() only while CAN write is enabled (rusEFI gates CanWrite's
  *     PeriodicTask by canWriteEnabled; cefi also returns 0 when cfg->can_write is 0);
+ *   - calls ce_sensors_start() BEFORE ce_rcan_start() (the flag checks need the sensor config;
+ *     with H->S set and no config yet ce_rcan_start() refuses an enable_aem_x);
+ *   - uses ONE tune field (consumeObdSensors) for ce_rcan_cfg.consume_obd and ce_scfg.consume_obd;
+ *     ce_rcan_start() refuses (-1) when they differ;
  *   - uses ONE tune field for enableAemXSeries: ce_rcan_cfg.enable_aem_x and
  *     ce_scfg.can_wideband must be equal, ce_rcan_start() refuses (-1) when they differ.
  * ce_rcan_rx() and the readers are meant for the CAN receive context; ce_rcan_time()

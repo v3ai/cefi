@@ -161,7 +161,7 @@ void ce_rcan_sens_init(ce_rcan_sens *c, p_u32 eid, int offset, int kind, p_u32 s
 static void obd_decode(ce_rcan_l *l, ce_rcan *H, const ce_can_frame *f, p_u32 now_us)
 {
     ce_rcan_obd *c = (ce_rcan_obd *)l;
-    int iv;
+    long iv;
 
     if (f->d[2] != c->pid)
         return;
@@ -172,9 +172,9 @@ static void obd_decode(ce_rcan_l *l, ce_rcan *H, const ce_can_frame *f, p_u32 no
         return;
     }
     if (c->size == 2)
-        iv = f->d[3] * 256 + f->d[4];
+        iv = (long)f->d[3] * 256L + (long)f->d[4];   /* cefi: long, int may be 16 bits */
     else
-        iv = f->d[3];
+        iv = (long)f->d[3];
     /* cefi: single precision; rusEFI computes 1.0 * iValue / Scale - Offset in double (the
        same value for every byte the three OBD sensors can carry, see tests) */
     ce_sens_set_valid(&c->s, (float)iv / c->scale - (float)c->offset, now_us);
@@ -277,7 +277,7 @@ void ce_rcan_wbo_refresh(ce_rcan *H, ce_rcan_wbo *w, p_u32 now_us)
 {
     ce_wbo_state *st = &w->st;
     int type = wbo_type(H, w);
-    p_u32 d;
+    p_u32 d, seen;
 
     /* Report ECU to WBO allow state */
     st->allowed = (p_u8)wbo_heater_allowed(H, w);
@@ -286,9 +286,14 @@ void ce_rcan_wbo_refresh(ce_rcan *H, ce_rcan_wbo *w, p_u32 now_us)
        frame stamped after 'now' (the receive context is ahead of the caller's clock sample)
        gives a difference above half the range and is fresh, and the silent state latches
        (heard cleared) so the 2^32 us wrap cannot make a stale frame look fresh again. */
-    d = ce_time_since(now_us, w->last_us);
-    if (w->heard && d > WBO_TIMEOUT_US && d < 0x80000000u)
-        w->heard = 0;
+    seen = w->last_us;
+    d = ce_time_since(now_us, seen);
+    if (w->heard && d > WBO_TIMEOUT_US && d < 0x80000000u) {
+        /* the receive context may store a fresh frame meanwhile: clear the latch only if the
+           stamp is still the one d was computed from (a one-instant window is left) */
+        if (w->last_us == seen)
+            w->heard = 0;
+    }
     if (!w->heard) {
         st->can_silent = 1;
         st->is_valid = 0;
@@ -593,8 +598,13 @@ int ce_rcan_start(ce_rcan *H, const ce_rcan_cfg *cfg)
     int i, rc = 0;
 
     H->cfg = cfg;
+    /* cefi: one tune field (consumeObdSensors) feeds both structs; they must agree */
+    if (H->S && H->S->cfg && (cfg->consume_obd != 0) != (H->S->cfg->consume_obd != 0)) {
+        wbo_error(H, "consume_obd and the sensor config differ.");
+        return -1;
+    }
     /* initLambda: registerCanSensor(aem1), (aem2) */
-    if (H->S && H->S->cfg && (cfg->enable_aem_x != 0) != (H->S->cfg->can_wideband != 0)) {
+    if (H->S && (!H->S->cfg || (cfg->enable_aem_x != 0) != (H->S->cfg->can_wideband != 0))) {
         /* cefi: rusEFI has one setting (enableAemXSeries); the two flags must agree or the
            analog and the CAN Lambda would both be registered */
         wbo_error(H, "enable_aem_x and can_wideband differ.");
