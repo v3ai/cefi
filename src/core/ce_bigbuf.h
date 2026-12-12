@@ -60,8 +60,10 @@ ce_bigbuf *ce_bigbuf_take(int user);   /* NULL if another user holds it */
 void ce_bigbuf_give(int user);         /* no effect unless `user` holds it */
 int  ce_bigbuf_owner(void);            /* CE_BB_NONE when free */
 void ce_bigbuf_set_stop(void (*stop)(int owner));
-ce_bigbuf *ce_bigbuf_steal(int user);  /* stops a logger or scope that holds it; NULL if the holder
-                                          cannot be stopped */
+/* Stops a logger or scope that holds it (the stop function must give the buffer back with
+   ce_bigbuf_give); NULL if the holder cannot be stopped or does not let go yet (a reader of
+   its buffer is still out), and then nothing changes hands: try again later. */
+ce_bigbuf *ce_bigbuf_steal(int user);
 
 P_END_DECLS
 

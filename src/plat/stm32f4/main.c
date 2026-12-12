@@ -118,6 +118,29 @@ static void ts_exec(void *ctx, char *line)
     ce_con_exec(&con, line);
 }
 
+/* The big buffer's stop function (ce_bigbuf_steal): the trigger check, run with the engine
+   stopped, needs the buffer and may take it from the tooth / composite logger (TunerStudio's
+   or the SD writer's). The logger is stopped and, once the buffer is free again, started again
+   in the same mode (tl_resume, main loop): a log open while a trigger setting is edited goes on
+   afterwards. A buffer a reader still holds (the SD writer between passes) keeps the memory
+   until it is returned: the steal then fails and the check is asked again. (The scope is not
+   wired in the firmware.) */
+static int tl_resume;                  /* 1 + the mode to start again, 0 none */
+
+static void bb_stop(int owner)
+{
+    if ((owner == CE_BB_TOOTH || owner == CE_BB_COMPOSITE) && ce_tlog_disable(&tlog, tlog.mode))
+        tl_resume = 1 + tlog.mode;
+}
+
+static void tl_resume_service(void)
+{
+    if (tl_resume && ce_bigbuf_owner() == CE_BB_NONE && !tlog.release) {
+        (void)ce_tlog_enable(&tlog, tl_resume - 1);
+        tl_resume = 0;
+    }
+}
+
 /* console commands: "tooth_logger 0|1|2" (off, composite, primary tooth),
    "engineSnifferRpmThreshold N", "sd_rate N" (sdCardLogFrequency), "uptime" */
 static int cmd_tooth(ce_con *c, int argc, char **argv)
@@ -128,6 +151,7 @@ static int cmd_tooth(ce_con *c, int argc, char **argv)
     (void)argc;
     if (!ok || v < 0 || v > 2)
         return -1;
+    tl_resume = 0;                      /* an explicit command wins over a pending restart of the log */
     if (v == 0)
         ce_tlog_disable(&tlog, tlog.mode);
     else
@@ -550,6 +574,7 @@ static void tick_1ms(void)
     hw_drivers(eng.drivers);
     hw_knock_poll();
     tune_service(ms_now);
+    tl_resume_service();
     ce_ts_tick(&ts, ms_now);
     if (can_up && cfg.can_on)
         can_service();
@@ -592,6 +617,7 @@ int main(void)
     tlog.unlock = tl_unlock;
     tlog.sample = ce_tlog_engine_sample;
     tlog.sctx = &eng;
+    ce_bigbuf_set_stop(bb_stop);
     memset(&eng, 0, sizeof(eng));       /* in the CCM (above): the start-up code does not clear it */
     hse = hw_clock_init();
     hw_init();

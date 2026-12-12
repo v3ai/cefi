@@ -357,9 +357,12 @@ static void t_cut(int fill_first)
 }
 
 static int stopped_owner;
+static int stop_gives = 1;   /* the stop function lets go of the buffer */
 static void on_stop(int owner)
 {
     stopped_owner = owner;
+    if (stop_gives)
+        ce_bigbuf_give(owner);
 }
 
 /* the big buffer: one owner at a time, a logger can be stopped for the trigger check, the script
@@ -382,6 +385,10 @@ static void t_bigbuf(void)
     EQ(ce_bigbuf_owner(), CE_BB_TOOTH);
     CHECK(ce_bigbuf_steal(CE_BB_TRIGCHECK) == 0);       /* no stop function yet */
     ce_bigbuf_set_stop(on_stop);
+    stop_gives = 0;                                     /* a holder that cannot let go: nothing moves */
+    CHECK(ce_bigbuf_steal(CE_BB_TRIGCHECK) == 0);
+    EQ(ce_bigbuf_owner(), CE_BB_TOOTH);
+    stop_gives = 1;
     CHECK(ce_bigbuf_steal(CE_BB_TRIGCHECK) == b);
     EQ(stopped_owner, CE_BB_TOOTH);
     EQ(ce_bigbuf_owner(), CE_BB_TRIGCHECK);
@@ -475,6 +482,72 @@ static void t_restart_busy(void)
     CHECK(t.ok_ver == v0 + 1);
     EQ(t.bad, 0);
     EQ(ce_bigbuf_owner(), CE_BB_NONE);
+}
+
+/* the firmware's stop function: the tooth logger lets go of the big buffer */
+static ce_tlog rtl;
+static void rtl_stop(int owner)
+{
+    if (owner == CE_BB_TOOTH || owner == CE_BB_COMPOSITE)
+        (void)ce_tlog_disable(&rtl, rtl.mode);
+}
+
+/* a tooth logger is open (TunerStudio's, or the SD writer's) while a trigger setting is edited:
+   with the engine stopped the edit still applies and the burn check passes; a reader holding a
+   buffer keeps the memory until it returns it */
+static void t_logger_restart(void)
+{
+    static ce_cfg c;
+    static ce_tune t;
+    p_u32 ms = 1000;
+    int f = ce_tune_find("trig_rf_teeth"), i, restarts = 0;
+    ce_tl_buf *held;
+
+    ce_cfg_defaults(&c);
+    c.trigger_type = CE_TRIG_RUSEFI;
+    c.trig_rusefi = CE_TT_TOOTHED_WHEEL;
+    c.trig_rf_cam = 0;
+    c.trig_rf_teeth = 36;
+    c.trig_rf_skip = 1;
+    c.cylinders = 4;
+    EQ(ce_cfg_check(&c) == 0, 1);
+    ce_tune_init(&t, &c);
+    ce_tlog_init(&rtl);
+    ce_bigbuf_set_stop(rtl_stop);
+    EQ(ce_tlog_enable(&rtl, CE_TLM_FULL), 1);
+    EQ(ce_bigbuf_owner(), CE_BB_COMPOSITE);
+    EQ(ce_tune_set(&t, f, 0, 50.0f, ms), CE_TUNE_HELD);
+    for (i = 0; i < 6 && restarts == 0; i++, ms += 2)
+        restarts += ce_tune_tick(&t, ms, 1) == CE_TUNE_RESTART;
+    EQ(restarts, 1);
+    EQ(c.trig_rf_teeth, 50);
+    EQ(ce_tlog_is_enabled(&rtl), 0);                    /* the logger was stopped for the check */
+    EQ(ce_bigbuf_owner(), CE_BB_NONE);
+    EQ(ce_tune_burn_check(&t) == 0, 1);
+
+    /* a consumer still holds a buffer (the SD writer between passes): the memory is not reused */
+    EQ(ce_tlog_enable(&rtl, CE_TLM_FULL), 1);
+    ce_tlog_tdc(&rtl, 2000u);
+    ce_tlog_tdc(&rtl, 2100u);
+    held = ce_tlog_flush(&rtl);
+    CHECK(held != 0);
+    EQ(ce_tune_set(&t, f, 0, 44.0f, ms), CE_TUNE_HELD);
+    restarts = 0;
+    for (i = 0; i < 20; i++, ms += 2)
+        restarts += ce_tune_tick(&t, ms, 1) == CE_TUNE_RESTART;
+    EQ(restarts, 0);
+    EQ(c.trig_rf_teeth, 50);
+    EQ(ce_bigbuf_owner(), CE_BB_COMPOSITE);             /* still the logger's: the reader keeps its data */
+    CHECK(held->n >= 1u);
+    ce_tlog_return(&rtl, held);                         /* the last return gives the memory back */
+    EQ(ce_bigbuf_owner(), CE_BB_NONE);
+    for (i = 0; i < 6 && restarts == 0; i++, ms += 2)
+        restarts += ce_tune_tick(&t, ms, 1) == CE_TUNE_RESTART;
+    EQ(restarts, 1);
+    EQ(c.trig_rf_teeth, 44);
+    EQ(ce_tune_burn_check(&t) == 0, 1);
+    ce_bigbuf_set_stop(0);
+    ce_tlog_init(&rtl);
 }
 
 /* the trigger check remembers two argument sets: the running one stays in while another comes
@@ -936,6 +1009,7 @@ void test_store2(void)
 {
     t_bigbuf();                  /* first: it leaves 36 and 60 in the trigger check's memory */
     t_restart_busy();
+    t_logger_restart();
     t_trig_cache();
     t_sector_pick();
     t_page3();

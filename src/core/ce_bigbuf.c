@@ -48,7 +48,10 @@ ce_bigbuf *ce_bigbuf_steal(int user)
         if (o == CE_BB_LUA_EDIT || o == CE_BB_TRIGCHECK || bb_stop == 0)
             return 0;
         bb_stop(o);                    /* the logger / scope lets go */
-        bb_owner = CE_BB_NONE;
+        if (bb_owner != CE_BB_NONE)    /* it could not let go (a consumer still reads its
+                                          buffer: the last return gives it back): never reuse
+                                          memory somebody reads; the caller asks again */
+            return 0;
     }
     return ce_bigbuf_take(user);
 }
