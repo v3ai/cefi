@@ -115,6 +115,7 @@ int main(void)
     static char reply[64];
     static uint8_t out[sizeof(reply) + 1];
     size_t outn = 0;
+    int sending = 0;
     int hse;
 
     hse = hw_clock_init();
@@ -139,8 +140,14 @@ int main(void)
             continue;
         usb_poll();
         if (outn) {                                             /* the last reply goes out first */
-            if (usb_tx(out, outn) || !usb_configured())
+            if (sending) {                                      /* usb_tx reads `out` in place until idle */
+                if (usb_tx_idle() || !usb_configured())
+                    outn = 0, sending = 0;
+            } else if (usb_tx(out, outn)) {
+                sending = 1;
+            } else if (!usb_configured()) {
                 outn = 0;
+            }
             continue;
         }
         n = usb_rx_peek(&p);

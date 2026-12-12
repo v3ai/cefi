@@ -352,11 +352,15 @@ curves about 2 KB, the Lua script 8000 bytes.
   unassigned: the other cams' VVT positions, `vvtCamCounter`, the MAP cam's counters, the `vvtChannel` and
   `triggerScopeReady` bits); the logic analyzer's `debugFloatField` / `debugIntField` channels (32 bytes) do not fit and wait
   for the channel block re-plan. The transmit buffers (TunerStudio and USB) are 2048 bytes now (a composite logger buffer is
-  one reply): +1896 of SRAM, measured, so `sa_och` falls from 2048 to 152.
+  one reply): +1896 of SRAM, measured, so `sa_och` falls from 2048 to 152. Review fix: the USB driver no longer has a
+  transmit buffer of its own: `usb_tx` sends from `ce_ts.tx` in place (`ts.txn` stays set until `usb_tx_idle()`), which
+  gives the 2048 bytes back (the transmit-buffer lever; no plan lever L1-L7 was needed).
   Measured (`./build.sh fw`, miata-ecus): text 340928, data 12, bss 71624; `cfg` 10420 and `eng` 21336 (the engine
   carries the trigger emulator's self-stimulation, the MAP cam's counters, the noise filter and the kick-start state);
   Lua heap with every branch merged **SRAM 50280 + CCM 5176 = 55456, +160** over `CE_LUA_HEAP_MIN` 55296 (step 5: +368; tslog
-  cost 40, trigio 80, twostroke 24, enginetests 64). `sa_tslog` is deleted; `sa_trigio` (592 + 5076) stays until the
+  cost 40, trigio 80, twostroke 24, enginetests 64), then with the shared transmit buffer (review fix, `./build.sh fw`: text
+  341184, data 12, bss 69588) **SRAM 52312 + CCM 5176 = 57488, +2192**, above the amendment's +332: the 2048 bytes of the USB
+  buffer are back in the heap, and the och / caches estimates of steps 7 - 11 (152 + 3000) come out of that. `sa_tslog` is deleted; `sa_trigio` (592 + 5076) stays until the
   emulator, the scope, the analyzer and the sniffer are linked by the platform.
   Behaviour changes: the key-on prime follows rusEFI (due `primingDelay` 0.5 s + 100 ms after key-on, none without a coolant
   reading, in flood clear, under a fuel cut or while the engine turns; it was drv_delay + 50 ms and ignored those); an unknown

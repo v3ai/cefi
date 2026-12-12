@@ -847,8 +847,8 @@ const char *ce_cfg_check_tsk(const ce_cfg *c, const ce_tsk_cfg *tsk)
         ce_bigbuf *bb = ce_bigbuf_take(CE_BB_TRIGCHECK);
 
         ce_tcam_cfg_tune(&k, c);
-        m = ce_trigrf_check_tsk(c->trig_rusefi, c->trig_rf_cam, c->trig_rf_teeth,
-                                c->trig_rf_skip, c->cylinders, &k, tsk, bb != 0 ? &bb->chk : 0);
+        m = ce_trigrf_check_gaps(c->trig_rusefi, c->trig_rf_cam, c->trig_rf_teeth,
+                                 c->trig_rf_skip, c->cylinders, &k, tsk, c, bb != 0 ? &bb->chk : 0);
         if (!held)
             ce_bigbuf_give(CE_BB_TRIGCHECK);
         if (m)

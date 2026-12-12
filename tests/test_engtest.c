@@ -17,6 +17,7 @@
 #include "ce_prime.h"
 #include "ce_fmath.h"
 #include "ce_tdec.h"
+#include "ce_bigbuf.h"
 
 /* ------------------------------------------------ test_trigger_noiseless.cpp */
 
@@ -1017,6 +1018,8 @@ typedef struct pr {
     p_u16 adc[CE_NAN];
     p_u32 ms;
     int published;
+    p_u32 pend_us;                           /* the width and the injectors of the last prime handed over */
+    unsigned pend_mask;
 } pr;
 
 static pr PR;
@@ -1051,8 +1054,11 @@ static void pr_run(pr *x, p_u32 rpm, p_u32 ms)
         if (rpm)
             x->e.trig.teeth++;
         ce_engine_slow(&x->e, x->ms, x->ms * 1000u + 7u, x->adc);
-        if (x->e.bench.pending)
+        if (x->e.bench.pending) {
             x->published++;                 /* the prime pulse is handed to the interrupt side */
+            x->pend_us = x->e.bench.pend_us;
+            x->pend_mask = x->e.bench.pend_mask;
+        }
         (void)ce_engine_publish(&x->e, x->ms * 1000u + 7u);
         x->e.q.n = 0;
         x->ms += 10u;
@@ -1125,7 +1131,29 @@ static void test_priming(void)
     pr_start(x);
     pr_run(x, 0u, 700u);
     EQ(x->published, 1);
+    /* the pulse is the curve's 10 ms plus the injector's dead time, on every injector (rusEFI
+       schedules each cylinder's injection for the duration; the assert there is that it fires) */
+    EQ((int)x->pend_us, 10000 + (int)x->e.next.dead_us);
+    EQ(x->pend_mask, 0x0Fu);
     t_mix_u32((p_u32)x->published);
+
+    /* the key goes off before the prime is due: the delay starts again at the next key-on (rusEFI
+       onIgnitionStateChanged(true) schedules the prime at every key-on): the prime is due
+       primingDelay + 100 ms after the second one, not after the first */
+    pr_start(x);
+    x->c.ign_sense = 1;
+    pr_run(x, 0u, 300u);
+    CHECK(x->e.key_on);
+    x->adc[CE_AN_VIGN] = 0;
+    pr_run(x, 0u, 200u);
+    CHECK(!x->e.key_on);
+    x->adc[CE_AN_VIGN] = vcounts(14000, 5853);
+    pr_run(x, 0u, 200u);                    /* the second key-on at about 530 ms; 700 ms in all */
+    CHECK(x->e.key_on);
+    EQ(x->published, 0);                    /* the first key-on's 600 ms have passed: no prime */
+    EQ(x->e.primed, 0);
+    pr_run(x, 0u, 600u);                    /* 1300 ms: due at about 1130 */
+    EQ(x->published, 1);
 }
 
 /* the tune's settings reach the engine when it starts: the noiseless decoder, kick-start cranking and
@@ -1182,6 +1210,40 @@ static void test_tune_wiring(void)
     (void)ce_engine_edge(&e, 0, 1, now + 200000UL);   /* the engine's own hook takes the edge too */
     (void)ce_engine_stall(&e, now + 5000000UL);
     CHECK(!e.kick.pending);
+
+    /* the trigger check knows the override: gaps no tooth has make the shape unsyncable, and the
+       tune is refused rather than starting with the decoder silently off */
+    ce_bigbuf_give(CE_BB_TOOTH);               /* the check builds the shape in the big buffer: nobody else has it */
+    ce_bigbuf_give(CE_BB_COMPOSITE);
+    ce_bigbuf_give(CE_BB_SCOPE);
+    EQ(ce_bigbuf_owner(), CE_BB_NONE);
+    ce_cfg_defaults(&c);
+    c.trigger_type = CE_TRIG_RUSEFI;
+    c.trig_rusefi = (p_u8)CE_TT_TOOTHED_WHEEL_60_2;
+    c.cylinders = 4;
+    CHECK(ce_cfg_check(&c) == 0);
+    CE_SETB(&c, overrideTriggerGaps, 1);
+    c.gapTrackingLengthOverride = 1;
+    c.triggerGapOverrideFrom[0] = 20.0f;
+    c.triggerGapOverrideTo[0] = 21.0f;
+    CHECK(ce_cfg_check(&c) != 0);
+    CHECK(ce_cfg_check(&c) != ce_trigrf_busy);
+    ce_engine_init(&e, &c);
+    CHECK(!e.trig.rf.ok);                      /* what the check just saved the tuner from */
+    {                                          /* the shape's own gap window, written as an override: still syncs */
+        static ce_tw w;
+
+        ce_tw_reset(&w);
+        ce_tws_init(&w, CE_TT_TOOTHED_WHEEL_60_2, CE_OM_CRANK, 0, 0);
+        c.gapTrackingLengthOverride = (p_s8)w.gap_len;
+        for (i = 0; i < w.gap_len; i++) {
+            c.triggerGapOverrideFrom[i] = w.ratio_from[i];
+            c.triggerGapOverrideTo[i] = w.ratio_to[i];
+        }
+    }
+    CHECK(ce_cfg_check(&c) == 0);
+    CE_SETB(&c, overrideTriggerGaps, 0);
+    CHECK(ce_cfg_check(&c) == 0);
 }
 
 void test_engtest(void)

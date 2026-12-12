@@ -1579,7 +1579,7 @@ static void test_tlog_idle(void)
 {
     static ce_tlog t;
     ce_tl_buf *b;
-    p_u32 now = 1000u;
+    p_u32 now = 3000000000u;                        /* the 32-bit clock wraps during the silence */
     unsigned k;
 
     ce_tlog_init(&t);
@@ -1594,7 +1594,7 @@ static void test_tlog_idle(void)
         now += 600000000u;
         ce_tlog_slow(&t, tcf(30000u), 0u, now);
     }
-    EQ(now, 2400002000u);                           /* past 2^31 */
+    EQ(now, 1105033704u);                           /* 5400001000 us: past 2^32 */
     for (k = 0; k < 20u; k++) {
         ce_tlog_primary(&t, now, k % 2u);           /* alternate: rising edges only are logged */
         now += 100u;
@@ -1611,7 +1611,7 @@ static void test_tlog_idle(void)
     EQ(ent_ts(b, 0), 0u);                           /* the first rising edge (k = 1) starts the buffer */
     EQ(ent_ts(b, 1), 200u);
     EQ(ent_ts(b, 9), 1800u);
-    EQ(b->start, (p_u64)2400002000u + 100u);
+    EQ(b->start, (p_u64)5400001100u);               /* the 64-bit time kept its epoch over the wrap */
 }
 
 static void test_tlog_out(void)

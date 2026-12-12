@@ -453,7 +453,8 @@ bench() {
 # and the CPU is inside main, not in the fault handler. QEMU forces the no-crystal path,
 # so USB and the commands cannot be tried, and it does not model GPIO or the timer
 # compare interrupt, so no edges can be seen: see docs/BENCH.md.
-# STIMBOOT_WAIT=seconds before the monitor dump (default 2; raise it on a loaded machine)
+# The monitor dump is taken after 2 s and, until the player state shows in it, again after 8 s and 20 s
+# (a new QEMU run each). STIMBOOT_WAIT=n means a single dump after n s (raise it on a loaded machine).
 stimboot() {
     find_cross
     command -v qemu-system-arm >/dev/null 2>&1 || { echo "stimboot: qemu-system-arm not found" >&2; exit 1; }

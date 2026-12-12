@@ -102,8 +102,9 @@ int ce_trig_rusefi_tsk(ce_trig *t, int type, int on_cam, int total, int skipped,
    field). The tune's settings, read in place: overrideTriggerGaps (bit), gapTrackingLengthOverride
    (int8_t, 0..18, 0 = none), triggerGapOverrideFrom / To (float[18], ratio 0..20; page 2, area
    misc). ce_trig_rusefi_gaps is ce_trig_rusefi_tsk with the override applied to the shape
-   before its sync point is searched (gc = the tune, 0 = no override); ce_trigrf_check does not
-   know the override. */
+   before its sync point is searched (gc = the tune, 0 = no override); ce_trigrf_check_gaps (what
+   ce_cfg_check calls) builds the same shape, the override included, and keeps it in its answer
+   cache's key; ce_trigrf_check and ce_trigrf_check_tsk know no override. */
 struct ce_cfg;
 void ce_trigrf_gap_override(ce_tw *s, const struct ce_cfg *c);
 int ce_trig_rusefi_gaps(ce_trig *t, int type, int on_cam, int total, int skipped,
@@ -161,6 +162,10 @@ extern const char ce_trigrf_busy[];   /* the "no scratch yet" answer, compared b
 const char *ce_trigrf_check_tsk(int type, int on_cam, int total, int skipped, int cylinders,
                                 const ce_tcam_cfg *cams, const ce_tsk_cfg *k,
                                 ce_trigchk_scratch *scr);
+/* the same with the tune's trigger gap override (gc, may be 0) applied */
+const char *ce_trigrf_check_gaps(int type, int on_cam, int total, int skipped, int cylinders,
+                                 const ce_tcam_cfg *cams, const ce_tsk_cfg *k,
+                                 const struct ce_cfg *gc, ce_trigchk_scratch *scr);
 
 /* The edges of a set-up rusEFI trigger over one engine cycle (720 degrees, 360 on a
    two-stroke), as the sensors would

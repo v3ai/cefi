@@ -11,6 +11,7 @@
 #include "ce_trigrf.h"
 #include "ce_trigtab.h"
 #include "ce_cfg.h"
+#include "ce_cfg_gen.h"
 #include "ce_tws_init.h"
 #include "ce_tt.h"
 #include "ce_fmath.h"
@@ -54,6 +55,11 @@ static int sync_edges(const ce_tw *s)
     }
     return n;
 }
+
+/* the arrays and the count of the gap override fit the shape's gap arrays (RAM_PLAN R3) */
+typedef char ce_gapovr_len_[(CE_HI_gapTrackingLengthOverride <= CE_TW_GAPS) ? 1 : -1];
+typedef char ce_gapovr_from_[(CE_N_triggerGapOverrideFrom == CE_TW_GAPS) ? 1 : -1];
+typedef char ce_gapovr_to_[(CE_N_triggerGapOverrideTo == CE_TW_GAPS) ? 1 : -1];
 
 /* rusEFI: TriggerCentral::applyTriggerGapOverride (only useful while troubleshooting a new
    trigger shape in the field), from the tune */
@@ -466,6 +472,7 @@ const char ce_trigrf_busy[] = "the trigger shape is checked when the big buffer 
 typedef struct chk_ent {
     int have, type, cam, total, skip, st, div, need2;
     p_u8 two_stroke, allow_no_sync;      /* the settings the shape was built with (ce_tsk_cfg) */
+    p_u32 gh;                            /* the gap override it was built with (0: none) */
     unsigned long age;
 } chk_ent;
 static chk_ent chk_c[2];
@@ -480,26 +487,56 @@ const char *ce_trigrf_check(int type, int on_cam, int total, int skipped, int cy
     return ce_trigrf_check_tsk(type, on_cam, total, skipped, cylinders, cams, &k, scr);
 }
 
+/* a key for the gap override of the tune (0 when it is off), so that the answer cache tells two
+   overrides apart: FNV-1a over the length and the ratios' bits */
+static p_u32 gap_key(const ce_cfg *gc)
+{
+    p_u32 h = 2166136261UL, w;
+    int i, n;
+
+    if (gc == 0 || !CE_B(gc, overrideTriggerGaps))
+        return 0;
+    n = gc->gapTrackingLengthOverride < 0 ? 0 :
+        (gc->gapTrackingLengthOverride > CE_TW_GAPS ? CE_TW_GAPS : (int)gc->gapTrackingLengthOverride);
+    h = (h ^ (p_u32)(n + 1)) * 16777619UL;
+    for (i = 0; i < n; i++) {
+        memcpy(&w, &gc->triggerGapOverrideFrom[i], sizeof(w));
+        h = (h ^ w) * 16777619UL;
+        memcpy(&w, &gc->triggerGapOverrideTo[i], sizeof(w));
+        h = (h ^ w) * 16777619UL;
+    }
+    return h != 0 ? h : 1u;
+}
+
 const char *ce_trigrf_check_tsk(int type, int on_cam, int total, int skipped, int cylinders,
                                 const ce_tcam_cfg *cams, const ce_tsk_cfg *k,
                                 ce_trigchk_scratch *scr)
+{
+    return ce_trigrf_check_gaps(type, on_cam, total, skipped, cylinders, cams, k, 0, scr);
+}
+
+const char *ce_trigrf_check_gaps(int type, int on_cam, int total, int skipped, int cylinders,
+                                 const ce_tcam_cfg *cams, const ce_tsk_cfg *k,
+                                 const ce_cfg *gc, ce_trigchk_scratch *scr)
 {
     int cam = ce_trigrf_has_cam(cams);
     int i, hit = -1;
     chk_ent *e;
     int chk_st, chk_div, chk_need2;
+    p_u32 gh = gap_key(gc);
 
     for (i = 0; i < 2; i++)
         if (chk_c[i].have && chk_c[i].type == type && chk_c[i].cam == on_cam &&
             chk_c[i].total == total && chk_c[i].skip == skipped &&
-            chk_c[i].two_stroke == k->two_stroke && chk_c[i].allow_no_sync == k->allow_no_sync)
+            chk_c[i].two_stroke == k->two_stroke && chk_c[i].allow_no_sync == k->allow_no_sync &&
+            chk_c[i].gh == gh)
             hit = i;
     if (hit < 0) {
         if (scr == 0)
             return ce_trigrf_busy;             /* new arguments and nowhere to build: later */
         hit = !chk_c[0].have ? 0 : (!chk_c[1].have ? 1 : (chk_c[0].age < chk_c[1].age ? 0 : 1));
         e = &chk_c[hit];
-        e->st = build(&scr->s, &scr->d, type, on_cam, total, skipped, k, 0);
+        e->st = build(&scr->s, &scr->d, type, on_cam, total, skipped, k, gh != 0 ? gc : 0);
         e->div = e->st == RF_OK ? ce_tw_length(&scr->s) / ce_tw_size(&scr->s) : 0;
         e->need2 = e->st == RF_OK && scr->s.need_second;
         e->type = type;
@@ -508,6 +545,7 @@ const char *ce_trigrf_check_tsk(int type, int on_cam, int total, int skipped, in
         e->skip = skipped;
         e->two_stroke = k->two_stroke;
         e->allow_no_sync = k->allow_no_sync;
+        e->gh = gh;
         e->have = 1;
     }
     chk_c[hit].age = ++chk_clock;
@@ -517,7 +555,7 @@ const char *ce_trigrf_check_tsk(int type, int on_cam, int total, int skipped, in
     if (chk_st == RF_TYPE)
         return "unknown rusEFI trigger type";
     if (chk_st == RF_SHAPE)
-        return "the rusEFI trigger shape cannot be decoded (TT_TOOTHED_WHEEL: check the tooth counts)";
+        return "the rusEFI trigger shape cannot be decoded (TT_TOOTHED_WHEEL: check the tooth counts; or the trigger gap override)";
     if (chk_st == RF_TWOSTROKE)
         return "this is a two-stroke trigger shape: set the two-stroke engine setting";
     if (chk_st == RF_FOURSHAPE)

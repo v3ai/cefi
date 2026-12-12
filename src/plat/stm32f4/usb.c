@@ -52,7 +52,8 @@ static uint8_t rxbuf[512];
 static size_t rx_n;
 static int rx_armed;
 
-static uint8_t txbuf[2048];       /* CE_TS_TXMAX: a composite logger buffer is one response */
+static const uint8_t *txp;        /* the response being sent: the caller's own buffer (no copy: a composite
+                                     logger buffer is one 2 KB response), kept until usb_tx_idle() */
 static size_t tx_len, tx_off;
 static int tx_busy, tx_zlp;
 
@@ -390,7 +391,7 @@ void usb_poll(void)
         OTG_DIEPTSIZ(1) = (1u << 19) | (uint32_t)n;
         OTG_DIEPCTL(1) |= EPENA | CNAK;
         if (n)
-            fifo_write(1, txbuf + tx_off, n);
+            fifo_write(1, txp + tx_off, n);
         tx_off += n;
         tx_zlp = (n == 64u && tx_off == tx_len);       /* a full last packet needs a ZLP */
         if (tx_off == tx_len && !tx_zlp)
@@ -420,11 +421,16 @@ void usb_rx_drop(size_t n)
     rx_n -= n;
 }
 
+int usb_tx_idle(void)
+{
+    return tx_len == 0 && !tx_zlp;
+}
+
 int usb_tx(const uint8_t *p, size_t n)
 {
-    if (!configured || tx_len != 0 || tx_zlp || n > sizeof(txbuf))
+    if (!configured || tx_len != 0 || tx_zlp || n == 0)
         return 0;
-    memcpy(txbuf, p, n);
+    txp = p;
     tx_len = n;
     tx_off = 0;
     return 1;

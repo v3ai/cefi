@@ -436,16 +436,31 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
     return r > 0 ? CE_TS_OK : (r == 0 ? CE_TS_BUSY : CE_TS_RANGE);
 }
 
+static int ts_sent;                    /* ts.tx is being sent by the USB driver */
+
 static void ts_service(void)
 {
     const uint8_t *p;
     size_t n, used;
 
-    if (ts.txn) {
-        if (!usb_tx(ts.tx, ts.txn))
+    /* the response goes out of ts.tx itself (no copy, the transmit buffer is shared with the
+       USB driver): ts.txn stays set until the driver has read the last byte */
+    if (ts_sent) {
+        if (usb_tx_idle() && usb_configured()) {
+            ts_sent = 0;
+            ts.txn = 0;
+            comm_blink = 30;
+        } else if (!usb_configured()) {
+            ts_sent = 0;
+            ts.txn = 0;
+        } else {
             return;
-        ts.txn = 0;
-        comm_blink = 30;
+        }
+    }
+    if (ts.txn) {
+        if (usb_tx(ts.tx, ts.txn))
+            ts_sent = 1;
+        return;
     }
     n = usb_rx_peek(&p);
     if (n) {
@@ -453,7 +468,7 @@ static void ts_service(void)
         usb_rx_drop(used);
     }
     if (ts.txn && usb_tx(ts.tx, ts.txn))
-        ts.txn = 0;
+        ts_sent = 1;
 }
 
 static void can_service(void)
