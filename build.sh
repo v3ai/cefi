@@ -7,7 +7,8 @@
 #   ./build.sh boards    firmware for every board
 #   ./build.sh stim      the trigger stimulator firmware (STM32F407 Discovery), see
 #                        docs/BENCH.md -> build/fw/stim/stim.elf .bin .hex
-#   ./build.sh stimboot  boot the stim image in QEMU (netduinoplus2) and check it runs
+#   ./build.sh stimboot  boot the stim image in QEMU (netduinoplus2) and check it runs (the
+#                        monitor dump is retried after 2, 8 and 20 s; STIMBOOT_WAIT=n: one dump after n s)
 #   ./build.sh test      engine core + tests on this computer (cc), run them, then
 #                        build the tools and run their tests (tests/msq2cefi_test.sh,
 #                        tests/ini_test.sh: the .ini is current and every name in it exists;
@@ -46,7 +47,47 @@ CWARN="$WARN -Wfloat-equal -Wdouble-promotion"
 # no fused multiply-add anywhere: the host and the Cortex-M4 must round alike (docs/PORTING.md)
 FPFLAGS="-ffp-contract=off"
 BOARD=${BOARD:-miata-ecus}
+# cam inputs the board wires (CE_BOARD_CAM_INPUTS): 1 (the cam channel) plus one per PIN_CAM2..4
+cam_inputs() {
+    n=1
+    for k in 2 3 4; do
+        grep -q "^#define PIN_CAM$k[[:space:]]" "src/boards/$1/board.h" && n=$k
+    done
+    # a cam input must have a real pin, the inputs must be contiguous (PIN_CAM3 needs
+    # PIN_CAM2), and no two trigger/frequency inputs may share an EXTI line number: the
+    # platform routes one port per line, and an input that lost its line would never see an
+    # edge although the tune accepts it
+    awk -v board="$1" '
+        /^#define PIN_(CRANK|CAM|CAM2|CAM3|CAM4|VSS|FLEX)[ \t]/ {
+            name = $2
+            if ($0 !~ /\{[ \t]*GPIO[A-K][ \t]*,[ \t]*[0-9]+[ \t]*\}/) {
+                if (name ~ /^PIN_CAM[234]$/) {
+                    print "build.sh: board " board ": " name " is not a pin { GPIOx, n }" > "/dev/stderr"
+                    bad = 1
+                }
+                next
+            }
+            line = $0
+            sub(/.*,[ \t]*/, "", line)
+            sub(/[ \t]*\}.*/, "", line)
+            if (line in used) {
+                print "build.sh: board " board ": " name " and " used[line] " share EXTI line " line > "/dev/stderr"
+                bad = 1
+            }
+            used[line] = name
+            have[name] = 1
+        }
+        END {
+            if (have["PIN_CAM3"] && !have["PIN_CAM2"]) { print "build.sh: board " board ": PIN_CAM3 needs PIN_CAM2" > "/dev/stderr"; bad = 1 }
+            if (have["PIN_CAM4"] && !have["PIN_CAM3"]) { print "build.sh: board " board ": PIN_CAM4 needs PIN_CAM3" > "/dev/stderr"; bad = 1 }
+            exit bad
+        }' "src/boards/$1/board.h" || exit 1
+    echo $n
+}
 CORE=$(ls src/core/*.c)
+# the host tests run with all four cam inputs wired (a board with PIN_CAM2..4); the one-input rule
+# is tested through ce_tcam_cfg.board_inputs and by the importer test (build/msq2cefi)
+TESTDEF="-DCE_BOARD_CAM_INPUTS=4"
 TESTS=$(ls tests/*.c)
 # rusEFI's real-engine trigger capture tests (host program build/trigcap, stdio)
 CAPTURE=$(ls tests/capture/*.c)
@@ -118,7 +159,7 @@ host_test() {
         LUAOBJ=$(ls build/host/lua/*.o)
     fi
     # shellcheck disable=SC2086
-    $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core $LUAFLAGS $CORE $TESTS $LUA_CE $LUAOBJ -o build/host/cefi_test -lm
+    $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core $TESTDEF $LUAFLAGS $CORE $TESTS $LUA_CE $LUAOBJ -o build/host/cefi_test -lm
     # the exit status of the test binary must reach set -e (a pipe would hide it)
     st=0
     ./build/host/cefi_test > build/host/test.out 2>&1 || st=$?
@@ -131,19 +172,19 @@ strict() {
         command -v $c >/dev/null 2>&1 || { echo "strict: $c not found, skipped"; continue; }
         for s in c89 c99 c11 c17 c2x; do
             # shellcheck disable=SC2086
-            $c -std=$s $CWARN -Isrc/core $LUAFLAGS -fsyntax-only $CORE $TESTS $LUA_CE
+            $c -std=$s $CWARN -Isrc/core $TESTDEF $LUAFLAGS -fsyntax-only $CORE $TESTS $LUA_CE
             # the interpreter: standard C under its own warning set (no -Wconversion)
             # shellcheck disable=SC2086
             [ -z "$LUA_LIB" ] || $c -std=$s $LUA_STD $LWARN -Isrc/lua -fsyntax-only $LUA_LIB
             # shellcheck disable=SC2086
-            $c -std=$s $CWARN -Isrc/core -Itests/capture -fsyntax-only $CAPTURE
+            $c -std=$s $CWARN -Isrc/core -Itests/capture -fsyntax-only $CAPTURE tests/trigadc/trigadc.c
             printf '%s ' "$c/$s"
         done
     done
     echo
     # C95 headers and trigraphs, which -std=c89 does not reject (UNIVERSAL_C.md 13.5)
     if grep -nE '#[[:space:]]*include[[:space:]]*<(iso646|wchar|wctype)\.h>|\?\?[=(/)'"'"'<!>-]' \
-        src/core/*.[ch] tests/*.[ch] tests/capture/*.[ch]; then
+        src/core/*.[ch] tests/*.[ch] tests/capture/*.[ch] tests/trigadc/*.c; then
         echo "strict: non-universal construct found" >&2
         exit 1
     fi
@@ -152,7 +193,7 @@ strict() {
         mkdir -p build/host
         # shellcheck disable=SC2086
         gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,address -fno-sanitize-recover=all \
-            -Isrc/core $LUAFLAGS $CORE $TESTS $LUA_CE $LUA_LIB -o build/host/cefi_test_san -lm
+            -Isrc/core $TESTDEF $LUAFLAGS $CORE $TESTS $LUA_CE $LUA_LIB -o build/host/cefi_test_san -lm
         st=0
         ./build/host/cefi_test_san > build/host/san.out 2>&1 || st=$?
         tail -2 build/host/san.out
@@ -209,6 +250,7 @@ firmware() {
         echo "fw: no board '$BOARD' (boards: $(ls src/boards | tr '\n' ' '))" >&2
         exit 1
     }
+    NCAM=$(cam_inputs "$BOARD") || exit 1
     FW=build/fw/$BOARD
     rm -rf "$FW"
     mkdir -p "$FW"
@@ -217,7 +259,7 @@ firmware() {
     # part (UNIVERSAL_C.md section 11) and are built as C99 for the register
     # access idioms, still with every warning an error.
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -I$PLAT -DCE_BOARD_RAM -c $CORE
+    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -I$PLAT -DCE_BOARD_RAM -DCE_BOARD_CAM_INPUTS="$NCAM" -c $CORE
     # Lua scripting is part of every firmware (rusEFI's is): the runtime like the core, the
     # interpreter with its own warning set; its heap is what the linker script leaves over
     # (stm32f405vg.ld: two regions, as rusEFI's lua_heap.cpp), the script is page 3.
@@ -369,7 +411,7 @@ armtest() {
         LUAOBJ=$(ls build/armtest/lua/*.o)
     fi
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c89 $ARMFLAGS -O2 -g -Isrc/core -Itests $LUAFLAGS \
+    ${CROSS}gcc -std=c89 $ARMFLAGS -O2 -g -Isrc/core $TESTDEF -Itests $LUAFLAGS \
         -nostartfiles --specs=rdimon.specs -T src/plat/qemu/mps2.ld \
         -DFUZZ_TUNES=20 src/plat/qemu/start.c $CORE $TESTS $LUA_CE $LUAOBJ -o build/armtest/cefi_test.elf -lm -lrdimon
     qemu-system-arm -M mps2-an386 -nographic -monitor none -serial none \
@@ -411,6 +453,7 @@ bench() {
 # and the CPU is inside main, not in the fault handler. QEMU forces the no-crystal path,
 # so USB and the commands cannot be tried, and it does not model GPIO or the timer
 # compare interrupt, so no edges can be seen: see docs/BENCH.md.
+# STIMBOOT_WAIT=seconds before the monitor dump (default 2; raise it on a loaded machine)
 stimboot() {
     find_cross
     command -v qemu-system-arm >/dev/null 2>&1 || { echo "stimboot: qemu-system-arm not found" >&2; exit 1; }
@@ -419,9 +462,18 @@ stimboot() {
     st=$(${CROSS}nm $elf | awk '$3 == "st" { print $1 }')
     lo=$(${CROSS}nm $elf | awk '$3 == "main" { print $1 }')
     hi=$(${CROSS}nm $elf | awk '$3 == "Default_Handler" { print $1 }')
-    out=$( (sleep ${STIMBOOT_WAIT:-2}; echo "xp /32wx 0x$st"; echo "info registers"; echo quit) |
-        timeout 30 qemu-system-arm -M netduinoplus2 -kernel $elf -nographic -serial none \
-            -monitor stdio 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' ) || true
+    # How long the image needs to start depends on the machine's load: the monitor dump is taken
+    # after 2 s, and again after 8 s and 20 s (a new QEMU run each) until the player state
+    # (0x312d3633) is in it. STIMBOOT_WAIT=n overrides: one dump after n seconds.
+    for w in ${STIMBOOT_WAIT:-2 8 20}; do
+        out=$( (sleep "$w"; echo "xp /32wx 0x$st"; echo "info registers"; echo quit) |
+            timeout 60 qemu-system-arm -M netduinoplus2 -kernel $elf -nographic -serial none \
+                -monitor stdio 2>&1 | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' ) || true
+        if echo "$out" | grep -aq '0x312d3633'; then
+            break
+        fi
+        echo "stimboot: player state not there after ${w} s" >&2
+    done
     echo "$out" | grep -a '^0000' | tail -8
     echo "$out" | grep -aq '0x312d3633' || { echo "stimboot: player state not initialised" >&2; exit 1; }
     echo "$out" | grep -aq '0x00001770' || { echo "stimboot: default rpm missing" >&2; exit 1; }
@@ -446,17 +498,25 @@ ini() {
 }
 
 tools() {
+    NCAM=$(cam_inputs "$BOARD") || exit 1
     mkdir -p build
     # C99 host tool: standard library only, plus the tune layout from the core
     # shellcheck disable=SC2086
-    $CC -std=c99 -O2 -g $WARN -Isrc/core tools/msq2cefi.c $CORE -o build/msq2cefi -lm
+    $CC -std=c99 -O2 -g $WARN -Isrc/core -DCE_BOARD_CAM_INPUTS="$NCAM" tools/msq2cefi.c $CORE -o build/msq2cefi -lm
+    # the same for a board with all four cam inputs (the test of the importer's cam 2-4 path)
+    # shellcheck disable=SC2086
+    $CC -std=c99 -O2 -g $WARN -Isrc/core -DCE_BOARD_CAM_INPUTS=4 tools/msq2cefi.c $CORE -o build/msq2cefi_4cam -lm
     # the trigger library's output in the format of rusEFI's triggers.txt (core float rules)
     # shellcheck disable=SC2086
     $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core tools/trigdump.c $CORE -o build/trigdump
     # rusEFI's trigger capture tests on cefi's trigger library (core float rules)
     # shellcheck disable=SC2086
     $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core -Itests/capture $CAPTURE $CORE -o build/trigcap
-    echo "tools: build/msq2cefi build/trigdump build/trigcap"
+    # rusEFI's ADC trigger input test (the detector, the trigger path of tests/capture)
+    # shellcheck disable=SC2086
+    $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core -Itests/capture tests/trigadc/trigadc.c \
+        tests/capture/cap.c $CORE -o build/trigadc
+    echo "tools: build/msq2cefi build/trigdump build/trigcap build/trigadc"
 }
 
 tools_test() {
@@ -465,6 +525,7 @@ tools_test() {
     CC=$CC sh tests/ini_test.sh
     sh tests/triggers_test.sh
     sh tests/captures_test.sh
+    sh tests/trigadc_test.sh
 }
 
 case ${1:-fw} in

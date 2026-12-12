@@ -57,6 +57,9 @@
 @ELEMENTS:auxAnalogInputs@
 @ELEMENTS:luaDigitalInputPins@
 @ELEMENTS:luaDigitalInputPinModes@
+@ELEMENTS:triggerSimulatorPins@
+@ELEMENTS:triggerSimulatorPinModes@
+@ELEMENTS:logicAnalyzerPins@
 
 ; 'A' returns the whole output block in one command (rusEFI's [BurstMode] getCommand)
 [BurstMode]
@@ -185,6 +188,19 @@
    requiresPowerCycle = secondIgnitionTableInput
    requiresPowerCycle = sdLogTriggerPin
    requiresPowerCycle = sdLogTriggerPinMode
+   requiresPowerCycle = triggerSimulatorPinModes
+   requiresPowerCycle = camSimulatorPinMode
+   requiresPowerCycle = triggerCompCenterVolt
+   requiresPowerCycle = triggerCompHystMin
+   requiresPowerCycle = triggerCompHystMax
+   requiresPowerCycle = triggerCompSensorSatRpm
+   requiresPowerCycle = vrThreshold1_pin
+   requiresPowerCycle = vrThreshold2_pin
+   requiresPowerCycle = triggerSimulatorPins
+   requiresPowerCycle = camSimulatorPin
+   requiresPowerCycle = logicAnalyzerPins
+   requiresPowerCycle = mapCamDetectionAnglePosition
+   requiresPowerCycle = mapSyncThreshold
    requiresPowerCycle = can_on
    requiresPowerCycle = sd_log
 
@@ -731,6 +747,19 @@
       yAxis = 0, 100, 6
       xBins = fuelLevelBins
       yBins = fuelLevelValues
+   ; rusEFI's VR threshold curves (tunerstudio.template.ini): the conditioner's threshold voltage against rpm
+   curve = vrThresholdCurve1, "VR 1 Threshold"
+      columnLabel = "RPM", "Voltage"
+      xAxis = 0, 8000, 9
+      yAxis = 0, 2.5, 6
+      xBins = vrThreshold1_rpmBins, rpm
+      yBins = vrThreshold1_values
+   curve = vrThresholdCurve2, "VR 2 Threshold"
+      columnLabel = "RPM", "Voltage"
+      xAxis = 0, 8000, 9
+      yAxis = 0, 2.5, 6
+      xBins = vrThreshold2_rpmBins, rpm
+      yBins = vrThreshold2_values
    curve = mapAngleCurve, "MAP averaging: window start (degrees after each cylinder's TDC) by rpm"
       columnLabel = "rpm", "deg"
       xAxis = 0, 8000, 9
@@ -859,6 +888,8 @@
       subMenu = mapAngleCurve,  "MAP averaging: window start"
       subMenu = mapWindowCurve, "MAP averaging: window length"
       subMenu = gearRatioCurve, "Gear detector: gear ratios"
+      subMenu = vrThreshold1, "VR 1 threshold"
+      subMenu = vrThreshold2, "VR 2 threshold"
    menu = "&Lua"
       subMenu = scriptSettingDialog, "Script settings"
       subMenu = auxInputsDialog, "Analog inputs"
@@ -881,6 +912,7 @@
       subMenu = sensorStatus, "Sensor and fuel status"
       subMenu = benchTest,    "Bench test"
       subMenu = system,       "Controller: reboot, DFU, wideband firmware, SD log"
+      subMenu = trigioPins,   "Trigger emulator, comparator and logic analyzer"
 
 [UserDefined]
 @SETTINGS@
@@ -938,6 +970,44 @@
       field = "ADC #6", auxAnalogInputs6
       field = "ADC #7", auxAnalogInputs7
       field = "ADC #8", auxAnalogInputs8
+   ; the trigger input / output settings (trigio): the emulator that plays a trigger onto pins, the comparator
+   ; VR input, the VR threshold PWM and the logic analyzer. Pins are the board's numbers (stored; the
+   ; firmware does not drive the emulator, the comparator, the PWM or the analyzer yet)
+   dialog = vrThreshold1, "VR 1 Threshold"
+      field = "Pin", vrThreshold1_pin
+      panel = vrThresholdCurve1
+   dialog = vrThreshold2, "VR 2 Threshold"
+      field = "Pin", vrThreshold2_pin
+      panel = vrThresholdCurve2
+   dialog = trigioEmulator, "Trigger emulator"
+      field = "Emulator RPM", triggerSimulatorRpm
+      field = "Trigger output #1", triggerSimulatorPins1
+      field = "Trigger output #1 mode", triggerSimulatorPinModes1
+      field = "Trigger output #2", triggerSimulatorPins2
+      field = "Trigger output #2 mode", triggerSimulatorPinModes2
+      field = "Cam output", camSimulatorPin
+      field = "Cam output mode", camSimulatorPinMode
+   dialog = trigioComparator, "Comparator VR input"
+      field = "Center voltage", triggerCompCenterVolt
+      field = "Hysteresis min", triggerCompHystMin
+      field = "Hysteresis max", triggerCompHystMax
+      field = "VR sensor saturation RPM", triggerCompSensorSatRpm
+   dialog = trigioAnalyzer, "Logic analyzer and engine sniffer"
+      field = "Input #1", logicAnalyzerPins1
+      field = "Input #2", logicAnalyzerPins2
+      field = "Input #3", logicAnalyzerPins3
+      field = "Input #4", logicAnalyzerPins4
+      field = "Chart size", engineChartSize
+      field = "Focus on inputs", engineSnifferFocusOnInputs
+      field = "Debug mode (45: logic analyzer)", debugMode
+   dialog = trigioMapCam, "MAP cam (VVT mode MAP V-twin)"
+      field = "Detection angle position", mapCamDetectionAnglePosition
+      field = "Sync threshold", mapSyncThreshold
+   dialog = trigioPins, "Trigger inputs and outputs"
+      panel = trigioEmulator
+      panel = trigioComparator
+      panel = trigioAnalyzer
+      panel = trigioMapCam
    dialog = luaOutputs, "Lua Outputs"
       field = "!Call startPwm to initialize then call"
       field = "!setPwmDuty and setPwmFreq to vary duty/freq"

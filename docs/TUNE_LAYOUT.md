@@ -74,8 +74,9 @@ ever kept, it would not fit a 16-bit `int`). The codec reads and writes the bit 
 neighbours; TunerStudio writes a byte and every BIT in it takes its bit. The `.ini` line is
 `bits, U08, <byte>, [<bit>:<bit>], "off", "on"`. Page 1 keeps its U08 booleans (its offsets are
 frozen). Lints in `tests/test_gen.c`: no page-2 or page-4 U08 with two options (L-BIT1), a byte that holds a
-restart bit holds only restart bits (L-BIT2). A restart BIT is refused at compile time until `ce_tune`'s
-hold carries a whole byte (`CE_P2_<AREA>_RESTART_BITS`). The 25 two-option U08 of the sensors area are
+restart bit holds nothing else (L-BIT2: `ce_tune` holds a restart BIT as its byte, held while the engine
+runs and applied by the tick like any restart field; step 6: `camSimulatorPinMode`, listed in
+`CE_P2_<AREA>_RESTART_BITS`). The 25 two-option U08 of the sensors area are
 BITs at (their byte, bit 0).
 
 **Alignment-ordered members.** `ce_cfg` members are emitted 4-byte types first, then 2-byte, then

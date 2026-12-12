@@ -158,11 +158,26 @@ void ce_trigrf_cams(ce_trig *t, const ce_tcam_cfg *k, int cylinders)
     r->wait_phase = r->div > 2 || (r->div == 2 && cylinders > 0 && (cylinders & 1));
 }
 
+/* cefi: the cam inputs the board has (ce_tcam_cfg.board_inputs, 0 = all) */
+static int board_cams(const ce_tcam_cfg *k)
+{
+    return k->board_inputs > 0 && k->board_inputs < CE_TCAM_INPUTS ? k->board_inputs : CE_TCAM_INPUTS;
+}
+
 int ce_trigrf_has_cam(const ce_tcam_cfg *k)
 {
-    /* the board has one cam channel, which is cam input 1 (bank 1, first cam): it must
-       be connected, be the one that syncs the engine, and have a cam shape */
-    return k != 0 && k->present[0] && k->sync_cam == 0 && k->mode[0] != CE_VVT_INACTIVE;
+    /* the engine sync cam must be connected and have a cam shape. The MAP cam
+       (VVT_MAP_V_TWIN) has no pin: the MAP signal is its input. Cam inputs 2-4 need a
+       pin of their own on the board (ce_trigrf_cam_edge); input 1 shares the second
+       trigger channel. */
+    if (k == 0 || k->sync_cam < 0 || k->sync_cam >= CE_TCAM_INPUTS)
+        return 0;
+    if (k->mode[k->sync_cam % CE_TCAM_CAMS] == CE_VVT_INACTIVE)
+        return 0;
+    /* cefi: an input the board has no pin for never sees an edge (the MAP cam needs none) */
+    if (k->sync_cam >= board_cams(k) && k->mode[k->sync_cam % CE_TCAM_CAMS] != CE_VVT_MAP_V_TWIN)
+        return 0;
+    return k->present[k->sync_cam] || k->mode[k->sync_cam % CE_TCAM_CAMS] == CE_VVT_MAP_V_TWIN;
 }
 
 void ce_trigrf_reset(ce_trig *t)
@@ -176,23 +191,96 @@ void ce_trigrf_reset(ce_trig *t)
     ce_tdec_reset(&r->d);
     ce_tcam_reset_phase(&r->cam);
     r->expect = 0;
+    r->map_tdc = 0;
 }
 
 /* Channel 1 when the crank shape does not use it: rusEFI's cam input 1
    (hwHandleVvtCamSignal), decoded by ce_tcam. When the cam names the crank turn
    (adjustCrankPhase / syncEnginePhase) the decoder's sync counter moves, and the next
    crank event comes out on the right turn at full sync. */
-static void cam_edge(ce_trig *t, int lv, p_u32 now)
+/* rusEFI: the cam side reads Sensor Rpm and oneDegreeUs; cefi's speed is rev_us (one
+   float division per cam edge) */
+static void cam_rpm(ce_trig *t)
+{
+    ce_tcam_set_rpm(&t->rf.cam, t->rev_us != 0u ? 60000000.0f / (float)t->rev_us : 0.0f);
+}
+
+void ce_trigrf_cam_edge(ce_trig *t, int input, int lv, p_u32 now)
 {
     ce_trigrf *r = &t->rf;
 
+    if (!r->ok || input < 0 || input >= CE_TCAM_INPUTS)
+        return;
     r->cam_edges++;
-    if (!r->cam.cfg.present[0])
+    if (!r->cam.cfg.present[input])
         return;                           /* no cam input in the tune */
-    /* rusEFI: the cam side reads Sensor Rpm and oneDegreeUs; cefi's speed is rev_us
-       (one float division per cam edge) */
-    ce_tcam_set_rpm(&r->cam, t->rev_us != 0u ? 60000000.0f / (float)t->rev_us : 0.0f);
-    ce_tcam_cam_edge(&r->cam, 0, lv ? P_TRUE : P_FALSE, now);
+    cam_rpm(t);
+    ce_tcam_cam_edge(&r->cam, input, lv ? P_TRUE : P_FALSE, now);
+}
+
+void ce_trigrf_cam_front(ce_trig *t, int input, int lv, p_u32 now)
+{
+    ce_trigrf *r = &t->rf;
+
+    if (!r->ok || input < 0 || input >= CE_TCAM_INPUTS)
+        return;
+    r->cam_edges++;
+    if (!r->cam.cfg.present[input])
+        return;
+    cam_rpm(t);
+    ce_tcam_cam(&r->cam, input, lv ? CE_TV_RISE : CE_TV_FALL, now);
+}
+
+int ce_trigrf_vvt(const ce_trig *t, int input, p_u32 now, p_s32 *deg10)
+{
+    const ce_trigrf *r = &t->rf;
+    int bank, cam;
+
+    if (!r->ok || input < 0 || input >= CE_TCAM_INPUTS)
+        return 0;
+    bank = input / CE_TCAM_CAMS;
+    cam = input % CE_TCAM_CAMS;
+    if (deg10 != 0)
+        *deg10 = ce_f2i_round(ce_tcam_vvt(&r->cam, bank, cam) * 10.0f);
+    return ce_tcam_vvt_fresh(&r->cam, bank, cam, now) ? 1 : 0;
+}
+
+void ce_trigrf_map(ce_trig *t, float instant_map_kpa)
+{
+    ce_trigrf *r = &t->rf;
+
+    if (r->ok)
+        r->instant_map = instant_map_kpa;
+}
+
+/* rusEFI: decodeMapCam, VVT_MAP_V_TWIN on cam 1: the phase from the MAP signal. The
+   speed is cefi's rev_us.
+   Deviations: (1) rusEFI emits the cam event through hwHandleVvtCamSignal, which drops it
+   during directSelfStimulation: so does this. (2) rusEFI knows its rpm only after the
+   second TDC mark (rpmShaftPositionCallback), and a cam phase needs a rpm; cefi's rev_us
+   is known from the second edge. The rpm is held at 0 until the second TDC mark here, so
+   the first MAP sync does not move the phase before rusEFI's would (test_trigio:
+   map_cam_by_magic_point through the decoder, rusEFI's numbers). (3) the MAP is what
+   ce_trigrf_map was given: ce_engine gives its slow-loop reading (map10), not rusEFI's
+   fast instantMAPValue per tooth: a platform with a fast MAP sample should call
+   ce_trigrf_map before every crank edge. (4) rusEFI's cam rpm and the cranking_rpm gate
+   come from the Rpm sensor, updated once per engine cycle at index 0; here they come
+   from cefi's per-tooth rev_us, so the decoding can stop on a different tooth than in
+   rusEFI. (5) map_tdc is cleared when the decoder loses sync after an error (rusEFI's
+   rpm falls to 0 with the sync), so the 2nd-TDC rule applies again on re-sync. */
+static void map_cam(ce_trig *t, p_u32 now)
+{
+    ce_trigrf *r = &t->rf;
+
+    float rpm;
+
+    if (r->cam.cfg.mode[0] != CE_VVT_MAP_V_TWIN || r->self_stim)
+        return;
+    if (t->idx == 0 && r->map_tdc < 2)
+        r->map_tdc++;
+    rpm = t->rev_us != 0u && r->map_tdc >= 2 ? 60000000.0f / (float)t->rev_us : 0.0f;
+    ce_tcam_set_rpm(&r->cam, rpm);
+    (void)ce_tcam_map(&r->cam, r->instant_map, rpm, now);
 }
 
 /* rusEFI: TriggerCentral::handleShaftSignal (from the board's edge callback,
@@ -206,7 +294,7 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
     if (!r->ok)
         return CE_TRIG_NOTHING;           /* rusEFI: "trigger is mis-configured" */
     if (ch == 1 && !r->s.need_second) {
-        cam_edge(t, lv, now);             /* rusEFI: the cam inputs, not the trigger */
+        ce_trigrf_cam_edge(t, 0, lv, now);   /* rusEFI: cam input 1, not the trigger */
         return CE_TRIG_NOTHING;
     }
     /* rusEFI: isUsefulSignal: with useOnlyRisingEdges a fall is not decoded at all.
@@ -242,6 +330,7 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
         r->expect = 0;
         t->sync = CE_SYNC_NONE;
         t->mt_nr = 0;
+        r->map_tdc = 0;                   /* the rpm is unknown again until the 2nd TDC mark */
         return CE_TRIG_NOTHING;
     }
     k = (int)idx;
@@ -266,11 +355,16 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
     if (sync > t->sync)
         t->syncs++;
     t->sync = sync;
-    if (sync == CE_SYNC_NONE)
+    if (sync == CE_SYNC_NONE) {
+        map_cam(t, now);
         return CE_TRIG_NOTHING;
+    }
     t->period = sync == CE_SYNC_FULL ? CE_CYCLE : CE_REV;
     t->angle = ce_wrap(r->ph[k] + t->offset, t->period);
     t->next = t->angle + r->nx[k];
+    /* rusEFI: decodeMapCam runs after mainTriggerCallback: a phase it finds changes
+       the next tooth, not this one */
+    map_cam(t, now);
     /* rusEFI: mainTriggerCallback does nothing while rpm is 0 */
     return t->rev_us != 0u ? CE_TRIG_TOOTH : CE_TRIG_NOTHING;
 }
@@ -330,14 +424,22 @@ const char *ce_trigrf_check(int type, int on_cam, int total, int skipped, int cy
         return "two-stroke trigger shapes are not supported";
     if (chk_st == RF_NOREF)
         return "this trigger has no single sync tooth (rusEFI: shapeWithoutTdc or simulation only)";
-    /* cefi has one cam channel: the shape's second wheel, or cam input 1 */
-    if (chk_need2 && cams != 0 && (cams->present[0] || cams->present[1] ||
-                                   cams->present[2] || cams->present[3]))
-        return "this trigger uses the cam channel itself: no cam input can be connected";
-    if (cams != 0 && (cams->present[1] || cams->present[2] || cams->present[3]))
-        return "only cam input 1 has a pin (the cam channel)";
-    if (cams != 0 && cams->present[0] && !cam)
-        return "cam input 1 needs a VVT cam mode and must be the engine sync cam";
+    /* cefi's second trigger channel is the shape's second wheel or cam input 1 (the
+       board's cam channel); cam inputs 2-4 have pins of their own */
+    if (chk_need2 && cams != 0 && cams->present[0])
+        return "this trigger uses the cam channel itself: cam input 1 cannot be connected";
+    if (cams != 0) {
+        /* cefi: the board's cam inputs (rusEFI has a pin for each): an input past them
+           would never see an edge, so the engine would never get its phase */
+        for (i = board_cams(cams); i < CE_TCAM_INPUTS; i++)
+            if (cams->present[i])
+                return "a cam input is connected that this board has no pin for (cam inputs 2-4 need PIN_CAM2..4)";
+        for (i = 0; i < CE_TCAM_INPUTS; i++)
+            if (cams->present[i] && cams->mode[i % CE_TCAM_CAMS] == CE_VVT_INACTIVE)
+                return "a cam input needs a VVT cam mode";
+        if (!cam && (cams->present[0] || cams->present[1] || cams->present[2] || cams->present[3]))
+            return "the engine sync cam must be connected";
+    }
     /* rusEFI: noFiringUntilVvtSync: a shape that repeats within a crank turn runs only
        on the cam's engine phase */
     if (chk_div > 2 && !cam)

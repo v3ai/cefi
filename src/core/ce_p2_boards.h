@@ -25,11 +25,18 @@ P_BEGIN_DECLS
 
 #define CE_P2_BOARDS_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
 #define CE_P2_BOARDS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
-#define CE_P2_BOARDS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */
-#define CE_P2_BOARDS_SCALARS(X)
-#define CE_P2_BOARDS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+#define CE_P2_BOARDS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
+ X(triggerSimulatorPins, 4) X(camSimulatorPin, 4) X(logicAnalyzerPins, 4)
+/* the trigger emulator's output pins, the cam emulator's, the logic analyzer's input pins (trigio, tune revision 4):
+   the board's output / input numbers (0 none; rusEFI's are the chip's Gpio); hardware, so restart fields */
+#define CE_P2_BOARDS_SCALARS(X) \
+ X(camSimulatorPin, U16, 14596, "", "1", "0", "32", 0, "")
+#define CE_P2_BOARDS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
+ X(triggerSimulatorPins) X(camSimulatorPin) X(logicAnalyzerPins)
 #define CE_P2_BOARDS_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
-#define CE_P2_BOARDS_ARRAYS(X)
+#define CE_P2_BOARDS_ARRAYS(X) \
+ X(triggerSimulatorPins, U16, 14592, 2, 1, "", "1", "0", "32", 0) \
+ X(logicAnalyzerPins, U16, 14598, 4, 1, "", "1", "0", "32", 0)
 #define CE_P2_BOARDS_OCH(X)
 
 struct ce_cfg;

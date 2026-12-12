@@ -23,14 +23,19 @@ P_BEGIN_DECLS
 #define CE_P2_LOG_OCH_SIZE 16
 
 /* The SD log and the tooth logger (tslog, revision 3): rusEFI's names, types and limits
-   (rusefi_config.txt at 4185dc5); read in place by ce_mlg (ce_logopt_configure) and ce_tlog_slow. */
+   (rusefi_config.txt at 4185dc5); read in place by ce_mlg (ce_logopt_configure) and ce_tlog_slow. The
+   engine sniffer's chart size and focus switch and rusEFI's debugMode (45 = the logic analyzer's values in the
+   debug output channels, DBG_LOGIC_ANALYZER; the .ini's names would be 668 characters, over the 509 that C90 string
+   literals may have, so it shows the number) are trigio's (tune revision 4). */
 #define CE_P2_LOG_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
- X(sdCardConditionalLogging, 7698, 0, "disabled", "enabled", 3)
+ X(sdCardConditionalLogging, 7698, 0, "disabled", "enabled", 3) \
+ X(engineSnifferFocusOnInputs, 7704, 0, "no", "yes", 4)
 #define CE_P2_LOG_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
 #define CE_P2_LOG_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
  X(sdLoggerMode, 3) X(sdCardLogFrequency, 3) X(sdLogStartRpm, 3) X(sdLogStopRpm, 3) \
  X(sdLogMinMap, 3) X(sdLogTriggerPin, 3) X(engineSnifferRpmThreshold, 3) X(sdLogStopDelay, 3) \
- X(sdLogMinTps, 3) X(sdLogMinVss, 3) X(sdLogTriggerPinMode, 3)
+ X(sdLogMinTps, 3) X(sdLogMinVss, 3) X(sdLogTriggerPinMode, 3) \
+ X(engineChartSize, 4) X(debugMode, 4)
 /* sdLoggerMode 0 is rusEFI's default; cefi's factory value is 1 (Full MLG), the log was always on when
    the card is there and sd_log is set (PARITY). The toggle button's pin is the board's input number
    (0 none), its mode rusEFI's pin_input_mode_e: pins change the hardware, restart fields. */
@@ -45,7 +50,9 @@ P_BEGIN_DECLS
  X(sdLogStopDelay, U08, 7694, "sec", "1", "0", "255", 0, "") \
  X(sdLogMinTps, U08, 7695, "%", "1", "0", "100", 0, "") \
  X(sdLogMinVss, U08, 7696, "kph", "1", "0", "255", 0, "") \
- X(sdLogTriggerPinMode, U08, 7697, "", "1", "0", "2", 0, "\"DEFAULT\", \"PULLUP\", \"PULLDOWN\"")
+ X(sdLogTriggerPinMode, U08, 7697, "", "1", "0", "2", 0, "\"DEFAULT\", \"PULLUP\", \"PULLDOWN\"") \
+ X(engineChartSize, U32, 7700, "count", "1", "0", "300", 0, "") \
+ X(debugMode, U08, 7706, "", "1", "0", "48", 0, "")
 #define CE_P2_LOG_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
  X(sdLogTriggerPin) X(sdLogTriggerPinMode)
 #define CE_P2_LOG_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */

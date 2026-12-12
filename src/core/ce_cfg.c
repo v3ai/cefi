@@ -652,20 +652,30 @@ static const p_u16 restart_members[] = {
     0xFFFFu
 };
 
-/* No bit is a restart field yet: a held restart byte would have to carry its neighbours (ce_tune.c
-   holds whole bytes). The first restart BIT needs that hold code; until then the list must stay
-   empty, and this is the compile-time reminder. */
-#define CE_X_RSB(name) + 1
-P_STATIC_ASSERT(0 CE_CFG2_RESTART_BITS(CE_X_RSB) CE_P4_RESTART_BITS(CE_X_RSB) == 0, restart_bits_need_hold_code);
+/* the bit numbers (CE_BI_<name>, the member of a BIT field) of the restart bits (CE_P2_<AREA>_RESTART_BITS).
+   A restart bit is held as its byte by ce_tune (L-BIT2: the byte holds no other bit). */
+static const p_u16 restart_bit_members[] = {
+#define CE_X_RSB(name) (p_u16)CE_BI_##name,
+    CE_CFG2_RESTART_BITS(CE_X_RSB)
+    CE_P4_RESTART_BITS(CE_X_RSB)
 #undef CE_X_RSB
+    0xFFFFu
+};
 
 int ce_field_restart(int field)
 {
     p_u16 m;
     int i;
 
-    if (field < 0 || field >= ce_cfg_nfields || ce_cfg_fields[field].ty == CE_T_BIT)
-        return 0;                    /* a restart bit is not supported yet (see restart_bits below) */
+    if (field < 0 || field >= ce_cfg_nfields)
+        return 0;
+    if (ce_cfg_fields[field].ty == CE_T_BIT) {
+        m = ce_cfg_fields[field].member;
+        for (i = 0; restart_bit_members[i] != 0xFFFFu; i++)
+            if (restart_bit_members[i] == m)
+                return 1;
+        return 0;
+    }
     m = ce_cfg_fields[field].member;
     for (i = 0; restart_members[i] != 0xFFFFu; i++)
         if (restart_members[i] == m)

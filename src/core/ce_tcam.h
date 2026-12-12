@@ -29,8 +29,7 @@
  *
  * Not translated (see ce_tcam.c for the details): the engine sniffer and tooth logger,
  * the TunerStudio output channels (here plain struct fields), warning() (here counters,
- * one per warning code), MAP-based cam sync (VVT_MAP_V_TWIN: needs the instant MAP
- * sampling at a crank angle, decodeMapCam / isMapCamSync), the board hooks
+ * one per warning code), the board hooks
  * (boardIsSpecialVvtDecoder, customAdjustCustom, getCustomVvtTriggerType,
  * skipToothSpecialShape overrides: all defaults on rusEFI's own boards).
  */
@@ -91,8 +90,18 @@ struct ce_cfg;
 #define CE_VVT_CHRYSLER_PHASER_V6 36
 #define CE_VVT_COUNT              37
 
+/* How many cam inputs the board wires (input 1 is the board's cam channel, inputs 2-4 need
+   PIN_CAM2..4 of their own). The build sets it from the board (build.sh passes
+   -DCE_BOARD_CAM_INPUTS=n); a board that wires only the cam channel gets 1. A tune that
+   needs a cam input the board does not have is refused (ce_trigrf_check). */
+#ifndef CE_BOARD_CAM_INPUTS
+#define CE_BOARD_CAM_INPUTS 1
+#endif
+
 /* The settings rusEFI reads from engineConfiguration for the cam side. */
 typedef struct ce_tcam_cfg {
+    int board_inputs;                  /* cefi: cam inputs the board has (1..4); 0 = all four
+                                          (the library's own default, host tests) */
     int mode[CE_TCAM_CAMS];            /* vvtMode, per cam position (both banks) */
     float offset[CE_TCAM_INPUTS];      /* vvtOffsets, degrees, per input */
     int sync_cam;                      /* engineSyncCam: the input that syncs the engine */
@@ -103,6 +112,10 @@ typedef struct ce_tcam_cfg {
     p_bool gap_override;               /* overrideVvtTriggerGaps (first cam only) */
     int gap_len;                       /* gapVvtTrackingLengthOverride */
     float gap_from[CE_TCAM_GAPS], gap_to[CE_TCAM_GAPS];   /* triggerVVTGapOverride* */
+    /* VVT_MAP_V_TWIN (cam phase from the MAP signal, ce_tcam_map) */
+    float map_angle;                   /* mapCamDetectionAnglePosition, deg (0..360) */
+    float map_threshold;               /* mapSyncThreshold, kPa */
+    float cranking_rpm;                /* cranking.rpm: the MAP cam decodes below it only */
 } ce_tcam_cfg;
 
 typedef struct ce_tcam {
@@ -155,6 +168,16 @@ typedef struct ce_tcam {
     p_bool level[CE_TCAM_INPUTS];      /* outputChannels.vvtChannel1..4 */
     p_u32 cam_counter;                 /* vvtCamCounter */
 
+    /* VVT_MAP_V_TWIN: TriggerCentral::mapVvt_*, mapCamPrev* */
+    float map_prev_angle;              /* mapCamPrevToothAngle, deg */
+    float map_prev_value;              /* mapCamPrevCycleValue, kPa */
+    float map_at_point;                /* mapVvt_MAP_AT_SPECIAL_POINT */
+    float map_at_diff;                 /* mapVvt_MAP_AT_DIFF */
+    int map_cycle_count;               /* mapVvt_MAP_AT_CYCLE_COUNT */
+    p_u32 map_syncs;                   /* mapVvt_sync_counter */
+    int map_change_at;                 /* prevChangeAtCycle */
+    p_bool map_decoding;               /* isDecodingMapCam */
+
     /* rusEFI warning() calls, by code */
     p_u32 w_no_cam;        /* OBD_Camshaft_Position_Sensor_Circuit_Range_Performance */
     p_u32 w_sync_close;    /* CUSTOM_VVT_SYNC_POSITION: cam sync within 7 deg of crank sync */
@@ -197,6 +220,14 @@ int ce_tcam_crank(ce_tcam *c, int signal, p_u32 now, p_u32 *index);
 void ce_tcam_cam_edge(ce_tcam *c, int input, p_bool rise, p_u32 now);
 /* handleVvtCamSignal: the same after inversion, front CE_TV_RISE / CE_TV_FALL */
 void ce_tcam_cam(ce_tcam *c, int input, int front, p_u32 now);
+
+/* TriggerCentral::decodeMapCam: the engine phase from the MAP signal (VVT_MAP_V_TWIN on
+   cam 1, no cam sensor): call after every decoded crank tooth (ce_tcam_crank returned 1)
+   with the instant (unfiltered) MAP in kPa; `rpm` is the engine speed. While the engine
+   is cranking (rpm below cfg.cranking_rpm), a rise in MAP of more than cfg.map_threshold
+   between two passes of cfg.map_angle (mod 360) is a cam event: a rise and a fall on cam
+   input 0, which gives the phase as any cam does. Returns 1 if it did. */
+int ce_tcam_map(ce_tcam *c, float instant_map, float rpm, p_u32 now);
 
 /* the engine speed (RpmCalculator::assignRpmValue): rpm <= 0 means unknown */
 void ce_tcam_set_rpm(ce_tcam *c, float rpm);

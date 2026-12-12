@@ -8,8 +8,9 @@
  * Deviations, in short (each is commented where it happens):
  * - warning() becomes a counter per warning code; criticalError() too (w_honda_k), and
  *   a VVT shape that cannot be built sets shape_error.
- * - VVT_MAP_V_TWIN (cam phase from the MAP signal) is not translated: it has no cam
- *   input; ce_cfg_check refuses the mode. Its adjustCrankPhase case is kept.
+ * - VVT_MAP_V_TWIN (cam phase from the MAP signal): decodeMapCam / isMapCamSync are
+ *   ce_tcam_map; the tune cannot select the mode until its two settings are on tune
+ *   page 2 (ce_cfg_check refuses it). Its expect-phase rule takes the mode for a cam.
  * - getVVTPosition with a bad index returns 0 (rusEFI: NaN).
  * - The board hooks keep rusEFI's defaults: boardIsSpecialVvtDecoder false,
  *   customAdjustCustom 0, getCustomVvtTriggerType a critical error (here: ce_tcam_vvt_type
@@ -191,6 +192,10 @@ void ce_tcam_init(ce_tcam *c, const ce_tcam_cfg *cfg, const ce_tw *shape, ce_tde
             if (c->cfg.present[bank * CE_TCAM_CAMS + cam])
                 expect = P_TRUE;
         }
+        /* Deviation: the MAP cam has no pin (rusEFI refuses one in production, its unit
+           tests set one only to mark that a cam exists), but it gives the phase too */
+        if (mode == CE_VVT_MAP_V_TWIN)
+            expect = P_TRUE;
     }
     for (bank = 0; bank < CE_TCAM_BANKS; bank++)
         for (cam = 0; cam < CE_TCAM_CAMS; cam++)
@@ -533,6 +538,45 @@ void ce_tcam_cam(ce_tcam *c, int index, int front, p_u32 now)
     }
 }
 
+/* rusEFI: TriggerCentral::isMapCamSync. The currentPhase is the decoded crank phase, deg
+   from TDC; the two halves of the 720 degree cycle are compared, so it is taken mod 360 */
+static p_bool map_cam_sync(ce_tcam *c, float instant_map)
+{
+    float tooth360 = c->decoded_phase;
+    p_bool result = P_FALSE;
+
+    while (tooth360 >= 360.0f)
+        tooth360 -= 360.0f;
+    if (c->map_prev_angle < c->cfg.map_angle && tooth360 > c->cfg.map_angle) {
+        /* we are somewhere close to 'mapCamDetectionAnglePosition' */
+        float diff = instant_map - c->map_prev_value;   /* against the last time here */
+        c->map_prev_value = instant_map;
+        if (diff > c->cfg.map_threshold) {
+            c->map_syncs++;
+            c->map_cycle_count = c->dec->sync_counter - c->map_change_at;
+            c->map_change_at = c->dec->sync_counter;
+            result = P_TRUE;
+        }
+        c->map_at_point = instant_map;
+        c->map_at_diff = diff;
+    }
+    c->map_prev_angle = tooth360;
+    return result;
+}
+
+int ce_tcam_map(ce_tcam *c, float instant_map, float rpm, p_u32 now)
+{
+    /* rusEFI: decodeMapCam (the TEMP_V_TWIN debug code is left out) */
+    c->map_decoding = c->cfg.mode[0] == CE_VVT_MAP_V_TWIN && rpm < c->cfg.cranking_rpm;
+    if (!c->map_decoding || !c->tooth_valid)
+        return 0;
+    if (!map_cam_sync(c, instant_map))
+        return 0;
+    ce_tcam_cam(c, 0, CE_TV_RISE, now);
+    ce_tcam_cam(c, 0, CE_TV_FALL, now);
+    return 1;
+}
+
 p_bool ce_tcam_phase_synced(const ce_tcam *c)
 {
     return c->has_phase;
@@ -565,6 +609,7 @@ p_bool ce_tcam_vvt_fresh(const ce_tcam *c, int bank, int cam, p_u32 now)
 void ce_tcam_cfg_tune(ce_tcam_cfg *k, const ce_cfg *t)
 {
     memset(k, 0, sizeof(*k));
+    k->board_inputs = CE_BOARD_CAM_INPUTS;
     k->mode[0] = t->vvt_cam_mode1;
     k->mode[1] = t->vvt_cam_mode2;
     k->offset[0] = (float)t->vvt_cam_off1 * 0.1f;
@@ -591,6 +636,10 @@ void ce_tcam_cfg_tune(ce_tcam_cfg *k, const ce_cfg *t)
     k->gap_to[1] = (float)t->vvt_cam_gto2 * 0.001f;
     k->gap_to[2] = (float)t->vvt_cam_gto3 * 0.001f;
     k->gap_to[3] = (float)t->vvt_cam_gto4 * 0.001f;
+    /* the MAP cam's settings (page 2, area vvt); cranking.rpm is page 1's */
+    k->map_angle = t->mapCamDetectionAnglePosition;
+    k->map_threshold = (float)t->mapSyncThreshold;
+    k->cranking_rpm = (float)t->crank_rpm;
 }
 
 /* a mode cefi can run: a cam shape rusEFI builds without a board hook */
@@ -599,7 +648,6 @@ static p_bool mode_ok(int m)
     if (m < 0 || m >= CE_VVT_COUNT)
         return P_FALSE;
     switch (m) {
-    case CE_VVT_MAP_V_TWIN:            /* phase from MAP: not translated */
     case CE_VVT_CUSTOM_25:             /* board hooks */
     case CE_VVT_CUSTOM_26:
     case CE_VVT_CUSTOM_1:
@@ -624,6 +672,9 @@ const char *ce_tcam_check(const ce_cfg *t)
         return "a list setting has an invalid value";
     if (!mode_ok(t->vvt_cam_mode1) || !mode_ok(t->vvt_cam_mode2))
         return "VVT cam mode not supported";
+    /* rusEFI reads the MAP cam's mode from vvtMode[0] only (decodeMapCam, isMapCamSync) */
+    if (t->vvt_cam_mode2 == CE_VVT_MAP_V_TWIN)
+        return "the MAP cam is the first cam position's VVT mode";
     ce_tcam_cfg_tune(&k, t);
     for (i = 0; i < CE_TCAM_INPUTS; i++)
         any = any || k.present[i];

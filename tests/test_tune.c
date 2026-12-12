@@ -166,9 +166,11 @@ static void test_fields(void)
     CE_CFG_RESTART(CHK_RS)
     CE_CFG2_RESTART(CHK_RS)
     CE_P4_RESTART(CHK_RS)
+    CE_CFG2_RESTART_BITS(CHK_RS)
+    CE_P4_RESTART_BITS(CHK_RS)
 #undef CHK_RS
     EQ(nrs, n_restart_names);
-    EQ(n_restart_names, 48 + 32 + 2 + 3 + 2);                  /* today's layout_changed + cams + outputs, and the firing order; + the 32 sensor inputs, + the two inputs that switch the second tables, + the Lua pins and pin modes (3), + the SD log button pin and its mode (tslog) */
+    EQ(n_restart_names, 48 + 32 + 2 + 3 + 2 + 13);                  /* today's layout_changed + cams + outputs, and the firing order; + the 32 sensor inputs, + the two inputs that switch the second tables, + the Lua pins and pin modes (3), + the SD log button pin and its mode (tslog), + the emulator, comparator, VR pins, logic analyzer pins and MAP cam settings (trigio: 13) */
     CHECK(ce_field_restart(ce_tune_find("rev_limit")) == 0);
     EQ(ce_tune_find("no_such_field"), -1);
 }
@@ -530,6 +532,45 @@ static void test_restart(void)
 /* a held restart value that failed the check because of a live field is tried again after the
    live field is fixed (the review's stuck.c), and a whole-page upload with the engine stopped
    is not swapped in half written */
+/* a restart BIT (camSimulatorPinMode) is held as its byte while the engine runs, read back as written,
+   applied by the tick with the engine stopped, and a write of the live value drops the hold */
+static void test_restart_bit(void)
+{
+    static ce_cfg c;
+    static ce_tune t;
+    unsigned char b, out[1];
+    int fi = ce_tune_find("camSimulatorPinMode");
+    size_t off;
+
+    CHECK(fi >= 0);
+    off = (size_t)ce_cfg_fields[fi].offset;
+    CHECK(ce_field_restart(fi));
+    ce_cfg_defaults(&c);
+    ce_tune_init(&t, &c);
+    EQ(CE_B(&c, camSimulatorPinMode), 0);
+    b = 1;
+    EQ(ce_tune_write(&t, CE_PG_SET2, off, &b, 1, 10), CE_TS_OK);
+    EQ(CE_B(&c, camSimulatorPinMode), 0);                      /* held, the live tune is unchanged */
+    EQ(t.hold.nr, 1);
+    ce_tune_read(&t, CE_PG_SET2, off, out, 1);
+    EQ(out[0], 1);
+    CHECK(ce_tune_burn_check(&t) != 0);
+    EQ(ce_tune_tick(&t, 20, 0), CE_TUNE_IDLE);                 /* the engine runs: waits */
+    EQ(CE_B(&c, camSimulatorPinMode), 0);
+    EQ(ce_tune_tick(&t, 22, 1), CE_TUNE_RESTART);              /* stopped: applied */
+    EQ(CE_B(&c, camSimulatorPinMode), 1);
+    EQ(t.hold.nr, 0);
+    ce_tune_read(&t, CE_PG_SET2, off, out, 1);
+    EQ(out[0], 1);
+    b = 0;
+    EQ(ce_tune_write(&t, CE_PG_SET2, off, &b, 1, 30), CE_TS_OK);
+    EQ(t.hold.nr, 1);
+    b = 1;
+    EQ(ce_tune_write(&t, CE_PG_SET2, off, &b, 1, 31), CE_TS_OK);   /* the live value again */
+    EQ(t.hold.nr, 0);
+    EQ(CE_B(&c, camSimulatorPinMode), 1);
+}
+
 static void test_restart_retry(void)
 {
     static ce_cfg c, src;
@@ -685,7 +726,7 @@ static void test_tune_load(void)
 
 /* ---------------------------------------------------------------- streaming flash save */
 
-#define SIM_SIZE 32768u
+#define SIM_SIZE 65536u    /* the settings-2 record is up to 30 KB with the trigio area (26150 bytes of fields) */
 static unsigned char sim[SIM_SIZE];
 static long sim_budget;            /* words that may still be programmed; <0: no limit */
 static int sim_erases;
@@ -878,6 +919,7 @@ void test_tune(void)
     test_hold_full();
     test_restart();
     test_restart_retry();
+    test_restart_bit();
     test_set_get();
     test_tune_load();
     test_stream_store();

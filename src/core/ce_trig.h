@@ -38,7 +38,10 @@ typedef struct ce_trigrf {
     int expect;                    /* the last event was decoded (expectedNextPhase valid) */
     p_s32 last_nx;                 /* cdeg from the last decoded event to the next */
     p_s32 cam_off;                 /* the trigger offset ce_tcam's tdc was worked out for */
-    p_u32 cam_edges;               /* channel 1 edges handed to the cam side */
+    p_u32 cam_edges;               /* cam edges handed to the cam side (input 1 on channel 1) */
+    int map_tdc;                   /* TDC marks seen since the stop (0..2): the MAP cam's rpm is known from the 2nd */
+    float instant_map;             /* the instant MAP, kPa, for VVT_MAP_V_TWIN (ce_trigrf_map) */
+    p_bool self_stim;              /* directSelfStimulation: the sensors are ignored (ce_engine) */
 } ce_trigrf;
 
 #define CE_SYNC_NONE 0

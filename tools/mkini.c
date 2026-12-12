@@ -355,6 +355,8 @@ static const char *const st_bits[32] = {
 };
 /* bit 3 is not an input: the tooth logger's "buffer ready" flag (ce_tlog.h CE_IN_TOOTHLOG), set when the block is read */
 static const char *const in_bits[4] = { "acSwitch", "clutchSwitch", "n2oSwitch", "toothLogReady" };
+/* the trigio flags byte (ce_p2_trigio.h): the cams' input levels and the trigger scope's "buffer ready" (the platform's) */
+static const char *const tio_bits[5] = { "vvtChannel1", "vvtChannel2", "vvtChannel3", "vvtChannel4", "triggerScopeReady" };
 
 static void outputs(FILE *o)
 {
@@ -370,6 +372,10 @@ static void outputs(FILE *o)
         if (strcmp(f->name, "inputs") == 0)
             for (k = 0; k < 4; k++)
                 fprintf(o, "   %-12s = bits,   %s, %3d, [%d:%d]\n", in_bits[k], f->type,
+                        f->offset, k, k);
+        if (strcmp(f->name, "trigioFlags") == 0)
+            for (k = 0; k < 5; k++)
+                fprintf(o, "   %-12s = bits,   %s, %3d, [%d:%d]\n", tio_bits[k], f->type,
                         f->offset, k, k);
     }
 }

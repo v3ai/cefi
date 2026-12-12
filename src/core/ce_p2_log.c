@@ -11,6 +11,7 @@ void ce_p2_log_defaults(ce_cfg *c)
     c->sdLogStopRpm = 700;
     c->sdLogStopDelay = 30;
     c->engineSnifferRpmThreshold = 2500;
+    c->engineChartSize = 300;               /* engine_configuration.cpp: engineChartSize */
 }
 
 const char *ce_p2_log_check(const ce_cfg *c)

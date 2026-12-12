@@ -162,8 +162,8 @@ static void budgets(void)
 }
 
 /* The BIT fields: unique (byte, bit), inside the page, 0..7, none on page 1; no page-2 or page-4 U08 is
-   a 0..1 two-option list (it must be a BIT: lint L-BIT1); a byte that holds a restart bit holds only
-   restart bits (L-BIT2). */
+   a 0..1 two-option list (it must be a BIT: lint L-BIT1); a byte that holds a restart bit holds nothing
+   else (L-BIT2: ce_tune holds a restart bit as its byte, and a second bit in it would be held with it). */
 static void bit_lints(void)
 {
     int i, j, nb = 0, bad1 = 0, bad2 = 0, dup = 0, range = 0, o1;
@@ -186,8 +186,7 @@ static void bit_lints(void)
                     if (j != i && g->page == f->page && g->ty != CE_T_BIT && g->rows == 0 &&
                         g->offset == f->offset)
                         bad2++;
-                    if (j != i && g->page == f->page && g->ty == CE_T_BIT && g->offset == f->offset &&
-                        !ce_field_restart(j))
+                    if (j != i && g->page == f->page && g->ty == CE_T_BIT && g->offset == f->offset)
                         bad2++;
                 }
         } else if (i >= ce_cfg_nfields1 && f->ty == CE_T_U08 && f->rows == 0 && f->opts[0] != '\0') {

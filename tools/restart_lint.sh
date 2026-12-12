@@ -17,6 +17,8 @@ names=$(
         sed -n '/#define CE_CFG_RESTART(X)/,/^$/p' src/core/ce_cfg.h
         # an area's list continues over the lines that end in a backslash
         sed -n '/#define CE_P2_[A-Z0-9]*_RESTART(X)/,/[^\\]$/p' src/core/ce_p2_*.h
+        # the restart BITs (a bit of its own byte)
+        sed -n '/#define CE_P2_[A-Z0-9]*_RESTART_BITS(X)/,/[^\\]$/p' src/core/ce_p2_*.h
         sed -n '/#define CE_P4_RESTART(X)/,/[^\\]$/p' src/core/ce_p4_second.h
     } | grep -o 'X([A-Za-z0-9_]*)' | sed 's/^X(//; s/)$//' | grep -vx name | sort -u
 )
@@ -44,6 +46,9 @@ for f in $(find src -name '*.c' -o -name '*.h' | sort); do
     # c->name, cfg->name, cfg.name (the platform's static ce_cfg), ->cfg->name or (cast)->name, optional
     # [index], then an assignment, compound assignment or ++/--. A pointer under any other name
     # (k->trigger_type = 2) is an alias and is NOT caught: take the tune as c or cfg.
+    if grep -nE "CE_SETB\\([^,]*, *($alt) *," "$f" | sed "s|^|$f:|" | grep .; then
+        bad=1
+    fi
     if grep -nE "((\\<c|\\<cfg|\\<tc|\\<tune->c|->cfg)(->|\\.)|\\)->)($alt)(\\[[^]]*\\])? *(=[^=]|[-+*/|&^]=|<<=|>>=|\\+\\+|--)" "$f" |
         sed "s|^|$f:|" | grep .; then
         bad=1

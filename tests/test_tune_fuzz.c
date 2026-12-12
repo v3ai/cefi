@@ -22,6 +22,7 @@
 #include "ce_engine.h"
 #include "ce_fmath.h"
 #include "ce_p2_sens.h"
+#include "ce_trigio.h"
 #ifdef CE_LUA
 #include "ce_lua.h"
 #include "ce_lua_eng.h"
@@ -132,6 +133,37 @@ static p_u32 fz_lua_eng_run(const ce_cfg *c, const ce_engine *e, p_u32 seed)
 }
 #endif
 
+/* the trigger input / output libraries on the tune (trigio): the VR threshold PWM at a few speeds, the
+   comparator's hysteresis from its four bytes, the emulator and the engine sniffer from the tune */
+static ce_tcomp fz_comp;
+static ce_wchart fz_wchart;
+static ce_temu fz_temu;
+
+static p_u32 fz_trigio_run(const ce_cfg *c, p_u32 seed)
+{
+    static const float rpm[] = { 0.0f, 650.0f, 1500.0f, 3000.0f, 7000.0f, 30000.0f };
+    ce_tcomp_cfg tc;
+    p_u32 acc = 0u;
+    int i, dac;
+
+    for (i = 0; i < 6; i++) {
+        float d0 = ce_vrpwm_duty(c, 3.3f, 0, rpm[i]);
+        float d1 = ce_vrpwm_duty(c, 5.0f, 1, rpm[i]);
+
+        acc += (p_u32)(d0 < 0.0f ? 1 : 2) + (p_u32)(d1 < 0.0f ? 3 : 4);
+    }
+    ce_tcomp_cfg_default(&tc);
+    ce_tcomp_cfg_tune(&tc, c);
+    tc.adaptive = (seed & 1u) ? P_TRUE : P_FALSE;
+    dac = ce_tcomp_start(&fz_comp, &tc, seed);
+    for (i = 0; i < 40; i++)
+        dac += ce_tcomp_edge(&fz_comp, (i & 1) ? P_TRUE : P_FALSE, seed + (p_u32)i * 700u);
+    acc += (p_u32)dac;
+    memset(&fz_temu, 0, sizeof(fz_temu));
+    ce_trigio_apply(&fz_temu, &fz_wchart, c);
+    return acc + (p_u32)fz_temu.rpm + (p_u32)fz_wchart.size;
+}
+
 /* one simulated engine speed per tune: stopped, cranking, idle, running, high */
 static const p_u32 fz_rev[] = { 0u, 400000u, 120000u, 40000u, 15000u, 6000u, 4000u };
 #define FZ_NREV ((int)(sizeof(fz_rev) / sizeof(fz_rev[0])))
@@ -224,6 +256,13 @@ void test_tune_fuzz(void)
             sum += lr;
         }
 #endif
+        {
+            p_u32 tr = fz_trigio_run(&fz_cfg, seed);
+
+            if (t < FUZZ_DIGEST_TUNES)
+                t_mix_u32(tr);
+            sum += tr;
+        }
         ce_engine_och(&fz_eng, fz_och);
         if (t < FUZZ_DIGEST_TUNES)
             t_mix(fz_och, CE_OCH_SIZE);  /* the output block of the first tunes is in the digest */

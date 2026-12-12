@@ -97,7 +97,7 @@ static void test_layout(void)
             { "boost2", 18432, 1024, 0, 0 },     { "spare", 19456, 1024, 0, 0 },
             { "blend", 20480, 2816, 0, 0 },      { "accel", 23296, 1024, 0, 0 },
             { "act", 24320, 1024, 0, 0 },        { "tcu", 25344, 768, 0, 0 },
-            { "trigio", 26112, 256, 0, 0 },      { "spare2", 26368, 256, 0, 0 }
+            { "trigio", 26112, 256, 992, 32 },      { "spare2", 26368, 256, 0, 0 }
         };
         EQ(CE_P2_NAREAS, (int)(sizeof(want) / sizeof(want[0])));
         for (a = 0; a < CE_P2_NAREAS; a++) {

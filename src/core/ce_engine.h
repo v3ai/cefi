@@ -302,7 +302,21 @@ typedef struct ce_engine {
 } ce_engine;
 
 void  ce_engine_init(ce_engine *e, const ce_cfg *cfg);
+/* init again on a live engine (tune burn): keeps the self-stimulation flag */
+void  ce_engine_reload(ce_engine *e, const ce_cfg *cfg);
 int   ce_engine_edge(ce_engine *e, int ch, int level, p_u32 now_us);
+/* A cam edge on cam input `input` (0..3 = bank * 2 + cam; input 0 is also what ch 1 of
+   ce_engine_edge gives) for CE_TRIG_RUSEFI: the engine phase and the VVT position of that
+   cam (ce_trigrf_cam_edge). Does nothing for the other trigger types. */
+void  ce_engine_cam_edge(ce_engine *e, int input, int level, p_u32 now_us);
+/* the same after the cam's inversion (handleVvtCamSignal): for the trigger emulator,
+   which plays the signals as the decoder is to see them */
+void  ce_engine_cam_front(ce_engine *e, int input, int level, p_u32 now_us);
+/* Self-stimulation (the trigger emulator, ce_temu): while on, the sensors' edges
+   (ce_engine_edge, ce_engine_cam_edge) are ignored and the emulator's go in through
+   ce_engine_stim_edge / ce_engine_cam_front. */
+void  ce_engine_self_stim(ce_engine *e, int on);
+int   ce_engine_stim_edge(ce_engine *e, int ch, int level, p_u32 now_us);
 /* ms: main-loop clock; now_us: the interrupt time base (for the frequency inputs) */
 void  ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc);
 /* returns 1 if it queued something (the platform re-arms its output timer) */

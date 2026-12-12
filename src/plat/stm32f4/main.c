@@ -264,7 +264,7 @@ static void restart_engine(void)
     irq_disable();
     hw_engine_outs_off();
     hw_map_outputs(&cfg);
-    ce_engine_init(&eng, &cfg);
+    ce_engine_reload(&eng, &cfg);     /* keeps the trigger emulator's self-stimulation across a tune change */
     eng.sr = &sens_rt;
     eng.lua = &lua.stat;                   /* the platform pointers: ce_engine_init cleared them */
     eng.ext_status = ext;

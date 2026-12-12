@@ -6,7 +6,7 @@
  * with the users of its own:
  *   CE_BB_TOOTH, CE_BB_COMPOSITE  the tooth / composite log (two ce_tl_buf, 2 x 4024 bytes: rusEFI's
  *                                 CompositeBuffers; ce_tlog takes it when it is enabled)
- *   CE_BB_SCOPE                   the trigger scope's samples (with the trigio branch)
+ *   CE_BB_SCOPE                   the trigger scope's samples (4096 two-byte records; ce_tscope takes it)
  *   CE_BB_LUA_EDIT                the script being edited in TunerStudio (page 3 on the F405,
  *                                 where the script is not resident: ts_page_write in main.c)
  *   CE_BB_TRIGCHECK               ce_trigrf_check's scratch (a few ms; ce_cfg_check takes it)
@@ -47,6 +47,7 @@ typedef union ce_bigbuf {
     unsigned char raw[CE_BIGBUF_SIZE];     /* the whole block */
     char lua[CE_BIGBUF_SIZE];              /* CE_BB_LUA_EDIT: the script text */
     ce_tl_buf tl[CE_TL_BUFS];              /* CE_BB_TOOTH, CE_BB_COMPOSITE: the log buffers */
+    unsigned char scope[CE_BIGBUF_SIZE];   /* CE_BB_SCOPE: the trigger scope's 2-byte records */
     ce_trigchk_scratch chk;                /* CE_BB_TRIGCHECK */
     p_u32 align_;
 } ce_bigbuf;

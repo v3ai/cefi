@@ -19,6 +19,16 @@ const ce_och_field ce_och_fields[] = {
 };
 const int ce_och_nfields = (int)(sizeof(ce_och_fields) / sizeof(ce_och_fields[0])) - 1;
 
+/* a tune reload: init, but the emulator's directSelfStimulation flag survives (rusEFI keeps
+   it in the engine, outside the trigger initialisation) */
+void ce_engine_reload(ce_engine *e, const ce_cfg *cfg)
+{
+    p_bool ss = e->trig.rf.self_stim;
+
+    ce_engine_init(e, cfg);
+    e->trig.rf.self_stim = ss;
+}
+
 void ce_engine_init(ce_engine *e, const ce_cfg *cfg)
 {
     int i;
@@ -875,10 +885,46 @@ static void schedule(ce_engine *e)
 
 int ce_engine_edge(ce_engine *e, int ch, int level, p_u32 now_us)
 {
-    int r = ce_trig_edge(&e->trig, ch, level, now_us);
+    /* rusEFI: handleShaftSignal / hwHandleVvtCamSignal: "if (directSelfStimulation ||
+       !hwTriggerInputEnabled) return": the sensors are ignored while the trigger emulator
+       plays the signals into the decoder */
+    if (e->trig.rf.self_stim)
+        return CE_TRIG_NOTHING;
+    return ce_engine_stim_edge(e, ch, level, now_us);
+}
+
+void ce_engine_self_stim(ce_engine *e, int on)
+{
+    e->trig.rf.self_stim = on ? P_TRUE : P_FALSE;
+}
+
+int ce_engine_stim_edge(ce_engine *e, int ch, int level, p_u32 now_us)
+{
+    int r;
+
+    /* for the MAP cam (VVT_MAP_V_TWIN), whose phase comes from the MAP at a crank angle:
+       cefi's MAP reading: the slow loop's (rusEFI: the unfiltered instantMAPValue, read per
+       tooth; a fast MAP sample per crank edge is a platform to-do) */
+    if (ch == 0 && e->trig.type == CE_TRIG_RUSEFI && e->trig.rf.cam.cfg.mode[0] == CE_VVT_MAP_V_TWIN)
+        ce_trigrf_map(&e->trig, (float)e->map10 * 0.1f);
+    r = ce_trig_edge(&e->trig, ch, level, now_us);
     if (r == CE_TRIG_TOOTH)
         schedule(e);
     return r;
+}
+
+void ce_engine_cam_edge(ce_engine *e, int input, int level, p_u32 now_us)
+{
+    if (e->trig.rf.self_stim)
+        return;
+    if (e->trig.type == CE_TRIG_RUSEFI)
+        ce_trigrf_cam_edge(&e->trig, input, level, now_us);
+}
+
+void ce_engine_cam_front(ce_engine *e, int input, int level, p_u32 now_us)
+{
+    if (e->trig.type == CE_TRIG_RUSEFI)
+        ce_trigrf_cam_front(&e->trig, input, level, now_us);
 }
 
 int ce_engine_stall(ce_engine *e, p_u32 now_us)

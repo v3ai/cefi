@@ -25,9 +25,15 @@ P_BEGIN_DECLS
 
 #define CE_P2_VVT_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
 #define CE_P2_VVT_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
-#define CE_P2_VVT_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */
-#define CE_P2_VVT_SCALARS(X)
-#define CE_P2_VVT_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+#define CE_P2_VVT_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
+ X(mapCamDetectionAnglePosition, 4) X(mapSyncThreshold, 4)
+/* VVT_MAP_V_TWIN, the cam phase from the MAP signal (trigio, tune revision 4): the angle to compare the instant
+   MAP at, and the rise that counts; they decide the engine's phase, so restart fields */
+#define CE_P2_VVT_SCALARS(X) \
+ X(mapCamDetectionAnglePosition, F32, 15872, "Deg", "1", "0", "360", 0, "") \
+ X(mapSyncThreshold, U08, 15876, "kPa", "1", "0", "50", 0, "")
+#define CE_P2_VVT_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
+ X(mapCamDetectionAnglePosition) X(mapSyncThreshold)
 #define CE_P2_VVT_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_VVT_ARRAYS(X)
 #define CE_P2_VVT_OCH(X)
