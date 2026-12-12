@@ -3,6 +3,7 @@
 #include <float.h>
 #include <string.h>
 #include "ce_tune.h"
+#include "ce_bigbuf.h"
 #include "p_util.h"
 
 /* ---------------------------------------------------------------- field search */
@@ -509,13 +510,35 @@ static void drop_holds(ce_tune_hold *h, int why)
             i++;
 }
 
+/* ce_cfg_check, with the big buffer for the trigger shape (ce_trigrf_check builds it there). With
+   `steal` (the engine stopped: a tooth log or scope may be stopped for it) a holder that can
+   be stopped lets go; the script editor never does, and then the answer may be
+   ce_trigrf_busy: the check is repeated later. */
+static const char *check(const ce_cfg *c, int steal)
+{
+    int held = ce_bigbuf_owner() == CE_BB_TRIGCHECK;
+    const char *why;
+
+    if (steal && !held)
+        (void)ce_bigbuf_steal(CE_BB_TRIGCHECK);   /* NULL: ce_cfg_check tries to take it itself */
+    why = ce_cfg_check(c);
+    if (!held)
+        ce_bigbuf_give(CE_BB_TRIGCHECK);
+    return why;
+}
+
 int ce_tune_tick(ce_tune *t, p_u32 ms, int engine_stopped)
 {
     int ret = CE_TUNE_IDLE;
+    const char *why;
 
     if (t->dirty && ce_time_since(ms, t->dirty_ms) >= 2u) {
         t->dirty = 0;
-        if (ce_cfg_check(t->c) == 0) {
+        why = check(t->c, 0);
+        if (why == ce_trigrf_busy) {       /* the big buffer is not free: ask again in 2 ms */
+            t->dirty = 1;
+            t->dirty_ms = ms;
+        } else if (why == 0) {
             t->bad = hold_any(&t->hold, CE_HOLD_RANGE) ? 1 : 0;
             t->ok_ver++;
         } else {
@@ -532,7 +555,13 @@ int ce_tune_tick(ce_tune *t, p_u32 ms, int engine_stopped)
         t->rs_try = 0;
         if (hold_any(&t->hold, CE_HOLD_RESTART)) {
             swap_restart(t);
-            if (ce_cfg_check(t->c) == 0) {
+            why = check(t->c, 1);
+            if (why == ce_trigrf_busy) {   /* the script editor holds the big buffer */
+                swap_restart(t);
+                t->dirty = 1;              /* the quiet path asks again */
+                t->dirty_ms = ms;
+                t->rs_try = 1;
+            } else if (why == 0) {
                 drop_holds(&t->hold, CE_HOLD_RESTART);
                 t->rs_bad = 0;
                 t->bad = hold_any(&t->hold, CE_HOLD_RANGE) ? 1 : 0;
@@ -557,7 +586,7 @@ const char *ce_tune_burn_check(const ce_tune *t)
         return "a value is out of range";
     if (hold_any(&t->hold, CE_HOLD_RESTART))
         return "a restart setting waits for the engine to stop";
-    return ce_cfg_check(t->c);
+    return check(t->c, 1);                 /* burns happen with the engine stopped */
 }
 
 void ce_tune_replaced(ce_tune *t)

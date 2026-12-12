@@ -86,6 +86,52 @@ const unsigned char *ce_store_find(const unsigned char *img, size_t size, int id
 int ce_store_save(const unsigned char *img, size_t size, const ce_store_io *io, int id,
                   const ce_store_src *src);
 
+/* ---------------------------------------------------------------- two sectors, A/B
+ *
+ * The F405 (as rusEFI, which keeps two copies of its configuration) keeps the tune in two
+ * flash sectors, 10 and 11. Each starts with a sequence word, 0xCE5E0000 | generation, and then
+ * the record log above (the same records, magics and CRCs). The sector with the newer
+ * generation is the active one; records are appended to it. When it is full, the other sector
+ * is erased, the newest valid record of every other page is copied into it from flash (nothing
+ * of a page is kept in RAM, so a page that lives only in flash, the Lua script on the F405,
+ * survives), the new record is appended, and last the spare's sequence word is programmed with
+ * the generation + 1: that is the commit. A power cut at any word before it leaves the old
+ * sector as the tune, intact; the half-written spare has no sequence word and is erased the
+ * next time it is needed. A log written by firmware without the sequence word (one sector,
+ * records from offset 0) is read as generation 0 in whichever sector holds it, and any
+ * sequenced sector is newer than it. (A cut inside the erase of the sector that holds the
+ * older generation can leave its first word as it was; being older, it is never chosen.)
+ *
+ * The saved page comes from `src` (src->len / src->read for page `id` only; the other pages are
+ * not asked for). */
+#define CE_STORE2_MARK 0xCE5E0000UL
+
+typedef struct ce_store2_map {
+    const unsigned char *sec[2];     /* the two sectors, read as memory */
+    size_t size;                     /* the size of each */
+} ce_store2_map;
+
+typedef struct ce_store2_io {
+    void *ctx;
+    void (*begin)(void *ctx);        /* optional: unlock / lock */
+    void (*end)(void *ctx);
+    int (*erase)(void *ctx, int sec);                         /* sector sec becomes 0xFF */
+    int (*word)(void *ctx, int sec, size_t off, p_u32 v);     /* program the word at off of sector sec */
+} ce_store2_io;
+
+/* the active sector (0 or 1), or -1 when neither has a log */
+int ce_store2_active(const ce_store2_map *m);
+/* the generation of the active sector (0: a log from before the sequence word), -1 if none */
+long ce_store2_generation(const ce_store2_map *m);
+/* the newest valid record of page `id`: a pointer into mapped flash (valid until the next save)
+   and *len its length, NULL if there is none; and ce_store_load's copy of it */
+const unsigned char *ce_store2_find(const ce_store2_map *m, int id, size_t *len);
+int ce_store2_load(const ce_store2_map *m, int id, unsigned char *page, size_t n);
+/* Append page `id` from src; a full sector compacts into the other one as above. Returns 1 when
+   the record is stored and reads back valid, 0 on a failed program or erase or when the pages
+   cannot all fit (then nothing was erased). */
+int ce_store2_save(const ce_store2_map *m, const ce_store2_io *io, int id, const ce_store_src *src);
+
 P_END_DECLS
 
 #endif /* CE_STORE_H */

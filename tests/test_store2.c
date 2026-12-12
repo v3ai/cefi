@@ -1,0 +1,413 @@
+/* test_store2.c - the tune in two flash sectors, A/B (ce_store2_*, src/core/ce_store.c): appends,
+ * the compaction into the spare from flash (nothing of a page in RAM), the sequence words, a log
+ * from the one-sector firmware, and a power cut at every word of a compaction. Prints no digest
+ * data (nothing here goes through t_mix). */
+#include <string.h>
+#include "t.h"
+#include "ce_store.h"
+#include "p_util.h"
+#include "ce_bigbuf.h"
+#include "ce_tune.h"
+#include "ce_tt.h"
+
+#define SSZ 12288                 /* a small sector: compaction comes after a few saves */
+#define NP 3
+
+static unsigned char sec[2][SSZ];
+static long budget;               /* programmed words / erases that may still happen; <0: no limit */
+static int erases;
+
+static int s_erase(void *ctx, int s)
+{
+    (void)ctx;
+    if (budget == 0) {
+        memset(sec[s], 0xFF, SSZ / 2);      /* an erase cut short: the first half is blank */
+        return 0;
+    }
+    if (budget > 0)
+        budget--;
+    memset(sec[s], 0xFF, SSZ);
+    erases++;
+    return 1;
+}
+
+static int s_word(void *ctx, int s, size_t off, p_u32 v)
+{
+    p_u32 old;
+
+    (void)ctx;
+    if (s < 0 || s > 1 || off + 4 > SSZ || (off & 3u) != 0u || budget == 0)
+        return 0;
+    if (budget > 0)
+        budget--;
+    old = p_load_u32le(sec[s] + off);
+    /* flash only clears bits: a word may not be programmed over something else */
+    p_store_u32le(sec[s] + off, old & v);
+    return 1;
+}
+
+static const ce_store2_io io = { 0, 0, 0, s_erase, s_word };
+static const ce_store2_map map = { { sec[0], sec[1] }, SSZ };
+
+/* the pages: their lengths and contents (a seed per page, changed to make a new version) */
+static unsigned char pg[NP][4096];
+static size_t plen[NP] = { 4096, 2048, 3000 };
+
+static void fill(int id, unsigned seed)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(pg[id]); i++)
+        pg[id][i] = (unsigned char)((i * 7u + seed * 31u + (unsigned)id) | 1u);   /* never zero */
+}
+
+static size_t s_len(void *ctx, int id)
+{
+    (void)ctx;
+    return plen[id];
+}
+
+static void s_read(void *ctx, int id, size_t off, unsigned char *buf, size_t n)
+{
+    (void)ctx;
+    memcpy(buf, pg[id] + off, n);
+}
+
+static const ce_store_src src = { 0, s_len, s_read };
+
+static int save(int id, unsigned seed)
+{
+    fill(id, seed);
+    return ce_store2_save(&map, &io, id, &src);
+}
+
+/* the stored page `id` holds version `seed` */
+static int has(int id, unsigned seed)
+{
+    unsigned char want[4096];
+    const unsigned char *r;
+    size_t n, i;
+
+    r = ce_store2_find(&map, id, &n);
+    if (r == 0 || n != plen[id])
+        return 0;
+    for (i = 0; i < n; i++)
+        want[i] = (unsigned char)((i * 7u + seed * 31u + (unsigned)id) | 1u);
+    return memcmp(r, want, n) == 0;
+}
+
+static void blank(void)
+{
+    memset(sec, 0xFF, sizeof(sec));
+    budget = -1;
+    erases = 0;
+}
+
+static void t_basic(void)
+{
+    unsigned char l[4096];
+    size_t n;
+    int i;
+
+    blank();
+    EQ(ce_store2_active(&map), -1);
+    EQ(ce_store2_generation(&map), -1);
+    EQ(ce_store2_find(&map, 0, &n) == 0, 1);
+    EQ(ce_store2_load(&map, 0, l, sizeof(l)), 0);
+    /* the first save: sector 0, generation 1, committed last */
+    EQ(save(0, 1), 1);
+    EQ(ce_store2_active(&map), 0);
+    EQ(ce_store2_generation(&map), 1);
+    CHECK(p_load_u32le(sec[0]) == 0xCE5E0001UL);
+    CHECK(has(0, 1));
+    EQ(ce_store2_load(&map, 0, l, 4096), 1);
+    EQ(memcmp(l, pg[0], 4096), 0);
+    EQ(erases, 0);                              /* the sector was clean: no erase */
+    EQ(save(1, 1), 1);
+    EQ(save(2, 1), 1);
+    CHECK(has(0, 1) && has(1, 1) && has(2, 1));
+    EQ(ce_store2_generation(&map), 1);
+    /* a new page 2 appends again (4108 + 2060 + 3012 = 9180 of 12284; the next ones fill it) */
+    EQ(save(2, 2), 1);
+    CHECK(has(2, 2) && has(0, 1) && has(1, 1));
+    EQ(ce_store2_generation(&map), 1);
+    EQ(erases, 0);
+    /* the next does not fit: compaction into sector 1 (erased: it is blank, so no erase), the
+       other pages copied from flash, generation 2 */
+    EQ(save(2, 3), 1);
+    EQ(ce_store2_active(&map), 1);
+    EQ(ce_store2_generation(&map), 2);
+    CHECK(has(2, 3) && has(0, 1) && has(1, 1));
+    EQ(erases, 0);
+    /* sector 0 still holds the previous generation, intact */
+    CHECK(p_load_u32le(sec[0]) == 0xCE5E0001UL);
+    /* more saves of page 3 alone keep pages 1 and 2 (they are copied, not rewritten from RAM) */
+    for (i = 4; i < 12; i++) {
+        memset(pg[0], 0, sizeof(pg[0]));        /* a page that must not be written again */
+        memset(pg[1], 0, sizeof(pg[1]));
+        EQ(save(2, (unsigned)i), 1);
+        CHECK(has(2, (unsigned)i));
+        fill(0, 1);
+        fill(1, 1);
+        CHECK(has(0, 1) && has(1, 1));
+    }
+    CHECK(ce_store2_generation(&map) > 2);
+    CHECK(erases > 0);
+    /* pages that cannot all fit in a sector: refused before anything is erased */
+    {
+        static const ce_store2_map small = { { sec[0], sec[1] }, 8192 };
+        unsigned char a[SSZ], b[SSZ];
+        int e;
+
+        blank();
+        fill(0, 1);
+        fill(1, 1);
+        fill(2, 1);
+        EQ(ce_store2_save(&small, &io, 0, &src), 1);
+        EQ(ce_store2_save(&small, &io, 1, &src), 1);
+        e = erases;
+        memcpy(a, sec[0], SSZ);
+        memcpy(b, sec[1], SSZ);
+        EQ(ce_store2_save(&small, &io, 2, &src), 0);
+        EQ(erases, e);
+        EQ(memcmp(a, sec[0], SSZ), 0);
+        EQ(memcmp(b, sec[1], SSZ), 0);
+    }
+}
+
+/* a log from the firmware with one sector: records from offset 0, no sequence word */
+static unsigned char leg[SSZ];
+static int l_erase(void *ctx)
+{
+    (void)ctx;
+    memset(leg, 0xFF, sizeof(leg));
+    return 1;
+}
+static int l_word(void *ctx, size_t off, p_u32 v)
+{
+    (void)ctx;
+    p_store_u32le(leg + off, p_load_u32le(leg + off) & v);
+    return 1;
+}
+
+static void t_legacy(void)
+{
+    static const ce_store_io lio = { 0, 0, 0, l_erase, l_word };
+    size_t n;
+    int i;
+
+    memset(leg, 0xFF, sizeof(leg));
+    fill(0, 5);
+    fill(1, 5);
+    fill(2, 5);
+    EQ(ce_store_save(leg, sizeof(leg), &lio, 0, &src), 1);
+    EQ(ce_store_save(leg, sizeof(leg), &lio, 1, &src), 1);
+    EQ(ce_store_save(leg, sizeof(leg), &lio, 2, &src), 1);
+    /* it sits in sector 1 (sector 11 on the F405), sector 0 is blank */
+    blank();
+    memcpy(sec[1], leg, SSZ);
+    EQ(ce_store2_active(&map), 1);
+    EQ(ce_store2_generation(&map), 0);
+    CHECK(has(0, 5) && has(1, 5) && has(2, 5));
+    EQ(ce_store2_load(&map, 1, pg[0], 2048), 1);
+    /* a save appends to it, as before */
+    EQ(save(2, 6), 1);
+    EQ(ce_store2_active(&map), 1);
+    EQ(ce_store2_generation(&map), 0);
+    CHECK(p_load_u32le(sec[1]) != 0xFFFFFFFFUL && (p_load_u32le(sec[1]) & 0xFFFF0000UL) != 0xCE5E0000UL);
+    /* then the sector is full: the compaction goes into sector 0, generation 1 */
+    EQ(save(2, 7), 1);
+    EQ(ce_store2_active(&map), 0);
+    EQ(ce_store2_generation(&map), 1);
+    CHECK(has(0, 5) && has(1, 5) && has(2, 7));
+    /* and the next one into sector 1, erased first (it holds the legacy log) */
+    for (i = 8; i < 14; i++)
+        EQ(save(2, (unsigned)i), 1);
+    CHECK(has(0, 5) && has(1, 5) && has(2, 13));
+    CHECK((p_load_u32le(sec[0]) & 0xFFFF0000UL) == 0xCE5E0000UL);
+    CHECK((p_load_u32le(sec[1]) & 0xFFFF0000UL) == 0xCE5E0000UL);
+    EQ(ce_store2_find(&map, 2, &n) != 0, 1);
+    /* garbage in the other sector is neither chosen nor in the way */
+    blank();
+    memcpy(sec[1], leg, SSZ);
+    for (i = 0; i < SSZ; i++)
+        sec[0][i] = (unsigned char)(i * 13 + 5);
+    EQ(ce_store2_active(&map), 1);
+    CHECK(has(0, 5) && has(1, 5) && has(2, 5));
+    EQ(save(2, 21), 1);
+    EQ(save(2, 22), 1);
+    EQ(ce_store2_active(&map), 0);
+    CHECK(has(0, 5) && has(1, 5) && has(2, 22));
+    /* neither sector is a log: the first save starts in sector 0, erasing it */
+    for (i = 0; i < SSZ; i++) {
+        sec[0][i] = (unsigned char)(i * 13 + 5);
+        sec[1][i] = (unsigned char)(i * 7 + 1);
+    }
+    EQ(ce_store2_active(&map), -1);
+    EQ(save(0, 30), 1);
+    EQ(ce_store2_active(&map), 0);
+    CHECK(has(0, 30));
+}
+
+/* the generation counter wraps: 0 is newer than 0xFFFF */
+static void t_wrap(void)
+{
+    blank();
+    EQ(save(0, 1), 1);
+    EQ(save(1, 1), 1);
+    EQ(save(2, 1), 1);
+    p_store_u32le(sec[0], 0xCE5EFFFFUL);        /* as if 65535 compactions had happened */
+    EQ(ce_store2_generation(&map), 0xFFFF);
+    EQ(save(2, 2), 1);
+    EQ(save(2, 3), 1);                          /* full: compaction into sector 1 */
+    EQ(ce_store2_active(&map), 1);
+    EQ(ce_store2_generation(&map), 0);
+    CHECK(has(0, 1) && has(1, 1) && has(2, 3));
+    EQ(save(2, 4), 1);
+    EQ(save(2, 5), 1);
+    EQ(ce_store2_active(&map), 0);
+    EQ(ce_store2_generation(&map), 1);
+    CHECK(has(0, 1) && has(1, 1) && has(2, 5));
+}
+
+/* A save with the power cut after every word (and every erase): afterwards the pages not
+   being saved are exactly as they were, the saved one is the old or the new, whole; and a
+   second save from the cut state works. */
+static void t_cut(int fill_first)
+{
+    static unsigned char s0[SSZ], s1[SSZ];
+    long total, k, cuts = 0;
+    int bad = 0, id;
+
+    for (id = 0; id < NP; id++) {
+        blank();
+        EQ(save(0, 1), 1);
+        EQ(save(1, 1), 1);
+        EQ(save(2, 1), 1);
+        if (fill_first)
+            EQ(save(2, 2), 1);                  /* the next save of page 3 compacts */
+        memcpy(s0, sec[0], SSZ);
+        memcpy(s1, sec[1], SSZ);
+        /* how many words and erases a whole save takes */
+        budget = 1000000L;
+        fill(id, 9);
+        EQ(ce_store2_save(&map, &io, id, &src), 1);
+        total = 1000000L - budget;
+        for (k = 0; k <= total; k++) {
+            unsigned ver = fill_first ? 2u : 1u;
+            memcpy(sec[0], s0, SSZ);
+            memcpy(sec[1], s1, SSZ);
+            budget = k;
+            fill(id, 9);
+            (void)ce_store2_save(&map, &io, id, &src);
+            budget = -1;
+            cuts++;
+            {
+                int p, okp = 1;
+                for (p = 0; p < NP; p++) {
+                    unsigned old = (p == 2) ? ver : 1u;
+
+                    if (p == id)
+                        okp = okp && (has(p, old) || has(p, 9));
+                    else
+                        okp = okp && has(p, old);
+                }
+                if (!okp) {
+                    bad++;
+                    printf("  power cut after %ld of %ld words, page %d: log not consistent\n", k, total, id);
+                }
+            }
+            /* the tune is still usable: another save works and is found */
+            if (k % 97 == 0 || k == total) {
+                EQ(save(id, 11), 1);
+                CHECK(has(id, 11));
+            }
+        }
+    }
+    EQ(bad, 0);
+    CHECK(cuts > 100);
+}
+
+static int stopped_owner;
+static void on_stop(int owner)
+{
+    stopped_owner = owner;
+}
+
+/* the big buffer: one owner at a time, a logger can be stopped for the trigger check, the script
+   editor cannot, and the check is retried when the buffer is busy */
+static void t_bigbuf(void)
+{
+    static ce_cfg c;
+    static ce_tune t;
+    ce_bigbuf *b;
+    const char *why;
+    p_u32 ms = 100;
+
+    EQ(ce_bigbuf_owner(), CE_BB_NONE);
+    b = ce_bigbuf_take(CE_BB_TOOTH);
+    CHECK(b != 0);
+    EQ(ce_bigbuf_owner(), CE_BB_TOOTH);
+    CHECK(ce_bigbuf_take(CE_BB_TOOTH) == b);            /* again: the same user */
+    CHECK(ce_bigbuf_take(CE_BB_SCOPE) == 0);
+    ce_bigbuf_give(CE_BB_SCOPE);                        /* not the owner: no effect */
+    EQ(ce_bigbuf_owner(), CE_BB_TOOTH);
+    CHECK(ce_bigbuf_steal(CE_BB_TRIGCHECK) == 0);       /* no stop function yet */
+    ce_bigbuf_set_stop(on_stop);
+    CHECK(ce_bigbuf_steal(CE_BB_TRIGCHECK) == b);
+    EQ(stopped_owner, CE_BB_TOOTH);
+    EQ(ce_bigbuf_owner(), CE_BB_TRIGCHECK);
+    ce_bigbuf_give(CE_BB_TRIGCHECK);
+    EQ(ce_bigbuf_owner(), CE_BB_NONE);
+    CHECK(ce_bigbuf_take(CE_BB_LUA_EDIT) == b);
+    stopped_owner = 0;
+    CHECK(ce_bigbuf_steal(CE_BB_TRIGCHECK) == 0);       /* the script editor is never stopped */
+    EQ(stopped_owner, 0);
+    ce_bigbuf_give(CE_BB_LUA_EDIT);
+    CHECK(sizeof(ce_bigbuf) >= sizeof(ce_trigchk_scratch));
+
+    /* the trigger check takes the buffer for itself and lets it go */
+    ce_cfg_defaults(&c);
+    c.trigger_type = CE_TRIG_RUSEFI;
+    c.trig_rusefi = CE_TT_TOOTHED_WHEEL;
+    c.trig_rf_cam = 0;
+    c.trig_rf_teeth = 36;
+    c.trig_rf_skip = 1;
+    c.cylinders = 4;
+    EQ(ce_cfg_check(&c) == 0, 1);
+    EQ(ce_bigbuf_owner(), CE_BB_NONE);
+    /* held by the script editor: the same arguments answer from memory, new ones are "busy" */
+    CHECK(ce_bigbuf_take(CE_BB_LUA_EDIT) != 0);
+    EQ(ce_cfg_check(&c) == 0, 1);
+    c.trig_rf_teeth = 60;
+    CHECK(ce_cfg_check(&c) == ce_trigrf_busy);
+    EQ(ce_bigbuf_owner(), CE_BB_LUA_EDIT);              /* not taken by the check */
+    /* the tune: a held trigger edit is not judged bad, it waits */
+    ce_tune_init(&t, &c);
+    c.trig_rf_teeth = 36;
+    EQ(ce_tune_write(&t, 0, 0, (const unsigned char *)"", 0, ms), CE_TS_OK);
+    t.dirty = 1;
+    t.dirty_ms = ms;
+    c.trig_rf_teeth = 60;
+    (void)ce_tune_tick(&t, ms + 2u, 0);
+    EQ(t.bad, 0);
+    EQ(t.dirty, 1);                                     /* asks again */
+    ce_bigbuf_give(CE_BB_LUA_EDIT);
+    (void)ce_tune_tick(&t, ms + 4u, 0);
+    EQ(t.dirty, 0);
+    EQ(t.bad, 0);
+    why = ce_cfg_check(&c);
+    CHECK(why == 0);
+    EQ(ce_bigbuf_owner(), CE_BB_NONE);
+    ce_bigbuf_set_stop(0);
+}
+
+void test_store2(void)
+{
+    t_bigbuf();
+    t_basic();
+    t_legacy();
+    t_wrap();
+    t_cut(0);
+    t_cut(1);
+}

@@ -7,6 +7,7 @@
 #include "ce_trigtab.h"
 #include "ce_tcam.h"
 #include "ce_trigrf.h"
+#include "ce_bigbuf.h"
 #include "ce_tt.h"
 #include "p_util.h"
 
@@ -651,9 +652,16 @@ const char *ce_cfg_check(const ce_cfg *c)
     if (c->trigger_type == CE_TRIG_RUSEFI) {
         const char *m;
         ce_tcam_cfg k;
+        /* the shape is built in the big buffer, for the length of this check; with the buffer
+           held by someone else only a repeated question is answered (ce_trigrf_busy) */
+        int held = ce_bigbuf_owner() == CE_BB_TRIGCHECK;
+        ce_bigbuf *bb = ce_bigbuf_take(CE_BB_TRIGCHECK);
+
         ce_tcam_cfg_tune(&k, c);
         m = ce_trigrf_check(c->trig_rusefi, c->trig_rf_cam, c->trig_rf_teeth,
-                            c->trig_rf_skip, c->cylinders, &k);
+                            c->trig_rf_skip, c->cylinders, &k, bb != 0 ? &bb->chk : 0);
+        if (!held)
+            ce_bigbuf_give(CE_BB_TRIGCHECK);
         if (m)
             return m;
     }

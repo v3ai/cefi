@@ -54,13 +54,13 @@ void     hw_wbo_putc(int c);
 void     hw_wbo_pins(int boot0, int nrst);
 void     hw_reboot(int dfu);
 void     hw_dfu_check(void);
-/* tune storage: load returns 1 if a valid tune was found */
-/* the stored tune pages (0: page 1, 1: page 2, 2: page 3); load returns 1 if a valid record was
-   found. save writes page `id` from `src` (a ce_store_src: the length and the bytes of each of
-   the three pages, encoded from the tune as they are read; a sector erase rewrites the other
-   pages from it too, so it must answer for all of CE_STORE_NPAGES pages). */
-int      hw_tune_load(int id, uint8_t *page, size_t n);
-const uint8_t *hw_tune_find(int id, size_t *len);
+void     hw_mpu_guard(void);     /* a no-access MPU region under the stack reserve (hw.c) */
+/* The stored tune pages (0: page 1, 1: page 2, 2: page 3), in flash sectors 10 and 11 (ce_store.h,
+   "two sectors"). hw_tune_map: the newest valid record of a page as mapped flash (no copy; valid
+   until the next burn), *len its length, NULL if there is none. hw_tune_save writes page `id` from
+   `src` (a ce_store_src: only page `id` is asked for; a full sector is compacted into the other one
+   from flash, so nothing of the other pages is kept in RAM). */
+const uint8_t *hw_tune_map(int pg, size_t *len);
 struct ce_store_src;
 int      hw_tune_save(int id, const struct ce_store_src *src);
 

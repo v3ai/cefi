@@ -278,21 +278,27 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
 /* ---------------------------------------------------------------- tune check */
 
 /* the last arguments checked and the answer: the tuner rewrites the page in pieces and
-   every piece is checked, so the shape is built only when its arguments change */
-static ce_tw chk_s;
-static ce_tdec chk_d;
+   every piece is checked, so the shape is built only when its arguments change. Only the
+   answer is kept (a few ints); the shape itself is built in the caller's scratch
+   (ce_trigchk_scratch, the big buffer's CE_BB_TRIGCHECK), which is free again afterwards. */
+const char ce_trigrf_busy[] = "the trigger shape is checked when the big buffer is free";
 static int chk_have, chk_type, chk_cam, chk_total, chk_skip, chk_st, chk_div, chk_need2;
 
 const char *ce_trigrf_check(int type, int on_cam, int total, int skipped, int cylinders,
-                            const ce_tcam_cfg *cams)
+                            const ce_tcam_cfg *cams, ce_trigchk_scratch *scr)
 {
     int cam = ce_trigrf_has_cam(cams);
 
     if (!chk_have || type != chk_type || on_cam != chk_cam || total != chk_total ||
         skipped != chk_skip) {
-        chk_st = build(&chk_s, &chk_d, type, on_cam, total, skipped);
-        chk_div = chk_st == RF_OK ? ce_tw_length(&chk_s) / ce_tw_size(&chk_s) : 0;
-        chk_need2 = chk_st == RF_OK && chk_s.need_second;
+        if (scr == 0)
+            return ce_trigrf_busy;             /* new arguments and nowhere to build: later */
+    }
+    if (!chk_have || type != chk_type || on_cam != chk_cam || total != chk_total ||
+        skipped != chk_skip) {
+        chk_st = build(&scr->s, &scr->d, type, on_cam, total, skipped);
+        chk_div = chk_st == RF_OK ? ce_tw_length(&scr->s) / ce_tw_size(&scr->s) : 0;
+        chk_need2 = chk_st == RF_OK && scr->s.need_second;
         chk_type = type;
         chk_cam = on_cam;
         chk_total = total;

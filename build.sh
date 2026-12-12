@@ -190,44 +190,63 @@ firmware() {
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
         -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
         "$FW"/*.o -o "$FW/cefi.elf"
-    # The merged firmware must still link: link this one once more with the measured RAM of
-    # every in-flight branch as stand-ins (docs/TUNE_LAYOUT.md, "RAM", has the table). Needs
-    # the "less than the stack reserve" ASSERT and the 64 KB CCM region of the linker script.
-    # When a branch merges, its real bss replaces its stand-in: delete that line. The Lua
-    # merge links the real Lua with LUA_FW=1 (LUA_HEAP=18432, ce_stack_min=36864), which
-    # drops the two Lua stand-ins here and keeps the rest of the check.
+    # The merged firmware must still link: link this one once more with the measured RAM of every
+    # unmerged branch as a stand-in (docs/TUNE_LAYOUT.md, "RAM", has the table: one row per branch,
+    # sizes measured on the ARM build of that branch). It checks that, with everything merged, the
+    # stack reserve and the margin still fit and the two Lua heap regions add up to the 55296 bytes
+    # that an 8270-byte script needs (ce_lua_heap_min, stm32f405vg.ld). When a branch merges, its
+    # real objects replace its stand-in: delete that branch's line, and not before (the Lua merge
+    # too: LUA_FW does not drop any). The tune itself is real; sa_cfg_growth grows it to
+    # CE_CFG_RAM_MAX, the most a tune may declare.
     mkdir -p "$FW/budget"
-    : > "$FW/budget/standin.c"
-    KEEP=sa_cfg_growth,sa_diag_sram,sa_plan_sram,sa_tslog_sram,sa_tslog_tlog
-    if [ "${LUA_FW:-0}" != 1 ]; then
-        KEEP=$KEEP,sa_lua_sram,sa_lua_heap
-        cat >> "$FW/budget/standin.c" <<'EOF'
-unsigned char sa_lua_sram[6880];     /* port-lua: SRAM bss above its base */
-unsigned char sa_lua_heap[18432] __attribute__((section(".ccm"), aligned(8)));   /* LUA_HEAP */
-EOF
-    fi
-    cat >> "$FW/budget/standin.c" <<'EOF'
-unsigned char sa_tslog_sram[6060];   /* port-tslog: +22300 bss; the tooth log goes to the CCM, halved to 8120
-                                        (the sensor layer's real 8.1 KB, sens_rt in main.c, took the rest) */
-unsigned char sa_tslog_tlog[8120] __attribute__((section(".ccm"), aligned(8)));
-unsigned char sa_diag_sram[5000];    /* port-diag: ce_trig grows by 5000 */
-unsigned char sa_plan_sram[8192];    /* etb + can + candash + chips run-time state (estimate) */
+    cat > "$FW/budget/standin.c" <<'EOF'
 #include "ce_cfg.h"
 #include "ce_cfg2.h"
+#define CCM __attribute__((section(".ccm"), aligned(8)))
 /* the one tune (cfg, in the CCM) grown to CE_CFG_RAM_MAX (the worst case a tune may declare) */
 unsigned char sa_cfg_growth[CE_CFG_RAM_MAX - sizeof(ce_cfg)] __attribute__((section(".ccm"), aligned(4)));
+/* CCM, one per unmerged branch */
+unsigned char sa_diag_trig[5000] CCM;       /* diag: the instant-rpm buffer grows ce_trig (inside eng) */
+unsigned char sa_lua_ccm[4716] CCM;         /* lua: ce_lua_eng 7328 minus the settings now in the tune */
+/* SRAM, one per unmerged branch */
+unsigned char sa_diag[2500];                /* knockc 392, dtc 1000, misfire 408, burst 360, swknock 160, mil 176 */
+unsigned char sa_tslog[2684];               /* the log's state (the tooth log itself is the big buffer) */
+unsigned char sa_ignidle[2160];
+unsigned char sa_fuel2[2636];               /* with the LTFT trims of page 4 */
+unsigned char sa_etb[1428];
+unsigned char sa_can[4556];
+unsigned char sa_candash[528];
+unsigned char sa_chips[1600];               /* the worst board's smart chips */
+unsigned char sa_drvio[3492];
+unsigned char sa_drvsens[1208];
+unsigned char sa_gdi[450];
+unsigned char sa_trigio[592 + 5076];        /* with the engine sniffer (WAVE_LOGGING_SIZE 5000) */
+unsigned char sa_blt[1232];
+unsigned char sa_console[6664];             /* CE_LOG_LINES 32 */
+unsigned char sa_conn[2064];
+unsigned char sa_och[2048];                 /* the output channels grown to rusEFI's 2252, and the tx buffer */
+unsigned char sa_caches[3000];              /* the libraries' derived caches */
 EOF
+    KEEP=sa_cfg_growth,sa_diag_trig,sa_lua_ccm,sa_diag,sa_tslog,sa_ignidle,sa_fuel2,sa_etb,sa_can,sa_candash
+    KEEP=$KEEP,sa_chips,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_blt,sa_console,sa_conn,sa_och,sa_caches
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
     U=
     for sym in $(echo "$KEEP" | tr , ' '); do U="$U -Wl,-u,$sym"; done
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
-        -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,--defsym=ce_stack_min=36864 $U \
+        -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,--defsym=ce_lua_heap_min=55296 \
+        -Wl,-Map="$FW/budget/budget.map" $U \
         "$FW"/*.o "$FW/budget/standin.o" -o "$FW/budget/budget.elf" || {
         echo "build.sh: the merged firmware does not fit the RAM (docs/TUNE_LAYOUT.md, \"RAM\")" >&2
         exit 1
     }
+    # what is left for Lua in the merged firmware (region 0 SRAM + region 1 CCM)
+    lh=$(${CROSS}nm "$FW/budget/budget.elf" | awk '
+        $3 == "__lua_ram_base" { rb = strtonum("0x" $1) } $3 == "__lua_ram_end" { re = strtonum("0x" $1) }
+        $3 == "__lua_ccm_base" { cb = strtonum("0x" $1) } $3 == "__lua_ccm_end" { ce = strtonum("0x" $1) }
+        END { printf "%d %d", re - rb, ce - cb }' 2>/dev/null) || lh=
+    [ -z "$lh" ] || echo "budget: Lua heap with every branch merged: SRAM ${lh% *} + CCM ${lh#* } bytes (the least allowed: 55296)"
     # startup.c gives these handlers weak defaults (the stim firmware needs none of
     # them); the engine firmware must define each, or an edge would hang it there
     dh=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "Default_Handler" { print $1 }')

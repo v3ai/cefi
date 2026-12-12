@@ -517,6 +517,7 @@ static int get_str(const char *name, char *out, size_t cap)
 /* the two tune pages (page 1, page 2); a field's f->page says which, f->offset is within it */
 static unsigned char page[CE_PAGE_SIZE];
 static unsigned char page2[CE_PAGE2_SIZE];
+static ce_trigchk_scratch chk_scr;           /* ce_trigrf_check's work space (the firmware lends the big buffer) */
 static unsigned char page3[CE_PAGE3_SIZE];   /* the Lua script text, zero-terminated (not a ce_cfg page) */
 
 static unsigned char *page_of(const ce_field *f)
@@ -1442,11 +1443,11 @@ static void map_trigger(void)
             if (cams.mode[0] < 0 || cams.mode[1] < 0)
                 why_cam = "a VVT mode cefi does not know";
             else
-                why_cam = ce_trigrf_check(rtype, on_cam, (int)floor(tot + 0.5), (int)floor(skp + 0.5), 0, &cams);
+                why_cam = ce_trigrf_check(rtype, on_cam, (int)floor(tot + 0.5), (int)floor(skp + 0.5), 0, &cams, &chk_scr);
             use_cams = why_cam == 0;
         }
         if (!use_cams)
-            why = ce_trigrf_check(rtype, on_cam, (int)floor(tot + 0.5), (int)floor(skp + 0.5), 0, 0);
+            why = ce_trigrf_check(rtype, on_cam, (int)floor(tot + 0.5), (int)floor(skp + 0.5), 0, 0, &chk_scr);
         if (why) {
             rpt(&r_skipped, "trigger_type \"%s\" (rusEFI trigger %d, %s): %s%s%s; kept cefi's trigger. Pick the trigger by hand.",
                 s, rtype, ce_tt_name(rtype), why, why_cam ? "; with the cam inputs: " : "",

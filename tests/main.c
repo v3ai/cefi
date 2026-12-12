@@ -61,6 +61,7 @@ int main(void)
     test_cfg();
     test_page2();
     test_tune();
+    test_store2();
     test_f32();
     test_tab();
     test_gen();

@@ -58,6 +58,7 @@ void test_board_proteus(void);
 void test_sens(void);
 void test_sensw(void);
 void test_tune(void);
+void test_store2(void);
 void test_f32(void);
 void test_tab(void);
 void test_gen(void);

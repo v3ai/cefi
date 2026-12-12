@@ -1,0 +1,61 @@
+/* ce_bigbuf.h - the big buffer: one block of RAM that rusEFI's BigBuffer idea shares between
+ * features that are never needed at the same time (universal C).
+ *
+ * rusEFI (big_buffer.h) lends one BIG_BUFFER_SIZE (8192) block to the tooth logger, the trigger
+ * scope, the knock spectrogram and the perf trace, so they cost RAM once. cefi does the same,
+ * with the users of its own:
+ *   CE_BB_TOOTH, CE_BB_COMPOSITE  the tooth / composite log (two halves; with the tslog branch)
+ *   CE_BB_SCOPE                   the trigger scope's samples (with the trigio branch)
+ *   CE_BB_LUA_EDIT                the script being edited in TunerStudio (page 3 on the F405,
+ *                                 where the script is not resident: ts_page_write in main.c)
+ *   CE_BB_TRIGCHECK               ce_trigrf_check's scratch (a few ms; ce_cfg_check takes it)
+ *   CE_BB_SPECTRO, CE_BB_PERF     for boards that have them (not the F405, as in rusEFI)
+ * Each branch adds its own member to ce_bigbuf when it merges; the union stays within
+ * CE_BIGBUF_SIZE (a compile-time check below).
+ *
+ * One owner at a time. ce_bigbuf_take(user) returns the buffer when it is free or already the
+ * user's, NULL when someone else has it; the user gives it back with ce_bigbuf_give. The main
+ * loop is the only thread that takes and gives. An interrupt that fills the buffer (the tooth
+ * log) tests ce_bigbuf_owner() first and writes only while the owner is its own.
+ * ce_bigbuf_steal takes it from a user that can be stopped (the logger, the scope: the stop
+ * function registered with ce_bigbuf_set_stop), never from the script editor, whose
+ * unburned text lives there.
+ *
+ * The instance is in ce_bigbuf.c (static state in the core, the one exception, as the buffer is
+ * one per controller). The platform may place it with CE_RAM_DMA (board_ram.h): the scope's
+ * samples are written by DMA on the F405, so it must not be in the CCM. */
+#ifndef CE_BIGBUF_H
+#define CE_BIGBUF_H
+
+#include "port.h"
+#include "ce_trigrf.h"
+
+P_BEGIN_DECLS
+
+#define CE_BIGBUF_SIZE 8192    /* rusEFI BIG_BUFFER_SIZE; a platform may raise it */
+
+enum {
+    CE_BB_NONE, CE_BB_TOOTH, CE_BB_COMPOSITE, CE_BB_SCOPE, CE_BB_LUA_EDIT, CE_BB_TRIGCHECK,
+    CE_BB_SPECTRO, CE_BB_PERF
+};
+
+typedef union ce_bigbuf {
+    unsigned char raw[CE_BIGBUF_SIZE];     /* the whole block */
+    char lua[CE_BIGBUF_SIZE];              /* CE_BB_LUA_EDIT: the script text */
+    ce_trigchk_scratch chk;                /* CE_BB_TRIGCHECK */
+    p_u32 align_;
+} ce_bigbuf;
+
+/* the check that the members fit (negative array size if not; C89) */
+typedef char ce_bigbuf_fits_[(sizeof(ce_trigchk_scratch) <= CE_BIGBUF_SIZE) ? 1 : -1];
+
+ce_bigbuf *ce_bigbuf_take(int user);   /* NULL if another user holds it */
+void ce_bigbuf_give(int user);         /* no effect unless `user` holds it */
+int  ce_bigbuf_owner(void);            /* CE_BB_NONE when free */
+void ce_bigbuf_set_stop(void (*stop)(int owner));
+ce_bigbuf *ce_bigbuf_steal(int user);  /* stops a logger or scope that holds it; NULL if the holder
+                                          cannot be stopped */
+
+P_END_DECLS
+
+#endif /* CE_BIGBUF_H */

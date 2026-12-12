@@ -11,7 +11,7 @@ own, `page5_s`, so it does not eat the main page's budget).
 | Declared in | `src/core/ce_cfg.h` (`CE_CFG_SCALARS`, `CE_CFG_ARRAYS`) | `src/core/ce_p2_<area>.h`, joined by `src/core/ce_cfg2.h` | no fields: one string, `luaScript` of `CE_PAGE3_SIZE - 1` = 8191 bytes (`@LUASIZE@` in `cefi.ini.in`) |
 | Size | 4096 bytes (`CE_PAGE_SIZE`), **full** | 20480 bytes (`CE_PAGE2_SIZE`) | 8192 bytes (`CE_PAGE3_SIZE`) |
 | Layout number | `CE_CFG_LAYOUT`, field `tune_layout` at 4092 | `CE_CFG2_LAYOUT`, field `tune2_layout` at 8190 | none (text) |
-| In RAM | `ce_cfg` members and the page buffer (SRAM) | `ce_cfg` members and the page buffer (CCM) | the page buffer only, in the CCM (the Lua port reads the text from it) |
+| In RAM | `ce_cfg` members only (CCM): the one decoded copy | the same copy | **not resident on the F405**: read from its flash record, edited in the big buffer (`CE_BB_LUA_EDIT`); resident on the F7, H7 and AT32 (`CE_PAGE3_SIZE` per board) |
 | TunerStudio | `page = 1` (wire id bytes `00 00` = 0x0000) | `page = 2` (`00 01` = 0x0100) | `page = 3` (`00 02` = 0x0200) |
 | Flash record | magic `CEFI`, 4096 bytes | magic `CEF2`, trailing zeros trimmed | magic `CEF3`, trailing zeros trimmed |
 | msq2cefi | the `.msq` page 0 | the `.msq` page 1 | the `.msq` page 2: constant `luaScript` |
@@ -32,70 +32,115 @@ curves about 2 KB, the Lua script 8000 bytes.
   bytes in the one decoded copy (`cfg`).
 - **Page 3 is the Lua script, 8192 bytes** (`CE_PAGE3_SIZE`), not a field of `ce_cfg`: 8000 bytes
   of text in `ce_cfg` would waste 8 KB, and the Lua port wants the text
-  as one string in one place anyway. It is a plain byte buffer (`page3` in `main.c`) the port
-  reads. The `.ini` string is `CE_PAGE3_SIZE - 1` bytes, so TunerStudio never writes the last
+  as one string in one place anyway. On the F405 it is **not resident**: it is read from its flash record and edited in the big
+  buffer (`ts_page_write` in `main.c`); the F7, H7 and AT32 keep a plain byte buffer (`page3`). The `.ini` string is `CE_PAGE3_SIZE - 1` bytes, so TunerStudio never writes the last
   byte. A raw `W`/`C` write from another client can still reach byte 8191 (`ce_ts` bounds writes
   by the page size), so `ts_page_write` in `main.c` forces it back to 0 after every page-3 write,
-  and **the Lua port must read at most `CE_PAGE3_SIZE - 1` bytes** of `page3`. `msq2cefi`
+  and **the Lua port must read at most `CE_PAGE3_SIZE - 1` bytes** of the script. `msq2cefi`
   carries a script of up to 8191 bytes; a longer one is **not carried** (page 3 stays empty and
   the report warns), because a script cut at a line end can compile and then run without its
   later functions (a protection or fuel-cut handler), a silent change on the car.
   rusEFI made the same split (`config_page_5.txt`, `luaScript` on its own page).
-- Flash: the tune log is one 128 KB sector (`src/plat/stm32f4`, `ce_store.c`). A record is
-  `12 + n` bytes: page 1 is 4108. Pages 2 and 3 are stored **without their trailing zero
-  words** (`ce_store_trim`; a shorter record reads back zero-filled, as `ce_store_load` always
-  did): page 3 costs the length of the script (a 2 KB script is a 2 KB record, not 8 KB) and
-  page 2 costs up to its last used byte. Today `tune2_layout` at byte 8190 makes page 2 8204
-  bytes (15 burns per erase); with every area written it is up to 20492 (6 per erase). A burn
-  writes one page only, so tuning a page-1 table is about 30 burns per erase. A full sector
-  is erased (1-2 s with the CPU stalled, engine stopped) and the other two pages are written
-  again from the source (`ce_store_src`: the tune encoded on the way, page 3 from RAM): worst case 4108 + 20492 + 8204 = 32.8 KB, so the sector still holds about
-  three full rewrites of everything. Erase wear is no concern (10,000 cycles guaranteed).
+- Flash: the tune log is **two 128 KB sectors, A and B** (F405: sectors 10 and 11, `ce_store.c`,
+  `ce_store2_*`; `stm32f405vg.ld` has `FLASH` 768K so the code never reaches them; the code is
+  183 KB today, about 260 KB with Lua). Each sector starts with a sequence word `0xCE5E0000 |
+  generation` and then the record log. A record is `12 + n` bytes: page 1 is 4108. Pages 2 and 3
+  are stored **without their trailing zero words** (`ce_store_trim`; a shorter record reads back
+  zero-filled, as `ce_store_load` always did): page 3 costs the length of the script (a 2 KB script
+  is a 2 KB record, not 8 KB) and page 2 costs up to its last used byte. Today `tune2_layout` at
+  byte 8190 makes page 2 8204 bytes; with every area written it is up to 20492. A burn writes one
+  page only, so tuning a page-1 table is about 30 burns per sector. When the active sector is full
+  the **other sector is erased** (1-2 s with the CPU stalled, engine stopped), the newest valid
+  record of every other page is **copied from flash to flash**, the new record is appended, and
+  last the spare's sequence word (generation + 1) is programmed: that is the commit. A power cut at
+  any word leaves the old sector as the tune, whole (`tests/test_store2.c` cuts at every word of
+  a compaction). Nothing of a page is kept in RAM for this, so a page that lives only in flash (the
+  script on the F405) survives, and an edit that was not burned is not burned along with another
+  page (the old single-sector log rewrote the other pages from the caller's RAM copies). Worst
+  case 4108 + 20492 + 8204 = 32.8 KB of 131068 per sector. A log written by the first firmware
+  (sector 11 only, records from offset 0, no sequence word) is read as generation 0 and is
+  upgraded by the first compaction (into sector 10); the downgrade note below applies.
 - RAM (STM32F405: 128 KB SRAM = 131072 + 64 KB CCM = 65536). **The tune exists once**: `cfg`, the
   decoded `ce_cfg`, is the only copy of pages 1 and 2 (there is no `cand`, no page-1 buffer and
   no page-2 buffer). TunerStudio's pages and the flash records are encoded from it on the way and
   edits are decoded into it as they come (`ce_tune.c`, see the header for the rules: every element
   stays within its limits, restart fields change only with the engine stopped, interrupts never
-  read the tune). A field costs its declared bytes once; the reserved ranges of the 20 KB page cost
-  nothing. `cfg` and its edit state `tune` (`ce_tune`, 1312 bytes: the 1024-byte hold overlay for
-  out-of-range values and waiting restart fields) are in the CCM, as rusEFI keeps its
-  `persistentState` (17680 bytes there). The CCM is **CPU-only: no DMA can reach it, but
-  interrupts may use it**, so interrupt-filled buffers belong there; DMA buffers (ADC, SPI, UART,
-  SD) stay in SRAM. `CE_CFG_RAM_MAX` (18432 on the F405, `ce_cfg2.h`) is the most `sizeof(ce_cfg)`
-  may grow to; a test checks it and the budget link below grows `cfg` to it. Numbers are measured
-  firmware builds of the in-flight branches against their own bases, not guesses:
+  read the tune). **A field costs its declared bytes once**; the reserved ranges of the 20 KB page
+  cost nothing. Each area has a budget (`CE_P2_<AREA>_BUDGET`), and page 1's declared bytes plus
+  the budgets must fit `CE_CFG_RAM_MAX` (18432 on the F405, `ce_cfg2.h`; rusEFI's
+  `persistent_config` is 17680): a test checks it, and the budget link below grows `cfg` to it.
+  Placement is `src/plat/stm32f4/board_ram.h`: `CE_RAM_CPU` is the CCM (CPU only: **no DMA can
+  reach it, interrupts may use it**; `.ccm` is NOLOAD, so `main()` initialises what lives there),
+  `CE_RAM_DMA` is the SRAM. Nothing in a `CE_RAM_CPU` object is ever a DMA source or target.
+  Numbers are measured, from `./build.sh fw` and the ARM sizes of each branch against its own
+  base; the table is the plan's, with every branch merged, the worst board (smart chips present),
+  and the tune at its cap:
 
-  | Item | SRAM | CCM | Source |
-  |---|---|---|---|
-  | miata-ecus today, to `end` (data + bss; `cfg` is in the CCM) | 37048 | | measured, integrated tree |
-  | `cfg` 4364 + `tune` 1312 + `page3` 8192 + `sens_rt` 8136 | | 22004 | `main.c`, `.ccm` (measured) |
-  | port-lua: bss | +6880 | | miata-ecus-lua 53316 against 46436 |
-  | port-lua: heap `LUA_HEAP` | | 18432 | **cut from its planned 32-48 KB**, see below |
-  | port-lua: stack reserve (`ce_stack_min`) | 36864 | | src/lua/README.md: 30-40 KB estimated on the M4, 48 KB asked for before |
-  | port-tslog a02bbfa: bss 68736 against 46436 = +22300 (`tlog` 0x3f70 = 16240, `chk_s` 0x0d30 = 3376, rest 2684) | +6060 | +8120 | `tlog` moves to the CCM (interrupts fill it, nothing DMAs it), **halved from 16240 to 8120**; **needs sign-off before port-tslog merges** |
-  | port-diag: bss 51436 against 46436 (`eng` 0x6614 against 0x528c) | +5000 | | measured |
-  | etb + can + candash + chips run-time state (none is in a firmware yet) | +8192 | | estimate: 2 KB + 3 KB + 1 KB + 2 KB; replace by the measured number at each merge |
-  | `cfg` grown from 4364 to `CE_CFG_RAM_MAX` 18432 | | +14068 | `ce_cfg2.h` |
+  **CCM, 65536 (CPU only)**
 
-  Step 1 of the RAM plan (one copy of the tune) took the SRAM `end` from 49864 to 37048 (-12816:
-  `cand` and the page-1 buffer, and `cfg` moved out) and the CCM from 36808 to 22004 (-14804: the
-  20480-byte `page2` buffer gone, `cfg` and `tune` in). The table is rebuilt for the other
-  branches in the plan's later steps (docs/TUNE_LAYOUT.md is rewritten at step 3).
+  | Item | Bytes | |
+  |---|---:|---|
+  | `cfg`, the one tune (cap `CE_CFG_RAM_MAX`; 4364 today) | 18432 | cap |
+  | `tune` (`ce_tune`: the 1024-byte hold, 32 ranges, counters) | 1312 today (1280 planned) | measured |
+  | `eng` (`ce_engine` 21136; **moved here at step 3**) + diag's 5000 inside `ce_trig` | 26136 | measured |
+  | `sens_rt` (`ce_sensors` 7304 + `ce_scfg` 808 + 24) | 8136 | measured |
+  | Lua runtime (`ce_lua_eng` 7328 minus the settings now in the tune) | 4716 | measured |
+  | Lua heap, region 1 (what is left) | about 6800 | |
 
-  - `cfg`, `tune` and `page3` are in the CCM (`stm32f405vg.ld` has the `CCM` region and the `.ccm`
-    NOLOAD section; `main.c` marks them `__attribute__((section(".ccm")))` and initialises them
-    at start-up, because NOLOAD is not zeroed). No DMA touches them (the tuner link, flash
-    programming and the decoder use the CPU). The tslog merge marks `tlog` the same way; port-lua's
-    default of `LUA_HEAP=49152` fails to link ("region CCM overflowed") and its merge must set
-    18432 in `build.sh` and its docs.
-  - It is checked at link time: `./build.sh fw` links every firmware a second time with
-    `--defsym=ce_stack_min=36864` and a stand-in object (`build/fw/<board>/budget/`) holding
-    each branch's measured bss above (named `sa_<branch>_*`), the `tlog` in the CCM, the Lua
-    heap, and `cfg` grown to `CE_CFG_RAM_MAX` (`sa_cfg_growth`, in the CCM); it fails if that does
-    not fit. **When a branch merges, its real bss replaces its stand-in: delete that branch's
-    lines in `build.sh`**. The Lua merge builds with `LUA_FW=1`, which links the real Lua and drops
-    the two Lua stand-ins (`sa_lua_*`) from the budget link, so Lua is not counted twice;
-    `LUA_HEAP` must be 18432 there.
+  **SRAM, 131072**
+
+  | Item | Bytes | |
+  |---|---:|---|
+  | core and platform statics (today `end` is 20564 with the big buffer; the rest of the row is the branches below) | 12352 | measured |
+  | big buffer `bb` (`ce_bigbuf.c`: tooth log 2 x 4024, trigger scope, Lua edit buffer, trigger-check scratch) | 8192 | design |
+  | diag 2500, tslog 2684, ignidle 2160, fuel2 + LTFT trims 2636, etb 1428, can 4556, candash 528 | 16492 | measured |
+  | smart chips (worst board; miata-ecus 0) 1600, drv-io 3492, drv-sens 1208, gdi 450 | 6750 | measured |
+  | trigio 592 + engine sniffer 5076 (rusEFI `WAVE_LOGGING_SIZE` 5000) | 5668 | measured |
+  | blt 1232, console 6664 (`CE_LOG_LINES` 32; rusEFI 64), conn 2064 | 9960 | measured |
+  | output channels growth to rusEFI's 2252 + tx buffer | 2048 | estimate |
+  | derived caches of all the libraries | 3000 | estimate |
+  | stack reserve `ce_stack_min` | 12288 | measured + design |
+  | `ce_ram_margin`, never allocated | 4096 | design |
+  | Lua heap, region 0 (what is left) | about 50200 | |
+
+  The Lua heap is the two leftovers added: **57000 bytes** against `CE_LUA_HEAP_MIN` 55296 (the
+  measured need of an 8270-byte dense script; an 8000-byte one needs about 54.1 KB). Off on the
+  F405, as in rusEFI: the knock spectrogram, the perf trace, the histograms (11176 + 3616) and
+  `ce_net`.
+
+  Step 1 of the RAM plan (one copy of the tune) took the SRAM `end` from 49864 to 37048 and the
+  CCM from 36808 to 22004. **Step 3 (platform memory)**: `eng` moved to the CCM, the trigger-check
+  scratch (`chk_s`, `chk_d`, 3552) left `ce_trigrf.c` for the big buffer, page 3 left the CCM (8192
+  in the CCM before), and the stack reserve is now 12288: `end` is **20564** (SRAM) and `.ccm`
+  **34952** (`./build.sh fw`).
+
+  - **The big buffer** (`ce_bigbuf.h`): one 8192-byte block lent to one user at a time, as rusEFI's
+    `BigBuffer`. `ce_cfg_check` borrows it (`CE_BB_TRIGCHECK`) for the milliseconds the trigger
+    shape takes to build, and only when the arguments changed since the last check (the answer is
+    kept, a few ints); `restart_engine` takes it first and stops a tooth log or scope that holds
+    it; the first TunerStudio write to page 3 takes it as `CE_BB_LUA_EDIT` and keeps it until that
+    page is burned. While the script editor holds it the trigger shape of a new setting cannot be
+    checked: the quiet check is retried every 2 ms, a burn of pages 1 or 2 and a year preset
+    answer busy, until the script is burned (a reboot discards it). The tooth log and scope answer
+    busy the other way round.
+  - **Page 3 on the F405** is read from its flash record (`hw_tune_map`; zero past its end),
+    edited in the big buffer, burned from it (`ce_store2_save` with the buffer as the source), and
+    the buffer released. The Lua port will read the mapped record in place (`ce_lua_start_reader`).
+  - **The Lua heap and the stack** (`stm32f405vg.ld`): region 0 is `__lua_ram_base` (after `end`)
+    to `__lua_ram_end`, region 1 is `__lua_ccm_base` (after `.ccm`) to `__lua_ccm_end`. The linker
+    `ASSERT`s that they add up to `ce_lua_heap_min` (0 until the Lua port is linked; the budget
+    link sets 55296) and that the stack reserve and the margin fit. The stack reserve is 12288
+    (Lua's worst C stack at `LUAI_MAXCCALLS` 32 is 8380 B, the main loop about 1.5 KB, interrupts
+    about 1.2 KB, about 1 KB spare). An MPU no-access region of 32 bytes at `__lua_ram_end` (the
+    bottom of the margin, `hw_mpu_guard`) turns a stack overrun into a fault, which resets with the
+    outputs off.
+  - It is checked at link time: `./build.sh fw` links every firmware a second time with a
+    stand-in object (`build/fw/<board>/budget/standin.c`) holding the measured RAM of **each
+    unmerged branch** (`sa_<branch>`, one line per branch, the table above) and `cfg` grown to
+    `CE_CFG_RAM_MAX` (`sa_cfg_growth`, in the CCM), and `--defsym=ce_lua_heap_min=55296`; it
+    fails if that does not fit and prints what is left for Lua. **When a branch merges, its real
+    objects replace its stand-in: delete that branch's line in `build.sh`, and not before, even
+    with the Lua port linked.**
 - A bigger page 2 is a one-number change (`CE_PAGE2_SIZE`) and needs no layout bump: a stored page
   2 that is shorter reads with the rest zero. The `spare` area is the headroom: 1024 bytes
   unassigned. Another 4096 bytes beyond it costs 4 KB of RAM.
@@ -250,19 +295,19 @@ include, the three lists, `CE_P2_NAREAS`) and `ce_cfg2.c` (`ce_p2_areas`, defaul
 
 ## Platform ports (F7, H7, others)
 
-`ce_store_save` and `hw_tune_save` read `pages[]` and `sizes[]` for **all `CE_STORE_NPAGES`
-(3) pages**: a platform whose `main.c` still has two-element arrays reads past their end
-(undefined behaviour no compiler reports). On the stm32f7 and stm32h7 / stm32common branches,
-when they gain page 2: declare `page2` and `page3`, load them with `hw_tune_load(1, ...)` and
-`(2, ...)`, declare `pages[CE_STORE_NPAGES]` and `sizes[CE_STORE_NPAGES]` (as the F4 `main.c`
-does), fill the page 3 handle of `ce_ts_hooks` (`h.page[2]`, `h.page_size[2]`), zero the buffers
-at start-up (`ce_store_trim` for the page 2 and 3 sizes), and keep the `ce_cfg2_decode` /
-`ce_cfg_check` pair in the burn hook. The F7 and H7 have far more RAM (the H7's TCM and AXI),
-so the CCM placement is F4-only: there the buffers are ordinary statics.
+A platform gives the core: `board_ram.h` (`CE_RAM_CPU`, `CE_RAM_DMA`), the page hooks of `ce_ts`
+(`page_read`, `page_write`, `burn`) over `ce_tune`, a `hw_tune_map` / `hw_tune_save` pair over
+`ce_store2_*` (two sectors, or the one sector's `ce_store_save` where the flash has only one that
+can be spared), the big buffer's placement, and a linker script with the heap regions and
+`ce_stack_min`. The F7, H7 and AT32 have far more RAM: page 3 is resident there (`static char
+page3[CE_PAGE3_SIZE]`, rusEFI's per-board size), `CE_CFG_RAM_MAX` is 24576, `ce_stack_min` 16384,
+the console has 64 lines, and the Lua heap is the leftover (over 300 KB on the F767 and H743; the
+H7's records are padded to 32 bytes for its 256-bit flash words). Their CPU RAM is the DTCM and
+their DMA RAM a non-cacheable SRAM (MPU), as in rusEFI.
 
 ## Storage and the protocol, briefly
 
-- Flash (`src/core/ce_store.c`, used by `hw_tune_save` / `hw_tune_load`): each burn appends one
+- Flash (`src/core/ce_store.c`, used by `hw_tune_save` / `hw_tune_map`): each burn appends one
   CRC-checked record for one page; the newest valid record of each page wins; a damaged or torn
   record falls back to the older one of the same page. A page-2 or page-3 record may be shorter
   than its page (`ce_store_trim`: trailing zero words are not stored; they read back as zero),
@@ -270,17 +315,17 @@ so the CCM placement is F4-only: there the buffers are ordinary statics.
   2 existed is a page 1 record: it loads, and page 2 starts from the factory values; no page-3
   record is an empty script. A damaged or other-layout
   page 2 is replaced by the factory page 2 and never costs page 1 (`ce_tune_load`).
-- Storing: a burn appends one record, programmed from a `ce_store_src` (the tune encoded a 256-byte
-  chunk at a time, page 3 from its RAM buffer; two passes, CRC then words, magic last). When the
-  sector is full it is erased and the *other two* pages are written again from the same source, not
-  from flash, so edits in the tune that were not burned yet are burned with it. If the other pages cannot
-  fit beside the one being burned, the save is refused before anything is erased. The walk of the
-  log steps over every record with a valid magic by its length, so a damaged older record cannot
-  hide the newer ones. `ts_burn` refuses (busy) when `ce_tune_burn_check` says no (a value out of range or a restart
-  field is still held, or the tune fails `ce_cfg_check`), so a full sector never burns a
-  known-bad tune. Page 1 is read only from a record of exactly 4096 bytes
-  (an older firmware's shorter CEFI record is ignored); a shorter page-2 record is zero-filled.
-- Downgrade: older firmware walks the sector at a fixed 4108-byte stride. Once a `CEF2` record
+- Storing: a burn appends one record to the active sector, programmed from a `ce_store_src` (the
+  tune encoded a 256-byte chunk at a time, or page 3 from the big buffer; two passes, CRC then
+  words, magic last; only the page being burned is asked for). When the sector is full the
+  other one is erased and the newest record of each other page is copied into it from flash
+  (above); if the pages cannot all fit, the save is refused before anything is erased. The walk of
+  the log steps over every record with a valid magic by its length, so a damaged older record cannot
+  hide the newer ones. `ts_burn` refuses (busy) when `ce_tune_burn_check` says no (a value out of
+  range or a restart field is still held, or the tune fails `ce_cfg_check`), so a full sector never
+  burns a known-bad tune. Page 1 is read only from a record of exactly 4096 bytes (an older
+  firmware's shorter CEFI record is ignored); a shorter page-2 record is zero-filled.
+- Downgrade: older firmware reads sector 11 only, and walks it at a fixed 4108-byte stride. Once a `CEF2` record
   (8204 bytes) is in the log, that walk falls out of step and may load an older page-1 record.
   After running this firmware, erase the tune sector (or re-burn the tune) before going back to
   older firmware.
@@ -307,6 +352,6 @@ so the CCM placement is F4-only: there the buffers are ordinary statics.
   and answered when done, so a 20 KB page takes about 80 ms and no main-loop pass is long.
   Bytes of a page that no field covers are not kept: they read back as zero (rusEFI keeps them). `tests/tools/tsid_check.c` (run by `msq2cefi_test.sh`) reads
   the identifiers from `ini/cefi.ini` and drives R, C, k and B with them on all three pages.
-  Page 3 changes do not touch `ce_cfg` (the engine port reads the text from the page buffer).
+  Page 3 changes do not touch `ce_cfg` (the Lua port reads the text from the flash record, or from the big buffer once edited).
 - Adding page 4 later: `CE_STORE_NPAGES`, `CE_TS_NPAGES`, `CE_NPAGES`, a new magic, the `.ini`
   `nPages` lists and one `ce_cfg_page_size` case; `ce_store_save` and `ce_ts` are generic.

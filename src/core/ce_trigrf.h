@@ -90,12 +90,23 @@ int ce_trigrf_has_cam(const ce_tcam_cfg *k);
 int  ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now);
 void ce_trigrf_reset(ce_trig *t);
 
+/* The work space of ce_trigrf_check: the shape and its decoder, built to see whether the
+   arguments make a usable trigger (about 3.5 KB). It is not kept: the platform lends it from
+   the big buffer (ce_bigbuf.h, CE_BB_TRIGCHECK) for the length of a check. */
+typedef struct ce_trigchk_scratch {
+    ce_tw s;
+    ce_tdec d;
+} ce_trigchk_scratch;
+
 /* Whether the tune's rusEFI trigger can run: 0, or the reason. cylinders 0 skips the
-   cylinder-count rule; cams (0 = none) are the cam inputs. Builds the shape in its own
-   scratch the first time a set of arguments is seen (milliseconds), then answers from
-   memory. */
+   cylinder-count rule; cams (0 = none) are the cam inputs. Builds the shape in `scr` the
+   first time a set of arguments is seen (milliseconds), then answers from memory (the
+   answer for the last arguments is all that is kept). With scr 0 and arguments not seen
+   before it cannot build and returns ce_trigrf_busy; the caller asks again once it has a
+   scratch. */
 const char *ce_trigrf_check(int type, int on_cam, int total, int skipped, int cylinders,
-                            const ce_tcam_cfg *cams);
+                            const ce_tcam_cfg *cams, ce_trigchk_scratch *scr);
+extern const char ce_trigrf_busy[];   /* the "no scratch yet" answer, compared by address */
 
 /* The edges of a set-up rusEFI trigger over one 720 degree cycle, as the sensors would
    give them, in the engine frame (cdeg after TDC 1, trigger_offset `offset` applied),

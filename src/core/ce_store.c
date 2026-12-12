@@ -220,3 +220,199 @@ int ce_store_save(const unsigned char *img, size_t size, const ce_store_io *io, 
     }
     return ok;
 }
+
+/* ---------------------------------------------------------------- two sectors, A/B */
+
+typedef struct sec_info {
+    int ok;               /* a log: a sequence word, or records from offset 0 */
+    int seq;              /* it has the sequence word (records from offset 4) */
+    int clean;            /* every byte blank */
+    unsigned gen;
+    size_t base;          /* where the records start */
+} sec_info;
+
+static void sec_look(const ce_store2_map *m, int s, sec_info *r)
+{
+    p_u32 w = p_load_u32le(m->sec[s]);
+
+    r->ok = r->seq = 0;
+    r->gen = 0;
+    r->base = 0;
+    r->clean = w == BLANK && rest_blank(m->sec[s], 0, m->size);
+    if ((w & 0xFFFF0000UL) == (p_u32)CE_STORE2_MARK) {
+        r->ok = r->seq = 1;
+        r->gen = (unsigned)(w & 0xFFFFu);
+        r->base = 4;
+    } else if (id_of(w) >= 0) {
+        r->ok = 1;                                    /* the log of the first firmware: generation 0 */
+    }
+}
+
+/* the active sector: a sequenced one beats a legacy one; two sequenced: the newer generation
+   (a signed difference of the 16-bit counters); a tie goes to sector 1 (where the legacy log was) */
+static int sec_active(const ce_store2_map *m, sec_info *ia, sec_info *ib)
+{
+    unsigned d;
+
+    sec_look(m, 0, ia);
+    sec_look(m, 1, ib);
+    if (!ia->ok && !ib->ok)
+        return -1;
+    if (!ia->ok)
+        return 1;
+    if (!ib->ok)
+        return 0;
+    if (ia->seq != ib->seq)
+        return ia->seq ? 0 : 1;
+    d = (ia->gen - ib->gen) & 0xFFFFu;
+    return (d != 0u && d < 0x8000u) ? 0 : 1;
+}
+
+int ce_store2_active(const ce_store2_map *m)
+{
+    sec_info a, b;
+
+    return sec_active(m, &a, &b);
+}
+
+long ce_store2_generation(const ce_store2_map *m)
+{
+    sec_info i[2];
+    int a = sec_active(m, &i[0], &i[1]);
+
+    return a < 0 ? -1L : (long)i[a].gen;
+}
+
+const unsigned char *ce_store2_find(const ce_store2_map *m, int id, size_t *len)
+{
+    sec_info i[2];
+    int a = sec_active(m, &i[0], &i[1]);
+
+    if (a < 0)
+        return 0;
+    return ce_store_find(m->sec[a] + i[a].base, m->size - i[a].base, id, len);
+}
+
+int ce_store2_load(const ce_store2_map *m, int id, unsigned char *page, size_t n)
+{
+    sec_info i[2];
+    int a = sec_active(m, &i[0], &i[1]);
+
+    if (a < 0)
+        return 0;
+    return ce_store_load(m->sec[a] + i[a].base, m->size - i[a].base, id, page, n);
+}
+
+/* ce_store_io of one sector's log, over the A/B io: offsets are relative to the records */
+typedef struct sec_io {
+    const ce_store2_io *io;
+    int sec;
+    size_t base;
+} sec_io;
+
+static int sec_word(void *ctx, size_t off, p_u32 v)
+{
+    sec_io *s = (sec_io *)ctx;
+
+    return s->io->word(s->io->ctx, s->sec, s->base + off, v);
+}
+
+/* one record copied as it is from the mapped log `from` to offset `off` of the spare:
+   length, data, CRC, then the magic */
+static int copy_rec(const ce_store_io *io, size_t off, const unsigned char *from, size_t len)
+{
+    size_t k;
+
+    if (!io->word(io->ctx, off + 4, (p_u32)len))
+        return 0;
+    for (k = 0; k < len + 4u; k += 4)                 /* data and CRC */
+        if (!io->word(io->ctx, off + CE_STORE_HEAD + k, p_load_u32le(from + CE_STORE_HEAD + k)))
+            return 0;
+    return io->word(io->ctx, off, p_load_u32le(from));
+}
+
+int ce_store2_save(const ce_store2_map *m, const ce_store2_io *io2, int id, const ce_store_src *src)
+{
+    sec_info inf[2];
+    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES], sz, off, need, room;
+    int a, t, o, ok = 1;
+    ce_store_io lio;
+    sec_io sio;
+    const unsigned char *ra;
+
+    if (id < 0 || id >= CE_STORE_NPAGES)
+        return 0;
+    sz = src->len(src->ctx, id);
+    if (sz == 0u || (sz & 3u) != 0u || sz + CE_STORE_OVERHEAD + 4u > m->size)
+        return 0;
+    a = sec_active(m, &inf[0], &inf[1]);
+    lio.ctx = &sio;
+    lio.begin = 0;
+    lio.end = 0;
+    lio.erase = 0;
+    lio.word = sec_word;
+    sio.io = io2;
+    sio.sec = 0;
+    sio.base = 0;
+    if (io2->begin)
+        io2->begin(io2->ctx);
+    ra = 0;
+    room = 0;
+    if (a >= 0) {
+        ra = m->sec[a] + inf[a].base;
+        room = m->size - inf[a].base;
+        off = scan(ra, room, last, len);
+        if (off + CE_STORE_OVERHEAD + sz <= room) {   /* room: append */
+            sio.sec = a;
+            sio.base = inf[a].base;
+            ok = put(&lio, off, id, src, sz);
+            if (io2->end)
+                io2->end(io2->ctx);
+            if (ok) {
+                (void)scan(ra, room, last, len);
+                ok = last[id] == off && len[id] == sz;
+            }
+            return ok;
+        }
+        t = 1 - a;
+        need = 4u + CE_STORE_OVERHEAD + sz;
+        for (o = 0; o < CE_STORE_NPAGES; o++)
+            if (o != id && last[o] < room)
+                need += CE_STORE_OVERHEAD + len[o];
+    } else {
+        sec_look(m, 0, &inf[0]);
+        t = (inf[0].clean || !inf[1].clean) ? 0 : 1;
+        need = 4u + CE_STORE_OVERHEAD + sz;
+    }
+    if (need > m->size) {
+        if (io2->end)
+            io2->end(io2->ctx);
+        return 0;                                     /* nothing erased */
+    }
+    /* compact into the spare t; it is erased unless it already is clean */
+    sio.sec = t;
+    sio.base = 4;
+    if (!inf[t].clean)
+        ok = io2->erase(io2->ctx, t);
+    off = 0;
+    for (o = 0; ok && a >= 0 && o < CE_STORE_NPAGES; o++)
+        if (o != id && last[o] < room) {
+            ok = copy_rec(&lio, off, ra + last[o], len[o]);
+            off += CE_STORE_OVERHEAD + len[o];
+        }
+    if (ok)
+        ok = put(&lio, off, id, src, sz);
+    if (ok)                                           /* the commit */
+        ok = io2->word(io2->ctx, t, 0, (p_u32)CE_STORE2_MARK |
+                       (a >= 0 ? (p_u32)((inf[a].gen + 1u) & 0xFFFFu) : 1u));
+    if (io2->end)
+        io2->end(io2->ctx);
+    if (ok) {
+        ok = ce_store2_active(m) == t;
+        if (ok) {
+            ra = ce_store2_find(m, id, &need);
+            ok = ra != 0 && need == sz;
+        }
+    }
+    return ok;
+}

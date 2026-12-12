@@ -80,11 +80,14 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #define BOARD_HAS_WBO 0
 #endif
 
-/* the tune lives in flash sector 11 (128 KB at 0x080E0000, in bank 1 on 2 MB parts);
-   the code stays below it */
-#ifndef TUNE_SECTOR
-#define TUNE_SECTOR     11u
-#define TUNE_ADDR       0x080E0000u
+/* the tune lives in flash sectors 10 and 11 (128 KB each at 0x080C0000 and 0x080E0000, in bank 1 on
+   2 MB parts), two copies as in rusEFI (ce_store.h, "two sectors"); the code stays below them
+   (stm32f405vg.ld: FLASH is 768K). Sector 11 alone was the tune of the first firmware. */
+#ifndef TUNE_SECTOR_A
+#define TUNE_SECTOR_A   10u
+#define TUNE_ADDR_A     0x080C0000u
+#define TUNE_SECTOR_B   11u
+#define TUNE_ADDR_B     0x080E0000u
 #define TUNE_SIZE       0x20000u
 #endif
 

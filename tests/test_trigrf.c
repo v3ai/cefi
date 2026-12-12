@@ -42,6 +42,7 @@ typedef struct sim {
 } sim;
 
 static sim S;
+static ce_trigchk_scratch chk_scr;   /* ce_trigrf_check builds in a scratch (the firmware lends the big buffer) */
 
 static p_u16 counts(p_s32 mv, p_s32 div)
 {
@@ -1068,7 +1069,7 @@ static void every_shape_cam(void)
             s->c.trig_rf_teeth = 36;
             s->c.trig_rf_skip = 1;
             ce_tcam_cfg_tune(&k, &s->c);
-            if (ce_trigrf_check(type, cam, 36, 1, 4, &k) != 0)
+            if (ce_trigrf_check(type, cam, 36, 1, 4, &k, &chk_scr) != 0)
                 continue;
             ce_engine_init(&s->e, &s->c);
             div = s->e.trig.rf.div;
@@ -1116,7 +1117,7 @@ static void every_shape(void)
 
     for (type = 0; type < CE_TT_COUNT; type++)
         for (cam = 0; cam < 2; cam++) {
-            why = ce_trigrf_check(type, cam, 36, 1, 4, 0);
+            why = ce_trigrf_check(type, cam, 36, 1, 4, 0, &chk_scr);
             if (cam == 1) {
                 /* the operation mode matters only to the wheels that may be on either
                    shaft: the others run once */
@@ -1305,7 +1306,7 @@ static void decoder(void)
             int sk = k < 6 ? k : k == 6 ? i - 1 : k == 7 ? i : i + 1;
             if (sk < 0)
                 continue;
-            r = ce_trigrf_check(CE_TT_TOOTHED_WHEEL, k & 1, i, sk, 4, 0) == 0;
+            r = ce_trigrf_check(CE_TT_TOOTHED_WHEEL, k & 1, i, sk, 4, 0, &chk_scr) == 0;
             t_mix_u32((p_u32)(i * 1000 + sk * 2 + r));
         }
 }

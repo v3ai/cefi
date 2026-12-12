@@ -73,8 +73,8 @@ dfu-util -a 0 -s 0x08000000:leave -D build/fw/miata-ecus/cefi.bin
 OpenBLT bootloader as well, so going back to rusEFI means flashing its full image (with
 the bootloader) the same way.
 
-STM32CubeProgrammer also works. The firmware occupies flash sectors 0–10. The tune is kept
-in sector 11 (0x080E0000), which a `dfu-util` flash of `cefi.bin` does not erase. Flashing
+STM32CubeProgrammer also works. The firmware occupies flash sectors 0–9 (768 KB). The tune is kept
+in sectors 10 and 11 (0x080C0000 and 0x080E0000, two copies), which a `dfu-util` flash of `cefi.bin` does not erase. Flashing
 is not part of the build. Any tool that writes a `.bin` to 0x08000000 will do.
 
 ## Tuning

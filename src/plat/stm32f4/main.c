@@ -3,6 +3,7 @@
  * (C99). The engine logic itself is the universal-C core. */
 #include <string.h>
 #include "board_cfg.h"
+#include "board_ram.h"
 #include "hw.h"
 #include "usb.h"
 #include "ce_engine.h"
@@ -10,6 +11,7 @@
 #include "ce_mlg.h"
 #include "ce_ts.h"
 #include "ce_store.h"
+#include "ce_bigbuf.h"
 #include "ce_tune.h"
 #include "ce_wbf.h"
 #include "ce_version.h"
@@ -18,17 +20,18 @@
 extern const unsigned char wbo_image[];
 extern const unsigned long wbo_image_len;
 
-ce_engine eng;                      /* shared with the interrupt handlers in hw.c */
+ce_engine eng CE_RAM_CPU;           /* shared with the interrupt handlers in hw.c (they run on the CPU:
+                                       the CCM is fine; rusEFI keeps its Engine there too) */
 /* The tune exists once, decoded (ce_tune.h): pages 1 and 2 for TunerStudio and flash are encoded
    from it on the way, and edits go into it as they come. It lives in the CCM RAM
-   (stm32f405vg.ld, section .ccm: no DMA touches it; the CCM is CPU-only, interrupts do not read the
-   tune, see ce_tune.h), with page 3 (the Lua script text). Not zeroed by the start-up code:
-   main() initialises them. docs/TUNE_LAYOUT.md has the budget. */
-#define CCM __attribute__((section(".ccm")))
-static ce_cfg cfg CCM;                           /* the tune the engine runs on */
-static ce_tune tune CCM;                         /* its edit state: versions, the hold overlay */
-static unsigned char page3[CE_PAGE3_SIZE] CCM;   /* tune page 3: the Lua script text */
-static ce_sensrt sens_rt CCM;                    /* the rusEFI sensor layer (sens_en): about 8 KB, no DMA */
+   (board_ram.h CE_RAM_CPU, stm32f405vg.ld section .ccm: no DMA touches it; the CCM is CPU-only,
+   interrupts do not read the tune, see ce_tune.h). The CCM is not cleared by the start-up code:
+   main() initialises these. Page 3, the Lua script, is not in RAM: it is read from its flash
+   record, and edited in the big buffer (ts_page_write). docs/TUNE_LAYOUT.md has the budget. */
+static ce_cfg cfg CE_RAM_CPU;                    /* the tune the engine runs on */
+static ce_tune tune CE_RAM_CPU;                  /* its edit state: versions, the hold overlay */
+static char *p3_edit;                            /* page 3 being edited: the big buffer (CE_BB_LUA_EDIT), or 0 */
+static ce_sensrt sens_rt CE_RAM_CPU;             /* the rusEFI sensor layer (sens_en): about 8 KB, no DMA */
 static ce_ts ts;
 static ce_can can;
 static ce_log logger;
@@ -54,26 +57,52 @@ static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
 }
 
 /* the tuner's pages: 1 and 2 are the decoded tune, encoded and applied on the way (ce_tune.h);
-   3, the Lua script, is bytes */
+   3, the Lua script, is bytes: not resident (rusEFI keeps it in RAM; the F405 cannot spare 8 KB),
+   it reads from its flash record (zero past the end of the record), and the first write takes the
+   big buffer (CE_BB_LUA_EDIT), copies the record in and edits it there until it is burned. While
+   the buffer is the script's, the tooth log and scope are not running, and the other way round:
+   a page 3 write answers BUSY then. */
 static void ts_page_read(void *ctx, int pg, size_t off, unsigned char *out, size_t n)
 {
+    const uint8_t *rec;
+    size_t len = 0, i;
+
     (void)ctx;
-    if (pg < 2)
+    if (pg < 2) {
         ce_tune_read(&tune, pg, off, out, n);
-    else
-        memcpy(out, page3 + off, n);
+    } else if (p3_edit != 0) {
+        memcpy(out, p3_edit + off, n);
+    } else {
+        rec = hw_tune_map(2, &len);
+        for (i = 0; i < n; i++)
+            out[i] = (rec != 0 && off + i < len) ? rec[off + i] : 0u;
+    }
 }
 
 static int ts_page_write(void *ctx, int pg, size_t off, const unsigned char *in, size_t n)
 {
+    ce_bigbuf *bb;
+    const uint8_t *rec;
+    size_t len = 0;
+
     (void)ctx;
     if (pg < 2)
         return ce_tune_write(&tune, pg, off, in, n, ms_now);
-    memcpy(page3 + off, in, n);
+    if (p3_edit == 0) {
+        bb = ce_bigbuf_take(CE_BB_LUA_EDIT);
+        if (bb == 0)
+            return CE_TS_BUSY;
+        memset(bb->lua, 0, sizeof(bb->lua));
+        rec = hw_tune_map(2, &len);
+        if (rec != 0 && len <= (size_t)CE_PAGE3_SIZE)
+            memcpy(bb->lua, rec, len);
+        p3_edit = bb->lua;
+    }
+    memcpy(p3_edit + off, in, n);
     /* page 3 (the Lua script) is not a ce_cfg page. The .ini string is one byte shorter than
        the page, but a raw write from another client can reach the last byte: keep the text
        terminated (the Lua port also reads at most CE_PAGE3_SIZE - 1 bytes) */
-    page3[CE_PAGE3_SIZE - 1] = 0;
+    p3_edit[CE_PAGE3_SIZE - 1] = 0;
     return CE_TS_OK;
 }
 
@@ -91,17 +120,34 @@ static void tune_service(uint32_t ms);
 static int ts_burn(void *ctx, int pg)
 {
     ce_tune_src src;
+    int ok;
 
     (void)ctx;
     if (!engine_stopped())
         return CE_TS_BUSY;
+    if (pg == 2) {
+        /* the script: nothing edited, nothing to store; else the buffer is the source. The
+           tune's checks are not its business (and with the buffer the script's,
+           ce_tune_burn_check could not borrow it). */
+        if (p3_edit == 0)
+            return CE_TS_BURN_OK;
+        ce_tune_src_init(&src, &tune, (const unsigned char *)p3_edit);
+        ok = hw_tune_save(2, &src.src);
+        if (ok) {
+            p3_edit = 0;
+            ce_bigbuf_give(CE_BB_LUA_EDIT);
+            /* the Lua port starts the new script at rpm 0 (CMD_LUA_RESET); not merged yet */
+        }
+        return ok ? CE_TS_BURN_OK : CE_TS_BUSY;
+    }
     /* edits still waiting for the quiet check or for a stopped engine take effect now */
     tune_service(ms_now + 2u);
     /* never store a tune that fails the checks or has a value waiting (the next boot would
-       refuse it); a full sector rewrites the other pages from the tune too */
+       refuse it). The check borrows the big buffer, which the script editor may hold: then the
+       answer is "busy" until that script is burned. */
     if (ce_tune_burn_check(&tune) != 0)
         return CE_TS_BUSY;
-    ce_tune_src_init(&src, &tune, page3);
+    ce_tune_src_init(&src, &tune, 0);
     return hw_tune_save(pg, &src.src) ? CE_TS_BURN_OK : CE_TS_BUSY;
 }
 
@@ -110,6 +156,9 @@ static void restart_engine(void)
 {
     uint32_t ext = eng.ext_status;
 
+    /* the trigger check builds its shape in the big buffer (ce_cfg_check inside ce_engine_init):
+       a tooth log or scope running there is stopped for it; the script editor's text stays */
+    (void)ce_bigbuf_steal(CE_BB_TRIGCHECK);
     irq_disable();
     hw_engine_outs_off();
     hw_map_outputs(&cfg);
@@ -120,6 +169,7 @@ static void restart_engine(void)
     ce_trig_level(&eng.trig, 1, hw_in(1));
     hw_timer_arm();
     irq_enable();
+    ce_bigbuf_give(CE_BB_TRIGCHECK);
 }
 
 /* what the interrupts need from the tune and that may change while the engine runs: set
@@ -165,6 +215,9 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
     if (sub == CE_CMD_PRESET) {
         if (!engine_stopped())
             return CE_TS_BUSY;
+        if (p3_edit != 0)
+            return CE_TS_BUSY;            /* the new tune's trigger is checked in the big buffer,
+                                             which holds the script being edited: burn it first */
         if (!ce_cfg_preset(&cfg, (int)idx))
             return CE_TS_RANGE;           /* the tune, in RAM; "burn" keeps it */
         ce_tune_replaced(&tune);
@@ -354,16 +407,16 @@ int main(void)
     const uint8_t *r1, *r2;
     size_t n1 = 0, n2 = 0;
 
+    memset(&eng, 0, sizeof(eng));       /* in the CCM (above): the start-up code does not clear it */
     hse = hw_clock_init();
     hw_init();
+    hw_mpu_guard();
     hw_periph_init();
-    memset(page3, 0, sizeof(page3));    /* .ccm is not cleared by the start-up code */
+    /* .ccm is not cleared by the start-up code: what main() does not initialise itself is zeroed */
     memset(&sens_rt, 0, sizeof(sens_rt));
     /* the stored tune, or the factory tune for this board (and the refused tune's car) */
-    r1 = hw_tune_find(0, &n1);
-    r2 = hw_tune_find(1, &n2);
-    (void)hw_tune_load(2, page3, sizeof(page3));   /* none stored: no script */
-    page3[sizeof(page3) - 1] = 0;                 /* always zero-terminated */
+    r1 = hw_tune_map(0, &n1);
+    r2 = hw_tune_map(1, &n2);
     load = ce_tune_load(&cfg, r1, n1, r2, n2, board_defaults);
     ce_tune_init(&tune, &cfg);
     if (load & CE_LOAD_DEFAULTS)
@@ -382,7 +435,7 @@ int main(void)
     memset(&h, 0, sizeof(h));
     h.page_size[0] = CE_PAGE_SIZE;
     h.page_size[1] = CE_PAGE2_SIZE;
-    h.page_size[2] = sizeof(page3);
+    h.page_size[2] = CE_PAGE3_SIZE;
     h.page_read = ts_page_read;
     h.page_write = ts_page_write;
     h.signature = CE_SIGNATURE;

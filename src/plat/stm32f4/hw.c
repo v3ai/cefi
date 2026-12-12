@@ -371,22 +371,19 @@ void hw_wdg_feed(void)
     IWDG_KR = 0xAAAAu;
 }
 
-/* --- tune storage: ce_store.c's record log in sector 11, the sector read as memory ---
-   record: u32 magic (names the page), u32 length, page, u32 CRC-32 of the page */
-static const unsigned char *tune_img(void)
-{
-    return (const unsigned char *)(uintptr_t)TUNE_ADDR;
-}
+/* --- tune storage: ce_store.c's record log in two sectors (A: 10, B: 11), read as memory ---
+   record: u32 magic (names the page), u32 length, page, u32 CRC-32 of the page; each sector starts
+   with its sequence word (ce_store.h, "two sectors, A/B") */
+static const ce_store2_map tune_map = {
+    { (const unsigned char *)(uintptr_t)TUNE_ADDR_A, (const unsigned char *)(uintptr_t)TUNE_ADDR_B },
+    TUNE_SIZE
+};
 
-int hw_tune_load(int id, uint8_t *page, size_t n)
+/* the newest valid record of page pg (0..2), as mapped flash (no copy; valid until the next burn),
+   NULL if none */
+const uint8_t *hw_tune_map(int pg, size_t *len)
 {
-    return ce_store_load(tune_img(), TUNE_SIZE, id, page, n);
-}
-
-/* the newest valid record of a page, as mapped flash (no copy), NULL if none */
-const uint8_t *hw_tune_find(int id, size_t *len)
-{
-    return ce_store_find(tune_img(), TUNE_SIZE, id, len);
+    return ce_store2_find(&tune_map, pg, len);
 }
 
 /* the ART accelerator may hold stale flash contents after an erase or program */
@@ -432,35 +429,57 @@ static void tune_end(void *ctx)
     flush_caches();
 }
 
-/* the sector full: erase it (about 1-2 s with the CPU stalled; the caller only burns
-   with the engine stopped). Stretch the watchdog for it. */
-static int tune_erase(void *ctx)
+/* a sector full: erase the other one (about 1-2 s with the CPU stalled; the caller only burns with
+   the engine stopped). Stretch the watchdog for it. */
+static int tune_erase(void *ctx, int sec)
 {
     int ok;
 
     (void)ctx;
     wdg_set(6u, 1000u);                            /* /256 -> 125 Hz, 8 s */
-    FLASH_CR = (2u << 8) | (TUNE_SECTOR << 3) | (1u << 1);   /* PSIZE x32, SNB, SER */
+    FLASH_CR = (2u << 8) | ((sec ? TUNE_SECTOR_B : TUNE_SECTOR_A) << 3) | (1u << 1);   /* PSIZE x32, SNB, SER */
     FLASH_CR |= 1u << 16;                          /* STRT */
     ok = flash_wait();
     wdg_set(3u, 250u);
     return ok;
 }
 
-static int tune_word(void *ctx, size_t off, p_u32 v)
+static int tune_word(void *ctx, int sec, size_t off, p_u32 v)
 {
     (void)ctx;
-    return flash_word(TUNE_ADDR + (uint32_t)off, (uint32_t)v);
+    return flash_word((sec ? TUNE_ADDR_B : TUNE_ADDR_A) + (uint32_t)off, (uint32_t)v);
 }
 
 int hw_tune_save(int id, const ce_store_src *src)
 {
-    ce_store_io io;
+    ce_store2_io io;
 
     io.ctx = 0;
     io.begin = tune_begin;
     io.end = tune_end;
     io.erase = tune_erase;
     io.word = tune_word;
-    return ce_store_save(tune_img(), TUNE_SIZE, &io, id, src);
+    return ce_store2_save(&tune_map, &io, id, src);
+}
+
+/* The stack guard: a 32-byte MPU region with no access at __lua_ram_end (stm32f405vg.ld), the
+   bottom of the never-allocated margin that lies below the stack reserve. A stack that overruns its
+   reserve (Lua's recursion is the one deep user) and then the margin touches it and faults, which
+   resets the controller with its outputs off (Default_Handler), instead of silently overwriting
+   the Lua heap or the data. The default memory map stays on for privileged code (PRIVDEFENA). */
+extern uint32_t __lua_ram_end;
+
+void hw_mpu_guard(void)
+{
+    volatile uint32_t *mpu = (volatile uint32_t *)(uintptr_t)0xE000ED90u;   /* TYPE CTRL RNR RBAR RASR */
+    uint32_t a = (uint32_t)(uintptr_t)&__lua_ram_end;
+
+    if (((mpu[0] >> 8) & 0xFFu) == 0u)             /* no MPU regions */
+        return;
+    mpu[1] = 0;                                     /* off while it is set up */
+    mpu[2] = 7u;                                    /* region 7 */
+    mpu[3] = a & ~31u;
+    mpu[4] = (1u << 28) | (4u << 1) | 1u;           /* XN, AP 000 (no access), SIZE 4 = 32 B, enable */
+    mpu[1] = 5u;                                    /* ENABLE | PRIVDEFENA */
+    __asm__ volatile ("dsb\n\tisb" ::: "memory");
 }

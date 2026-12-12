@@ -1,8 +1,9 @@
-/* stm32f405vg.ld - STM32F405VG / F407VG: 1 MB flash, 128 KB SRAM (+64 KB CCM: Lua's heap, if built in).
- * The code may use sectors 0-10 (896 KB); sector 11 (0x080E0000, 128 KB) holds the tune. */
+/* stm32f405vg.ld - STM32F405VG / F407VG: 1 MB flash, 128 KB SRAM + 64 KB CCM.
+ * The code may use sectors 0-9 (768 KB); sectors 10 and 11 (0x080C0000 and 0x080E0000, 128 KB each)
+ * hold the tune, two copies (ce_store.h, "two sectors"). */
 MEMORY
 {
-    FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 896K
+    FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 768K
     RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 128K
     CCM   (rwx) : ORIGIN = 0x10000000, LENGTH = 64K     /* core-coupled RAM: CPU-only (no DMA; interrupts may use it) */
 }
@@ -17,7 +18,7 @@ SECTIONS
         . = ALIGN(4);
     } > FLASH
     .ARM.exidx : { __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; } > FLASH   /* libm (Lua) pulls in the unwinder */
-    .ccm (NOLOAD) : { *(.ccm*) . = ALIGN(4); } > CCM
+    .ccm (NOLOAD) : { *(.ccm*) . = ALIGN(8); __ccm_end = .; } > CCM
     _sidata = LOADADDR(.data);
     .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
     .bss (NOLOAD) : { _sbss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > RAM
@@ -25,8 +26,25 @@ SECTIONS
     end = .;
     _end = .;
     _estack = ORIGIN(RAM) + LENGTH(RAM);
-    /* the stack reserve: 4 KB; the Lua firmware (build.sh LUA_FW=1) asks for 36 KB with
-       --defsym, as Lua's parser and GC recurse on the main stack (src/lua/README.md) */
-    PROVIDE(ce_stack_min = 4096);
-    ASSERT(end + ce_stack_min <= _estack, "less than the stack reserve left for the stack")
+
+    /* What is left is the Lua heap, in two regions as in rusEFI (lua_heap.cpp: the CCM leftover,
+       then the main heap). Nothing is placed in them here; the Lua port's allocator takes them as
+       ce_lua_region (docs/TUNE_LAYOUT.md, "RAM").
+         region 0, SRAM: from `end` up to the margin and the stack reserve;
+         region 1, CCM:  from the end of .ccm to the end of the CCM. */
+    PROVIDE(ce_stack_min = 12288);       /* the stack reserve: Lua's worst C stack at LUAI_MAXCCALLS 32
+                                            measured 8380 B, the main loop above it about 1.5 KB, the
+                                            interrupts' frames about 1.2 KB, and some spare */
+    PROVIDE(ce_ram_margin = 4096);       /* never allocated: a stack that overruns its reserve meets
+                                            this, then the MPU guard (hw_mpu_guard) at its bottom */
+    PROVIDE(ce_lua_heap_min = 0);        /* the least the two regions must add up to: 0 until the Lua
+                                            port is linked (--defsym; CE_LUA_HEAP_MIN is 55296, the
+                                            need of an 8270-byte script) */
+    __lua_ram_base = ALIGN(end, 8);
+    __lua_ram_end = (_estack - ce_stack_min - ce_ram_margin) & ~31;   /* 32-aligned: the guard sits here */
+    __lua_ccm_base = __ccm_end;
+    __lua_ccm_end = ORIGIN(CCM) + LENGTH(CCM);
+    ASSERT(__lua_ram_end >= __lua_ram_base, "less than the stack reserve and the margin left for the stack")
+    ASSERT(((__lua_ram_end - __lua_ram_base) + (__lua_ccm_end - __lua_ccm_base)) >= ce_lua_heap_min,
+           "less than ce_lua_heap_min left for the Lua heap")
 }
