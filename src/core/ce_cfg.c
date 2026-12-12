@@ -15,6 +15,9 @@
 P_STATIC_ASSERT(FLT_RADIX == 2, flt_radix_2);
 P_STATIC_ASSERT(FLT_MANT_DIG == 24, flt_mant_24);
 P_STATIC_ASSERT(FLT_MAX_EXP == 128, flt_max_exp_128);
+P_STATIC_ASSERT(CE_PAGE_SIZE <= 32767, page1_fits_field_offset);
+P_STATIC_ASSERT(CE_PAGE2_SIZE <= 32767, page2_fits_field_offset);
+P_STATIC_ASSERT(CE_P4_RECORD_SIZE <= 32767, p4_fits_field_offset);
 P_STATIC_ASSERT(FLT_MIN_EXP == -125, flt_min_exp_125);
 P_STATIC_ASSERT(sizeof(float) == 4, float_size);
 
@@ -359,6 +362,39 @@ int ce_field_since(int field)
         if (strcmp(ce_since_tab[i].name, f->name) == 0)
             return ce_since_tab[i].rev;
     return 0;
+}
+
+/* The revision of every field in one pass, without searching: an enumerator per field, in the
+   order of ce_cfg_fields, gives each name its index at compile time, and one store per row of
+   ce_since_tab puts the row's revision there. Used when a record of an older revision is decoded. */
+#define CE_FI_S(name, type, off, u, sc, lo, hi, dg, opts) CE_FI_##name,
+#define CE_FI_A(name, type, off, rows, cols, u, sc, lo, hi, dg) CE_FI_##name,
+#define CE_FI_B(name, byte, bit, off, on, since) CE_FI_##name,
+enum {
+    CE_CFG_SCALARS(CE_FI_S)
+    CE_CFG_ARRAYS(CE_FI_A)
+    CE_CFG2_SCALARS(CE_FI_S)
+    CE_CFG2_ARRAYS(CE_FI_A)
+    CE_CFG2_BITS(CE_FI_B)
+    CE_P4_SCALARS(CE_FI_S)
+    CE_P4_ARRAYS(CE_FI_A)
+    CE_P4_BITS(CE_FI_B)
+    CE_FI_COUNT
+};
+P_STATIC_ASSERT(CE_FI_COUNT <= CE_SINCE_MAXF, since_maxf);
+
+#define CE_X_SET(name, rev) out[CE_FI_##name] = (p_u8)(rev);
+/* out[i] = ce_field_since(i) for every field i; returns the number of fields */
+int ce_since_fill(p_u8 *out)
+{
+    int i;
+
+    for (i = 0; i < CE_FI_COUNT; i++)
+        out[i] = ce_cfg_fields[i].ty == CE_T_BIT ? ce_cfg_fields[i].since : 0;
+    CE_CFG_SINCE(CE_X_SET)
+    CE_CFG2_SINCE(CE_X_SET)
+    CE_P4_SINCE(CE_X_SET)
+    return CE_FI_COUNT;
 }
 
 /* the revision stamps (members), written only by the loader and the defaults */

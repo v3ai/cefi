@@ -35,7 +35,7 @@ SECTIONS
     PROVIDE(ce_stack_min = 12288);       /* the stack reserve: Lua's worst C stack at LUAI_MAXCCALLS 32
                                             measured 8380 B, the main loop above it about 1.5 KB, the
                                             interrupts' frames about 1.2 KB, and some spare */
-    PROVIDE(ce_ram_margin = 4096);       /* never allocated: a stack that overruns its reserve meets
+    PROVIDE(ce_ram_margin = 3840);       /* never allocated: a stack that overruns its reserve meets
                                             this, then the MPU guard (hw_mpu_guard) at its bottom */
     PROVIDE(ce_lua_heap_min = 0);        /* the least the two regions must add up to: 0 until the Lua
                                             port is linked (--defsym; CE_LUA_HEAP_MIN is 55296, the

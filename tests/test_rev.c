@@ -32,6 +32,17 @@ static void since_lists(void)
     }
     EQ(bad, 0);
     EQ(dup, 0);
+    /* the one-pass fill equals the lookup */
+    {
+        static p_u8 sn[CE_SINCE_MAXF];
+        int wbad = 0;
+
+        EQ(ce_since_fill(sn), ce_cfg_nfields);
+        for (i = 0; i < ce_cfg_nfields; i++)
+            if (sn[i] != ce_field_since(i))
+                wbad++;
+        EQ(wbad, 0);
+    }
     CHECK(n1 > 0);
     for (i = 0; i < ce_cfg_nfields; i++) {
         f = &ce_cfg_fields[i];

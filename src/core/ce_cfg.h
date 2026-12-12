@@ -716,6 +716,10 @@ typedef struct ce_since_row {
 extern const ce_since_row ce_since_tab[];     /* ends with a row whose name is NULL */
 /* the revision that added field `field` (an index into ce_cfg_fields): 0 for a field of revision 0 */
 int ce_field_since(int field);
+/* the revision of every field at once (out has CE_SINCE_MAXF bytes): out[i] == ce_field_since(i);
+   returns the number of fields */
+#define CE_SINCE_MAXF 1024
+int ce_since_fill(p_u8 *out);
 /* 1 if TunerStudio and ce_tune_set may not change the field: the revision stamps */
 int ce_field_readonly(int field);
 

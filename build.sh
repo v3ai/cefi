@@ -213,7 +213,7 @@ unsigned char sa_lua_ccm[4716] CCM;         /* lua: ce_lua_eng 7328 minus the se
 unsigned char sa_diag[2500];                /* knockc 392, dtc 1000, misfire 408, burst 360, swknock 160, mil 176 */
 unsigned char sa_tslog[2684];               /* the log's state (the tooth log itself is the big buffer) */
 unsigned char sa_ignidle[2160];
-unsigned char sa_fuel2[2636];               /* with the LTFT trims of page 4 */
+unsigned char sa_fuel2[2636];               /* with the LTFT trims (wire page 0x0200, CEF5) */
 unsigned char sa_etb[1428];
 unsigned char sa_can[4556];
 unsigned char sa_candash[528];

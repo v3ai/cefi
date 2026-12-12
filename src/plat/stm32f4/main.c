@@ -416,7 +416,7 @@ int main(void)
     ce_tune_init(&tune, &cfg);
     if (load & CE_LOAD_DEFAULTS)
         ext |= CE_ST_DEFAULTS;
-    if (load & (CE_LOAD_BAD | CE_LOAD_P2_BAD))
+    if (load & (CE_LOAD_BAD | CE_LOAD_P2_BAD | CE_LOAD_P4_BAD))
         ext |= CE_ST_TUNE_BAD;
     if (!hse)
         ext |= CE_ST_HSE_FAIL;

@@ -119,7 +119,7 @@ Upgrade and downgrade (tested in `tests/test_p4.c`, `tests/test_rev.c`, `tests/t
 
 **Storage.** The magic family is `CEFI` (id 0) and `CEF2` .. `CEF9` (ids 1 .. 8): settings 2, Lua, second
 tables (`CEF4`), LTFT (`CEF5`, not here yet). `CE_STORE_NPAGES` is 5, `CE_STORE_NIDS` 9. A record of an id this
-firmware does not know (6 .. 8) is checked, stepped over and **carried through a compaction** by
+firmware does not know (5 .. 8, CEF6 .. CEF9) is checked, stepped over and **carried through a compaction** by
 `ce_store2_save` (never offered to a reader, never in `ce_store2_index`), so a later page survives a
 downgrade to a firmware that has this rule. (`ce_store_save`, the one-sector writer, cannot: its
 sector is erased before the pages are rewritten from the caller.) Worst newest set on the F405: 4108 +
@@ -212,10 +212,10 @@ curves about 2 KB, the Lua script 8000 bytes.
   | output channels growth to rusEFI's 2252 + tx buffer | 2048 | estimate |
   | derived caches of all the libraries | 3000 | estimate |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
-  | `ce_ram_margin`, never allocated | 4096 | design |
-  | Lua heap, region 0 (what is left) | 50104 | measured, step 4d |
+  | `ce_ram_margin`, never allocated (4096 in the plan; 3840 since step 4d, L7 in part) | 3840 | design |
+  | Lua heap, region 0 (what is left) | 50360 | measured, step 4d |
 
-  The Lua heap is the two leftovers added (the plan's figure; step 4d measured **55384**, below): **57000 bytes** against `CE_LUA_HEAP_MIN` 55296 (the
+  The Lua heap is the two leftovers added (the plan's figure; step 4d measured **55640**, below): **57000 bytes** against `CE_LUA_HEAP_MIN` 55296 (the
   measured need of an 8270-byte dense script; an 8000-byte one needs about 54.1 KB). Off on the
   F405, as in rusEFI: the knock spectrogram, the perf trace, the histograms (11176 + 3616) and
   `ce_net`.
@@ -277,12 +277,26 @@ curves about 2 KB, the Lua script 8000 bytes.
   step 4b). **Lever taken: `CE_HOLD_BYTES` 1024 to 768** (+256 of CCM). The hold keeps the largest table
   (512 bytes, page 1 or page 4) and every restart field (about 170 bytes) at once; it is not the amendment's
   L1 (`CE_HOLD_RANGES` 64 to 32), which would put a whole-`.msq` load of the 82 restart fields back into the
-  busy livelock of step 3. Measured (`./build.sh fw`, miata-ecus): **Lua heap SRAM 50104 + CCM 5280 = 55384**
-  against the least allowed 55296: **+88 bytes** of headroom (the plan's 332 less the 496 of step 4b, plus the 256
-  of the lever, less the 28 of page tables), plus the untouched 4096-byte margin. CCM: `sens_rt` 8576, `eng` 21188,
+  busy livelock of step 3. The hold's size: the largest table (512 bytes) plus the restart fields'
+  137 bytes of the .msq load is 649, so 768 keeps a margin of 119 bytes over the worst whole-load.
+  **Second lever: `ce_ram_margin` 4096 to 3840** (the plan's L7 in part, +256 of SRAM; the margin is
+  never allocated, the stack reserve `ce_stack_min` 12288 and the MPU guard are untouched).
+  Measured (`./build.sh fw`, miata-ecus): **Lua heap SRAM 50360 + CCM 5280 = 55640** against the least
+  allowed 55296: **+344 bytes** of headroom (the amendment's step-4d figure is +332: the plan's 332 less the
+  496 of step 4b and the 28 of page tables, plus the 256 of `CE_HOLD_BYTES` and the 256 of the margin).
+  Against a full F405 Lua page (the page holds at most an 8191-byte script, whose estimated need is
+  54899) the headroom is +741. CCM: `sens_rt` 8576, `eng` 21188,
   `sa_diag_trig` 5000, `cfg` + growth 19456, `tune` 1316, `sa_lua_ccm` 4716. The retirement ratchet (cap back to
-  18432 after batches R7 - R9, a separate commit) is worth +1024; the next levers are the plan's (L2 - L7).
-  Firmware (`./build.sh fw`): text 206464, data 8, bss 60248.
+  18432 after batches R7 - R9, a separate commit) is worth +1024; the next levers are the plan's (L2 - L6).
+  **For step 5 (the Lua port)**: the real region sizes are region 0 (SRAM, `__lua_ram_base` to
+  `__lua_ram_end`) 50360 bytes and region 1 (CCM leftover) 5280 bytes at this tree; the armtest probe and
+  the real heap ASSERT (`ce_lua_heap_min` 55296) should use these, and any growth of a library's statics or
+  of the output channels eats the +344 directly.
+  Firmware (`./build.sh fw`): text 205248, data 8, bss 60248.
+  **Step 5 integration list (deferred from 4d)**: a factory reset or a preset must re-default the Lua
+  script page as rusEFI's `resetExtraPages` does (`luaConfigPageSetDefaults`), not only page 4;
+  `ce_cfg_defaults` / `ce_presets` do page 4 today because the page-3 script text is not in the tune.
+  Step 5 adds the call and a test that a preset leaves the script page at its default.
 
   - **The big buffer** (`ce_bigbuf.h`): one 8192-byte block lent to one user at a time, as rusEFI's
     `BigBuffer`. `ce_cfg_check` borrows it (`CE_BB_TRIGCHECK`) for the milliseconds the trigger

@@ -638,15 +638,18 @@ static int rec_rev(const unsigned char *rec, size_t n, size_t at)
    a later revision than `rev` added keep what the struct holds (the factory default) */
 static void decode_record(ce_cfg *c, int pg, const unsigned char *rec, size_t n, int rev)
 {
+    p_u8 since[CE_SINCE_MAXF];
     int i, k, i0 = pg == CE_PG_SET1 ? 0 : (pg == CE_PG_SET2 ? ce_cfg_nfields1 : ce_cfg_nfields2);
     int i1 = pg == CE_PG_SET1 ? ce_cfg_nfields1 : (pg == CE_PG_SET2 ? ce_cfg_nfields2 : ce_cfg_nfields);
     unsigned char e[4];
     size_t sz, eo;
     const ce_field *f;
 
+    if (rev < CE_TUNE_REV)
+        (void)ce_since_fill(since);
     for (i = i0; i < i1; i++) {
         f = &ce_cfg_fields[i];
-        if (rev < CE_TUNE_REV && ce_field_since(i) > rev)
+        if (rev < CE_TUNE_REV && since[i] > rev)
             continue;
         sz = (size_t)ce_ty_size(f->ty);
         for (k = 0; k < ce_field_count(f); k++) {

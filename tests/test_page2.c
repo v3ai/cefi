@@ -217,6 +217,20 @@ static void test_defaults(void)
     d = c;
     DT(d) = DT_BAD;
     CHECK(ce_cfg_check(&d) != 0);
+
+    /* an area's own check (ce_p2_sens_check) is reached through ce_cfg2_check, which ce_cfg_check
+       calls after the generic limits; an_div has a limit (1000 ..), so through ce_cfg_check the
+       setting only shows as accepted, and the dispatcher is called on its own for the refusal */
+    d = c;
+    CE_SETB(&d, sens_en, 1);
+    d.an_div = 1000;
+    CHECK(ce_cfg_check(&d) == 0);
+    CHECK(ce_cfg2_check(&d) == 0);
+    d.an_div = 0;
+    CHECK(ce_cfg2_check(&d) != 0);
+    CHECK(ce_cfg2_check(&d) != 0 && strcmp(ce_cfg2_check(&d), "sens_en needs an_div") == 0);
+    CE_SETB(&d, sens_en, 0);
+    CHECK(ce_cfg2_check(&d) == 0);
 }
 
 /* ---------------------------------------------------------------- loading both pages */
