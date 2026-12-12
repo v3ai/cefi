@@ -273,7 +273,6 @@ unsigned char sa_cfg_growth[CE_CFG_RAM_MAX - sizeof(ce_cfg)] __attribute__((sect
 unsigned char sa_diag_trig[5000] CCM;       /* diag: the instant-rpm buffer grows ce_trig (inside eng) */
 /* SRAM, one per unmerged branch */
 unsigned char sa_diag[2500];                /* knockc 392, dtc 1000, misfire 408, burst 360, swknock 160, mil 176 */
-unsigned char sa_tslog[2684];               /* the log's state (the tooth log itself is the big buffer) */
 unsigned char sa_ignidle[2160];
 unsigned char sa_fuel2[2636];               /* with the LTFT trims (wire page 0x0200, CEF5) */
 unsigned char sa_etb[1428];
@@ -287,10 +286,11 @@ unsigned char sa_trigio[592 + 5076];        /* with the engine sniffer (WAVE_LOG
 unsigned char sa_blt[1232];
 unsigned char sa_console[6664];             /* CE_LOG_LINES 32 */
 unsigned char sa_conn[2064];
-unsigned char sa_och[2048];                 /* the output channels grown to rusEFI's 2252, and the tx buffer */
+unsigned char sa_och[152];                  /* the output channels grown to rusEFI's 2252: the plan's 2048 less the 1896 of the TunerStudio and USB
+                                                 transmit buffers (1100 to 2048 each), which are real since the tslog merge */
 unsigned char sa_caches[3000];              /* the libraries' derived caches */
 EOF
-    KEEP=sa_cfg_growth,sa_diag_trig,sa_diag,sa_tslog,sa_ignidle,sa_fuel2,sa_etb,sa_can,sa_candash
+    KEEP=sa_cfg_growth,sa_diag_trig,sa_diag,sa_ignidle,sa_fuel2,sa_etb,sa_can,sa_candash
     KEEP=$KEEP,sa_chips,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_blt,sa_console,sa_conn,sa_och,sa_caches
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"

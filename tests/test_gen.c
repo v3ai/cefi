@@ -111,6 +111,17 @@ static int declared_run(int i0, int i1)
     return d + (nbits + 7) / 8;
 }
 
+/* the BIT fields of fields i0..i1-1 */
+static int bits_run(int i0, int i1)
+{
+    int i, n = 0;
+
+    for (i = i0; i < i1; i++)
+        if (ce_cfg_fields[i].ty == CE_T_BIT)
+            n++;
+    return n;
+}
+
 /* the declared bytes of one area: its scalars, arrays and bits */
 static int area_declared(const ce_p2_area *r)
 {
@@ -120,7 +131,7 @@ static int area_declared(const ce_p2_area *r)
 
 static void budgets(void)
 {
-    int a, d, p1, p4, sum = 0, tot = 0;
+    int a, d, p1, p4, sum = 0, tot = 0, nbits = 0, rounded = 0, a_bits_;
 
     p1 = declared_run(0, ce_cfg_nfields1);
     p4 = declared_run(ce_cfg_nfields2, ce_cfg_nfields);
@@ -129,6 +140,9 @@ static void budgets(void)
 
         d = area_declared(r);
         tot += d;
+        a_bits_ = bits_run(r->f_first, r->f_end) + bits_run(r->a_first, r->a_end) + bits_run(r->b_first, r->b_end);
+        nbits += a_bits_;
+        rounded += (a_bits_ + 7) / 8;
         sum += r->budget;
         CHECK(r->budget >= 0);
         CHECK(d <= r->budget);                      /* the area stays within its budget */
@@ -139,7 +153,9 @@ static void budgets(void)
     CHECK(p1 + sum + p4 + CE_CFG_PAD_ALLOW <= CE_CFG_RAM_MAX);
     CHECK(p1 + tot + p4 <= CE_CFG_RAM_MAX);
     CHECK((long)sizeof(ce_cfg) <= (long)CE_CFG_RAM_MAX);
-    CHECK((long)sizeof(ce_cfg) >= (long)(p1 + tot + p4));
+    /* the bits of all the areas share the words of cbits: the area totals count each area's bits
+       rounded up to a byte, which can add a byte over what the packed words need */
+    CHECK((long)sizeof(ce_cfg) >= (long)(p1 + tot - rounded + (nbits + 7) / 8 + p4));
     /* alignment-ordered members: nothing is lost to padding but a few bytes of the bit words
        and the struct's tail */
     CHECK((long)sizeof(ce_cfg) - (long)(p1 + tot + p4) <= (long)CE_CFG_PAD_ALLOW);

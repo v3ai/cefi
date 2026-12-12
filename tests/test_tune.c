@@ -168,7 +168,7 @@ static void test_fields(void)
     CE_P4_RESTART(CHK_RS)
 #undef CHK_RS
     EQ(nrs, n_restart_names);
-    EQ(n_restart_names, 48 + 32 + 2 + 3);                  /* today's layout_changed + cams + outputs, and the firing order; + the 32 sensor inputs, + the two inputs that switch the second tables, + the Lua pins and pin modes (3) */
+    EQ(n_restart_names, 48 + 32 + 2 + 3 + 2);                  /* today's layout_changed + cams + outputs, and the firing order; + the 32 sensor inputs, + the two inputs that switch the second tables, + the Lua pins and pin modes (3), + the SD log button pin and its mode (tslog) */
     CHECK(ce_field_restart(ce_tune_find("rev_limit")) == 0);
     EQ(ce_tune_find("no_such_field"), -1);
 }

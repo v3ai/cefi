@@ -117,7 +117,7 @@ static void test_layout(void)
         EQ(CE_P4_SIZE, 1268);                           /* rusEFI sizeof(page4_s) */
         EQ(CE_P4_RECORD_SIZE, 1272);
         CHECK(CE_TS_TXMAX >= CE_OCH_SIZE + 6);
-        CHECK(CE_TS_OCHMAX >= CE_OCH_SIZE);
+        CHECK(CE_TS_TXMAX >= CE_OCH_SIZE + 7);
     }
     EQ(ce_cfg_page_size(0), CE_PAGE_SIZE);
     EQ(ce_cfg_page_size(1), CE_PAGE2_SIZE);
@@ -386,13 +386,13 @@ static void test_signature(void)
             first = 0;
         }
     CHECK(strstr(CE_SIGNATURE, want) != 0);
-    EQ(ce_page_count(), 4);
+    EQ(ce_page_count(), 5);
     EQ(ce_page_ordinal(CE_PG_SET1), 0);
-    EQ(ce_page_ordinal(CE_PG_SECOND), 1);
-    EQ(ce_page_ordinal(CE_PG_LUA), 2);
-    EQ(ce_page_ordinal(CE_PG_SET2), 3);
+    EQ(ce_page_ordinal(CE_PG_SCATTER), 1);
+    EQ(ce_page_ordinal(CE_PG_SECOND), 2);
+    EQ(ce_page_ordinal(CE_PG_LUA), 3);
+    EQ(ce_page_ordinal(CE_PG_SET2), 4);
     EQ(ce_page_ordinal(CE_PG_LTFT), -1);
-    EQ(ce_page_ordinal(CE_PG_SCATTER), -1);
     for (w = 0; w < CE_TS_NPAGES; w++) {                 /* rusEFI's identifiers, and the permutation of ce_ts.h */
         EQ(ce_page_table[w].wire, (unsigned)(w << 8));
         EQ(ce_ts_pg_of_id[ce_page_table[w].pg], w);
@@ -937,6 +937,7 @@ static void test_ts_pages(void)
     h.page_size[ce_ts_pg_of_id[CE_PG_LUA]] = CE_PAGE3_SIZE;     /* 0x0400 */
     h.signature = "cefi test";
     h.och = ts_och;
+    h.och_size = CE_OCH_SIZE;                                   /* ochBlockSize */
     h.page_read = ts_rd;
     h.page_write = ts_wr;
     h.burn = ts_burn;

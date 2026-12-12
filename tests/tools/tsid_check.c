@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ce_ts.h"
+#include "ce_cfg.h"
 #include "ce_pagetab.h"
 #include "p_util.h"
 
@@ -41,6 +42,12 @@ static int burn(void *c, int p)
     (void)c;
     burned = p;
     return CE_TS_BURN_OK;
+}
+
+/* the bytes of internal page ip: the scatter offsets are ce_ts's, the others the test's */
+static unsigned char *pgb(ce_ts *s, int ip)
+{
+    return ip == CE_PG_SCATTER ? s->scatter : pg[ip];
 }
 
 static int ask(ce_ts *s, const unsigned char *cmd, size_t n, unsigned char *out, size_t *on)
@@ -122,9 +129,11 @@ int main(int argc, char **argv)
     h.signature = "x";
     h.och = och;
     h.burn = burn;
+    h.scatter = 1;                          /* the scatter offsets page is ce_ts's own: not through the hooks */
     ce_ts_init(&s, &h);
     for (k = 0; k < CE_TS_NPAGES; k++)
         memset(pg[k], 0, sizeof pg[k]);
+    memset(s.scatter, 0, sizeof s.scatter);
     for (p = 0; p < np; p++) {
         cmd[0] = 'C';                       /* write 2 bytes at 4 */
         memcpy(cmd + 1, id[p], 2);
@@ -133,10 +142,10 @@ int main(int argc, char **argv)
         cmd[7] = (unsigned char)(0x10 + p);
         cmd[8] = 0x77;
         want("C", ask(&s, cmd, 9, out, &on), CE_TS_OK);
-        want("C landed in its page", pg[internal[p]][4], 0x10 + p);
+        want("C landed in its page", pgb(&s, internal[p])[4], 0x10 + p);
         for (q = 0; q < np; q++)
             if (q != p)
-                want("C left the other pages", pg[internal[q]][4], q < p ? 0x10 + q : 0);
+                want("C left the other pages", pgb(&s, internal[q])[4], q < p ? 0x10 + q : 0);
         cmd[0] = 'R';
         want("R", ask(&s, cmd, 7, out, &on), CE_TS_OK);
         want("R data", on == 2 ? out[0] : -1, 0x10 + p);
@@ -144,11 +153,11 @@ int main(int argc, char **argv)
         ce_wr16le(cmd + 3, 0);
         ce_wr16le(cmd + 5, 16);
         want("k", ask(&s, cmd, 7, out, &on), CE_TS_OK);
-        want("k crc", on == 4 && p_load_u32be(out) == ce_crc32(0, pg[internal[p]], 16), 1);
+        want("k crc", on == 4 && p_load_u32be(out) == ce_crc32(0, pgb(&s, internal[p]), 16), 1);
         burned = -1;
         cmd[0] = 'B';
         want("B", ask(&s, cmd, 3, out, &on), CE_TS_BURN_OK);
-        want("B page", burned, internal[p]);
+        want("B page", burned, internal[p] == CE_PG_SCATTER ? -1 : internal[p]);   /* nothing to burn */
     }
     if (fails == 0)
         printf("ok\n");

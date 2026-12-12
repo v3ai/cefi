@@ -1,5 +1,6 @@
 /* ce_mlg.c - MLG v2 log format and the SD logger (universal C). See ce_mlg.h. */
 #include "ce_mlg.h"
+#include "ce_cfg.h"
 #include "p_util.h"
 
 p_u32 ce_float_bits(const char *s)
@@ -160,11 +161,146 @@ static void set_state(ce_log *l, ce_engine *e, int st)
 #define LP_ON     5
 #define LP_STOP   6                /* finish the record, sync, close */
 
+/* ---- options */
+
+void ce_logopt_configure(ce_logopt *o, const ce_cfg *c)
+{
+    o->mode = (int)c->sdLoggerMode;
+    o->rate_hz = (p_u32)c->sdCardLogFrequency;
+    o->cond = CE_B(c, sdCardConditionalLogging);
+    o->start_rpm = (p_u32)c->sdLogStartRpm;
+    o->stop_rpm = (p_u32)c->sdLogStopRpm;
+    o->stop_delay_s = (p_u32)c->sdLogStopDelay;
+    o->min_tps = (p_u32)c->sdLogMinTps;
+    o->min_map = (p_u32)c->sdLogMinMap;
+    o->min_vss = (p_u32)c->sdLogMinVss;
+}
+
+/* the options of a library without a tune: the tune's factory values */
+void ce_logopt_defaults(ce_logopt *o)
+{
+    /* NOT rusEFI's default: rusEFI never sets sdLoggerMode, so it is 0 (Off). MLG keeps
+       cefi's existing behaviour of logging when sd_log is on. */
+    o->mode = CE_SDM_MLG;
+    o->rate_hz = 50u;               /* engine_configuration.cpp: sdCardLogFrequency */
+    o->cond = 0;                    /* sdCardConditionalLogging = false */
+    o->start_rpm = 800u;            /* default_base_engine.cpp */
+    o->stop_rpm = 700u;
+    o->stop_delay_s = 30u;
+    o->min_tps = 0u;
+    o->min_map = 0u;
+    o->min_vss = 0u;
+}
+
+void ce_log_options(ce_log *l, const ce_logopt *o)
+{
+    l->opt = *o;
+    l->have_opt = 1;
+}
+
+void ce_log_tooth(ce_log *l, ce_tlog *tl)
+{
+    l->tl = tl;
+}
+
+void ce_log_pause(ce_log *l, int paused)
+{
+    l->paused = paused;
+}
+
+/* the period of one record, ms: 1000 / sdCardLogFrequency clamped to 1..250 Hz */
+static p_u32 period_ms(const ce_log *l)
+{
+    p_u32 hz = l->have_opt ? l->opt.rate_hz : 20u;   /* no options: the 50 ms of before */
+
+    if (hz > 250u)
+        hz = 250u;
+    else if (hz < 1u)
+        hz = 1u;
+    return 1000u / hz;
+}
+
+static int tooth_mode(const ce_log *l)
+{
+    return l->have_opt && l->tl &&
+           (l->opt.mode == CE_SDM_TOOTH_BIN || l->opt.mode == CE_SDM_TOOTH_CSV);
+}
+
+/* sdLoggerStop's DisableToothLogger, and a buffer still in hand goes back */
+static void tooth_release(ce_log *l)
+{
+    if (l->tb) {
+        ce_tlog_return(l->tl, l->tb);
+        l->tb = 0;
+    }
+}
+
+static void tooth_stop(ce_log *l)
+{
+    if (l->tl_on) {
+        tooth_release(l);
+        ce_tlog_disable(l->tl, l->tl->mode);
+        l->tl_on = 0;
+    }
+}
+
+/* ---- SdLogTrigger */
+
+void ce_logtrig_init(ce_logtrig *t)
+{
+    t->state = CE_SDL_DISABLED;
+    t->logging = 0;
+    t->last_button = 0;
+    t->stop_ms = 0u;
+}
+
+int ce_logtrig_update(ce_logtrig *t, const ce_logopt *o, p_u32 ms, p_u32 rpm, p_s32 tps10,
+                      p_s32 map10, p_s32 speed10, int button)
+{
+    p_u32 start = o->start_rpm, stop = o->stop_rpm;
+    int secondary_ok;
+
+    /* conditional logging disabled: always log, and forget the latch */
+    if (!o->cond) {
+        t->logging = 0;
+        t->state = CE_SDL_UNCONDITIONAL;
+        return 1;
+    }
+    /* a toggle button takes precedence over the sensor conditions */
+    if (button >= 0) {
+        if (button && !t->last_button)         /* toggle on the press */
+            t->logging = !t->logging;
+        t->last_button = button;
+        t->state = t->logging ? CE_SDL_ACTIVE : CE_SDL_BUTTON_OFF;
+        return t->logging;
+    }
+    /* guard against an invalid (non-hysteresis) config: a single threshold */
+    if (stop >= start)
+        stop = start;
+    /* secondary conditions gate the start only (0 = ignore that condition) */
+    secondary_ok = (o->min_tps == 0u || tps10 >= (p_s32)(o->min_tps * 10u)) &&
+                   (o->min_map == 0u || map10 >= (p_s32)(o->min_map * 10u)) &&
+                   (o->min_vss == 0u || speed10 >= (p_s32)(o->min_vss * 10u));
+    if (rpm >= start && secondary_ok)
+        t->logging = 1;
+    /* the stop delay counts from when rpm fell below the stop threshold */
+    if (rpm >= stop)
+        t->stop_ms = ms;
+    else if (ce_time_since(ms, t->stop_ms) >= o->stop_delay_s * 1000u)
+        t->logging = 0;
+    if (t->logging)
+        t->state = rpm < stop ? CE_SDL_STOP_DELAY : CE_SDL_ACTIVE;
+    else
+        t->state = (rpm >= start && !secondary_ok) ? CE_SDL_WAIT_COND : CE_SDL_WAIT_RPM;
+    return t->logging;
+}
+
 static void fail(ce_log *l, ce_engine *e, int r)
 {
     set_state(l, e, r == CE_FAT_EIO && !l->fat.mounted ? CE_LOG_NOCARD : fat_state(r));
     l->phase = LP_OFF;
     l->pend = 0;
+    tooth_stop(l);
 }
 
 /* finish the record in hand: pend 1 writing it, 2 syncing after it */
@@ -173,10 +309,12 @@ static int rec_step(ce_log *l)
     int r;
 
     if (l->pend == 1) {
-        r = ce_fat_write(&l->fat, l->buf, (p_u32)l->n);
+        r = ce_fat_write(&l->fat, l->wp, (p_u32)l->n);
         if (r)
             return r;
         l->pend = l->do_sync ? 2 : 0;
+        if (l->wp != l->buf)            /* a whole tooth buffer went out: give it back */
+            tooth_release(l);
     }
     if (l->pend == 2) {
         r = ce_fat_sync(&l->fat);
@@ -185,6 +323,70 @@ static int rec_step(ce_log *l)
         l->pend = 0;
     }
     return CE_FAT_OK;
+}
+
+/* The tooth modes: ToothLoggerWriter() of rusEFI, as steps. Takes filled buffers from the
+   tooth logger and appends them, as raw entries or CSV rows (a row a record; up to 32
+   records a call). After 3 s without a filled buffer the part-filled one is flushed (rusEFI
+   does that on its 3 s wait timeout and also starts a new file there; this keeps one). */
+static void tooth_on(ce_log *l, ce_engine *e, p_u32 ms)
+{
+    int r, budget = 32, csv = l->opt.mode == CE_SDM_TOOTH_CSV;
+
+    for (;;) {
+        if (!l->pend) {
+            if (l->paused)
+                return;
+            if (l->csv_hdr) {
+                r = ce_tlog_csv_header((char *)l->buf, sizeof(l->buf));
+                l->n = r < 0 ? 0 : r;
+                l->csv_hdr = 0;
+                l->wp = l->buf;
+                l->do_sync = 0;
+                l->pend = 1;
+            } else {
+                if (!l->tb) {
+                    l->tb = ce_tlog_fetch(l->tl);   /* not _get: rusEFI fetchFilled() keeps the TS ready flag */
+                    if (!l->tb && ce_time_since(ms, l->data_ms) >= 3000u)
+                        l->tb = ce_tlog_flush(l->tl);
+                    if (!l->tb)
+                        return;
+                    l->data_ms = ms;
+                    l->ti = 0;
+                }
+                if (l->tb->n == 0u || (csv && l->ti >= l->tb->n)) {
+                    tooth_release(l);
+                    continue;
+                }
+                if (csv) {
+                    r = ce_tlog_csv_row(l->tb, l->ti++, (char *)l->buf, sizeof(l->buf));
+                    if (r < 0)
+                        continue;           /* an unprintable row is skipped */
+                    l->n = r;
+                    l->wp = l->buf;
+                } else {
+                    l->n = (int)(l->tb->n * CE_TL_PACKET);
+                    l->wp = l->tb->ent;
+                }
+                l->do_sync = !ce_time_before(ms, l->sync_ms);
+                if (l->do_sync)
+                    l->sync_ms = ms + 1000u;
+                l->pend = 1;
+            }
+        }
+        r = rec_step(l);
+        if (r == CE_FAT_BUSY)
+            return;
+        if (r != CE_FAT_OK) {
+            set_state(l, e, fat_state(r));
+            l->phase = LP_OFF;
+            l->pend = 0;
+            tooth_stop(l);
+            return;
+        }
+        if (--budget <= 0)
+            return;
+    }
 }
 
 /* run the logger until it has to wait for the card, has nothing to do, or is off */
@@ -203,6 +405,13 @@ static void log_step(ce_log *l, ce_engine *e, p_u32 ms, p_u32 now_us, int start_
                 fail(l, e, r);
                 return;
             }
+            /* the file extension tells the tool: .TTB / .TTH for the tooth modes */
+            l->fat.ext[0] = l->fat.ext[1] = l->fat.ext[2] = 0;
+            if (tooth_mode(l)) {
+                l->fat.ext[0] = 'T';
+                l->fat.ext[1] = 'T';
+                l->fat.ext[2] = l->opt.mode == CE_SDM_TOOTH_CSV ? 'H' : 'B';
+            }
             l->phase = LP_CREATE;
             break;
         case LP_CREATE:
@@ -216,6 +425,13 @@ static void log_step(ce_log *l, ce_engine *e, p_u32 ms, p_u32 now_us, int start_
             l->phase = LP_HDR;
             l->hdr_i = -1;
             l->pend = 0;
+            if (tooth_mode(l)) {
+                /* sdLoggerStart: EnableToothLogger() for the tooth modes; no MLG header */
+                l->tl_on = ce_tlog_enable(l->tl, CE_TLM_FULL) || ce_tlog_is_enabled(l->tl);
+                l->data_ms = ms;            /* the 3 s idle rule counts from the start */
+                l->csv_hdr = l->opt.mode == CE_SDM_TOOTH_CSV;
+                l->hdr_i = ce_och_nfields;
+            }
             break;
         case LP_HDR:
             if (!l->pend) {
@@ -224,6 +440,7 @@ static void log_step(ce_log *l, ce_engine *e, p_u32 ms, p_u32 now_us, int start_
                     break;
                 }
                 l->n = ce_mlg_hdr(l->hdr_i, l->buf);
+                l->wp = l->buf;
                 l->pend = 1;
                 l->do_sync = 0;
             }
@@ -250,12 +467,17 @@ static void log_step(ce_log *l, ce_engine *e, p_u32 ms, p_u32 now_us, int start_
         case LP_ON:
             if (start_only)
                 return;                 /* the first record is for ce_log_poll */
+            if (tooth_mode(l)) {
+                tooth_on(l, e, ms);
+                return;
+            }
             if (!l->pend) {
-                if (ce_time_before(ms, l->next_ms))
+                if (l->paused || ce_time_before(ms, l->next_ms))
                     return;
-                l->next_ms = ms + 50u;
+                l->next_ms = ms + period_ms(l);     /* sdCardLogFrequency */
                 ce_engine_och(e, och);
                 l->n = ce_mlg_record(l->buf, och, l->counter++, now_us);
+                l->wp = l->buf;
                 l->do_sync = !ce_time_before(ms, l->sync_ms);
                 if (l->do_sync)
                     l->sync_ms = ms + 1000u;
@@ -268,6 +490,7 @@ static void log_step(ce_log *l, ce_engine *e, p_u32 ms, p_u32 now_us, int start_
                 set_state(l, e, fat_state(r));
                 l->phase = LP_OFF;
                 l->pend = 0;
+                tooth_stop(l);
             }
             return;                     /* one record a call */
         case LP_STOP:
@@ -280,6 +503,7 @@ static void log_step(ce_log *l, ce_engine *e, p_u32 ms, p_u32 now_us, int start_
             r = ce_fat_sync(&l->fat);
             if (r == CE_FAT_BUSY)
                 return;
+            tooth_stop(l);
             set_state(l, e, CE_LOG_OFF);
             l->phase = LP_OFF;
             return;
@@ -296,7 +520,12 @@ int ce_log_start(ce_log *l, ce_engine *e, ce_blk_rd rd, ce_blk_wr wr, void *ctx)
     l->sync_ms = 0;
     l->pend = 0;
     l->want_stop = 0;
-    if (!e->cfg->sd_log) {
+    l->tb = 0;
+    l->tl_on = 0;
+    l->csv_hdr = 0;
+    l->data_ms = 0;
+    l->wp = l->buf;
+    if (!e->cfg->sd_log || (l->have_opt && l->opt.mode == CE_SDM_NONE)) {
         l->phase = LP_OFF;
         set_state(l, e, CE_LOG_OFF);
         return 0;

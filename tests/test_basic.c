@@ -192,7 +192,7 @@ void test_cfg(void)
     }
     CHECK(ok);
     EQ(ce_cfg_nfields1, 356 + 1);                  /* + tune1_rev */
-    EQ(ce_cfg_nfields, 356 + 1 + 2 + 190 + 17 + 98 + 35 + 21);   /* + tune1_rev; page 2: tune2_rev and tune2_layout, the sensor area (ce_p2_sens.h) with its MAP averaging and gear fields (step 4b), the 14 blend instances, the Lua area (step 5: 32 arrays and scalars, vinNumber, the 2 CAN bits); page 4: the 19 fields of rusEFI page4_s and its two record stamps */
+    EQ(ce_cfg_nfields, 356 + 1 + 2 + 190 + 17 + 98 + 35 + 21 + 12);   /* the log area (step 6: tslog, 11 fields and a bit); + tune1_rev; page 2: tune2_rev and tune2_layout, the sensor area (ce_p2_sens.h) with its MAP averaging and gear fields (step 4b), the 14 blend instances, the Lua area (step 5: 32 arrays and scalars, vinNumber, the 2 CAN bits); page 4: the 19 fields of rusEFI page4_s and its two record stamps */
     /* 274 + tune_layout, year_preset + 25 cam inputs (ce_tcam) + 51 fuel-model fields + 4 rusEFI trigger (ce_trigrf) */
 
     ce_cfg_defaults(&c);
@@ -385,7 +385,12 @@ void test_ts(void)
     n = frame(buf, cmd, 1);
     ce_ts_rx(&s, buf, n, 7);
     EQ(reply(&s, 0, 0), CE_TS_UNKNOWN);
+    /* as rusEFI: an unknown command drops "in sync", and errors are only reported in
+       sync, so a good frame comes first (the CRC check itself is unchanged) */
     cmd[0] = 'Q';
+    n = frame(buf, cmd, 1);
+    ce_ts_rx(&s, buf, n, 7);
+    EQ(reply(&s, 0, 0), CE_TS_OK);
     n = frame(buf, cmd, 1);
     buf[n - 1] ^= 1u;
     ce_ts_rx(&s, buf, n, 8);

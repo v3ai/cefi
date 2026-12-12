@@ -6,6 +6,7 @@
  *                TunerStudio never writes the last byte, which stays the terminator
  *   @OCHSIZE@    CE_OCH_SIZE
  *   @OFFSET:name@ the page offset of the tune field name
+ *   @COMPOSITE_PACKET_SIZE@  CE_TL_PACKET (bytes of one tooth / composite logger entry)
  * and these whole lines:
  *   @PAGETABLE@  nPages, pageSize, pageIdentifier and the per-page commands of [Constants], from the page
  *                table (ce_pagetab.c): the pages that have a size, by ascending identifier (rusEFI's
@@ -35,6 +36,7 @@
 #include "ce_version.h"
 #include "ce_tt.h"
 #include "ce_pagetab.h"
+#include "ce_tlog.h"
 
 /* ---------------------------------------------------------------- constants */
 
@@ -351,7 +353,8 @@ static const char *const st_bits[32] = {
     "idleClosed", "vvtOn", "launchOn", "n2oOn", "acOn", "fan2On", "lambdaCut", "overboost",
     "keyOn", "flexFail", "knockNow", "lambdaOk", "logging", "canOn", "sparkCut", "benchOn"
 };
-static const char *const in_bits[3] = { "acSwitch", "clutchSwitch", "n2oSwitch" };
+/* bit 3 is not an input: the tooth logger's "buffer ready" flag (ce_tlog.h CE_IN_TOOTHLOG), set when the block is read */
+static const char *const in_bits[4] = { "acSwitch", "clutchSwitch", "n2oSwitch", "toothLogReady" };
 
 static void outputs(FILE *o)
 {
@@ -365,7 +368,7 @@ static void outputs(FILE *o)
                 fprintf(o, "   %-12s = bits,   %s, %3d, [%d:%d]\n", st_bits[k], f->type,
                         f->offset, k, k);
         if (strcmp(f->name, "inputs") == 0)
-            for (k = 0; k < 3; k++)
+            for (k = 0; k < 4; k++)
                 fprintf(o, "   %-12s = bits,   %s, %3d, [%d:%d]\n", in_bits[k], f->type,
                         f->offset, k, k);
     }
@@ -406,6 +409,8 @@ static int line_out(FILE *o, const char *s, long lineno)
         }
         else if (n == 7 && memcmp(at + 1, "LUASIZE", n) == 0)
             fprintf(o, "%d", CE_PAGE3_SIZE - 1);
+        else if (n == 21 && memcmp(at + 1, "COMPOSITE_PACKET_SIZE", n) == 0)
+            fprintf(o, "%d", CE_TL_PACKET);
         else if (n == 7 && memcmp(at + 1, "OCHSIZE", n) == 0)
             fprintf(o, "%d", CE_OCH_SIZE);
         else if (n > 7 && memcmp(at + 1, "OFFSET:", 7) == 0) {

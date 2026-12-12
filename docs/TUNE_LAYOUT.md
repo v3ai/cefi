@@ -14,9 +14,9 @@ tables. The TunerStudio page identifiers are rusEFI's; see "Step 4d" below.
 | Layout number | `CE_CFG_LAYOUT`, field `tune_layout` at 4092 | `CE_CFG2_LAYOUT`, field `tune2_layout` at 8190 | none (text) | `CE_P4_LAYOUT`, `tune4_layout` at 1268 of the record |
 | Revision stamp | `tune1_rev` at 4088 | `tune2_rev` at 8188 | none | `tune4_rev` at 1270 of the record |
 | In RAM | `ce_cfg` members only (CCM): the one decoded copy | the same copy | **not resident on the F405**: read from its flash record, edited in the big buffer (`CE_BB_LUA_EDIT`); resident on the F7, H7 and AT32 (`CE_PAGE3_SIZE` per board) | the same copy |
-| TunerStudio | `page = 1` (wire id `00 00` = 0x0000) | `page = 4` (`00 05` = 0x0500) | `page = 3` (`00 04` = 0x0400) | `page = 2` (`00 03` = 0x0300) |
+| TunerStudio | `page = 1` (wire id `00 00` = 0x0000) | `page = 5` (`00 05` = 0x0500) | `page = 4` (`00 04` = 0x0400) | `page = 3` (`00 03` = 0x0300) |
 | Flash record | magic `CEFI`, 4096 bytes | magic `CEF2`, trailing zeros trimmed | magic `CEF3`, trailing zeros trimmed | magic `CEF4`, 1272 bytes whole |
-| msq2cefi | the `.msq` page 0 | the `.msq` page 3 | the `.msq` page 2: constant `luaScript` | the `.msq` page 1 |
+| msq2cefi | the `.msq` page 0 | the `.msq` page 4 | the `.msq` page 3: constant `luaScript` | the `.msq` page 2 |
 
 Page 1's offsets never change (stored tunes and `msq2cefi` depend on them). **New fields go on
 page 2.** The ranges that existed before page 2 grew (0 - 8191) never move either.
@@ -33,17 +33,19 @@ that has no size is not in the `.ini` (rusEFI's TSProjectConsumer rule).
 | wire id | ini page | internal index | content | TS size | flash record | in ce_cfg |
 |---:|---:|---:|---|---:|---|---|
 | 0x0000 | 1 | `CE_PG_SET1` 0 | settings page 1 (offsets frozen) | 4096 | `CEFI` 4108 | yes |
-| 0x0100 | (6) | `CE_PG_SCATTER` 5 | tooth log scatter offsets | 256 | none | no (tslog port) |
+| 0x0100 | 2 | `CE_PG_SCATTER` 5 | tooth log scatter offsets (`highSpeedOffsets` U16[128], noMsqSave) | 256 | none | no: held by `ce_ts` (step 6) |
 | 0x0200 | (6) | `CE_PG_LTFT` 4 | LTFT trims | 2048 | `CEF5` | no (fuel2 port) |
-| 0x0300 | 2 | `CE_PG_SECOND` 3 | the second tables, rusEFI `page4_s` byte for byte | 1268 | `CEF4` 1284 | yes, 1272 |
-| 0x0400 | 3 | `CE_PG_LUA` 2 | the Lua script text | 8192 | `CEF3` | no |
-| 0x0500 | 4 | `CE_PG_SET2` 1 | settings page 2 (28 areas) | 26624 | `CEF2` up to 26636 | yes |
+| 0x0300 | 3 | `CE_PG_SECOND` 3 | the second tables, rusEFI `page4_s` byte for byte | 1268 | `CEF4` 1284 | yes, 1272 |
+| 0x0400 | 4 | `CE_PG_LUA` 2 | the Lua script text | 8192 | `CEF3` | no |
+| 0x0500 | 5 | `CE_PG_SET2` 1 | settings page 2 (28 areas) | 26624 | `CEF2` up to 26636 | yes |
 
-Pages 0x0100 and 0x0200 are in the table with size 0: their ports set the size and the `.ini` and
-`.msq` then list them (the `.msq` page numbers become 0, 2, 3, 4 and then 0, 3, 4, 5). The internal
+Page 0x0200 is in the table with size 0: its port (fuel2 / protfuel) sets the size and the `.ini` and
+`.msq` then list it (the `.msq` page numbers become 0, 1, 3, 4, 5). Page 0x0100, the scatter offsets of the tslog
+port (step 6), has its size: the `.msq` page numbers are 0 (settings 1), 1 (scatter, no constants), 2 (second
+tables), 3 (Lua), 4 (settings 2). The internal
 index is what the hooks (`page_read`, `page_write`, `burn`), `ce_tune`, `ce_tune_hold` and the store
 use; `ce_ts_pg_of_id` (its own inverse) converts. The signature lists the pages' sizes in the `.ini`
-order: `p4096+1268+8192+26624`.
+order: `p4096+256+1268+8192+26624` (`p4096+1268+8192+26624` before step 6).
 
 **Second tables (page 4).** `src/core/ce_p4_second.{h,c}`: the 19 fields of rusEFI's `page4_s` at its
 offsets and with its names (`secondVeTable`, `secondVeLoadBins`, ..., `torqueTable`, `torqueRpmBins`,

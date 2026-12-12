@@ -4,7 +4,8 @@
  * rusEFI (big_buffer.h) lends one BIG_BUFFER_SIZE (8192) block to the tooth logger, the trigger
  * scope, the knock spectrogram and the perf trace, so they cost RAM once. cefi does the same,
  * with the users of its own:
- *   CE_BB_TOOTH, CE_BB_COMPOSITE  the tooth / composite log (two halves; with the tslog branch)
+ *   CE_BB_TOOTH, CE_BB_COMPOSITE  the tooth / composite log (two ce_tl_buf, 2 x 4024 bytes: rusEFI's
+ *                                 CompositeBuffers; ce_tlog takes it when it is enabled)
  *   CE_BB_SCOPE                   the trigger scope's samples (with the trigio branch)
  *   CE_BB_LUA_EDIT                the script being edited in TunerStudio (page 3 on the F405,
  *                                 where the script is not resident: ts_page_write in main.c)
@@ -31,6 +32,7 @@
 
 #include "port.h"
 #include "ce_trigrf.h"
+#include "ce_tlog.h"
 
 P_BEGIN_DECLS
 
@@ -44,12 +46,14 @@ enum {
 typedef union ce_bigbuf {
     unsigned char raw[CE_BIGBUF_SIZE];     /* the whole block */
     char lua[CE_BIGBUF_SIZE];              /* CE_BB_LUA_EDIT: the script text */
+    ce_tl_buf tl[CE_TL_BUFS];              /* CE_BB_TOOTH, CE_BB_COMPOSITE: the log buffers */
     ce_trigchk_scratch chk;                /* CE_BB_TRIGCHECK */
     p_u32 align_;
 } ce_bigbuf;
 
 /* the check that the members fit (negative array size if not; C89) */
 typedef char ce_bigbuf_fits_[(sizeof(ce_trigchk_scratch) <= CE_BIGBUF_SIZE) ? 1 : -1];
+typedef char ce_bigbuf_tl_fits_[(sizeof(ce_tl_buf) * CE_TL_BUFS <= CE_BIGBUF_SIZE) ? 1 : -1];
 
 ce_bigbuf *ce_bigbuf_take(int user);   /* NULL if another user holds it */
 void ce_bigbuf_give(int user);         /* no effect unless `user` holds it */

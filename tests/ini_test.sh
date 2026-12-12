@@ -70,11 +70,11 @@ if awk -v m="${nrev:-0}" '$2 + 0 > m + 0 { print "FAIL ini: " $1 " has a revisio
     fail=$((fail + 1))
 fi
 
-# 7. the second tables (cefi's page = 2) are rusEFI's page4_s: every constant of rusEFI's "page = 4"
+# 7. the second tables (cefi's page = 3) are rusEFI's page4_s: every constant of rusEFI's "page = 4"
 #    (tests/fixtures/rusefi_page4.ini, from 4185dc5), same name, type, offset and shape; the scale,
 #    units and limits too where rusEFI writes plain numbers. Two inputs are pin numbers here, as numbers
 #    (rusEFI lists its pin names): same offset and type, a scalar for bits.
-sed -n '/^page = 2/,/^page = 3/p' "$T/cefi.ini" | grep -v '^page' > "$T/p4.cefi"
+sed -n '/^page = 3/,/^page = 4/p' "$T/cefi.ini" | grep -v '^page' > "$T/p4.cefi"
 if awk -F, '
 function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t\r]+$/, "", x); return x }
 function kv(line,   n, a, k) { n = index(line, "="); return trim(substr(line, 1, n - 1)) }

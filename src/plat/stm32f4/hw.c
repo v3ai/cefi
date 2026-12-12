@@ -5,8 +5,10 @@
 #include "hw.h"
 #include "ce_engine.h"
 #include "ce_store.h"
+#include "ce_tlog.h"
 
 extern ce_engine eng;      /* main.c */
+extern ce_tlog tlog;       /* main.c: the tooth / composite logger, fed from the interrupts below */
 
 static const pin outs[] = BOARD_OUTS;               /* board outputs 1..n */
 #define N_OUTS ((int)(sizeof(outs) / sizeof(outs[0])))
@@ -320,8 +322,10 @@ void TIM2_IRQHandler(void)
     }
     if (sr & (1u << 1)) {                          /* CC1: the engine output queue */
         TIM2_SR = ~(1u << 1);
-        while (ce_q_pop_due(&eng.q, TIM2_CNT, &a))
+        while (ce_q_pop_due(&eng.q, TIM2_CNT, &a)) {
             hw_out(a.out, a.on);
+            ce_tlog_out(&tlog, a.out, a.on, TIM2_CNT);   /* when it changed, as rusEFI's getTimeNowNt() */
+        }
         hw_timer_arm();
     }
 }
@@ -339,10 +343,14 @@ static void exti_dispatch(void)
     }
     if (pr & m_flex)                               /* flex fuel sensor */
         ce_freq_edge(&eng.flex, now);
-    if (pr & m_cam)                                /* cam first: its level qualifies crank edges */
-        ce_engine_edge(&eng, 1, pin_read(p_cam), now);
-    if (pr & m_crank)
-        ce_engine_edge(&eng, 0, pin_read(p_crank), now);
+    if (pr & m_cam) {                              /* cam first: its level qualifies crank edges */
+        int lv = pin_read(p_cam);
+        ce_tlog_edge(&tlog, &eng.trig, 1, lv, ce_engine_edge(&eng, 1, lv, now), now);
+    }
+    if (pr & m_crank) {
+        int lv = pin_read(p_crank);
+        ce_tlog_edge(&tlog, &eng.trig, 0, lv, ce_engine_edge(&eng, 0, lv, now), now);
+    }
     if (pr & (m_cam | m_crank))
         hw_timer_arm();
 }
