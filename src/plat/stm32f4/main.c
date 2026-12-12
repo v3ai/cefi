@@ -16,6 +16,7 @@
 #include "ce_tune.h"
 #include "ce_pagetab.h"
 #include "ce_wbf.h"
+#include "ce_lua_eng.h"
 #include "ce_version.h"
 
 /* the wideband controller's firmware, built in when WBO_IMAGE is given to build.sh */
@@ -47,15 +48,12 @@ static uint32_t ms_now, us_last;
 static unsigned comm_blink;
 static int usb_on;
 
-#ifdef CE_LUA_FW
-/* Lua scripting (build.sh LUA_FW=1): the script is the one built in with LUA_SCRIPT; the
-   tune page for it is not in this tune (docs: the report of the Lua port). The heap sits
-   in the CCM RAM, which nothing else uses and no DMA reaches. */
-#include "ce_lua_eng.h"
-extern const char ce_lua_script[];
-static ce_lua_eng lua;
-static union { double align; unsigned char b[LUA_HEAP]; } lua_heap __attribute__((section(".ccm")));
-#endif
+/* Lua scripting (src/lua). The runtime is in the CCM (rusEFI keeps its Lua state there too); the heap is what
+   the linker script leaves: region 0 in the SRAM above the data, region 1 in the CCM above .ccm
+   (stm32f405vg.ld, docs/TUNE_LAYOUT.md). The script is page 3: read from its flash record in place
+   (or from the edit buffer when one is open, as rusEFI's luareset starts from the RAM page). */
+static ce_lua_eng lua CE_RAM_CPU;
+extern char __lua_ram_base[], __lua_ram_end[], __lua_ccm_base[], __lua_ccm_end[];
 
 static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
 {
@@ -116,6 +114,7 @@ static int tune_save(void *ctx, int id, const ce_store_src *src)
 static int ts_burn(void *ctx, int pg)
 {
     ce_tune_src src;
+    int had;
 
     (void)ctx;
     if (!engine_stopped())
@@ -123,9 +122,11 @@ static int ts_burn(void *ctx, int pg)
     /* the script being edited is stored first, for page 1 and 2 as well (TunerStudio burns them
        before page 3): the buffer is then free for the check below, which a restart edit needs.
        Page 3 itself: nothing edited, nothing to store; the tune's checks are not its business. */
+    had = p3.edit != 0;
     if (!ce_p3_burn(&p3, &tune, tune_save, 0))
         return CE_TS_BUSY;
-    /* the Lua port starts the new script at rpm 0 (CMD_LUA_RESET); not merged yet */
+    if (had)
+        ce_lua_reset(&lua.rt);         /* the new script starts at rpm 0 (rusEFI CMD_LUA_RESET) */
     if (pg == CE_PG_LUA)
         return CE_TS_BURN_OK;
     /* edits still waiting for the quiet check or for a stopped engine take effect now */
@@ -161,11 +162,6 @@ static void restart_engine(void)
     ce_bigbuf_give(CE_BB_TRIGCHECK);
 }
 
-/* what the interrupts need from the tune and that may change while the engine runs: set
-   timing with a light, the cam offsets (the interrupts only read eng.cur and eng.trig, not cfg) */
-static void tune_live(void)
-{
-#ifdef CE_LUA_FW
 static p_u32 lua_clock(void)
 {
     return (p_u32)hw_us();                /* the script's time limits and cycle times */
@@ -181,8 +177,33 @@ static void lua_tick_isr(void)
 {
     ce_lua_timer_isr(&lua.rt);            /* arms the count hook once a poll's slice is over */
 }
-#endif
 
+/* the script for ce_lua_start_reader: the text of page 3 in one piece, in place. `rd(ud, NULL)` rewinds. */
+static const char *lua_rd(void *ud, size_t *n)
+{
+    static int done;
+    const char *t;
+
+    (void)ud;
+    if (n == NULL) {
+        done = 0;
+        return NULL;
+    }
+    if (done) {
+        *n = 0;
+        return NULL;
+    }
+    done = 1;
+    t = ce_p3_text(&p3, n);
+    if (t == NULL)
+        *n = 0;
+    return t;
+}
+
+/* what the interrupts need from the tune and that may change while the engine runs: set
+   timing with a light, the cam offsets (the interrupts only read eng.cur and eng.trig, not cfg) */
+static void tune_live(void)
+{
     irq_disable();
     eng.trig.offset = (p_s32)cfg.trigger_offset * 10;
     eng.trig.rf.cam.cfg.offset[0] = (float)cfg.vvt_cam_off1 * 0.1f;   /* rusEFI vvtOffsets */
@@ -231,6 +252,10 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
             return CE_TS_RANGE;           /* the tune, in RAM; "burn" keeps it */
         ce_tune_replaced(&tune);
         restart_engine();
+        /* rusEFI's resetExtraPages: the Lua page goes back to its default (an empty script) with the
+           rest, as an edit that a burn stores (and a luareset runs); the big buffer is free here
+           (restart_engine just took and gave it back), else the script stays */
+        (void)ce_p3_defaults(&p3);
         if (ce_cfg_check(&cfg) != 0) {
             eng.ext_status |= CE_ST_TUNE_BAD;   /* the preset does not fit the other settings */
             return CE_TS_RANGE;
@@ -259,11 +284,9 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
             ce_log_stop(&logger, &eng);
             log_tried = 0;
             return CE_TS_OK;
-#ifdef CE_LUA_FW
         case CE_SYS_LUA_RESET:
-            ce_lua_reset(&lua.rt);        /* rusEFI "luareset": reload at the next pass */
+            ce_lua_reset(&lua.rt);        /* rusEFI "luareset": reload at the next pass (at rpm 0) */
             return CE_TS_OK;
-#endif
         default:
             return CE_TS_RANGE;
         }
@@ -298,21 +321,17 @@ static void can_service(void)
     int i, n;
 
     while (hw_can_rx(&f)) {
-#ifdef CE_LUA_FW
         ce_lua_eng_can_rx(&lua, 0, &f);
-#endif
         if (ce_can_rx(&can, &eng, &f, &r))
             hw_can_tx(&r);
     }
     n = ce_can_tx(&can, &eng, ms_now, out, 16);
     for (i = 0; i < n; i++)
         hw_can_tx(&out[i]);
-#ifdef CE_LUA_FW
     /* frames the script queued (txCan); allowCanTx is the script's enableCanTx() */
     n = ce_lua_eng_can_tx(&lua, out, 16);
     for (i = 0; i < n; i++)
         hw_can_tx(&out[i]);
-#endif
     hw_can_poll();
 }
 
@@ -394,9 +413,7 @@ static void tick_1ms(void)
             map_adc_on = want;
         }
     }
-#ifdef CE_LUA_FW
     ce_lua_eng_apply(&lua);              /* the script's adjustments (as of its last poll) join this pass's targets */
-#endif
     if (wbf_status)
         eng.bench_status = wbf_status;
     irq_disable();
@@ -404,11 +421,9 @@ static void tick_1ms(void)
     (void)ce_engine_stall(&eng, hw_us());
     hw_timer_arm();
     irq_enable();
-#ifdef CE_LUA_FW
     /* last, after the targets are out: the script can delay nothing (its poll is a
-       slice of poll_limit_us, a longer onTick goes on next time, ce_lua_cfg.c), and its results join the next pass */
+       slice of poll_limit_us, a longer onTick goes on next time, ce_lua.c), and its results join the next pass */
     ce_lua_eng_poll(&lua, hw_us(), ms_now);
-#endif
     hw_aux(eng.aux_duty, eng.aux_hz);
     hw_drivers(eng.drivers);
     hw_knock_poll();
@@ -474,16 +489,20 @@ int main(void)
     eng.ext_status = ext;
     restart_engine();
     ce_can_init(&can);
-#ifdef CE_LUA_FW
-    ce_lua_eng_init(&lua, &eng, &cfg, lua_heap.b, sizeof(lua_heap.b), lua_clock);
-    lua.layout_changed = layout_changed;   /* setCalibration keeps the layout rules */
-    lua.scratch = &cand;
-    lua.cfg_applied = apply_live;
-    lua.lcfg.script = ce_lua_script;
+    {
+        ce_lua_region reg[2];
+
+        reg[0].p = __lua_ram_base;                          /* region 0: the SRAM leftover; first fit starts here */
+        reg[0].n = (size_t)(__lua_ram_end - __lua_ram_base);
+        reg[1].p = __lua_ccm_base;                          /* region 1: the CCM leftover */
+        reg[1].n = (size_t)(__lua_ccm_end - __lua_ccm_base);
+        ce_lua_eng_init(&lua, &eng, &tune, reg, 2, lua_clock);
+    }
+    lua.rt.opt.reader = lua_rd;            /* page 3, in place */
     ce_lua_use_timer(&lua.rt, 1);          /* the count hook costs +66% run time: arm it only when due */
     lua.rt.host.alarm = lua_alarm;         /* the slice ends at its limit: a one-shot TIM2 compare */
+    eng.lua = &lua.stat;                   /* the output channels */
     hw_systick_start(lua_tick_isr);
-#endif
     ce_wbf_init(&wbf);
     if (cfg.can_on)
         can_up = hw_can_init();       /* no transceiver or bus: CAN stays off */

@@ -704,7 +704,7 @@ const char *ce_cfg_check(const ce_cfg *c);
    area never loads as zero. Every page record carries the revision it was written with in a
    read-only field (tune1_rev, tune2_rev, tune4_rev): TunerStudio cannot write them, the .ini does not
    list them, and every burn stamps CE_TUNE_REV. */
-#define CE_TUNE_REV 1
+#define CE_TUNE_REV 2
 #define CE_TUNE1_REV_OFF 4088     /* tune1_rev in page 1 */
 #define CE_TUNE2_REV_OFF 8188     /* tune2_rev in page 2 */
 

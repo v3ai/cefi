@@ -14,9 +14,12 @@
  *    index is nil unless a script made the sensor with Sensor.new(name).
  *  - getOutput(name) takes cefi's output channel names (rpm, map, clt, advance, ...), in
  *    the units the tuner shows, not rusEFI's names
- *  - getCalibration/setCalibration take cefi's tune field names (displacement_cc, ...);
- *    rusEFI's dotted names ("cranking.rpm") do not exist here. A setCalibration changes
- *    the running tune only (the tuner page is not touched, so the next tuner write wins)
+ *  - getCalibration/setCalibration take the tune's field names (ce_tune_find: rusEFI's names
+ *    for every field that came from rusEFI, cefi's for page 1); rusEFI's dotted names
+ *    ("cranking.rpm") do not exist here. "name[3]" is element 3 of an array. A setCalibration is a
+ *    tuner write (ce_tune_set): out of range or a restart field while the engine runs, it is held
+ *    and the tune is unchanged until it can be applied; it changes the running tune only (a burn is
+ *    the tuner's), so the next tuner write wins
  * What is applied to the engine, by ce_lua_eng_apply(): the timing add and multiplier,
  * the fuel add and multiplier (g per injection converted with the injector flow), the fuel
  * and spark cuts. The other setters keep their value in rt.env for the code that owns the
@@ -26,6 +29,7 @@
 #include "ce_can.h"
 #include "ce_fmath.h"
 #include "ce_math.h"
+#include "ce_sens.h"
 #include "ce_lua_eng.h"
 #include "ce_lua_int.h"
 
@@ -95,78 +99,49 @@ int ce_lua_eng_output(const ce_engine *e, const char *name, float *v)
     return 0;
 }
 
-/* tune scalars: the members of ce_cfg by name, with the type and the scale */
-#define CT_U08 0
-#define CT_S08 1
-#define CT_U16 2
-#define CT_S16 3
-#define CT_U32 4
-
-typedef struct sc_ent {
-    const char *name;
-    const char *scale;
-    unsigned short off;
-    unsigned char type;
-} sc_ent;
-
-#define SC_ENT(name, type, off, u, sc, lo, hi, dg, opts) \
-    { #name, sc, (unsigned short)offsetof(ce_cfg, name), CT_##type },
-
-static const sc_ent sc_tab[] = {
-    CE_CFG_SCALARS(SC_ENT)
-    { NULL, NULL, 0, 0 }
-};
-
-static const sc_ent *sc_find(const char *name)
+/* a tune field by name through ce_tune (R5): "name" or "name[i]"; 1 if it exists */
+static int cfg_find(const char *name, int *field, int *idx)
 {
-    int i;
+    char b[64];
+    size_t n = strlen(name), k;
 
-    for (i = 0; sc_tab[i].name != NULL; i++)
-        if (ieq(sc_tab[i].name, name))
-            return &sc_tab[i];
-    return NULL;
+    *idx = 0;
+    for (k = 0; k < n && name[k] != '['; k++)
+        ;
+    if (k >= sizeof b)
+        return 0;
+    memcpy(b, name, k);
+    b[k] = '\0';
+    if (k < n) {
+        size_t j = k + 1;
+        long v = 0;
+
+        if (j >= n || name[j] < '0' || name[j] > '9')
+            return 0;
+        for (; j < n && name[j] >= '0' && name[j] <= '9' && v < 100000L; j++)
+            v = v * 10L + (long)(name[j] - '0');
+        if (j != n - 1u || name[j] != ']')
+            return 0;
+        *idx = (int)v;
+    }
+    *field = ce_tune_find(b);
+    return *field >= 0;
 }
 
-int ce_lua_eng_cfg_get(const ce_cfg *c, const char *name, float *v)
+int ce_lua_eng_cfg_get(const ce_tune *t, const char *name, float *v)
 {
-    const sc_ent *s = sc_find(name);
-    const unsigned char *p;
-    float x;
+    int f, i;
 
-    if (s == NULL)
-        return 0;
-    p = (const unsigned char *)c + s->off;
-    switch (s->type) {
-    case CT_U08: x = (float)*p; break;
-    case CT_S08: { p_s8 t; memcpy(&t, p, 1); x = (float)t; break; }
-    case CT_U16: { p_u16 t; memcpy(&t, p, sizeof t); x = (float)t; break; }
-    case CT_S16: { p_s16 t; memcpy(&t, p, sizeof t); x = (float)t; break; }
-    default:     { p_u32 t; memcpy(&t, p, sizeof t); x = (float)t; break; }
-    }
-    *v = x * scale_of(s->scale);
-    return 1;
+    return cfg_find(name, &f, &i) && ce_tune_get(t, f, i, v);
 }
 
-int ce_lua_eng_cfg_set(ce_cfg *c, const char *name, float v)
+/* 1 if the write was taken (applied, or held for the engine to stop / for the range), 0 if the name,
+   the index or the hold refused it */
+int ce_lua_eng_cfg_set(ce_tune *t, const char *name, float v, p_u32 ms)
 {
-    const sc_ent *s = sc_find(name);
-    unsigned char *p;
-    float sc;
-    p_s32 raw;
+    int f, i;
 
-    if (s == NULL)
-        return 0;
-    p = (unsigned char *)c + s->off;
-    sc = scale_of(s->scale);
-    raw = ce_f2i_round(sc > 0.0f ? v / sc : v);
-    switch (s->type) {
-    case CT_U08: *p = (unsigned char)ce_clamp(raw, 0L, 255L); break;
-    case CT_S08: { p_s8 t = (p_s8)ce_clamp(raw, -128L, 127L); memcpy(p, &t, 1); break; }
-    case CT_U16: { p_u16 t = (p_u16)ce_clamp(raw, 0L, 65535L); memcpy(p, &t, sizeof t); break; }
-    case CT_S16: { p_s16 t = (p_s16)ce_clamp(raw, -32768L, 32767L); memcpy(p, &t, sizeof t); break; }
-    default:     { p_u32 t = raw < 0 ? 0UL : (p_u32)raw; memcpy(p, &t, sizeof t); break; }
-    }
-    return 1;
+    return cfg_find(name, &f, &i) && ce_tune_set(t, f, i, v, ms) != CE_TUNE_REFUSED;
 }
 
 /* ---- sensors ---- */
@@ -176,31 +151,31 @@ static int builtin(ce_lua_eng *g, int idx, float *v)
     p_u32 st = e->status;
 
     switch (idx) {
-    case 1:  if (st & CE_ST_CLT_FAIL) return 0; *v = (float)e->clt10 / 10.0f; return 1;   /* Clt */
-    case 2:  if (st & CE_ST_IAT_FAIL) return 0; *v = (float)e->iat10 / 10.0f; return 1;   /* Iat */
-    case 3:  *v = (float)e->rpm; return 1;                                                /* Rpm */
-    case 4:  if (st & CE_ST_MAP_FAIL) return 0; *v = (float)e->map10 / 10.0f; return 1;   /* Map */
-    case 5:  *v = (float)e->maf10 / 10.0f; return 1;                                      /* Maf */
-    case 13: case 14:                                                                     /* Tps1, Tps1Primary */
+    case CE_ST_Clt:  if (st & CE_ST_CLT_FAIL) return 0; *v = (float)e->clt10 / 10.0f; return 1;
+    case CE_ST_Iat:  if (st & CE_ST_IAT_FAIL) return 0; *v = (float)e->iat10 / 10.0f; return 1;
+    case CE_ST_Rpm:  *v = (float)e->rpm; return 1;
+    case CE_ST_Map:  if (st & CE_ST_MAP_FAIL) return 0; *v = (float)e->map10 / 10.0f; return 1;
+    case CE_ST_Maf:  *v = (float)e->maf10 / 10.0f; return 1;
+    case CE_ST_Tps1: case CE_ST_Tps1Primary:
         if (st & CE_ST_TPS_FAIL) return 0;
         *v = (float)e->tps10 / 10.0f;
         return 1;
-    case 26: if (!e->lam_ok) return 0; *v = (float)e->lam_meas / 1000.0f; return 1;       /* Lambda1 */
-    case 31: *v = (float)e->idle_pos10 / 10.0f; return 1;                                 /* IdlePosition */
-    case 32: if (st & CE_ST_FLEX_FAIL) return 0; *v = (float)e->eth; return 1;            /* FuelEthanolPercent */
-    case 33: *v = (float)e->vbat / 1000.0f; return 1;                                     /* BatteryVoltage */
-    case 34: *v = (float)e->baro10 / 10.0f; return 1;                                     /* BarometricPressure */
-    case 36: *v = (float)e->speed10 / 10.0f; return 1;                                    /* VehicleSpeed */
-    case 80: *v = (float)e->vign / 1000.0f; return 1;                                     /* IgnKeyVoltage */
+    case CE_ST_Lambda1: if (!e->lam_ok) return 0; *v = (float)e->lam_meas / 1000.0f; return 1;
+    case CE_ST_IdlePosition: *v = (float)e->idle_pos10 / 10.0f; return 1;
+    case CE_ST_FuelEthanolPercent: if (st & CE_ST_FLEX_FAIL) return 0; *v = (float)e->eth; return 1;
+    case CE_ST_BatteryVoltage: *v = (float)e->vbat / 1000.0f; return 1;
+    case CE_ST_BarometricPressure: *v = (float)e->baro10 / 10.0f; return 1;
+    case CE_ST_VehicleSpeed: *v = (float)e->speed10 / 10.0f; return 1;
+    case CE_ST_IgnKeyVoltage: *v = (float)e->vign / 1000.0f; return 1;
     default:
         break;
     }
-    if (idx >= CE_LUA_S_AUXANALOG1 && idx < CE_LUA_S_AUXANALOG1 + 3) {
-        *v = (float)e->mv[CE_AN_AUX1 + (idx - CE_LUA_S_AUXANALOG1)] / 1000.0f;
+    if (idx >= CE_ST_AuxAnalog1 && idx < CE_ST_AuxAnalog1 + 3) {
+        *v = (float)e->mv[CE_AN_AUX1 + (idx - CE_ST_AuxAnalog1)] / 1000.0f;
         return 1;
     }
-    if (idx >= CE_LUA_S_LUAGAUGE1 && idx < CE_LUA_S_LUAGAUGE1 + CE_LUA_NGAUGE) {
-        int k = idx - CE_LUA_S_LUAGAUGE1;
+    if (idx >= CE_ST_LuaGauge1 && idx < CE_ST_LuaGauge1 + CE_LUA_NGAUGE) {
+        int k = idx - CE_ST_LuaGauge1;
 
         if (!g->rt.env.gauge_valid[k])
             return 0;
@@ -220,9 +195,9 @@ static int configured(const ce_lua_eng *g, int idx)
     if (c == NULL)
         return 1;
     switch (idx) {
-    case 5:  return c->load_mode == CE_LOAD_MAF;       /* Maf */
-    case 26: return c->lambda_src != CE_LAM_NONE;      /* Lambda1 */
-    case 36: return c->vss_ppkm != 0u;                 /* VehicleSpeed */
+    case CE_ST_Maf:          return c->load_mode == CE_LOAD_MAF;
+    case CE_ST_Lambda1:      return c->lambda_src != CE_LAM_NONE;
+    case CE_ST_VehicleSpeed: return c->vss_ppkm != 0u;
     default: return 1;
     }
 }
@@ -263,11 +238,11 @@ static int h_sensor_raw(void *c, int idx, float *v)
     int pin;
 
     switch (idx) {
-    case 1: pin = CE_AN_CLT; break;
-    case 2: pin = CE_AN_IAT; break;
-    case 4: pin = CE_AN_MAP; break;
-    case 13: case 14: pin = CE_AN_TPS; break;
-    case 33: pin = CE_AN_VBAT; break;
+    case CE_ST_Clt: pin = CE_AN_CLT; break;
+    case CE_ST_Iat: pin = CE_AN_IAT; break;
+    case CE_ST_Map: pin = CE_AN_MAP; break;
+    case CE_ST_Tps1: case CE_ST_Tps1Primary: pin = CE_AN_TPS; break;
+    case CE_ST_BatteryVoltage: pin = CE_AN_VBAT; break;
     default:
         return 0;
     }
@@ -288,8 +263,10 @@ static int h_has_sensor(void *c, int idx)
     if (!configured(g, idx))
         return 0;
     switch (idx) {
-    case 1: case 2: case 3: case 4: case 5: case 13: case 14: case 31: case 32:
-    case 33: case 34: case 36: case 80:
+    case CE_ST_Clt: case CE_ST_Iat: case CE_ST_Rpm: case CE_ST_Map: case CE_ST_Maf: case CE_ST_Tps1:
+    case CE_ST_Tps1Primary: case CE_ST_IdlePosition: case CE_ST_FuelEthanolPercent:
+    case CE_ST_BatteryVoltage: case CE_ST_BarometricPressure: case CE_ST_VehicleSpeed:
+    case CE_ST_IgnKeyVoltage:
         return 1;
     default:
         return builtin(g, idx, &v);
@@ -337,28 +314,17 @@ static int h_config_get(void *c, const char *name, float *v)
 {
     ce_lua_eng *g = (ce_lua_eng *)c;
 
-    return g->cfg != NULL && ce_lua_eng_cfg_get(g->cfg, name, v);
+    return ce_lua_eng_cfg_get(g->tune, name, v);
 }
 
 static int h_config_set(void *c, const char *name, float v)
 {
     ce_lua_eng *g = (ce_lua_eng *)c;
 
-    /* CEFI: rusEFI writes the live configuration. cefi's tune has rules (ce_cfg_check, and
-       the trigger, cylinder count and outputs only change with the engine stopped, applied
-       by the platform), so the value is set on a copy, which must pass the check and keep
-       the layout before it replaces the running tune. */
-    if (g->cfg == NULL || g->scratch == NULL || g->layout_changed == NULL)
-        return 0;
-    *g->scratch = *g->cfg;
-    if (!ce_lua_eng_cfg_set(g->scratch, name, v))
-        return 0;
-    if (ce_cfg_check(g->scratch) != NULL || g->layout_changed(g->scratch, g->cfg))
-        return 0;
-    *g->cfg = *g->scratch;
-    if (g->cfg_applied != NULL)
-        g->cfg_applied();                 /* live fields (trigger offset, cam offsets) */
-    return 1;
+    /* rusEFI writes the live configuration. Here it is a tuner write: ce_tune_set keeps every
+       element inside its limits and holds a restart field (the trigger, the cylinder count, the
+       outputs) until the engine stops; the platform sees the change through the tune's versions */
+    return ce_lua_eng_cfg_set(g->tune, name, v, g->ms);
 }
 
 static void h_config_bump(void *c)
@@ -384,11 +350,24 @@ static int h_digital(void *c, int idx)
     }
 }
 
+/* luaDigitalInputPins[idx] (+ luaDigitalInputPinModes): cefi's digital inputs are the engine's
+   A/C, clutch and nitrous switches, pins 1 to 3; 0 and any other number is no pin (-1). The mode
+   inverts: pin_input_mode_e has no inversion in rusEFI, the level is the switch's polarity
+   (the tune's *_pol), already applied to e->din. */
 static int h_aux_digital(void *c, int idx)
 {
-    (void)c;
-    (void)idx;
-    return -1;                                         /* cefi has no Lua digital input pins */
+    ce_lua_eng *g = (ce_lua_eng *)c;
+    unsigned pin;
+
+    if (idx < 0 || idx >= CE_LUA_NDIN)
+        return -1;
+    pin = g->cfg->luaDigitalInputPins[idx];
+    switch (pin) {
+    case 1: return (g->e->din & CE_DIN_AC) != 0;
+    case 2: return (g->e->din & CE_DIN_CLUTCH) != 0;
+    case 3: return (g->e->din & CE_DIN_N2O) != 0;
+    default: return -1;
+    }
 }
 
 static int h_engine_state(void *c)
@@ -555,17 +534,17 @@ static void h_burn(void *c)
     h_log(c, "LUA: burnconfig is not supported");
 }
 
-void ce_lua_eng_init(ce_lua_eng *g, ce_engine *e, ce_cfg *cfg, void *heap, size_t heap_bytes,
-                     p_u32 (*clock_us)(void))
+void ce_lua_eng_init(ce_lua_eng *g, ce_engine *e, ce_tune *tune, const ce_lua_region *regions,
+                     int nregions, p_u32 (*clock_us)(void))
 {
     ce_lua_host h;
     int i;
 
     memset(g, 0, sizeof *g);
     g->e = e;
-    g->cfg = cfg;
+    g->tune = tune;
+    g->cfg = tune->c;
     g->clock_us = clock_us;
-    ce_lua_cfg_defaults(&g->lcfg);
     for (i = 0; i < CE_LUA_NBUS; i++)
         g->listen_req[i] = -1;
     memset(&h, 0, sizeof h);
@@ -602,7 +581,29 @@ void ce_lua_eng_init(ce_lua_eng *g, ce_engine *e, ce_cfg *cfg, void *heap, size_
     h.print = h_log;
     h.warning = h_log;
     h.burn = h_burn;
-    ce_lua_init(&g->rt, heap, heap_bytes, &h, &g->lcfg);
+    ce_lua_init(&g->rt, regions, nregions, &h, g->cfg);
+}
+
+/* the channels: what the runtime and the script have now */
+static void publish_stat(ce_lua_eng *g)
+{
+    ce_lua_stat *t = &g->stat;
+    const ce_lua_env *v = &g->rt.env;
+    int i;
+
+    t->invocations = v->invocations;
+    t->last_us = v->last_cycle_us;
+    t->max_us = v->max_cycle_us;
+    t->mem_used = (p_u32)ce_lua_heap_used(&g->rt.heap);
+    for (i = 0; i < CE_LUA_NGAUGE; i++)
+        t->gauge_milli[i] = v->gauge_valid[i] ? ce_clamp(ce_f2i_round(v->gauge[i] * 1000.0f), -2000000000L, 2000000000L) : 0L;
+    t->state = (p_u8)(g->rt.failed ? 2 : g->rt.started ? 1 : 0);
+    t->dash = 0;
+    for (i = 0; i < 5; i++)
+        if (v->dash[i])
+            t->dash = (p_u8)(t->dash | (1u << i));
+    t->tx_dropped = (p_u16)(g->tx_dropped > 65535UL ? 65535UL : g->tx_dropped);
+    t->rx_dropped = (p_u16)(g->rt.rx_dropped > 65535UL ? 65535UL : g->rt.rx_dropped);
 }
 
 void ce_lua_eng_poll(ce_lua_eng *g, p_u32 now_us, p_u32 ms)
@@ -613,11 +614,11 @@ void ce_lua_eng_poll(ce_lua_eng *g, p_u32 now_us, p_u32 ms)
        a poll's time limit. With the engine turning the 1 ms loop must not stall, so a
        start (the first one, or a luareset) waits until rpm is 0; the running VM, if any,
        keeps running meanwhile. */
-    if (g->e->rpm > 0u && (g->rt.needs_reset || (!g->rt.started && !g->rt.failed))) {
+    if (g->e->rpm > 0u && (g->rt.needs_reset || (!g->rt.started && !g->rt.failed)))
         ce_lua_poll_running(&g->rt, now_us);   /* the old VM (onTick, CAN) goes on meanwhile */
-        return;
-    }
-    ce_lua_poll(&g->rt, now_us);
+    else
+        ce_lua_poll(&g->rt, now_us);
+    publish_stat(g);
 }
 
 /* The script's adjustments onto the targets of this pass (e->next).

@@ -3,7 +3,7 @@
  *
  * Calling pattern (the main loop, ~1 kHz; the Lua heap is memory the caller provides,
  * 16 kB or more):
- *   ce_lua_eng_init(g, e, cfg, heap, sizeof heap)     once
+ *   ce_lua_eng_init(g, e, tune, regions, n, clock)    once
  *   ce_engine_slow(...)
  *   ce_lua_eng_apply(g)                               adders, cuts onto e->next, with the
  *                                                     values of the previous poll
@@ -22,6 +22,7 @@
 
 #include "ce_lua.h"
 #include "ce_can.h"
+#include "ce_tune.h"
 
 P_BEGIN_DECLS
 
@@ -29,9 +30,10 @@ P_BEGIN_DECLS
 
 typedef struct ce_lua_eng {
     ce_lua rt;
-    ce_lua_cfg lcfg;                 /* the script settings (a tune page; see the report) */
     ce_engine *e;
-    ce_cfg *cfg;                     /* the running tune: getCalibration / setCalibration */
+    ce_tune *tune;                   /* the one tune: getCalibration / setCalibration go through it (ce_tune_set) */
+    const ce_cfg *cfg;               /* tune->c, read in place */
+    ce_lua_stat stat;                /* the output channels' view of the runtime (ce_engine.lua points here) */
     p_u32 now_us, ms;
     char log_ring[4][100];           /* the last script messages (print(), errors), newest last */
     unsigned long log_n;             /* messages in all */
@@ -54,23 +56,16 @@ typedef struct ce_lua_eng {
     int burn_requested, config_version;
     int ts_seconds;                  /* seconds since the tuner last asked (platform sets) */
     int buttons[CE_LUA_NBUTTON];     /* TunerStudio lua buttons (platform counts) */
-    /* setCalibration: the platform's layout rule (main.c layout_changed): a change of the
-       trigger, cylinder count or output assignment needs the engine stopped and restarted,
-       which a script cannot do, so setCalibration refuses it. Both must be set for
-       setCalibration to work; scratch is a ce_cfg the call may overwrite. */
-    int (*layout_changed)(const ce_cfg *a, const ce_cfg *b);
-    ce_cfg *scratch;
-    void (*cfg_applied)(void);       /* after a setCalibration took effect: the platform copies
-                                        the live fields (trigger offset ...) into the engine; may be 0 */
     void (*log)(void *ctx, const char *line);   /* print() and script errors; may be 0 */
     void *log_ctx;
 } ce_lua_eng;
 
-/* clock_us: a free-running microsecond clock (the platform's hw_us); the runtime's time
-   limits and the script's cycle times are measured with it. NULL: no limits, the clock
-   stands still between polls. */
-void ce_lua_eng_init(ce_lua_eng *g, ce_engine *e, ce_cfg *cfg, void *heap, size_t heap_bytes,
-                     p_u32 (*clock_us)(void));
+/* regions: the Lua heap (two, as in rusEFI: the CCM leftover and the main one), see ce_lua.h.
+   clock_us: a free-running microsecond clock (the platform's hw_us); the runtime's time limits and
+   the script's cycle times are measured with it. NULL: no limits, the clock stands still between
+   polls. */
+void ce_lua_eng_init(ce_lua_eng *g, ce_engine *e, ce_tune *tune, const ce_lua_region *regions,
+                     int nregions, p_u32 (*clock_us)(void));
 void ce_lua_eng_poll(ce_lua_eng *g, p_u32 now_us, p_u32 ms);
 void ce_lua_eng_apply(ce_lua_eng *g);
 void ce_lua_eng_can_rx(ce_lua_eng *g, int bus, const ce_can_frame *f);
@@ -80,9 +75,10 @@ int  ce_lua_eng_can_tx(ce_lua_eng *g, ce_can_frame *out, int max);
 int  ce_lua_eng_sensor(ce_lua_eng *g, int idx, float *v);
 /* an output channel (ce_och_fields) by name, as a number; 1 if the name exists */
 int  ce_lua_eng_output(const ce_engine *e, const char *name, float *v);
-/* a tune scalar by name (ce_cfg_fields), scaled to its units */
-int  ce_lua_eng_cfg_get(const ce_cfg *c, const char *name, float *v);
-int  ce_lua_eng_cfg_set(ce_cfg *c, const char *name, float v);
+/* a tune element by name ("name" or "name[i]", ce_tune_find), in its units; set: the same rules as a
+   tuner write (ce_tune_set), 1 if applied or held */
+int  ce_lua_eng_cfg_get(const ce_tune *t, const char *name, float *v);
+int  ce_lua_eng_cfg_set(ce_tune *t, const char *name, float v, p_u32 ms);
 
 P_END_DECLS
 

@@ -2297,7 +2297,49 @@ static void map_page2(void)
         double v, *x = NULL;
         int n, r, c;
 
-        if (ce_field_readonly(i) || !has(f->name))      /* the revision stamps are never imported */
+        if (ce_field_readonly(i))                       /* the revision stamps are never imported */
+            continue;
+        if (f->rows && !strcmp(f->units, "ASCII")) {
+            /* rusEFI's strings (gppwm_note_t, vin_number_t): constants name1 .. nameN, or name; the text is
+               kept to the row's length and zero-filled */
+            for (r = 0; r < f->rows; r++) {
+                const kv *kk;
+                const char *tx;
+                size_t tn;
+
+                if (f->rows > 1)
+                    sprintf(s, "%s%d", f->name, r + 1);
+                else
+                    sprintf(s, "%s", f->name);
+                kk = find(s);
+                if (!kk)
+                    continue;
+                tx = kk->text;
+                tn = strlen(tx);
+                while (tn > 0 && isspace((unsigned char)tx[tn - 1]))
+                    tn--;
+                if (tn >= 2 && tx[0] == '"' && tx[tn - 1] == '"') {
+                    tx++;
+                    tn -= 2;
+                }
+                for (c = 0; c < f->cols; c++)
+                    store(f->name, r * f->cols + c, (size_t)c < tn ? (double)(unsigned char)tx[c] : 0.0);
+                mapped(s, f->name, "page 2");
+            }
+            continue;
+        }
+        if (f->rows && f->cols <= 1 && !has(f->name)) {
+            /* rusEFI writes an array of single values as name1 .. nameN */
+            for (r = 0; r < f->rows; r++) {
+                sprintf(s, "%s%d", f->name, r + 1);
+                if (get_num(s, &v)) {
+                    store(f->name, r, v);
+                    mapped(s, f->name, "page 2");
+                }
+            }
+            continue;
+        }
+        if (!has(f->name))
             continue;
         if (f->page == CE_PG_SECOND)
             p4_carried++;
@@ -2421,7 +2463,23 @@ static void write_msq(FILE *o)
             const ce_field *f = &ce_cfg_fields[i];
             if (f->page != pg || ce_field_readonly(i))
                 continue;
-            if (f->rows) {
+            if (f->rows && !strcmp(f->units, "ASCII")) {
+                /* rusEFI's strings: one constant per row (name1 .. nameN, or name), the text up to the first zero */
+                for (j = 0; j < f->rows; j++) {
+                    if (f->rows > 1)
+                        fprintf(o, "        <constant name=\"%s%d\">", f->name, j + 1);
+                    else
+                        fprintf(o, "        <constant name=\"%s\">", f->name);
+                    for (k = 0; k < f->cols && raw_get(f, j * f->cols + k) > 0; k++) {
+                        char ch[2];
+
+                        ch[0] = (char)raw_get(f, j * f->cols + k);
+                        ch[1] = 0;
+                        xml_out(o, ch);
+                    }
+                    fputs("</constant>\n", o);
+                }
+            } else if (f->rows) {
                 fprintf(o, "        <constant cols=\"%d\" digits=\"%d\" name=\"%s\" rows=\"%d\" units=\"", f->cols,
                         f->digits, f->name, f->rows);
                 xml_out(o, f->units);

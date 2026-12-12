@@ -24,6 +24,42 @@ void ce_p3_read(const ce_p3 *p, size_t off, unsigned char *out, size_t n)
         out[i] = (rec != 0 && off + i < len) ? rec[off + i] : 0u;
 }
 
+const char *ce_p3_text(const ce_p3 *p, size_t *len)
+{
+    const unsigned char *rec;
+    size_t n = 0;
+
+    if (p->edit != 0) {
+        rec = (const unsigned char *)p->edit;
+        n = CE_PAGE3_SIZE;
+    } else {
+        rec = ce_store2_index_find(&p->idx, 2, &n);
+    }
+    if (rec == 0) {
+        *len = 0;
+        return 0;
+    }
+    if (n > (size_t)CE_PAGE3_SIZE - 1u)
+        n = (size_t)CE_PAGE3_SIZE - 1u;
+    for (*len = 0; *len < n && rec[*len] != 0u; (*len)++)
+        ;
+    return (const char *)rec;
+}
+
+int ce_p3_defaults(ce_p3 *p)
+{
+    ce_bigbuf *bb;
+
+    if (p->edit == 0) {
+        bb = ce_bigbuf_take(CE_BB_LUA_EDIT);
+        if (bb == 0)
+            return CE_TS_BUSY;
+        p->edit = bb->lua;
+    }
+    memset(p->edit, 0, CE_PAGE3_SIZE);
+    return CE_TS_OK;
+}
+
 int ce_p3_write(ce_p3 *p, size_t off, const unsigned char *in, size_t n)
 {
     ce_bigbuf *bb;

@@ -46,6 +46,13 @@
 
 @PAGE:1@
 @CONSTANTS2@
+   ; rusEFI's .ini has the elements of its "iterate" arrays as numbered scalars; the dialogs name one
+   ; element. The same bytes as the array above (noMsqSave: the .msq holds the array once).
+@ELEMENTS:scriptSetting@
+@ELEMENTS:luaOutputPins@
+@ELEMENTS:auxAnalogInputs@
+@ELEMENTS:luaDigitalInputPins@
+@ELEMENTS:luaDigitalInputPinModes@
 
 [OutputChannels]
    ochGetCommand = "O%2o%2c"
@@ -135,6 +142,9 @@
    requiresPowerCycle = afr_hwChannel2
    requiresPowerCycle = ambientTempSensor_adcChannel
    requiresPowerCycle = auxAnalogInputs
+   requiresPowerCycle = luaDigitalInputPinModes
+   requiresPowerCycle = luaDigitalInputPins
+   requiresPowerCycle = luaOutputPins
    requiresPowerCycle = auxLinear1_hwChannel
    requiresPowerCycle = auxLinear2_hwChannel
    requiresPowerCycle = auxLinear3_hwChannel
@@ -462,6 +472,28 @@
       upDownLabel = "RICHER", "LEANER"
       gridHeight = 2.0
 
+   ; the Lua script tables (rusEFI scriptTable1..4, Map3D: float for 1 and 2, uint8_t for 3 and 4)
+   table = scriptTable1Tbl, scriptTable1Map, "Script Table #1", 1
+      xBins = scriptTable1RpmBins, rpm
+      yBins = scriptTable1LoadBins, load
+      zBins = scriptTable1
+      gridHeight = 2.0
+   table = scriptTable2Tbl, scriptTable2Map, "Script Table #2", 1
+      xBins = scriptTable2RpmBins, rpm
+      yBins = scriptTable2LoadBins, load
+      zBins = scriptTable2
+      gridHeight = 2.0
+   table = scriptTable3Tbl, scriptTable3Map, "Script Table #3", 1
+      xBins = scriptTable3RpmBins, rpm
+      yBins = scriptTable3LoadBins, load
+      zBins = scriptTable3
+      gridHeight = 2.0
+   table = scriptTable4Tbl, scriptTable4Map, "Script Table #4", 1
+      xBins = scriptTable4RpmBins, rpm
+      yBins = scriptTable4LoadBins, load
+      zBins = scriptTable4
+      gridHeight = 2.0
+
 [CurveEditor]
    curve = wueCurve, "Warm-up enrichment"
       columnLabel = "Coolant", "Fuel"
@@ -707,6 +739,50 @@
       xBins = gear_num
       yBins = gearRatio
 
+   ; the Lua script curves (rusEFI scriptCurve1..6)
+   curve = scriptCurve1, "Script Curve #1"
+      columnLabel = "X", "Y"
+      xAxis = 0, 128, 10
+      yAxis = -150, 150, 10
+      xBins = scriptCurve1Bins
+      yBins = scriptCurve1
+      showTextValues = true
+   curve = scriptCurve2, "Script Curve #2"
+      columnLabel = "X", "Y"
+      xAxis = 0, 128, 10
+      yAxis = -150, 150, 10
+      xBins = scriptCurve2Bins
+      yBins = scriptCurve2
+      showTextValues = true
+   curve = scriptCurve3, "Script Curve #3"
+      columnLabel = "X", "Y"
+      xAxis = 0, 128, 10
+      yAxis = -150, 150, 10
+      xBins = scriptCurve3Bins
+      yBins = scriptCurve3
+      showTextValues = true
+   curve = scriptCurve4, "Script Curve #4"
+      columnLabel = "X", "Y"
+      xAxis = 0, 128, 10
+      yAxis = -150, 150, 10
+      xBins = scriptCurve4Bins
+      yBins = scriptCurve4
+      showTextValues = true
+   curve = scriptCurve5, "Script Curve #5"
+      columnLabel = "X", "Y"
+      xAxis = 0, 128, 10
+      yAxis = -150, 150, 10
+      xBins = scriptCurve5Bins
+      yBins = scriptCurve5
+      showTextValues = true
+   curve = scriptCurve6, "Script Curve #6"
+      columnLabel = "X", "Y"
+      xAxis = 0, 128, 10
+      yAxis = -150, 150, 10
+      xBins = scriptCurve6Bins
+      yBins = scriptCurve6
+      showTextValues = true
+
 [Menu]
    menuDialog = main
    menu = "&Settings"
@@ -772,6 +848,24 @@
       subMenu = mapAngleCurve,  "MAP averaging: window start"
       subMenu = mapWindowCurve, "MAP averaging: window length"
       subMenu = gearRatioCurve, "Gear detector: gear ratios"
+   menu = "&Lua"
+      subMenu = scriptSettingDialog, "Script settings"
+      subMenu = auxInputsDialog, "Analog inputs"
+      subMenu = luaDigitalInputsDialog, "Digital inputs"
+      subMenu = luaOutputs, "PWM outputs"
+      subMenu = luaOptions, "Script options (VIN, stop-engine fuel cut, CAN)"
+      subMenu = std_separator
+      subMenu = scriptTable1TblSettings, "Script Table #1"
+      subMenu = scriptTable2TblSettings, "Script Table #2"
+      subMenu = scriptTable3TblSettings, "Script Table #3"
+      subMenu = scriptTable4TblSettings, "Script Table #4"
+      subMenu = std_separator
+      subMenu = scriptCurve1Settings, "Script Curve #1"
+      subMenu = scriptCurve2Settings, "Script Curve #2"
+      subMenu = scriptCurve3Settings, "Script Curve #3"
+      subMenu = scriptCurve4Settings, "Script Curve #4"
+      subMenu = scriptCurve5Settings, "Script Curve #5"
+      subMenu = scriptCurve6Settings, "Script Curve #6"
    menu = "&Tools"
       subMenu = sensorStatus, "Sensor and fuel status"
       subMenu = benchTest,    "Bench test"
@@ -779,6 +873,109 @@
 
 [UserDefined]
 @SETTINGS@
+   ; Lua scripting (rusEFI tunerstudio.template.ini): the script itself is edited with the rusEFI console
+   ; or the page-3 editor; its settings, tables and curves are tune fields
+   dialog = scriptSetting, "Setting"
+      field = "!The script reads a setting with findSetting(name default)"
+      field = "Name #1", scriptSettingName1
+      field = "Setting #1", scriptSetting1
+      field = "Name #2", scriptSettingName2
+      field = "Setting #2", scriptSetting2
+      field = "Name #3", scriptSettingName3
+      field = "Setting #3", scriptSetting3
+      field = "Name #4", scriptSettingName4
+      field = "Setting #4", scriptSetting4
+      field = "Name #5", scriptSettingName5
+      field = "Setting #5", scriptSetting5
+      field = "Name #6", scriptSettingName6
+      field = "Setting #6", scriptSetting6
+      field = "Name #7", scriptSettingName7
+      field = "Setting #7", scriptSetting7
+      field = "Name #8", scriptSettingName8
+      field = "Setting #8", scriptSetting8
+   dialog = scriptSettingDialog, "Script Settings", border
+      panel = scriptSetting, East
+   dialog = luaDigitalInputsLeftDialog
+      field = "!Read these with getAuxDigital(0) etc"
+      field = "!Pins 1 to 3 are the A/C or clutch or nitrous switches"
+      field = "Digital #1", luaDigitalInputPins1
+      field = "Digital #2", luaDigitalInputPins2
+      field = "Digital #3", luaDigitalInputPins3
+      field = "Digital #4", luaDigitalInputPins4
+      field = "Digital #5", luaDigitalInputPins5
+      field = "Digital #6", luaDigitalInputPins6
+      field = "Digital #7", luaDigitalInputPins7
+      field = "Digital #8", luaDigitalInputPins8
+   dialog = luaDigitalInputsRightDialog
+      field = "Mode #1", luaDigitalInputPinModes1
+      field = "Mode #2", luaDigitalInputPinModes2
+      field = "Mode #3", luaDigitalInputPinModes3
+      field = "Mode #4", luaDigitalInputPinModes4
+      field = "Mode #5", luaDigitalInputPinModes5
+      field = "Mode #6", luaDigitalInputPinModes6
+      field = "Mode #7", luaDigitalInputPinModes7
+      field = "Mode #8", luaDigitalInputPinModes8
+   dialog = luaDigitalInputsDialog, "Lua Digital Aux Inputs", border
+      panel = luaDigitalInputsLeftDialog, West
+      panel = luaDigitalInputsRightDialog, East
+   dialog = auxInputsDialog, "Lua Analog Inputs"
+      field = "ADC #1", auxAnalogInputs1
+      field = "ADC #2", auxAnalogInputs2
+      field = "ADC #3", auxAnalogInputs3
+      field = "ADC #4", auxAnalogInputs4
+      field = "ADC #5", auxAnalogInputs5
+      field = "ADC #6", auxAnalogInputs6
+      field = "ADC #7", auxAnalogInputs7
+      field = "ADC #8", auxAnalogInputs8
+   dialog = luaOutputs, "Lua Outputs"
+      field = "!Call startPwm to initialize then call"
+      field = "!setPwmDuty and setPwmFreq to vary duty/freq"
+      field = "!(stored; the firmware does not drive these outputs yet)"
+      field = "output #0", luaOutputPins1
+      field = "output #1", luaOutputPins2
+      field = "output #2", luaOutputPins3
+      field = "output #3", luaOutputPins4
+      field = "output #4", luaOutputPins5
+      field = "output #5", luaOutputPins6
+      field = "output #6", luaOutputPins7
+      field = "output #7", luaOutputPins8
+   dialog = luaTimingSettings, "Timing"
+      field = "Stop engine fuel cut", engineShutDownPeriod
+      field = "CAN RX performance hack", luaCanRxWorkaround
+      field = "Board state broadcast", enableExtendedCanBroadcast
+   dialog = luaOptions, "Script options"
+      field = "VIN (vin(i) in a script)", vinNumber
+      panel = luaTimingSettings
+   dialog = scriptTable1TblSettings, "", yAxis
+      field = "Name", scriptTableName1
+      panel = scriptTable1Tbl
+   dialog = scriptTable2TblSettings, "", yAxis
+      field = "Name", scriptTableName2
+      panel = scriptTable2Tbl
+   dialog = scriptTable3TblSettings, "", yAxis
+      field = "Name", scriptTableName3
+      panel = scriptTable3Tbl
+   dialog = scriptTable4TblSettings, "", yAxis
+      field = "Name", scriptTableName4
+      panel = scriptTable4Tbl
+   dialog = scriptCurve1Settings, "", yAxis
+      field = "Name", scriptCurveName1
+      panel = scriptCurve1
+   dialog = scriptCurve2Settings, "", yAxis
+      field = "Name", scriptCurveName2
+      panel = scriptCurve2
+   dialog = scriptCurve3Settings, "", yAxis
+      field = "Name", scriptCurveName3
+      panel = scriptCurve3
+   dialog = scriptCurve4Settings, "", yAxis
+      field = "Name", scriptCurveName4
+      panel = scriptCurve4
+   dialog = scriptCurve5Settings, "", yAxis
+      field = "Name", scriptCurveName5
+      panel = scriptCurve5
+   dialog = scriptCurve6Settings, "", yAxis
+      field = "Name", scriptCurveName6
+      panel = scriptCurve6
    ; Transient fueling page: the layout of rusEFI's transient_fueling.ini (a settings
    ; part, live readouts and indicators, a live graph) for the settings cefi has.
    ; Children are defined before their parents.
@@ -943,6 +1140,17 @@
    slipGauge  = transmissionSlipPercent, "Transmission slip", "%", -50, 50, -50, -50, 50, 50, 1, 1
    gp1Gauge   = gp1Duty,    "GPPWM Output 1", "%",  0,   100,  0,   0,   100,  100,  1, 1
    gp2Gauge   = gp2Duty,    "GPPWM Output 2", "%",  0,   100,  0,   0,   100,  100,  1, 1
+   gaugeCategory = "Lua"
+   luaG1      = luaGauge1, "Lua Gauge 1", "lua", -30000, 30000, -30000, -30000, 30000, 30000, 3, 3
+   luaG2      = luaGauge2, "Lua Gauge 2", "lua", -30000, 30000, -30000, -30000, 30000, 30000, 3, 3
+   luaG3      = luaGauge3, "Lua Gauge 3", "lua", -30000, 30000, -30000, -30000, 30000, 30000, 3, 3
+   luaG4      = luaGauge4, "Lua Gauge 4", "lua", -30000, 30000, -30000, -30000, 30000, 30000, 3, 3
+   luaG5      = luaGauge5, "Lua Gauge 5", "lua", -30000, 30000, -30000, -30000, 30000, 30000, 3, 3
+   luaG6      = luaGauge6, "Lua Gauge 6", "lua", -30000, 30000, -30000, -30000, 30000, 30000, 3, 3
+   luaG7      = luaGauge7, "Lua Gauge 7", "lua", -30000, 30000, -30000, -30000, 30000, 30000, 3, 3
+   luaG8      = luaGauge8, "Lua Gauge 8", "lua", -30000, 30000, -30000, -30000, 30000, 30000, 3, 3
+   luaTickG   = luaLastCycleDuration, "Lua: last tick", "us", 0, 1000000, 0, 0, 1000000, 1000000, 0, 0
+   luaMemG    = luaMemoryUsed, "Lua: heap in use", "B", 0, 60000, 0, 0, 60000, 60000, 0, 0
    gaugeCategory = "Inputs"
    aux1Gauge  = aux1,       "Aux Linear 1",  "",    -1000, 1000, -1000, -1000, 1000, 1000, 2, 2
    aux2Gauge  = aux2,       "Aux Linear 2",  "",    -1000, 1000, -1000, -1000, 1000, 1000, 2, 2

@@ -24,11 +24,15 @@ P_BEGIN_DECLS
 
 #define CE_P2_MISC_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
 #define CE_P2_MISC_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
-#define CE_P2_MISC_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */
+#define CE_P2_MISC_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
+ X(vinNumber, 2)
 #define CE_P2_MISC_SCALARS(X)
 #define CE_P2_MISC_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_MISC_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
-#define CE_P2_MISC_ARRAYS(X)
+/* vinNumber: rusEFI vin_number_t, 17 characters, getVin() of a script; declared here by the Lua port, the
+   CAN and console ports reuse it (one VIN field, rusEFI's) */
+#define CE_P2_MISC_ARRAYS(X) \
+ X(vinNumber, U08, 7808, 1, 17, "ASCII", "1", "0", "255", 0)
 #define CE_P2_MISC_OCH(X)
 
 struct ce_cfg;

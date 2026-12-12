@@ -184,7 +184,7 @@ function ref(set, name, what) { pend[++np] = name; pwhat[np] = what; pset[np] = 
     n = split(val, f, /,/)
     for (i = 1; i <= n; i++) f[i] = trim(f[i])
 }
-sec == "[Constants]" && line ~ /= *(scalar|array|bits) *,/ {
+sec == "[Constants]" && line ~ /= *(scalar|array|bits|string) *,/ {
     def(con, key, "constant"); con[key] = 1
     if (f[1] == "array") {
         sz = val; sub(/^[^\[]*\[/, "", sz); sub(/\].*/, "", sz)
@@ -193,7 +193,7 @@ sec == "[Constants]" && line ~ /= *(scalar|array|bits) *,/ {
     }
     next
 }
-sec == "[PcVariables]" && line ~ /= *(scalar|array|bits) *,/ {
+sec == "[PcVariables]" && line ~ /= *(scalar|array|bits|string) *,/ {
     def(con, key, "PC variable"); con[key] = 1; pcv[key] = 1
     if (f[1] == "array") { sz = val; sub(/^[^\[]*\[/, "", sz); sub(/\].*/, "", sz); asize[key] = sz + 0 }
     next

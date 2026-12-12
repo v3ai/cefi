@@ -7,15 +7,18 @@
  * 32-bit integers and 32-bit floats as in rusEFI (luaconf.h), running in a fixed heap.
  *
  * The library does not know the engine. Everything a script reads or writes goes through
- *   ce_lua_cfg     the settings, curves and tables the tuner edits (fed from the tune)
+ *   ce_cfg         the tune, read in place: scriptSetting, scriptCurve1..6, scriptTable1..4 and
+ *                  their names, vinNumber, engineShutDownPeriod ... (src/core/ce_p2_lua.h)
+ *   ce_lua_opt     the runtime's own options: the script, the time limits (not tune fields)
  *   ce_lua_env     what the script set (adders, cuts, button states ...): the engine
  *                  side reads it, ce_lua_env_reset() puts it back to neutral
  *   ce_lua_host    callbacks into the engine for what a script reads or does
  * src/lua/ce_lua_eng.c connects them to ce_engine (the cefi engine).
  *
  * Calling pattern (the main loop; there is no thread):
- *   ce_lua_init(rt, heap, size, &host, &cfg)    once
+ *   ce_lua_init(rt, regions, n, &host, &tune)   once (the heap is the n regions given)
  *   ce_lua_start(rt, script)                    (re)load the script: new VM, run the chunk
+ *   ce_lua_start_reader(rt, rd, ud)             the same from a reader (the flash record, zero copy)
  *   ce_lua_poll(rt, now_us)                     every loop pass: CAN frames, onTick when
  *                                               its period (setTickRate) elapsed
  *   ce_lua_can_rx(rt, bus, &frame)              from the CAN receive path
@@ -55,50 +58,26 @@ struct lua_State;
 const char *ce_lua_sensor_name(int idx);
 int         ce_lua_sensor_find(const char *name);   /* case-insensitive; 0 = Invalid */
 
-/* ---- settings the tuner edits (rusEFI's tune fields; see the report for the layout) */
-typedef struct ce_lua_curve {
-    int n;                        /* points used: 16 (curves 1, 2) or 8 */
-    float bins[16];
-    float val[16];
-} ce_lua_curve;
-
-typedef struct ce_lua_table {
-    int nx, ny;                   /* nx RPM bins, ny load bins */
-    float val[8 * 10];            /* val[y * nx + x] (all four tables are stored as float here) */
-    short xbins[10];              /* RPM */
-    short ybins[8];               /* load */
-} ce_lua_table;
-
-typedef struct ce_lua_cfg {
-    const char *script;           /* luaScript[]: zero-terminated, at most CE_LUA_SCRIPT_SIZE */
-    float setting[CE_LUA_NSETTING];                     /* scriptSetting[] */
-    char  setting_name[CE_LUA_NSETTING][CE_LUA_NAME];   /* scriptSettingName[] */
-    ce_lua_curve curve[CE_LUA_NCURVE];                  /* scriptCurve1..6, ...Bins */
-    char  curve_name[CE_LUA_NCURVE][CE_LUA_NAME];       /* scriptCurveName[] */
-    ce_lua_table table[CE_LUA_NTABLE];                  /* scriptTable1..4, ...RpmBins/LoadBins */
-    char  table_name[CE_LUA_NTABLE][CE_LUA_NAME];       /* scriptTableName[] */
-    char  vin[CE_LUA_VIN];                              /* vinNumber */
-    unsigned char can_rx_workaround;                    /* luaCanRxWorkaround */
-    unsigned char ext_can_broadcast;                    /* enableExtendedCanBroadcast */
-    unsigned char can_baud[CE_LUA_NBUS];                /* canBaudRate, can2BaudRate: can_baudrate_e */
-    /* not in rusEFI (it runs the script in its own thread): the time one poll (CAN
-       callbacks, interactive command, onTick) and one start (compile and run the chunk)
-       may take by the host clock, microseconds; 0 = no limit. Not tune fields. */
+/* ---- the runtime's options ----
+   Everything the tuner edits is in the tune (ce_cfg, read in place). These are not tune fields:
+   rusEFI runs the script in its own thread; cefi runs it from the main loop in slices, so it has
+   time limits, and the script text is given by the platform (the F405 reads it from flash). */
+typedef struct ce_lua_opt {
+    const char *script;           /* the script text, zero-terminated (used when `reader` is NULL) */
+    const char *(*reader)(void *ud, size_t *n);   /* the script in pieces (see ce_lua_start_reader), NULL at the end */
+    void *reader_ud;
+    /* the time one poll (CAN callbacks, interactive command, onTick) and one start (compile and
+       run the chunk) may take by the host clock, microseconds; 0 = no limit */
     p_u32 poll_limit_us, start_limit_us;
-    /* not in rusEFI either: the time one onTick (or one CAN callback) may take in all its
-       slices together, microseconds, 0 = no limit. A longer one is a runaway and ends with
-       an error. */
+    /* the time one onTick (or one CAN callback) may take in all its slices together,
+       microseconds, 0 = no limit. A longer one is a runaway and ends with an error. */
     p_u32 job_limit_us;
-    /* rusEFI engineShutDownPeriod (tune field, float, s, 0..10, default 3): how long
-       stopEngine() holds the fuel cut and isEngineStopRequested() stays true */
-    float engine_shutdown_s;
-} ce_lua_cfg;
+} ce_lua_opt;
 
-/* rusEFI's defaults (setDefaultScriptParameters and the curve bins and values of
-   setDefaultEngineConfiguration): empty script, settings 0, table load bins 20..120 and rpm
-   bins from setRpmTableBin, curve bins 0..100, curve 1 values 0..100, curve 2 values 30..170,
-   both CAN rates 500 kbit/s (can_baudrate_e 6); plus this library's time limits */
-void ce_lua_cfg_defaults(ce_lua_cfg *c);
+/* the poll runs inside the 1 ms engine tick, so its limit is well below it: a script takes at
+   most 400 us of each tick (40% of the CPU) and ms time stays real time; a script needing more
+   is suspended at the limit and goes on at the next tick (ce_lua_poll) */
+void ce_lua_opt_defaults(ce_lua_opt *o);
 
 /* ---- what a script set ---- */
 typedef struct ce_lua_env {
@@ -198,14 +177,25 @@ typedef struct ce_lua_host {
     void  (*alarm)(void *ctx, p_u32 at_us);
 } ce_lua_host;
 
-/* ---- the fixed heap (lua_heap.cpp: ChibiOS chHeap; here a first-fit list with merging) */
+/* ---- the fixed heap (lua_heap.cpp: ChibiOS chHeap, the CCM leftover and then the main heap; here a
+   first-fit list with merging in each region, the first region first). A block remembers its region. */
+#define CE_LUA_NREGION 2
+typedef struct ce_lua_region {
+    void *p;                      /* 8-byte aligned */
+    size_t n;                     /* bytes */
+} ce_lua_region;
+
 typedef struct ce_lua_heap {
-    void *mem;
-    size_t cells;                 /* 8-byte cells */
+    void *mem[CE_LUA_NREGION];
+    size_t cells[CE_LUA_NREGION];             /* 8-byte cells of each region */
+    int nr;
     size_t used_cells, peak_cells;
     unsigned long denied;
 } ce_lua_heap;
+/* one region */
 void   ce_lua_heap_init(ce_lua_heap *h, void *mem, size_t bytes);   /* mem aligned for double */
+/* up to CE_LUA_NREGION regions (more are ignored); a region of fewer than 16 bytes is skipped */
+void   ce_lua_heap_init_regions(ce_lua_heap *h, const ce_lua_region *r, int nr);
 void  *ce_lua_heap_alloc(void *ud, void *ptr, size_t osize, size_t nsize);  /* lua_Alloc */
 size_t ce_lua_heap_used(const ce_lua_heap *h);
 size_t ce_lua_heap_size(const ce_lua_heap *h);
@@ -230,7 +220,8 @@ typedef struct ce_lua {
     struct lua_State *L;
     ce_lua_heap heap;
     ce_lua_host host;
-    ce_lua_cfg *cfg;
+    const struct ce_cfg *c;                 /* the tune, read in place (never NULL) */
+    ce_lua_opt opt;
     ce_lua_env env;
     int loaded_ok, needs_reset, started, failed;
     p_u32 next_tick_us;
@@ -264,12 +255,17 @@ typedef struct ce_lua {
     struct lua_State *volatile running;     /* the thread Lua is executing now (for the timer ISR) */
 } ce_lua;
 
-/* heap: memory the runtime owns for the interpreter, aligned for double */
-void  ce_lua_init(ce_lua *rt, void *heap, size_t heap_bytes, const ce_lua_host *host,
-                  ce_lua_cfg *cfg);
+/* regions: the memory the interpreter may use (the heap), 8-byte aligned; they must outlive rt.
+   c: the tune the script reads (scriptSetting ...), kept by pointer. */
+void  ce_lua_init(ce_lua *rt, const ce_lua_region *regions, int nregions, const ce_lua_host *host,
+                  const struct ce_cfg *c);
 /* creates a VM, opens the math library, registers the bindings, runs the script text
    once. Returns 1 if the script loaded and ran (onTick is then called by ce_lua_poll). */
 int   ce_lua_start(ce_lua *rt, const char *script);
+/* the same, the script read piece by piece by rd (a NULL piece or length 0 ends it); the platform's
+   reader returns the flash record at once, in place. rd(ud, NULL) is called first, to rewind.
+   Chunk name "@script.lua". */
+int   ce_lua_start_reader(ce_lua *rt, const char *(*rd)(void *ud, size_t *n), void *ud);
 void  ce_lua_stop(ce_lua *rt);                       /* close the VM, free everything */
 void  ce_lua_reset(ce_lua *rt);                      /* reload at the next poll */
 /* one pass of what rusEFI's Lua thread does between sleeps. Runs for poll_limit_us at most;
@@ -286,7 +282,7 @@ void  ce_lua_poll_running(ce_lua *rt, p_u32 now_us);
    and scripts run at full speed. Without it (the default; the host tests) the hook is
    always there and checks the clock every 100 instructions. Call before the first poll. */
 /* rusEFI ShutdownController::isEngineStop(): 1 while stopEngine() was called less than
-   cfg->engine_shutdown_s ago (by the host clock; the window ends, and stays ended, once
+   engineShutDownPeriod ago (by the host clock; the window ends, and stays ended, once
    over). The engine side cuts the fuel in that time. */
 int   ce_lua_stop_window(ce_lua *rt);
 /* a new starter engagement ends the window early (rusEFI cancelStop()) */

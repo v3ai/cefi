@@ -12,6 +12,7 @@
 #ifdef CE_LUA
 
 #include "ce_fmath.h"
+#include "ce_cfg.h"
 #include "ce_lua.h"
 #include "ce_lua_lib.h"
 
@@ -21,7 +22,7 @@ static union {
 } RFHEAP;
 
 static ce_lua RFRT;
-static ce_lua_cfg RFCFG;
+static ce_cfg RFCFG;
 static char RFBUF[8192];
 
 /* testLuaReturnsNumberOrNil(script).value_or(0): nil gives 0 */
@@ -1016,8 +1017,14 @@ void test_lua_rf(void)
     ce_lua_host h;
 
     memset(&h, 0, sizeof h);
-    ce_lua_cfg_defaults(&RFCFG);
-    ce_lua_init(&RFRT, RFHEAP.b, sizeof RFHEAP.b, &h, &RFCFG);
+    ce_cfg_defaults(&RFCFG);
+    {
+        ce_lua_region r;
+
+        r.p = RFHEAP.b;
+        r.n = sizeof RFHEAP.b;
+        ce_lua_init(&RFRT, &r, 1, &h, &RFCFG);
+    }
     rf_LuaVag_Checksum();
     rf_LuaVag_packMotor1();
     rf_LuaVag_unpackMotor1_engine_torq();

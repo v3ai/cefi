@@ -9,6 +9,7 @@
  * needs Lua's private headers). */
 #include <stdio.h>
 #include <string.h>
+#include "ce_cfg.h"
 #include "ce_lua.h"
 #include "ce_lua_int.h"
 
@@ -95,7 +96,7 @@ static int frame_prep(lua_State *L)
     lua_pushinteger(L, 1 + d->bus);
     lua_pushinteger(L, (lua_Integer)d->f.id);
     lua_pushinteger(L, dlc);
-    if (rt->cfg->can_rx_workaround) {
+    if (CE_B(rt->c, luaCanRxWorkaround)) {
         /* rusEFI issue 6041: reuse the script's global_can_data table */
         if (lua_getglobal(L, "global_can_data") != LUA_TTABLE)
             return luaL_error(L, "luaCanRxWorkaround without global_can_data");

@@ -222,7 +222,7 @@ firmware() {
     # interpreter with its own warning set; its heap is what the linker script leaves over
     # (stm32f405vg.ld: two regions, as rusEFI's lua_heap.cpp), the script is page 3.
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN $LUA_STD -DCE_LUA -DCE_BOARD_RAM -Isrc/core -I$PLAT -Isrc/lua \
+    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN $LUA_STD -DCE_LUA -DCE_LUA_HALT -DCE_BOARD_RAM -Isrc/core -I$PLAT -Isrc/lua \
         -c $(ls src/lua/ce_lua*.c)
     LUA_LIB=$(ls src/lua/l*.c)
     LUA_FWFLAGS="$LUA_STD -DCE_LUA -Isrc/lua"

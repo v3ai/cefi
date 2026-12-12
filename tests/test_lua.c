@@ -52,7 +52,15 @@ static union {
 } HEAP;
 
 static ce_lua RT;
-static ce_lua_cfg CFG;
+static ce_cfg TCFG;                     /* the tune the library reads (ce_p2_lua.h fields) */
+#define CFG (RT.opt)                    /* the runtime's options: script, time limits */
+
+/* the 16-byte name of a curve, table or setting (gppwm_note_t) */
+static void set_name(p_u8 *base, int i, const char *s)
+{
+    memset(base + i * 16, 0, 16);
+    strncpy((char *)base + i * 16, s, 16);
+}
 
 static void k_alarm(void *c, p_u32 at)
 {
@@ -115,6 +123,14 @@ static int k_cset(void *c, const char *name, float v)
 {
     mk *m = (mk *)c;
 
+    if (strcmp(name, "luaCanRxWorkaround") == 0) {
+        CE_SETB(&TCFG, luaCanRxWorkaround, v > 0.5f);
+        return 1;
+    }
+    if (strcmp(name, "enableExtendedCanBroadcast") == 0) {
+        CE_SETB(&TCFG, enableExtendedCanBroadcast, v > 0.5f);
+        return 1;
+    }
     if (strcmp(name, "cranking.rpm") != 0)
         return 0;
     m->cal = v;
@@ -173,8 +189,14 @@ static void setup(void)
     h.warning = k_warn;
     h.can_tx = k_tx;
     M.cal = 550.0f;
-    ce_lua_cfg_defaults(&CFG);
-    ce_lua_init(&RT, HEAP.b, sizeof HEAP.b, &h, &CFG);
+    ce_cfg_defaults(&TCFG);
+    {
+        ce_lua_region r;
+
+        r.p = HEAP.b;
+        r.n = sizeof HEAP.b;
+        ce_lua_init(&RT, &r, 1, &h, &TCFG);
+    }
 }
 
 /* testLuaReturnsNumber(): 0 = ok */
@@ -317,12 +339,21 @@ static void test_heap(void)
    SetupFailureAtEachAllocationAndRetry: the allocator that fails is a small heap here.
    Every size must end with the VM closed, the heap empty and no crash; a heap that is
    large enough must start the script. */
+static void oom_init(ce_lua *r, void *mem, size_t n, const ce_lua_host *h)
+{
+    ce_lua_region rg;
+
+    rg.p = mem;
+    rg.n = n;
+    ce_lua_init(r, &rg, 1, h, &TCFG);
+}
+
 static void test_oom(void)
 {
     static union { double d; unsigned char b[40 * 1024]; } mem;
     ce_lua r;
-    ce_lua_cfg c;
     ce_lua_host h;
+    const char *oom_script = "x = {1, 2, 3, 4, 5, 6, 7, 8}\nfunction onTick() x[1] = x[1] + 1 end\n";
     size_t sz;
     int ok_seen = 0, fail_seen = 0, ok_after_fail = 0, failed_all = 1;
 
@@ -331,12 +362,11 @@ static void test_oom(void)
     h.now_us = k_now;
     h.warning = k_warn;
     h.print = k_print;
-    ce_lua_cfg_defaults(&c);
-    c.script = "x = {1, 2, 3, 4, 5, 6, 7, 8}\nfunction onTick() x[1] = x[1] + 1 end\n";
+    ce_cfg_defaults(&TCFG);
     M.nwarn = 0;
     for (sz = 0; sz <= sizeof mem.b; sz += 1024) {
-        ce_lua_init(&r, mem.b, sz, &h, &c);
-        if (ce_lua_start(&r, c.script)) {
+        oom_init(&r, mem.b, sz, &h);
+        if (ce_lua_start(&r, oom_script)) {
             ok_seen = 1;
             if (fail_seen)
                 ok_after_fail = 1;
@@ -357,14 +387,14 @@ static void test_oom(void)
     CHECK(ok_seen && fail_seen && ok_after_fail);
     CHECK(M.nwarn > 0);                               /* C6730 */
     /* size 0: lua_newstate gets nothing */
-    ce_lua_init(&r, mem.b, 0, &h, &c);
-    CHECK(!ce_lua_start(&r, c.script));
+    oom_init(&r, mem.b, 0, &h);
+    CHECK(!ce_lua_start(&r, oom_script));
     /* the script that allocates without end ends in an error, not in a crash */
-    ce_lua_init(&r, mem.b, 32u * 1024u, &h, &c);
+    oom_init(&r, mem.b, 32u * 1024u, &h);
     CHECK(!ce_lua_start(&r, "t = {} for i = 1, 100000 do t[i] = {i} end"));
     EQ(ce_lua_heap_used(&r.heap), 0);
     CHECK(strstr(M.last_warn, "memory") != NULL);
-    ce_lua_init(&r, mem.b, 32u * 1024u, &h, &c);
+    oom_init(&r, mem.b, 32u * 1024u, &h);
     CHECK(ce_lua_start(&r, "x = 1"));
     ce_lua_stop(&r);
 }
@@ -379,7 +409,8 @@ static void test_hooks(void)
     EQ(run_milli("function testFunc() return crc8_j1850({0x31,0x32,0x32 }, 2) end"), 0x43L * 1000L);
     EQ(run_milli("function testFunc() return crc8_j1850({0x00, 0x00, 0x00, 0x00, 0xa0, 0x00, 0x2d }, 7) end"), 0xfcL * 1000L);
     /* LuaVin.Test: "GM123", vin(0) = 'G' */
-    strcpy(CFG.vin, "GM123");
+    memset(TCFG.vinNumber, 0, sizeof TCFG.vinNumber);
+    strcpy((char *)TCFG.vinNumber, "GM123");
     EQ(run_milli("function testFunc() return vin(0) end"), 0x47L * 1000L);
     EQ(run_milli("function testFunc() return vin(1) end"), 0x4DL * 1000L);
     EQ(run_milli("function testFunc() return vin(17) == nil and 1 or 0 end"), 1000);
@@ -414,22 +445,22 @@ static void test_hooks(void)
         int i;
 
         for (i = 0; i < 64; i++)
-            CFG.table[1].val[i] = 33.0f;
+            TCFG.scriptTable2[i] = 33.0f;
         EQ(run_milli("function testFunc() return table3d(2, 1000, 40) end"), 33000L);
         for (i = 0; i < 64; i++)
-            CFG.table[1].val[i] = 14.0f;
+            TCFG.scriptTable2[i] = 14.0f;
         EQ(run_milli("function testFunc() return table3d(2, 1000, 40) end"), 14000L);
     }
     /* TestCurve: a curve named "hello", 500..570 over 0..70 */
     {
         int i;
 
-        strcpy(CFG.curve_name[3], "hello");
+        set_name(TCFG.scriptCurveName, 3, "hello");
         for (i = 0; i < 8; i++) {
-            CFG.curve[3].bins[i] = (float)(10 * i);
-            CFG.curve[3].val[i] = (float)(500 + 10 * i);
+            TCFG.scriptCurve4Bins[i] = (float)(10 * i);
+            TCFG.scriptCurve4[i] = (float)(500 + 10 * i);
         }
-        EQ(ce_lua_find_curve(&CFG, "helLO"), 3);
+        EQ(ce_lua_find_curve(&TCFG, "helLO"), 3);
         EQ(run_milli("function testFunc() index = findCurveIndex(\"HELLO\") return curve(index, 40) end"), 540000L);
         /* outside the bins: the end values */
         EQ(run_milli("function testFunc() return curve(4, -5) end"), 500000L);
@@ -437,9 +468,9 @@ static void test_hooks(void)
         CHECK(num("function testFunc() return findCurveIndex(\"none\") end", &v) == 5);
     }
     /* findSetting and findTableIndex */
-    strcpy(CFG.setting_name[2], "gain");
-    CFG.setting[2] = 7.5f;
-    strcpy(CFG.table_name[1], "tbl");
+    set_name(TCFG.scriptSettingName, 2, "gain");
+    TCFG.scriptSetting[2] = 7.5f;
+    set_name(TCFG.scriptTableName, 1, "tbl");
     EQ(run_milli("function testFunc() return findSetting(\"gain\", 1) end"), 7500L);
     EQ(run_milli("function testFunc() return findSetting(\"other\", 1.5) end"), 1500L);
     EQ(run_milli("function testFunc() return findTableIndex(\"TBL\") end"), 2000L);
@@ -762,14 +793,14 @@ static void test_runtime(void)
     CFG.script = "enableCanRxWorkaround() global_can_data = {} canRxAdd(7) function onCanRx(bus, id, dlc, data) setFuelAdd(data == global_can_data and 5 or 6) end";
     ce_lua_reset(&RT);
     ce_lua_poll(&RT, 0);
-    CHECK(CFG.can_rx_workaround);
+    CHECK(CE_B(&TCFG, luaCanRxWorkaround));
     f.id = 7;
     f.len = 1;
     ce_lua_can_rx(&RT, 0, &f);
     ce_lua_poll(&RT, 1);
     EQ(milli(RT.env.fuel_add), 5000L);
     ce_lua_stop(&RT);
-    CFG.can_rx_workaround = 0;
+    CE_SETB(&TCFG, luaCanRxWorkaround, 0);
 }
 
 /* the library snippets and the rusEFI packet tests that use them */
@@ -807,12 +838,17 @@ static ce_engine EENG;
 static ce_lua_eng GL;
 static union { double d; unsigned char b[32 * 1024]; } GHEAP;
 
-static ce_cfg SCR;
+static ce_tune ETUNE;
 
-/* the platform's rule, reduced to two fields */
-static int t_layout(const ce_cfg *a, const ce_cfg *b)
+/* the Lua heap of the engine tests: one region, or two (the F405's shape) */
+static void gl_init(p_u32 (*clk)(void))
 {
-    return a->cylinders != b->cylinders || a->trigger_type != b->trigger_type;
+    ce_lua_region r;
+
+    ce_tune_init(&ETUNE, &ECFG);
+    r.p = GHEAP.b;
+    r.n = sizeof GHEAP.b;
+    ce_lua_eng_init(&GL, &EENG, &ETUNE, &r, 1, clk);
 }
 
 static int egl_run(const char *script, float *out)
@@ -838,9 +874,7 @@ static void test_engine_glue(void)
 
     ce_cfg_defaults(&ECFG);
     ce_engine_init(&EENG, &ECFG);
-    ce_lua_eng_init(&GL, &EENG, &ECFG, GHEAP.b, sizeof GHEAP.b, NULL);
-    GL.layout_changed = t_layout;
-    GL.scratch = &SCR;
+    gl_init(NULL);
     EENG.clt10 = 853;
     EENG.iat10 = 321;
     EENG.rpm = 2500;
@@ -897,7 +931,7 @@ static void test_engine_glue(void)
     EQ(ce_lua_eng_can_tx(&GL, out, 4), 0);
     /* a frame in: a script reads it (the scripts start with the engine stopped) */
     EENG.rpm = 0;
-    GL.lcfg.script = "canRxAdd(0x321, function(bus, id, dlc, data) setFuelAdd(data[1]) end)";
+    GL.rt.opt.script = "canRxAdd(0x321, function(bus, id, dlc, data) setFuelAdd(data[1]) end)";
     ce_lua_eng_poll(&GL, 1000, 1);
     memset(&cf, 0, sizeof cf);
     cf.id = 0x321;
@@ -907,7 +941,7 @@ static void test_engine_glue(void)
     ce_lua_eng_poll(&GL, 2000, 2);
     EQ(milli(GL.rt.env.fuel_add), 9000L);
     /* what a script sets is applied to the targets of the pass */
-    GL.lcfg.script = "function onTick() setFuelMult(1.5) setTimingAdd(2) setTimingMult(0.5) setIgnDisabled(true) end";
+    GL.rt.opt.script = "function onTick() setFuelMult(1.5) setTimingAdd(2) setTimingMult(0.5) setIgnDisabled(true) end";
     ce_lua_reset(&GL.rt);
     ce_lua_eng_poll(&GL, 3000, 3);
     EENG.next.fuel_us = 4000UL;
@@ -927,7 +961,7 @@ static void test_engine_glue(void)
     t_mix_u32((p_u32)EENG.next.fuel_us);
     t_mix_u32((p_u32)EENG.next.adv);
     /* a fuel add in grams: converted with the injector flow of the tune */
-    GL.lcfg.script = "function onTick() setFuelAdd(0.01) end";
+    GL.rt.opt.script = "function onTick() setFuelAdd(0.01) end";
     ce_lua_reset(&GL.rt);
     ce_lua_eng_poll(&GL, 4000, 4);
     EENG.next.fuel_us = 4000UL;
@@ -941,7 +975,7 @@ static void test_engine_glue(void)
     EQ(EENG.next.batch_us, 5824UL);
     t_mix_u32((p_u32)EENG.next.fuel_us);
     /* a script that sets nothing changes nothing, to the last microsecond */
-    GL.lcfg.script = "function onTick() end";
+    GL.rt.opt.script = "function onTick() end";
     ce_lua_reset(&GL.rt);
     ce_lua_eng_poll(&GL, 5000, 5);
     EENG.next.fuel_us = 123457UL;
@@ -964,7 +998,7 @@ static void egl_tick(const char *script, p_u32 now)
 {
     p_u32 rpm = EENG.rpm;
 
-    GL.lcfg.script = script;
+    GL.rt.opt.script = script;
     ce_lua_reset(&GL.rt);
     EENG.rpm = 0;                      /* a start waits for a stopped engine */
     ce_lua_eng_poll(&GL, now, now / 1000u);
@@ -1229,50 +1263,49 @@ static void test_time_limit(void)
 
 static void test_defaults(void)
 {
-    ce_lua_cfg c;
+    static ce_cfg c;
 
     /* engine_configuration.cpp: setDefaultScriptParameters and setDefaultEngineConfiguration;
        setLinearCurve(bins, 20, 120, 10) over 8 cells, setRpmTableBin = setRpmBin(800, 7000) */
-    ce_lua_cfg_defaults(&c);
-    EQ(c.table[0].ybins[0], 20);
-    EQ(c.table[0].ybins[1], 30);
-    EQ(c.table[0].ybins[2], 50);
-    EQ(c.table[0].ybins[3], 60);
-    EQ(c.table[0].ybins[4], 80);
-    EQ(c.table[0].ybins[5], 90);
-    EQ(c.table[0].ybins[6], 110);
-    EQ(c.table[0].ybins[7], 120);
-    EQ(c.table[2].ybins[3], 60);
-    EQ(c.table[0].xbins[0], 650);          /* idle - 150 */
-    EQ(c.table[0].xbins[1], 800);
-    EQ(c.table[0].xbins[2], 1700);         /* step: efiRound(6200 / 6, 50) - 150 = 900 */
-    EQ(c.table[0].xbins[6], 5300);
-    EQ(c.table[0].xbins[7], 7000);
-    EQ(c.table[3].nx, 10);                 /* scriptTable4: 10 RPM bins, step efiRound(6200 / 8, 50) - 150 = 650 */
-    EQ(c.table[3].xbins[0], 650);
-    EQ(c.table[3].xbins[1], 800);
-    EQ(c.table[3].xbins[2], 1450);
-    EQ(c.table[3].xbins[8], 5350);
-    EQ(c.table[3].xbins[9], 7000);
+    ce_cfg_defaults(&c);
+    EQ(c.scriptTable1LoadBins[0], 20);
+    EQ(c.scriptTable1LoadBins[1], 30);
+    EQ(c.scriptTable1LoadBins[2], 50);
+    EQ(c.scriptTable1LoadBins[3], 60);
+    EQ(c.scriptTable1LoadBins[4], 80);
+    EQ(c.scriptTable1LoadBins[5], 90);
+    EQ(c.scriptTable1LoadBins[6], 110);
+    EQ(c.scriptTable1LoadBins[7], 120);
+    EQ(c.scriptTable3LoadBins[3], 60);
+    EQ(c.scriptTable1RpmBins[0], 650);          /* idle - 150 */
+    EQ(c.scriptTable1RpmBins[1], 800);
+    EQ(c.scriptTable1RpmBins[2], 1700);         /* step: efiRound(6200 / 6, 50) - 150 = 900 */
+    EQ(c.scriptTable1RpmBins[6], 5300);
+    EQ(c.scriptTable1RpmBins[7], 7000);
+    /* scriptTable4: 10 RPM bins, step efiRound(6200 / 8, 50) - 150 = 650 */
+    EQ(c.scriptTable4RpmBins[0], 650);
+    EQ(c.scriptTable4RpmBins[1], 800);
+    EQ(c.scriptTable4RpmBins[2], 1450);
+    EQ(c.scriptTable4RpmBins[8], 5350);
+    EQ(c.scriptTable4RpmBins[9], 7000);
     /* script curves: bins 0..100 precision 1; curve 1 values 0..100, curve 2 values 30..170 */
-    EQ(c.curve[0].n, 16);
-    EQ(milli(c.curve[0].bins[0]), 0L);
-    EQ(milli(c.curve[0].bins[1]), 7000L);   /* 100 / 15 = 6.67 */
-    EQ(milli(c.curve[0].bins[2]), 13000L);
-    EQ(milli(c.curve[0].bins[15]), 100000L);
-    EQ(milli(c.curve[0].val[1]), 7000L);
-    EQ(milli(c.curve[0].val[15]), 100000L);
-    EQ(milli(c.curve[1].val[0]), 30000L);
-    EQ(milli(c.curve[1].val[1]), 39000L);   /* 30 + 140 / 15 = 39.33 */
-    EQ(milli(c.curve[1].val[15]), 170000L);
-    EQ(c.curve[2].n, 8);
-    EQ(milli(c.curve[2].bins[1]), 14000L);  /* 100 / 7 = 14.29 */
-    EQ(milli(c.curve[2].bins[7]), 100000L);
-    EQ(milli(c.curve[2].val[3]), 0L);
-    EQ(milli(c.curve[5].bins[7]), 100000L);
-    EQ(c.can_baud[0], 6);                   /* can_baudrate_e: B500KBPS */
-    EQ(c.can_baud[1], 6);
-    t_mix_u32((p_u32)c.table[3].xbins[8]);
+    EQ(milli(c.scriptCurve1Bins[0]), 0L);
+    EQ(milli(c.scriptCurve1Bins[1]), 7000L);   /* 100 / 15 = 6.67 */
+    EQ(milli(c.scriptCurve1Bins[2]), 13000L);
+    EQ(milli(c.scriptCurve1Bins[15]), 100000L);
+    EQ(milli(c.scriptCurve1[1]), 7000L);
+    EQ(milli(c.scriptCurve1[15]), 100000L);
+    EQ(milli(c.scriptCurve2[0]), 30000L);
+    EQ(milli(c.scriptCurve2[1]), 39000L);   /* 30 + 140 / 15 = 39.33 */
+    EQ(milli(c.scriptCurve2[15]), 170000L);
+    EQ(milli(c.scriptCurve3Bins[1]), 14000L);  /* 100 / 7 = 14.29 */
+    EQ(milli(c.scriptCurve3Bins[7]), 100000L);
+    EQ(milli(c.scriptCurve3[3]), 0L);
+    EQ(milli(c.scriptCurve6Bins[7]), 100000L);
+    EQ(milli(c.engineShutDownPeriod), 3000L);   /* default_base_engine.cpp */
+    EQ(c.vinNumber[0], 0);
+    EQ(c.scriptCurveName[0], 0);
+    t_mix_u32((p_u32)c.scriptTable4RpmBins[8]);
 
     setup();
     EQ(run_milli("function testFunc() return getCanBaudRate(1) end"), 6000L);
@@ -1326,7 +1359,7 @@ static void test_table3d(void)
     setup();
     for (y = 0; y < 8; y++)
         for (x = 0; x < 8; x++)
-            CFG.table[0].val[y * 8 + x] = (float)(10 * x + y);
+            TCFG.scriptTable1[y * 8 + x] = (float)(10 * x + y);
     /* bins: RPM 650 800 1700 2600 3500 4400 5300 7000; load 20 30 50 60 80 90 110 120 */
     EQ(run_milli("function testFunc() return table3d(1, 1250, 40) end"), 16500L);      /* 1.5, 1.5 */
     NEAR(run_milli("function testFunc() return table3d(1, 3000, 70) end"), 37944L, 2L); /* 3.444, 3.5 */
@@ -1497,12 +1530,6 @@ static p_u32 clk_step(void)
     return CLK;
 }
 
-static int LIVE_CALLS;
-static void live_cb(void)
-{
-    LIVE_CALLS++;
-}
-
 static void test_engine_safety(void)
 {
     ce_can_frame out[4];
@@ -1512,14 +1539,11 @@ static void test_engine_safety(void)
 
     ce_cfg_defaults(&ECFG);
     ce_engine_init(&EENG, &ECFG);
-    ce_lua_eng_init(&GL, &EENG, &ECFG, GHEAP.b, sizeof GHEAP.b, NULL);
-    GL.layout_changed = t_layout;
-    GL.scratch = &SCR;
-    GL.cfg_applied = live_cb;
+    gl_init(NULL);
     EENG.rpm = 0;
     /* stopEngine(): rusEFI's ShutdownController: the fuel is cut (the spark is not, as in
        rusEFI) while the engine turns, for engineShutDownPeriod = 3 s, not for good */
-    EQ(milli(GL.lcfg.engine_shutdown_s), 3000L);
+    EQ(milli(ECFG.engineShutDownPeriod), 3000L);
     egl_tick("function onTick() if not done then stopEngine() done = true end "
              "setLuaGauge(1, isEngineStopRequested() and 1 or 0) end", 1000000UL);
     EQ(GL.rt.stop_requested, 1);
@@ -1640,16 +1664,21 @@ static void test_engine_safety(void)
     EQ(egl_milli("function testFunc() return getSensor('VehicleSpeed') end"), 60000L);
     CHECK(egl_run("function testFunc() local s = Sensor.new('VehicleSpeed') return 1 end", &v) != 0);   /* configured: refused */
 
-    /* setCalibration of a live field tells the platform */
-    LIVE_CALLS = 0;
-    EQ(egl_milli("function testFunc() setCalibration('trigger_offset', 3, false) return getCalibration('trigger_offset') end"), 3000L);
-    EQ(LIVE_CALLS, 1);
-    EQ(egl_milli("function testFunc() setCalibration('inj_flow', 10, false) return 1 end"), 1000L);   /* refused */
-    EQ(LIVE_CALLS, 1);
+    /* setCalibration of a live field is a tuner write: the tune's live version moves, which is what
+       tells the platform; one that is refused (out of range, held) leaves it */
+    {
+        p_u32 lv = ETUNE.live_ver;
+
+        EQ(egl_milli("function testFunc() setCalibration('trigger_offset', 3, false) return getCalibration('trigger_offset') end"), 3000L);
+        CHECK(ETUNE.live_ver != lv);
+        lv = ETUNE.live_ver;
+        EQ(egl_milli("function testFunc() setCalibration('inj_flow', 10, false) return 1 end"), 1000L);   /* held: out of range */
+        CHECK(ETUNE.live_ver == lv);
+    }
 
     /* a start (the first, or a luareset) waits while the engine turns */
     ce_lua_stop(&GL.rt);
-    GL.lcfg.script = "function onTick() setFuelMult(2) end";
+    GL.rt.opt.script = "function onTick() setFuelMult(2) end";
     GL.rt.failed = 0;
     EENG.rpm = 1500;
     ce_lua_eng_poll(&GL, 10000, 10);
@@ -1666,9 +1695,9 @@ static void test_engine_safety(void)
 
     /* the default limit: a runaway script at the fastest tick rate takes at most
        poll_limit_us (400) of each poll (plus the one clock step the check is late by) */
-    EQ(GL.lcfg.poll_limit_us, 400UL);
-    ce_lua_eng_init(&GL, &EENG, &ECFG, GHEAP.b, sizeof GHEAP.b, clk_step);
-    GL.lcfg.script = "setTickRate(2000) function onTick() while true do getSensor('Rpm') end end";
+    EQ(GL.rt.opt.poll_limit_us, 400UL);
+    gl_init(clk_step);
+    GL.rt.opt.script = "setTickRate(2000) function onTick() while true do getSensor('Rpm') end end";
     EENG.rpm = 0;
     worst = 0;
     for (i = 0; i < 20; i++) {

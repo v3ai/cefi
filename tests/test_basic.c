@@ -192,7 +192,7 @@ void test_cfg(void)
     }
     CHECK(ok);
     EQ(ce_cfg_nfields1, 356 + 1);                  /* + tune1_rev */
-    EQ(ce_cfg_nfields, 356 + 1 + 2 + 190 + 17 + 98 + 21);   /* + tune1_rev; page 2: tune2_rev and tune2_layout, the sensor area (ce_p2_sens.h) with its MAP averaging and gear fields (step 4b), the 14 blend instances; page 4: the 19 fields of rusEFI page4_s and its two record stamps */
+    EQ(ce_cfg_nfields, 356 + 1 + 2 + 190 + 17 + 98 + 35 + 21);   /* + tune1_rev; page 2: tune2_rev and tune2_layout, the sensor area (ce_p2_sens.h) with its MAP averaging and gear fields (step 4b), the 14 blend instances, the Lua area (step 5: 32 arrays and scalars, vinNumber, the 2 CAN bits); page 4: the 19 fields of rusEFI page4_s and its two record stamps */
     /* 274 + tune_layout, year_preset + 25 cam inputs (ce_tcam) + 51 fuel-model fields + 4 rusEFI trigger (ce_trigrf) */
 
     ce_cfg_defaults(&c);

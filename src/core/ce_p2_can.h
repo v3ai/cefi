@@ -23,7 +23,10 @@ P_BEGIN_DECLS
 #define CE_P2_CAN_OCH_OFF  608
 #define CE_P2_CAN_OCH_SIZE 64
 
-#define CE_P2_CAN_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
+/* the two Lua CAN settings, at the end of the area (the CAN port places its own fields from the start) */
+#define CE_P2_CAN_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
+ X(luaCanRxWorkaround, 11006, 0, "disable", "enable", 2) \
+ X(enableExtendedCanBroadcast, 11007, 0, "no", "yes", 2)
 #define CE_P2_CAN_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
 #define CE_P2_CAN_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */
 #define CE_P2_CAN_SCALARS(X)

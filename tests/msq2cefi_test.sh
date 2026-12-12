@@ -347,7 +347,7 @@ eq "msq nPages" "$(sed -n 's/.*nPages="\([0-9]*\)".*/\1/p' $M)" 4
 eq "msq page sizes" "$(sed -n 's/.*<page number="\([0-9]*\)" size="\([0-9]*\)".*/\1:\2/p' $M | tr '\n' ' ')" "0:4096 1:1268 2:8192 3:26624 "
 eq "ini nPages" "$(sed -n 's/^   nPages *= *//p' ini/cefi.ini)" 4
 eq "ini pageSize" "$(sed -n 's/^   pageSize *= *//p' ini/cefi.ini)" "4096, 1268, 8192, 26624"
-sed -n '/^page = 4/,/^\[/p' ini/cefi.ini | sed -n 's/^   \([A-Za-z0-9_]*\) *= *\(scalar\|array\|bits\).*/\1/p' | sort > $T/ini2.names
+sed -n '/^page = 4/,/^\[/p' ini/cefi.ini | grep -v noMsqSave | sed -n 's/^   \([A-Za-z0-9_]*\) *= *\(scalar\|array\|bits\|string\).*/\1/p' | sort > $T/ini2.names
 sed -n '/<page number="3"/,/<\/page>/p' $M | sed -n 's/.*<constant [^>]*name="\([^"]*\)".*/\1/p' | sort > $T/out2.names
 [ -s $T/ini2.names ] && ok || bad "no page 2 constants in ini/cefi.ini"
 if cmp -s $T/ini2.names $T/out2.names; then ok; else bad "the .msq page 3 constants differ from the ini's page = 4"; fi

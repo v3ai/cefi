@@ -19,6 +19,9 @@
  *   @SETMENU@    a menu entry per settings dialog
  *   @OUTPUTS@    the output channels (CE_OCH_FIELDS) and the status / input bits
  *   @DATALOG@    a datalog entry per output channel
+ *   @ELEMENTS:name@ the elements of a one-dimensional page-2 array as numbered scalars (name1 .. nameN, at
+ *                the same bytes, noMsqSave: the .msq holds the array once), as rusEFI's .ini has them for
+ *                what its config calls "iterate"; the dialogs of such a field name one element
  * With -h and no template, writes the generated constants header src/core/ce_cfg_gen.h
  * instead (CE_N_ / CE_ROWS_ / CE_COLS_ / CE_LO_ / CE_HI_ / CE_RESTART_ per field: element
  * counts, limits as raw counts, 1 for a restart field), so the core can check its bounds at
@@ -60,6 +63,18 @@ static void constants(FILE *o, int page)
             /* one bit of a byte, as rusEFI writes its bit members */
             fprintf(o, "   %-16s = bits, U08, %4d, [%d:%d], %s\n", f->name, f->offset, f->bit, f->bit,
                     f->opts);
+        } else if (f->rows && strcmp(f->units, "ASCII") == 0) {
+            /* rusEFI's strings (gppwm_note_t, vin_number_t): one constant per row, numbered from 1
+               when there are several (scriptSettingName1 .. 8); the row length is the string's */
+            for (n = 0; n < f->rows; n++) {
+                char nm[64];
+
+                if (f->rows > 1)
+                    sprintf(nm, "%s%d", f->name, n + 1);
+                else
+                    sprintf(nm, "%s", f->name);
+                fprintf(o, "   %-16s = string, ASCII, %4d, %d\n", nm, f->offset + n * f->cols, f->cols);
+            }
         } else if (f->rows) {
             fprintf(o, "   %-16s = array, %s, %4d, ", f->name, f->type, f->offset);
             if (f->cols > 1)
@@ -89,6 +104,30 @@ static void constants(FILE *o, int page)
                     f->type, f->offset, f->units, f->scale, f->lo, f->hi, f->digits);
         }
     }
+}
+
+/* the elements of a 1-D array as numbered scalars (the same bytes), for dialogs */
+static int elements(FILE *o, const char *name, size_t n)
+{
+    int i, k;
+
+    for (i = 0; i < ce_cfg_nfields; i++) {
+        const ce_field *f = &ce_cfg_fields[i];
+
+        if (strlen(f->name) != n || memcmp(f->name, name, n) != 0)
+            continue;
+        if (f->rows < 1 || f->cols > 1 || f->ty == CE_T_BIT)
+            return 0;
+        for (k = 0; k < f->rows; k++) {
+            char nm[64];
+
+            sprintf(nm, "%s%d", f->name, k + 1);
+            fprintf(o, "   %-16s = scalar, %s, %4d, \"%s\", %s, 0, %s, %s, %d, noMsqSave\n", nm, f->type,
+                    f->offset + k * ce_type_size(f->type), f->units, f->scale, f->lo, f->hi, f->digits);
+        }
+        return 1;
+    }
+    return 0;
 }
 
 /* ---------------------------------------------------------------- the page table */
@@ -439,6 +478,14 @@ int main(int argc, char **argv)
             outputs(stdout);
         else if (strncmp(buf, "@DATALOG@", 9) == 0)
             datalog(stdout);
+        else if (strncmp(buf, "@ELEMENTS:", 10) == 0) {
+            char *e = strchr(buf + 10, '@');
+
+            if (e == NULL || !elements(stdout, buf + 10, (size_t)(e - (buf + 10)))) {
+                fprintf(stderr, "mkini: line %ld: @ELEMENTS: wants a one-dimensional array field\n", lineno);
+                ok = 0;
+            }
+        }
         else
             ok = line_out(stdout, buf, lineno);
     }

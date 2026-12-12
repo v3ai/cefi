@@ -22,13 +22,14 @@
 #include <stdio.h>
 #include "lua.h"
 #include "lauxlib.h"
+#include "ce_cfg.h"
 #include "ce_lua.h"
 #include "ce_lua_int.h"
 #include "ce_fmath.h"
 
 #define HOST(L) (&ce_lua_of(L)->host)
 #define ENV(L)  (&ce_lua_of(L)->env)
-#define CFG(L)  (ce_lua_of(L)->cfg)
+#define CFG(L)  (ce_lua_of(L)->c)
 
 /* a hook that stores its number argument */
 #define SET_NUM(fn, field) \
@@ -45,6 +46,16 @@ static void say(lua_State *L, const char *msg)
         h->print(h->ctx, msg);
 }
 
+/* a tune field a script changes, as rusEFI's hooks write engineConfiguration: the live tune only,
+   through the platform (ce_tune_set, the same rules as a TunerStudio write) */
+static void set_config(lua_State *L, const char *name, float v)
+{
+    const ce_lua_host *h = HOST(L);
+
+    if (h->config_set != NULL)
+        (void)h->config_set(h->ctx, name, v);
+}
+
 /* ---- sensors and inputs ---- */
 static int h_vin(lua_State *L)
 {
@@ -53,7 +64,7 @@ static int h_vin(lua_State *L)
     if (i < 0 || i >= CE_LUA_VIN)
         lua_pushnil(L);
     else
-        lua_pushinteger(L, (unsigned char)CFG(L)->vin[i]);
+        lua_pushinteger(L, (unsigned char)CFG(L)->vinNumber[i]);
     return 1;
 }
 
@@ -383,7 +394,7 @@ static int h_find_setting(lua_State *L)
     float def = luaL_checknumber(L, 2);
     int i = ce_lua_find_setting(CFG(L), name);
 
-    lua_pushnumber(L, i < 0 ? def : CFG(L)->setting[i]);
+    lua_pushnumber(L, i < 0 ? def : ce_lua_setting(CFG(L), i));
     return 1;
 }
 
@@ -851,7 +862,7 @@ static int h_can_rx_add_mask(lua_State *L)
 
 static int h_enable_can_rx_workaround(lua_State *L)
 {
-    CFG(L)->can_rx_workaround = 1;            /* "that's about global_can_data" */
+    set_config(L, "luaCanRxWorkaround", 1.0f);   /* "that's about global_can_data" */
     return 0;
 }
 
@@ -863,7 +874,7 @@ static int h_get_can_rx_dropped(lua_State *L)
 
 static int h_disable_ext_can_broadcast(lua_State *L)
 {
-    CFG(L)->ext_can_broadcast = 0;
+    set_config(L, "enableExtendedCanBroadcast", 0.0f);
     return 0;
 }
 
@@ -871,7 +882,14 @@ static int h_get_can_baud(lua_State *L)
 {
     int idx = (int)luaL_checkinteger(L, 1);
 
-    lua_pushinteger(L, CFG(L)->can_baud[idx == 1 ? 0 : 1]);
+    float v;
+    const ce_lua_host *h = HOST(L);
+
+    /* canBaudRate / can2BaudRate (can_baudrate_e); the CAN port declares them, until then
+       rusEFI's default B500KBPS (6) */
+    if (h->config_get == NULL || !h->config_get(h->ctx, idx == 1 ? "canBaudRate" : "can2BaudRate", &v))
+        v = 6.0f;
+    lua_pushinteger(L, (lua_Integer)v);
     return 1;
 }
 

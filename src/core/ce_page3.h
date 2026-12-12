@@ -25,6 +25,17 @@ void ce_p3_init(ce_p3 *p);
 /* bytes [off, off+n) of the page: the edit, else the stored record, zero past its end */
 void ce_p3_read(const ce_p3 *p, size_t off, unsigned char *out, size_t n);
 
+/* The script text as the Lua port reads it, in place: the edit if one is open (luareset starts from
+   the buffer, rusEFI CMD_LUA_RESET), else the stored record. *len is the length up to the first zero
+   byte, at most CE_PAGE3_SIZE - 1; NULL with *len 0 when there is no script. The pointer is valid
+   until the next write, burn or save. */
+const char *ce_p3_text(const ce_p3 *p, size_t *len);
+
+/* A factory reset or a preset: the script page back to rusEFI's default (luaConfigPageSetDefaults, an
+   empty script), as the edit that a burn then stores. CE_TS_OK, or CE_TS_BUSY when the big buffer is
+   another user's. */
+int ce_p3_defaults(ce_p3 *p);
+
 /* CE_TS_OK, or CE_TS_BUSY when the big buffer is another user's */
 int ce_p3_write(ce_p3 *p, size_t off, const unsigned char *in, size_t n);
 

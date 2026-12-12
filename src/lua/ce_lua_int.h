@@ -33,11 +33,13 @@ int  ce_lua_can_add_filter(ce_lua *rt, p_u32 id, p_u32 mask, int bus, int callba
 int  ce_lua_can_begin(ce_lua *rt);               /* oldest frame: prepare its callback on the job thread */
 
 /* tune objects by name / index (script_impl.cpp); -1 = not found; names ignore case */
-int   ce_lua_find_curve(const ce_lua_cfg *c, const char *name);
-int   ce_lua_find_table(const ce_lua_cfg *c, const char *name);
-int   ce_lua_find_setting(const ce_lua_cfg *c, const char *name);
-float ce_lua_curve_value(const ce_lua_cfg *c, int idx, float x);
-float ce_lua_table_value(const ce_lua_cfg *c, int idx, float x, float y);
+struct ce_cfg;
+int   ce_lua_find_curve(const struct ce_cfg *c, const char *name);
+int   ce_lua_find_table(const struct ce_cfg *c, const char *name);
+int   ce_lua_find_setting(const struct ce_cfg *c, const char *name);
+float ce_lua_setting(const struct ce_cfg *c, int idx);
+float ce_lua_curve_value(const struct ce_cfg *c, int idx, float x);
+float ce_lua_table_value(const struct ce_cfg *c, int idx, float x, float y);
 /* rusEFI interpolateMsg() for the interpolate() binding; NaN on a degenerate input */
 float ce_lua_interpolate(float x1, float y1, float x2, float y2, float x);
 

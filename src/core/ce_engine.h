@@ -272,6 +272,7 @@ typedef struct ce_engine {
     /* the rusEFI sensor layer (ce_p2_sens.c; idle unless sens_en). Its state is about 8 KB, so
        it is a separate object the platform places (the F4 firmware: in the CCM) */
     ce_sensrt *sr;       /* set by the platform after ce_engine_init (0: no sensor layer) */
+    const struct ce_lua_stat *lua;   /* what the Lua runtime publishes for the channels (0: no Lua) */
 
     /* CAN wideband */
     p_s32 wbo_lam, wbo_temp;
