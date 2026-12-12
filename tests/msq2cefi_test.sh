@@ -211,6 +211,16 @@ eq "rejected tune status" "$rc" 2
 [ -s $T/bad.out ] && ok || bad "rejected tune was not written"
 report_has rejected "$T/bad.rep" 'wasted spark needs an even number'
 
+# twoStroke as rusEFI writes it (bit twoStroke,"Two Stroke","Four Stroke"): a copy of
+# rusEFI's own simulator_tune.msq, which has "Four Stroke"; the second run edits it
+SIM=tests/fixtures/rusefi_simulator_tune.msq
+run $SIM $T/sim4.out $T/sim4.rep
+if grep -q 'twoStroke is on' $T/sim4.rep; then bad "twoStroke Four Stroke: the note was reported"; else ok; fi
+sed 's|name="twoStroke">"Four Stroke"|name="twoStroke">"Two Stroke"|' $SIM > $T/sim2.msq
+cmp -s $SIM $T/sim2.msq && bad "twoStroke: the simulator tune was not edited"
+run $T/sim2.msq $T/sim2.out $T/sim2.rep
+report_has "twoStroke Two Stroke" "$T/sim2.rep" 'twoStroke is on'
+
 # rusEFI trigger types: cefi's own decoder where it has one, rusEFI's shape and decoder
 # (trigger_type "rusEFI trigger", trig_rusefi = the rusEFI number) for the rest, and
 # neither for a shape cefi refuses. trig() <name> <extra constants> converts a one-line

@@ -1040,8 +1040,10 @@ static void map_engine(void)
     int fo[16], nfo = 0, ncyl = 4, i;
     int have_fo = 0;
 
-    if (get_str("twoStroke", s, sizeof(s)) && (!strcmp(s, "true") || !strcmp(s, "1") || !strcmp(s, "Two-stroke")))
-        rpt(&r_skipped, "twoStroke is on, but cefi's tune has no two-stroke field yet; the tune is converted as a four-stroke (check the trigger, ignition and injection modes)");
+    /* rusEFI: bit twoStroke,"Two Stroke","Four Stroke"; get_str lowercases and strips the
+       quotes, so a two-stroke tune reads "two stroke" (true / 1 kept for hand-made tunes) */
+    if (get_str("twoStroke", s, sizeof(s)) && (strstr(s, "two") != NULL || !strcmp(s, "true") || !strcmp(s, "1")))
+        rpt(&r_skipped, "twoStroke is on, but cefi's tune has no two-stroke field yet; the tune is converted as a four-stroke (check the trigger, ignition and injection modes; the Arctic Cat shape needs two_stroke=1 once the field exists)");
     if (get_str("firingOrder", s, sizeof(s))) {
         nfo = parse_firing(s, fo, 16);
         have_fo = nfo > 0;

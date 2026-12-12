@@ -17,6 +17,7 @@
 #include "ce_tt.h"
 #include "ce_fmath.h"
 #include "ce_temu.h"
+#include "ce_can.h"
 
 /* ---------------------------------------------------------------- decoder level */
 
@@ -422,6 +423,21 @@ static int ign_count(const sim *s, int out)
     return n;
 }
 
+/* the speeds frame (ce_can_bcast 1): injector duty d[4] = 200 * squirt / cycle time and coil
+   duty d[5] = 400 * dwell / cycle time, the cycle being `turns` crank turns */
+static void can_duty(const sim *s, p_u32 turns)
+{
+    ce_can_frame f;
+    p_u32 cyc = s->e.trig.rev_us * turns;
+    long wi = (long)((p_u64)s->e.squirt_us * 200u / cyc);
+    long wc = (long)((p_u64)s->e.cur.dwell_us * 400u / cyc);
+
+    ce_can_bcast(&s->e, 1, &f);
+    CHECK(s->e.squirt_us > 0u && s->e.cur.dwell_us > 0u);
+    NEAR((long)f.d[4], wi > 255 ? 255L : wi, 1);
+    NEAR((long)f.d[5], wc > 255 ? 255L : wc, 1);
+}
+
 /* Two-stroke engines on the 360 degree cycle: a 36-1 wheel set to TWO_STROKE, one and two
    cylinders, and Arctic Cat (a two-stroke shape of its own) */
 static void engine_two_stroke(void)
@@ -446,6 +462,17 @@ static void engine_two_stroke(void)
         t_mix_u32((p_u32)fires);
         /* one spark per turn: 12 turns of 80 ms were run after the log was cleared */
         NEAR(ign_count(s, CE_OUT_IGN1), 12, 1);
+        /* rusEFI's test runs 20 + 200 + 200 more teeth and wants sparkOutOfOrderCounter 0:
+           the same count again (one tooth is one turn, 40 ms here), every spark in order
+           (bad_order) and on its angle (bad_angle / analyze) */
+        s->n = 0;
+        s->bad_angle = 0;
+        s->bad_order = 0;
+        play(s, s->npat * 420);
+        EQ(s->bad_order, 0);
+        EQ(s->bad_angle, 0);
+        NEAR(ign_count(s, CE_OUT_IGN1), 420, 2);
+        EQ(analyze(s, 0, "two-stroke 1 tooth, 420 turns") >= 400, 1);
     }
 
     /* 36-1 on the crank of a two-stroke twin, 3000 rpm: both cylinders once per turn,
@@ -459,7 +486,19 @@ static void engine_two_stroke(void)
             n1 = ign_count(s, CE_OUT_IGN2);
             NEAR(n0, 12, 1);
             NEAR(n1, 12, 1);
+            can_duty(s, 1);
             t_mix_u32((p_u32)fires);
+        }
+    }
+    /* the same 36-1 on a four-stroke engine: the cycle is two turns, duty half as big */
+    {
+        ce_tsk_cfg k4;
+
+        ce_tsk_defaults(&k4);
+        sim_init(s, CE_TT_TOOTHED_WHEEL_36_1, 0, -900L, 2, "12");
+        if (sim_start(s, &k4, 0, 1000u)) {
+            play(s, s->npat * 20);          /* no cam: half sync, the rpm and squirt are there */
+            can_duty(s, 2);
         }
     }
     /* with a four-stroke shape the setting is refused, and the other way round */
@@ -598,7 +637,9 @@ static void temu_two_stroke(void)
 }
 
 /* getTChargeCoefficient: airflow = airMassForEngine * 3600 / getEngineCycleDuration; the
-   two-stroke cycle is one turn, so the same air and rpm give twice the airflow */
+   two-stroke cycle is one turn, so the same air and rpm give twice the airflow. The
+   expected 18 and 36 kg/h are worked out from that formula (a formula check, not numbers
+   taken from rusEFI's test binary, which has no such case) */
 static void tcharge_airflow(void)
 {
     sim *s = &S;

@@ -28,9 +28,9 @@ void ce_tsk_defaults(ce_tsk_cfg *k)
     k->allow_no_sync = 0u;      /* cefi's behaviour so far */
 }
 
-static int cycle_cd(const ce_tw *s)
+static p_s32 cycle_cd(const ce_tw *s)
 {
-    return s->mode == CE_OM_TWO_STROKE ? (int)CE_REV : (int)CE_CYCLE;
+    return s->mode == CE_OM_TWO_STROKE ? CE_REV : CE_CYCLE;
 }
 
 /* the edges of one shape cycle the decoder looks at for its sync point (rusEFI:
@@ -118,7 +118,7 @@ int ce_trig_rusefi_tsk(ce_trig *t, int type, int on_cam, int total, int skipped,
     if (build(&r->s, &r->d, type, on_cam, total, skipped, k) != RF_OK)
         return -1;
     /* rusEFI: getEngineCycle(operation mode) */
-    r->cyc = (p_s32)cycle_cd(&r->s);
+    r->cyc = cycle_cd(&r->s);
     r->size = ce_tw_size(&r->s);
     r->len = ce_tw_length(&r->s);
     /* rusEFI: getCrankDivider(getWheelOperationMode()): 1 for a cam-speed shape, 2 for
