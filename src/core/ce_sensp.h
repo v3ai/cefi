@@ -3,7 +3,9 @@
  *   firmware/init/sensor/{init_map,init_baro,init_thermistors,init_lambda,init_fluid_pressure,
  *     init_fuel_level,init_tps,init_flex,init_vehicle_speed_sensor,init_turbocharger_speed_sensor,
  *     init_input_shaft_speed_sensor,init_output_shaft_speed_sensor,init_aux,init_sensors}.cpp,
- *   controllers/sensors/{thermistors.cpp,sensor_checker.cpp,impl/ego.cpp,impl/map.cpp,tps.h},
+ *   controllers/sensors/{thermistors.cpp,sensor_checker.cpp,impl/ego.cpp,impl/map.cpp,tps.h,
+ *     tps.cpp (decodeTpsSentValue, sentTpsDecode)}, hw_layer/drivers/sent/sent.cpp (the
+ *     routing of a decoded frame to the sensors; the decoder itself is not here),
  *   controllers/algo/{engine_configuration.cpp,defaults/default_base_engine.cpp,
  *     engine_configuration_defaults.h} (the sensor defaults),
  *   hw_layer/adc/adc_subscription.cpp (the per-sensor divider and low-pass).
@@ -161,7 +163,25 @@ typedef struct {
     p_u8 oss_enabled, oss_filter_recip, oss_teeth;     /* outputShaftSpeedSensor* */
     p_u8 flex_enabled;
     p_u8 aux_analog[CE_SENS_AUX_N];     /* auxAnalogInputs channels */
+
+    /* SENT digital sensors (tps.cpp, init_fluid_pressure.cpp), see ce_sensors_sent_frame() */
+    p_u8 sent_etb_type;            /* sentEtbType, CE_SENT_ETB_*; 0: analog TPS1 */
+    p_u8 sent_etb_input;           /* EtbSentInput: 0 none, 1 .. SENT input */
+    p_u16 sent_tps_min, sent_tps_max;  /* customSentTpsMin/Max (SentEtbType CUSTOM) */
+    p_u8 sent_fp_type;             /* FuelHighPressureSentType, CE_SENT_FP_*; 0: analog */
+    p_u8 sent_fp_input;            /* FuelHighPressureSentInput: 0 none, 1 .. */
+    /* consumeObdSensors: CLT, IAT, TPS and pedal come from another ECU over CAN (ce_rcan.h)
+       so none of their analog inputs is set up */
+    p_u8 consume_obd;
 } ce_scfg;
+
+/* SentEtbType, SentFuelHighPressureType */
+#define CE_SENT_ETB_NONE    0
+#define CE_SENT_ETB_GM1     1
+#define CE_SENT_ETB_FORD1   2
+#define CE_SENT_ETB_CUSTOM  3
+#define CE_SENT_FP_NONE     0
+#define CE_SENT_FP_GM       1
 
 /* rusEFI's defaults for everything above */
 void ce_scfg_defaults(ce_scfg *c);
@@ -262,8 +282,12 @@ typedef struct ce_sensors {
     ce_sens aux_analog[CE_SENS_AUX_N];
     ce_sens lua_gauge[8];
 
+    /* SENT: SentTps (a stored, redundant Tps1Unfiltered) and the GM high pressure line */
+    ce_sens sent_tps;
+    ce_cv_lin sent_fp_f;
+
     ce_schk chk;
-    int config_errors;             /* firmwareError()s raised by start(): bad calibration etc. */
+    int config_errors;            /* firmwareError()s raised by start(): bad calibration etc. */
     const char *last_config_error;
 } ce_sensors;
 
@@ -302,6 +326,16 @@ void ce_sensors_turbo_edge(ce_sensors *S, p_u32 now_us);
 void ce_sensors_iss_edge(ce_sensors *S, p_u32 now_us);
 void ce_sensors_oss_edge(ce_sensors *S, p_u32 now_us);
 void ce_sensors_flex_edge(ce_sensors *S, p_u32 now_us, int level);
+
+/* decodeTpsSentValue: throttle percent (not clamped) from SENT signal 0 for the configured
+   SentEtbType (GM 0xE48 .. 0x1A0, Ford 250 .. 3560, custom: customSentTpsMin/Max) */
+float ce_sent_tps_decode(const ce_scfg *cfg, float sig0);
+/* sentTpsDecode + sentPressureDecode (what rusEFI's SENT decoder thread calls after every
+   good frame of channel n, 0-based): sig0/sig1 are the signals of that frame, as
+   sent_channel::GetSignals() returns them. Posts SentTps when sentEtbType is set and
+   EtbSentInput is n + 1, and the high fuel pressure (the average of both signals) when
+   FuelHighPressureSentInput is n + 1 and the type is GM. */
+void ce_sensors_sent_frame(ce_sensors *S, int n, unsigned sig0, unsigned sig1, p_u32 now_us);
 
 /* initMapDecoder / updateFixedBaroFromMap: call the update every slow callback (10 Hz or so) */
 void ce_sensors_baro_init(ce_sensors *S, p_u32 now_us);

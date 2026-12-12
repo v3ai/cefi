@@ -4,6 +4,7 @@
 #include "ce_sensp.h"
 #include "ce_fmath.h"
 #include "ce_math.h"
+#include "ce_fuel.h"
 
 #define STOICH_RATIO 14.7f
 #define MAX_TPS_PPS_DISCREPANCY 5.0f
@@ -320,6 +321,13 @@ void ce_scfg_defaults(ce_scfg *c)
     c->flex_enabled = 0;
     for (i = 0; i < CE_SENS_AUX_N; i++)
         c->aux_analog[i] = 0;
+    c->sent_etb_type = CE_SENT_ETB_NONE;
+    c->sent_etb_input = 0;
+    c->sent_tps_min = 0;
+    c->sent_tps_max = 0;
+    c->sent_fp_type = CE_SENT_FP_NONE;
+    c->sent_fp_input = 0;
+    c->consume_obd = 0;
 }
 
 /* ================================================================ AdcSubscription */
@@ -841,8 +849,22 @@ static void init_tps(ce_sensors *S)
 
     ce_smartavg_reset(&S->tps1_flt.avg);
     ce_smartavg_reset(&S->tps2_flt.avg);
+    if (c->consume_obd) {
+        /* consumeObdSensors: no analog TPS, pedal, wastegate or idle position at all (the
+           CAN provider registers Tps1); only the driver intent routing below remains */
+        S->driver_intent.src1 = (p_u8)(c->pedp.ch != 0 ? CE_ST_AcceleratorPedal : CE_ST_Tps1);
+        reg(S, &S->driver_intent);
+        return;
+    }
     sec_max = c->tps_sec_max < 20.0f ? 20.0f : c->tps_sec_max;     /* no split point under 20% */
-    rpair_start(S, &S->tps1, c->use_ford_tps, sec_max, &c->tps1p, &c->tps1s, 0, c->err_low, c->err_high);
+    if (c->sent_etb_type != CE_SENT_ETB_NONE) {
+        /* isDigitalTps1(): the SENT throttle replaces the analog pair of TPS1 */
+        ce_sens_invalidate(&S->sent_tps, CE_SC_UNKNOWN);
+        reg(S, &S->sent_tps);
+    } else {
+        rpair_start(S, &S->tps1, c->use_ford_tps, sec_max, &c->tps1p, &c->tps1s, 0, c->err_low,
+                    c->err_high);
+    }
     rpair_start(S, &S->tps2, c->use_ford_tps, sec_max, &c->tps2p, &c->tps2s, 0, c->err_low, c->err_high);
     /* do not reserve the resolved TPS slots without a native source: a CAN or Lua provider
        can still register Tps1/Tps2 itself */
@@ -1052,6 +1074,10 @@ void ce_sensors_init(ce_sensors *S)
     for (i = 0; i < 8; i++)
         ce_sens_init_stored(&S->lua_gauge[i], CE_ST_LuaGauge1 + i, MS2US(5000));
 
+    ce_sens_init_stored(&S->sent_tps, CE_ST_Tps1Unfiltered, MS2US(200));
+    S->sent_tps.redundant = 1;          /* SentTps::isRedundant() */
+    ce_cv_lin_init(&S->sent_fp_f, 1.0f);
+
     ce_schk_init(&S->chk);
 }
 
@@ -1088,6 +1114,8 @@ static void unreg_all(ce_sensors *S)
         unreg(S, &S->aux_lin_s[i]);
     unreg(S, &S->injector_p);
     unreg(S, &S->fuel_level_s);
+    unreg(S, &S->sent_tps);
+    ce_sens_invalidate(&S->sent_tps, CE_SC_UNKNOWN);
     rpair_stop(S, &S->tps1);
     rpair_stop(S, &S->tps2);
     rpair_stop(S, &S->ped);
@@ -1135,15 +1163,28 @@ void ce_sensors_start(ce_sensors *S, ce_scfg *cfg)
     /* initFluidPressure */
     init_lin(S, &S->oil_f, &S->oil_s, &cfg->oil_pressure, 10.0f);
     init_lin(S, &S->fuel_low_f, &S->fuel_low_s, &cfg->fuel_low, 10.0f);
-    init_lin(S, &S->fuel_high_f, &S->fuel_high_s, &cfg->fuel_high, 100.0f);
+    if (cfg->sent_fp_type != CE_SENT_FP_NONE && cfg->sent_fp_input != 0) {
+        /* SENT high pressure sensor (initSentLinearSensor): no ADC input. The GM type sends
+           two pressure signals, ~200 at 1 atm and ~283 at 10 bar; rusEFI configures nothing
+           for any other type, and neither do we. */
+        if (cfg->sent_fp_type == CE_SENT_FP_GM) {
+            ce_cv_lin_cfg(&S->sent_fp_f, 200.0f, 100.0f, 283.0f, 1000.0f, 0.0f, 100000.0f);
+            ce_sens_set_conv(&S->fuel_high_s, &S->sent_fp_f.base);
+            reg(S, &S->fuel_high_s);
+        }
+    } else {
+        init_lin(S, &S->fuel_high_f, &S->fuel_high_s, &cfg->fuel_high, 100.0f);
+    }
     init_lin(S, &S->ac_f, &S->ac_s, &cfg->ac_pressure, 10.0f);
     for (i = 0; i < 4; i++)
         init_lin(S, &S->aux_lin_f[i], &S->aux_lin_s[i], &cfg->aux_linear[i], 10.0f);
     S->injector_p.src1 = (p_u8)(cfg->injector_pressure_high ? CE_ST_FuelPressureHigh : CE_ST_FuelPressureLow);
     reg(S, &S->injector_p);
     /* initThermistors */
-    tsens_start(S, &S->clt, &cfg->clt, cfg->clt_linear, cfg->clt_pulldown, "clt");
-    tsens_start(S, &S->iat, &cfg->iat, cfg->iat_linear, cfg->iat_pulldown, "iat");
+    if (!cfg->consume_obd) {
+        tsens_start(S, &S->clt, &cfg->clt, cfg->clt_linear, cfg->clt_pulldown, "clt");
+        tsens_start(S, &S->iat, &cfg->iat, cfg->iat_linear, cfg->iat_pulldown, "iat");
+    }
     tsens_start(S, &S->oil_t, &cfg->oil_temp, 0, 0, "oil temp");
     tsens_start(S, &S->fuel_t, &cfg->fuel_temp, 0, 0, "fuel temp");
     tsens_start(S, &S->ambient_t, &cfg->ambient_temp, 0, 0, "ambient temp");
@@ -1162,6 +1203,38 @@ void ce_sensors_start(ce_sensors *S, ce_scfg *cfg)
         reg(S, &S->lua_gauge[i]);
     init_lambda(S);
     sub_prune(S);
+}
+
+/* ================================================================ SENT */
+
+/* decodeTpsSentValue (tps.cpp) */
+float ce_sent_tps_decode(const ce_scfg *cfg, float sig0)
+{
+    switch (cfg->sent_etb_type) {
+    case CE_SENT_ETB_GM1:
+        return ce_fx_interp_line(3656.0f /* 0xE48 */, 0.0f, 416.0f /* 0x1A0 */, POSITION_FULLY_OPEN, sig0);
+    case CE_SENT_ETB_FORD1:
+        return ce_fx_interp_line(250.0f, 0.0f, 3560.0f, POSITION_FULLY_OPEN, sig0);
+    default:
+        /* cefi: two equal custom limits give 0 (ce_fx_interp_line) where rusEFI's interpolateMsg
+           gives NaN */
+        return ce_fx_interp_line((float)cfg->sent_tps_min, 0.0f, (float)cfg->sent_tps_max,
+                                 POSITION_FULLY_OPEN, sig0);
+    }
+}
+
+void ce_sensors_sent_frame(ce_sensors *S, int n, unsigned sig0, unsigned sig1, p_u32 now_us)
+{
+    const ce_scfg *c = S->cfg;
+
+    if (!c || n < 0)
+        return;
+    /* sentTpsDecode: isDigitalTps1() && EtbSentInput == sentCh; getSentValue() is sig0 */
+    if (c->sent_etb_type != CE_SENT_ETB_NONE && c->sent_etb_input == n + 1)
+        ce_sens_set_valid(&S->sent_tps, ce_sent_tps_decode(c, (float)sig0), now_us);
+    /* sentPressureDecode: the two signals are averaged */
+    if (c->sent_fp_input == n + 1 && c->sent_fp_type == CE_SENT_FP_GM)
+        ce_sens_post_raw(&S->fuel_high_s, ((float)sig0 + (float)sig1) / 2.0f, now_us);
 }
 
 void ce_sensors_time(ce_sensors *S, p_u32 now_us)
