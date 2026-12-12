@@ -25,9 +25,17 @@ void ce_engine_reload(ce_engine *e, const ce_cfg *cfg)
 {
     p_bool ss = e->trig.rf.self_stim;
     ce_tsk_cfg k = e->tsk;
+    ce_irpm_cfg ik = e->irpm;
 
     ce_engine_init_tsk(e, cfg, &k);
     e->trig.rf.self_stim = ss;
+    ce_engine_set_irpm(e, &ik);
+}
+
+void ce_engine_set_irpm(ce_engine *e, const ce_irpm_cfg *k)
+{
+    e->irpm = *k;
+    ce_trigrf_irpm_cfg(&e->trig, k);
 }
 
 void ce_engine_init(ce_engine *e, const ce_cfg *cfg)
@@ -829,7 +837,9 @@ static void schedule(ce_engine *e)
         return;
     tscale_set(&scale, rev);
 
-    schedule_spark(e, full, win, t0, sc);
+    /* rusEFI getCurrentIgnitionMode: while spinning up (faster spin-up) individual coils run
+       as wasted spark, the phase being a guess; an odd cylinder count has no wasted spark */
+    schedule_spark(e, full && !(ce_trigrf_spinning_up(&e->trig) && !(n & 1)), win, t0, sc);
 
     /* knock windows, per cylinder (needs the engine cycle position: 720, or 360 on a two-stroke) */
     if (g->knock && full) {

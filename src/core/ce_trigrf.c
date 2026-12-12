@@ -152,6 +152,10 @@ int ce_trig_rusefi_tsk(ce_trig *t, int type, int on_cam, int total, int skipped,
     r->expect = 0;
     r->last_nx = 0;
     r->ok = 1;
+    /* instant rpm: a fresh state (the settings in r->ik stay) */
+    r->ir_ok = ce_irpm_usable(r->len);
+    ce_irpm_stop(&r->ir);
+    r->ir.tdc_set = 0;
     /* no cam inputs until ce_trigrf_cams says otherwise (and the live ticks) */
     ce_trigrf_cams(t, 0, 0);
     return 0;
@@ -227,6 +231,36 @@ void ce_trigrf_reset(ce_trig *t)
     ce_tcam_reset_phase(&r->cam);
     r->expect = 0;
     r->map_tdc = 0;
+    /* rusEFI: setStopSpinning and the instant rpm reset (OnTriggerSynchronizationLost) */
+    ce_irpm_stop(&r->ir);
+}
+
+void ce_trigrf_irpm_cfg(ce_trig *t, const ce_irpm_cfg *k)
+{
+    t->rf.ik = *k;
+}
+
+float ce_trigrf_instant_rpm(const ce_trig *t)
+{
+    return t->rf.ir_ok ? ce_irpm_rpm(&t->rf.ir) : 0.0f;
+}
+
+float ce_trigrf_instant_range(const ce_trig *t)
+{
+    return t->rf.ir_ok ? ce_irpm_range(&t->rf.ir) : 0.0f;
+}
+
+int ce_trigrf_spinning_up(const ce_trig *t)
+{
+    return t->rf.ir.up ? 1 : 0;
+}
+
+/* cefi's speed (rev_us) from an rpm: the nearest microsecond, 0 when the rpm is unknown */
+static p_u32 rev_from_rpm(float rpm)
+{
+    if (!(rpm > 0.0f))
+        return 0u;
+    return ce_f2u(60000000.0f / rpm + 0.5f);
 }
 
 /* Channel 1 when the crank shape does not use it: rusEFI's cam input 1
@@ -324,6 +358,7 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
 {
     ce_trigrf *r = &t->rf;
     p_u32 idx = 0u;
+    int was_sync, got;
     int k, sync;
 
     if (!r->ok)
@@ -354,10 +389,29 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
         r->cam.tdc = tdc_position(t);
         r->cam_off = t->offset;
     }
+    /* rusEFI: a decoder that has seen no edge for a second (or ever) calls
+       Engine::OnTriggerSynchronizationLost: setStopSpinning and resetInstantRpm */
+    if (!r->d.timer_started || now - r->d.last_event_time > r->d.ticks_per_s)
+        ce_irpm_stop(&r->ir);
+    was_sync = r->d.synced;
     /* rusEFI: decodeTriggerEvent and the phase part of handleShaftSignal (ce_tcam):
        the event's index in the 720 degree cycle, triggerIndexForListeners */
-    if (!ce_tcam_crank(&r->cam, (ch ? CE_EV_SECONDARY_FALL : CE_EV_PRIMARY_FALL) + (lv ? 1 : 0),
-                       now, &idx)) {
+    got = ce_tcam_crank(&r->cam, (ch ? CE_EV_SECONDARY_FALL : CE_EV_PRIMARY_FALL) + (lv ? 1 : 0),
+                        now, &idx);
+    if (r->ir_ok) {
+        int skip = 0;
+
+        /* rusEFI: onTriggerError (a synced decoder lost sync): the instant rpm is trash.
+           Too many teeth returns before OnTriggerStateProperState */
+        if (was_sync && !r->d.synced) {
+            ce_irpm_error(&r->ir);
+            skip = !(r->d.index < (p_u32)r->size);
+        }
+        /* rusEFI: Engine::OnTriggerStateProperState = setSpinningUp */
+        if (!skip)
+            ce_irpm_proper_state(&r->ir, &r->ik, &r->s, r->d.synced ? 1 : 0, now);
+    }
+    if (!got) {
         /* rusEFI: no position: expectedNextPhase = unexpected; a decoding error
            (onTriggerError) forgets the engine phase, in ce_tcam_crank */
         if (r->expect)
@@ -373,6 +427,22 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
         return CE_TRIG_NOTHING;           /* not reached: ce_tcam keeps idx < length */
     /* cefi: speed from the decoded events (see ce_trigrf.h) */
     ce_trig_ring(t, now, r->expect ? r->last_nx : 0);
+    /* rusEFI: syncEnginePhaseAndReport moved the event indices (instantRpm.offsetIndices) */
+    if (r->cam.index_offset != 0) {
+        if (r->ir_ok)
+            ce_irpm_offset(&r->ir, r->len, r->cam.index_offset);
+        r->cam.index_offset = 0;
+    }
+    /* rusEFI: rpmShaftPositionCallback: the instant rpm (the 90 degrees before this tooth)
+       is the engine's rpm while spinning up (isFasterEngineSpinUpEnabled) and with
+       alwaysInstantRpm; cefi's speed (rev_us) otherwise. Time is microseconds here */
+    if (r->ir_ok) {
+        float irpm = 0.0f;
+
+        if (ce_irpm_shaft(&r->ir, &r->ik, &r->s, &r->fa, idx, now, 1000000UL, 1.0f,
+                          ce_tw_engine_cycle(r->s.mode), &irpm))
+            t->rev_us = rev_from_rpm(irpm);
+    }
     r->last_nx = r->nx[k];
     r->expect = 1;
     t->t_tooth = now;

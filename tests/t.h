@@ -24,6 +24,7 @@ void test_tws(void);
 void test_tcam(void);
 void test_trigrf(void);
 void test_twostroke(void);
+void test_irpm(void);
 void test_trigio(void);
 void test_cfg(void);
 void test_fuel(void);

@@ -36,7 +36,10 @@
  *
  * Deviations from rusEFI (each also marked where it is in ce_trigrf.c):
  *   - speed: rev_us is measured over about 90 degrees of decoded events (ce_trig_ring,
- *     as cefi's other decoders), not rusEFI's once-per-cycle rpm and instant rpm;
+ *     as cefi's other decoders), not rusEFI's once-per-cycle rpm; rusEFI's instant rpm is
+ *     ce_irpm: it replaces rev_us while spinning up (isFasterEngineSpinUpEnabled) or with
+ *     alwaysInstantRpm, see ce_trigrf_irpm_cfg. The cycle rpm that takes over from the
+ *     spin-up at the next cycle start is not ported: cefi's rev_us does;
  *   - a stop of 0.5 s (ce_trig_timeout) drops sync, as cefi's other decoders; rusEFI's
  *     decoder drops it after 1 s without an edge, which ce_tdec still does too;
  *     ce_tcam's OnTriggerSynchronizationLost then runs at the next crank edge (the
@@ -125,6 +128,19 @@ int  ce_trigrf_vvt(const ce_trig *t, int input, p_u32 now, p_s32 *deg10);
    MAP in kPa, set by the engine before each crank edge. */
 void ce_trigrf_map(ce_trig *t, float instant_map_kpa);
 void ce_trigrf_reset(ce_trig *t);
+
+/* Instant rpm and faster engine spin-up (ce_irpm.h): the settings, live (rusEFI reads
+   them on every event). With both off (ce_irpm_defaults) the speed is cefi's own, as
+   before. With isFasterEngineSpinUpEnabled the first synchronized tooth after a stop
+   gives a speed at once (rev_us from the instant rpm over the last ~90 degrees, from
+   tooth times taken even before the sync), until the next cycle start; then cefi's own
+   speed. With alwaysInstantRpm rev_us is always the instant rpm. */
+void  ce_trigrf_irpm_cfg(ce_trig *t, const ce_irpm_cfg *k);
+/* getInstantRpm and getInstantRpmRange (0 when the shape has no instant rpm) */
+float ce_trigrf_instant_rpm(const ce_trig *t);
+float ce_trigrf_instant_range(const ce_trig *t);
+/* RpmCalculator::isSpinningUp (state SPINNING_UP) */
+int   ce_trigrf_spinning_up(const ce_trig *t);
 
 /* Whether the tune's rusEFI trigger can run: 0, or the reason. cylinders 0 skips the
    cylinder-count rule; cams (0 = none) are the cam inputs. Builds the shape in its own
