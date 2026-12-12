@@ -16,7 +16,9 @@
  * Settings: ce_thr_cfg and ce_mfi_cfg hold pointers to the tune tables in their stored
  * integer types (nothing is copied; the .c converts with rusEFI's scaled_channel factors),
  * rusEFI's defaults are in ce_thr_defaults / ce_mfi_defaults and point at const tables.
- * No tune field exists for them yet (see the porting report).
+ * No tune field exists for them yet (see the porting report). ce_mfi_cfg.use_timing_pid
+ * is NOT a new tune field: point it at the same useIdleTimingPidControl field that the idle
+ * library (ce_idlex) uses, or the high-pass filter and the timing gate can disagree.
  *
  * Connecting to the engine:
  *   - ce_thr: ce_thr_init(&m, &cfg); set m.max_flow / m.max_ctx to the speed-density
@@ -135,7 +137,7 @@ float ce_thr_pressure_ratio(float map, float inlet_pressure);
 typedef struct ce_mfi_cfg {
     p_u8 max_airmass;                /* idleMaximumAirmass, raw, 2 mg per count (0..510 mg) */
     p_u8 cylinders;                  /* cylindersCount */
-    p_bool use_timing_pid;           /* useIdleTimingPidControl (timing from the HPF only when set) */
+    p_bool use_timing_pid;           /* useIdleTimingPidControl: the SAME tune bit as ce_idlex */
     const p_u16 *flow_flow;          /* idleFlowEstimateFlow[8], raw, 0.01 kg/h per count */
     const p_u8 *flow_position;       /* idleFlowEstimatePosition[8], raw, 0.5 % per count */
     const p_s8 *timing_bins;         /* airmassToTimingBins[8], mg */

@@ -15,34 +15,47 @@
 
 /* ------------------------------------------------------------------ helpers */
 
-p_bool ce_newton(ce_newton_fn fx, ce_newton_fn dfx, const void *ctx, float x0, float delta_x,
-                 unsigned max_iter, float *out)
+/* outcomes of the solver: rusEFI's expected<float> has only "unexpected" (max iterations),
+ * but on a zero derivative it steps to inf or NaN and reports that as a converged value */
+#define NEWTON_OK 0
+#define NEWTON_MAXITER 1
+#define NEWTON_DIVERGED 2
+
+static int newton_status(ce_newton_fn fx, ce_newton_fn dfx, const void *ctx, float x0,
+                         float delta_x, unsigned max_iter, float *out)
 {
     float xcur, xnext, fv, d;
 
     xnext = x0;
     do {
         if (max_iter == 0u) {
-            return P_FALSE;
+            return NEWTON_MAXITER;
         }
         max_iter--;
         xcur = xnext;
         fv = fx(ctx, xcur);
         d = dfx(ctx, xcur);
         /* deviation: where the derivative is 0 (a flat part of the area table) rusEFI
-         * divides by zero and gets inf or NaN, and a NaN ends its loop as "converged"; a
-         * float division by zero is undefined behaviour here, so a zero or non-finite
-         * derivative or value is a failure (the callers then give value_or(0)) */
+         * divides by zero and gets inf or NaN as the "converged" value; a float division
+         * by zero is undefined behaviour here, so this is reported as its own outcome
+         * (NEWTON_DIVERGED) for the callers to treat as rusEFI treats a non-finite value */
         if (!ce_fisfinite(fv) || !ce_fisfinite(d) || ce_fabs(d) <= 0.0f) {
-            return P_FALSE;
+            return NEWTON_DIVERGED;
         }
         xnext = xcur - fv / d;
     } while (ce_fabs(xnext - xcur) > delta_x);
     if (!ce_fisfinite(xnext)) {
-        return P_FALSE;                      /* overflow of a huge step */
+        return NEWTON_DIVERGED;              /* overflow of a huge step */
     }
     *out = xnext;
-    return P_TRUE;
+    return NEWTON_OK;
+}
+
+p_bool ce_newton(ce_newton_fn fx, ce_newton_fn dfx, const void *ctx, float x0, float delta_x,
+                 unsigned max_iter, float *out)
+{
+    return newton_status(fx, dfx, ctx, x0, delta_x, max_iter, out) == NEWTON_OK ? P_TRUE
+                                                                                : P_FALSE;
 }
 
 float ce_tan_taylor(float x)
@@ -85,18 +98,18 @@ static float bq_norm(float k, float q)
     return 1.0f / (1.0f + k / q + k * k);
 }
 
-static p_bool bq_check(float fs, float f)
+static p_bool bq_check(float fs, float f, float q)
 {
-    /* deviation: fs > 0 and f > 0 are also required (rusEFI accepts 0 and 0, then
-     * divides 0 by 0) */
-    return fs > 0.0f && f > 0.0f && fs >= 2.5f * f && fs <= 1000.0f * f;
+    /* deviation: fs > 0, f > 0 and q > 0 are also required (rusEFI accepts 0 and 0, then
+     * divides 0 by 0, and divides by q = 0 in k / q) */
+    return fs > 0.0f && f > 0.0f && q > 0.0f && fs >= 2.5f * f && fs <= 1000.0f * f;
 }
 
 p_bool ce_bq_bandpass(ce_bq *b, float fs, float center, float q)
 {
     float k, norm;
 
-    if (!bq_check(fs, center)) {
+    if (!bq_check(fs, center, q)) {
         return P_FALSE;
     }
     k = bq_k(fs, center);
@@ -113,7 +126,7 @@ p_bool ce_bq_lowpass(ce_bq *b, float fs, float cutoff, float q)
 {
     float k, norm;
 
-    if (!bq_check(fs, cutoff)) {
+    if (!bq_check(fs, cutoff, q)) {
         return P_FALSE;
     }
     k = bq_k(fs, cutoff);
@@ -131,7 +144,7 @@ p_bool ce_bq_highpass(ce_bq *b, float fs, float cutoff, float q)
 {
     float k, norm;
 
-    if (!bq_check(fs, cutoff)) {
+    if (!bq_check(fs, cutoff, q)) {
         return P_FALSE;
     }
     k = bq_k(fs, cutoff);
@@ -213,18 +226,51 @@ void ce_thr_defaults(ce_thr_cfg *c)
     c->area_values = area_values_default;
 }
 
+/* rusEFI's interpolate2d over scaled_channel bins (priv::getBin): the input is scaled into
+ * raw units (value * (mul / div)) and searched in the raw integer bins, only the two values
+ * used are converted to float; no float copy of the table */
+static void raw_bin(float value, const p_u16 *bins, int n, int *idx, float *frac)
+{
+    int i;
+    float low, high;
+
+    if (ce_fisnan(value) || value <= (float)bins[0]) {
+        *idx = 0;
+        *frac = 0.0f;
+        return;
+    }
+    if (value >= (float)bins[n - 1]) {
+        *idx = n - 2;
+        *frac = 1.0f;
+        return;
+    }
+    for (i = 0; i < n - 1; i++) {
+        if ((float)bins[i + 1] > value) {
+            break;
+        }
+    }
+    low = (float)bins[i];
+    high = (float)bins[i + 1];
+    *idx = i;
+    *frac = (value - low) / (high - low);
+}
+
+static float lin(float low, float high, float frac)
+{
+    return high * frac + low * (1.0f - frac);
+}
+
 float ce_thr_area_table(const void *ctx, float tps)
 {
     const ce_thr_cfg *c = (const ce_thr_cfg *)ctx;
-    float b[CE_THR_EST_SIZE], v[CE_THR_EST_SIZE];
-    int i;
+    int idx;
+    float frac;
 
-    /* scaled_channel<uint16_t, 10, 1>: raw * (1 / 10) */
-    for (i = 0; i < CE_THR_EST_SIZE; i++) {
-        b[i] = (float)c->area_bins[i] * (1.0f / 10.0f);
-        v[i] = (float)c->area_values[i] * (1.0f / 10.0f);
-    }
-    return ce_etb_interp2d(tps, b, v, CE_THR_EST_SIZE);
+    /* scaled_channel<uint16_t, 10, 1> bins and values: raw * (1 / 10); tps * 10 is rusEFI's
+     * scaling of the input */
+    raw_bin(tps * 10.0f, c->area_bins, CE_THR_EST_SIZE, &idx, &frac);
+    return lin((float)c->area_values[idx] * (1.0f / 10.0f),
+               (float)c->area_values[idx + 1] * (1.0f / 10.0f), frac);
 }
 
 void ce_thr_init(ce_thr *m, const ce_thr_cfg *cfg)
@@ -275,13 +321,16 @@ static float inv_dfx(const void *ctx, float x)
     return (inv_fx(ctx, x + 0.1f) - inv_fx(ctx, x - 0.1f)) / 0.2f;
 }
 
-float ce_thr_position_for_flow(const ce_thr *m, float flow, float pressure_ratio, float p_up,
-                               float iat)
+/* *diverged is set where the solver met a zero or non-finite derivative (rusEFI then
+ * returns inf or NaN, see newton_status) */
+static float position_for_flow(const ce_thr *m, float flow, float pressure_ratio, float p_up,
+                               float iat, p_bool *diverged)
 {
     float wide_open = ce_thr_part_flow(m, 100.0f, pressure_ratio, p_up, iat);
     inv s;
-    float r;
+    float r = 0.0f;
 
+    *diverged = P_FALSE;
     /* more than the throttle can flow: fully open (the solver could diverge) */
     if (flow > wide_open) {
         return 100.0f;
@@ -289,10 +338,24 @@ float ce_thr_position_for_flow(const ce_thr *m, float flow, float pressure_ratio
     s.model = m;
     s.flow_correction = flow_corrections(pressure_ratio, p_up, iat);
     s.target = flow;
-    if (!ce_newton(inv_fx, inv_dfx, &s, 50.0f, 0.1f, 20u, &r)) {
-        return 0.0f;                         /* value_or(0) */
+    switch (newton_status(inv_fx, inv_dfx, &s, 50.0f, 0.1f, 20u, &r)) {
+    case NEWTON_OK:
+        return r;
+    case NEWTON_DIVERGED:
+        *diverged = P_TRUE;
+        return 0.0f;
+    default:
+        return 0.0f;                         /* max iterations: value_or(0) as rusEFI */
     }
-    return r;
+}
+
+/* where the solver diverged this gives 0 (rusEFI: NaN or inf; ce_thr_estimate handles that) */
+float ce_thr_position_for_flow(const ce_thr *m, float flow, float pressure_ratio, float p_up,
+                               float iat)
+{
+    p_bool diverged;
+
+    return position_for_flow(m, flow, pressure_ratio, p_up, iat, &diverged);
 }
 
 float ce_thr_estimate(ce_thr *m, float tip, float tps, float map, float iat)
@@ -300,7 +363,7 @@ float ce_thr_estimate(ce_thr *m, float tip, float tps, float map, float iat)
     /* the flow the engine would pull at 0.95 PR */
     const float crossover_pr = 0.95f;
     float p95_flow, angle95;
-    p_bool use_wot;
+    p_bool use_wot, diverged;
 
     /* deviation: a reading of 0 kPa or less is not a usable inlet pressure (rusEFI would
      * divide by it): no flow, the model is off */
@@ -310,10 +373,19 @@ float ce_thr_estimate(ce_thr *m, float tip, float tps, float map, float iat)
         return 0.0f;
     }
     p95_flow = max_engine_flow(m, tip * crossover_pr);
-    angle95 = ce_thr_position_for_flow(m, p95_flow, crossover_pr, tip, iat);
+    angle95 = position_for_flow(m, p95_flow, crossover_pr, tip, iat, &diverged);
 
+    if (diverged) {
+        /* deviation: rusEFI gets NaN or +-inf as the crossover angle here, and then
+         * "tps > NaN" (or > +inf) is false: the part throttle model is used. The angle is
+         * reported as 100 (no WOT region) instead of a non-finite value. (With -inf, which
+         * rusEFI gets for a zero flow at tps 100 only, it would pick WOT; not copied.) */
+        angle95 = 100.0f;
+        use_wot = P_FALSE;
+    } else {
+        use_wot = tps > angle95;
+    }
     m->crossover_angle = angle95;
-    use_wot = tps > angle95;
     m->use_wot_model = use_wot;
 
     if (use_wot) {
@@ -405,8 +477,6 @@ float ce_mfi_position(ce_mfi *m, float iac, p_bool idling, float rpm)
 {
     const ce_mfi_cfg *c = m->cfg;
     float total, timing_air, idle_air, kg_per_h;
-    float xb[CE_MFI_SIZE], yb[CE_MFI_SIZE];
-    int i;
 
     /* idleMaximumAirmass: scaled_channel<uint8_t, 1, 2> = raw * (2 / 1) mg */
     total = 0.01f * iac * ((float)c->max_airmass * 2.0f);
@@ -417,23 +487,44 @@ float ce_mfi_position(ce_mfi *m, float iac, p_bool idling, float rpm)
     timing_air = (c->use_timing_pid && idling) ? ce_bq_filter(&m->hpf, total) : 0.0f;
 
     /* airmass delta -> timing */
-    for (i = 0; i < CE_MFI_SIZE; i++) {
-        xb[i] = (float)c->timing_bins[i];
-        yb[i] = (float)c->timing_values[i];
+    {
+        int idx;
+        float frac;
+
+        /* int8 bins and values, searched in place (no float copy of the tables) */
+        if (ce_fisnan(timing_air) || timing_air <= (float)c->timing_bins[0]) {
+            idx = 0;
+            frac = 0.0f;
+        } else if (timing_air >= (float)c->timing_bins[CE_MFI_SIZE - 1]) {
+            idx = CE_MFI_SIZE - 2;
+            frac = 1.0f;
+        } else {
+            for (idx = 0; idx < CE_MFI_SIZE - 2; idx++) {
+                if ((float)c->timing_bins[idx + 1] > timing_air) {
+                    break;
+                }
+            }
+            frac = (timing_air - (float)c->timing_bins[idx]) /
+                   ((float)c->timing_bins[idx + 1] - (float)c->timing_bins[idx]);
+        }
+        m->timing = lin((float)c->timing_values[idx], (float)c->timing_values[idx + 1], frac);
     }
-    m->timing = ce_etb_interp2d(timing_air, xb, yb, CE_MFI_SIZE);
 
     /* the residual low frequency content goes through airflow */
     idle_air = total - timing_air;
     kg_per_h = 3.6f * 0.001f * idle_air * rpm / 60.0f * (float)c->cylinders / 2.0f;
     m->target_flow = kg_per_h;
 
-    /* desired flow -> idle valve position; scaled_channel<uint16_t, 100, 1> and <uint8_t, 2, 1> */
-    for (i = 0; i < CE_MFI_SIZE; i++) {
-        xb[i] = (float)c->flow_flow[i] * (1.0f / 100.0f);
-        yb[i] = (float)c->flow_position[i] * (1.0f / 2.0f);
+    /* desired flow -> idle valve position; scaled_channel<uint16_t, 100, 1> bins (input
+     * scaled by 100, raw search as rusEFI) and <uint8_t, 2, 1> values (raw * 1/2) */
+    {
+        int idx;
+        float frac;
+
+        raw_bin(kg_per_h * 100.0f, c->flow_flow, CE_MFI_SIZE, &idx, &frac);
+        return lin((float)c->flow_position[idx] * (1.0f / 2.0f),
+                   (float)c->flow_position[idx + 1] * (1.0f / 2.0f), frac);
     }
-    return ce_etb_interp2d(kg_per_h, xb, yb, CE_MFI_SIZE);
 }
 
 float ce_mfi_timing(const ce_mfi *m)

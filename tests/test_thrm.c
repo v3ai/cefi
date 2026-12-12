@@ -1,12 +1,13 @@
 /* test_thrm.c - throttle airflow model, biquad and modeled-flow idle (ce_thrm).
  * Translated from rusEFI unit_tests/tests/test_throttle_model.cpp and
  * unit_tests/tests/util/test_biquad.cpp at 4185dc5, (C) rusEFI contributors, GPL v3.
- * The tests keep rusEFI's numbers (the rusEFI binary was run first: all 10 pass). rusEFI
- * has no unit test for modeledFlowIdle: its numbers here come from the scratch program
- * mfi.cpp, which copies idle_thread.cpp lines 506-530, biquad.cpp and tanf_taylor
- * (interpolate2d reimplemented, no libm function used), listed in the comments. The
- * bandpass coefficients come from a double precision evaluation of biquad.cpp's formulas.
- * The divide-by-zero cases are cefi additions (rusEFI gives inf/NaN there). */
+ * The tests keep rusEFI's numbers (the rusEFI binary was run first: all 11 pass: util.biQuad,
+ * 5 Biquad, 5 ThrottleModel). rusEFI has no unit test for modeledFlowIdle: its numbers here
+ * come from the scratch program rev2/ref.cpp, which compiles rusEFI's real interpolation.h,
+ * scaled_channel.h, biquad.cpp and rusefi_math.cpp (tanf_taylor) around a copy of
+ * idle_thread.cpp lines 506-530, so the scaled_channel interpolation and the bandpass
+ * coefficients are rusEFI's own. The divide-by-zero cases are cefi additions (rusEFI gives
+ * inf/NaN there); flat_start_table has numbers from the same program, rusEFI's model. */
 #include <string.h>
 #include "t.h"
 #include "ce_thrm.h"
@@ -316,7 +317,7 @@ static void biquad(void)
 
 /* ---------------------------------------------------------------- modeled-flow idle */
 
-typedef struct mstep { float iac; p_bool idling; float rpm; p_bool pid; float tgt, air, timing, pos; } mstep;
+typedef struct mstep { float iac; p_bool idling; float rpm; p_bool pid; float tgt, air, timing, pos, flow; } mstep;
 
 static void modeled_idle(void)
 {
@@ -325,17 +326,17 @@ static void modeled_idle(void)
     static const p_s8 tb[CE_MFI_SIZE] = { -100, -50, -20, 0, 20, 50, 80, 100 };
     static const p_s8 tv[CE_MFI_SIZE] = { -10, -5, -2, 0, 2, 5, 8, 10 };
     /* reference program output: iac, idling, rpm, timing pid -> idleTargetAirmass,
-     * high-passed airmass, timing, valve position */
+     * high-passed airmass, timing, valve position, target flow (kg/h) */
     static const mstep seq[9] = {
-        { 20, 0, 800, 1, 79, 0.0f, 0.0f, 7.67999983f },
-        { 40, 1, 900, 1, 159, 121.36013f, 10.0f, 4.17310476f },
-        { 40, 1, 900, 1, 159, 58.1250534f, 5.81250525f, 11.0024929f },
-        { 50, 1, 900, 1, 200, 48.9421463f, 4.89421463f, 16.3142509f },
-        { 50, 1, 1200, 1, 200, 9.78007507f, 0.978007495f, 23.6958351f },
-        { 30, 1, 700, 1, 119, -73.381546f, -7.33815479f, 16.2440491f },
-        { 30, 1, 700, 0, 119, 0.0f, 0.0f, 10.0799999f },
-        { 100, 1, 6000, 1, 400, 159.104446f, 10.0f, 100.0f },
-        { 0, 1, 700, 1, 0, -239.742706f, -10.0f, 20.0691948f }
+        { 20, 0, 800, 1, 79, 0.0f, 0.0f, 7.68000031f, 7.67999983f },
+        { 40, 1, 900, 1, 159, 121.36013f, 10.0f, 4.17310476f, 4.17310476f },
+        { 40, 1, 900, 1, 159, 58.1250534f, 5.81250525f, 11.0024929f, 11.0024929f },
+        { 50, 1, 900, 1, 200, 48.9421463f, 4.89421463f, 16.314249f, 16.3142509f },
+        { 50, 1, 1200, 1, 200, 9.78007507f, 0.978007495f, 23.6958351f, 27.3916702f },
+        { 30, 1, 700, 1, 119, -73.381546f, -7.33815479f, 16.2440491f, 16.2440491f },
+        { 30, 1, 700, 0, 119, 0.0f, 0.0f, 10.0799999f, 10.0799999f },
+        { 100, 1, 6000, 1, 400, 159.104446f, 10.0f, 100.0f, 173.444809f },
+        { 0, 1, 700, 1, 0, -239.742706f, -10.0f, 20.0691929f, 20.1383877f }
     };
     ce_mfi_cfg c;
     ce_mfi m;
@@ -365,10 +366,9 @@ static void modeled_idle(void)
         FN(ce_mfi_timing(&m), seq[i].timing, 1e-3f);
         FN(pos, seq[i].pos, 1e-3f);
         if (seq[i].pid && seq[i].idling) {
-            /* total airmass minus the high-passed part is what flows */
-            FN(m.target_flow, 3.6f * 0.001f * (0.01f * seq[i].iac * 400.0f - seq[i].air)
-                              * seq[i].rpm / 60.0f * 4.0f / 2.0f, 1e-2f);
         }
+        /* kgPerH printed by the rusEFI reference program (rev2/ref.cpp) */
+        FN(m.target_flow, seq[i].flow, 1e-4f * (seq[i].flow < 1.0f ? 1.0f : seq[i].flow));
     }
 }
 
@@ -399,6 +399,30 @@ static float flat_area(const void *ctx, float tps)
     return 100.0f * (tps < 70.0f ? 0.0f : (tps < 80.0f ? tps - 70.0f : 10.0f));
 }
 
+/* a table that is flat at the closed end: the crossover solve diverges (derivative 0); rusEFI
+ * then compares tps > NaN, which is false, and uses the part throttle model. Numbers from
+ * a program with rusEFI's real throttle_model code, interpolation.h, scaled_channel.h */
+static void flat_start_table(void)
+{
+    static const p_u16 bins[12] = { 0, 20, 50, 100, 150, 200, 300, 400, 500, 600, 800, 1000 };
+    static const p_u16 vals[12] = { 0, 0, 50, 300, 800, 1400, 2700, 4000, 5000, 6000, 6000,
+                                    6000 };
+    static float k75 = 7.5f;
+    ce_thr_cfg cfg;
+    ce_thr m;
+
+    cfg.area_bins = bins;
+    cfg.area_values = vals;
+    ce_thr_init(&m, &cfg);
+    m.max_flow = mock_flow;
+    m.max_ctx = &k75;
+    FN(ce_thr_estimate(&m, 60.0f, 2.5f, 27.0f, -30.0f), 0.523018f, 1e-4f);
+    CHECK(!m.use_wot_model);
+    CHECK(ce_fisfinite(m.crossover_angle));
+    FN(ce_thr_estimate(&m, 60.0f, 5.0f, 27.0f, -30.0f), 3.13811f, 1e-4f);
+    CHECK(!m.use_wot_model);
+}
+
 static void zero_division(void)
 {
     ce_thr m;
@@ -416,16 +440,21 @@ static void zero_division(void)
     mock(&m, &K500);
     m.max_ctx = 0;
     m.max_flow = 0;
-    FN(ce_thr_estimate(&m, 100.0f, 10.0f, 45.0f, 20.0f), 0.0f, 1e-6f);
+    /* rusEFI: the crossover solve ends on a zero derivative (NaN/-inf; with -inf it would
+     * pick WOT and give NaN, not copied); cefi: part throttle flow, crossover 100. The
+     * flow 10.1934881 is rusEFI's partThrottleFlow(10, 0.45, 100, 20) from the reference
+     * program (scratch zz.cpp) */
+    FN(ce_thr_estimate(&m, 100.0f, 10.0f, 45.0f, 20.0f), 10.1934881f, 1e-4f);
     CHECK(ce_fisfinite(m.crossover_angle));
-    FN(m.crossover_angle, 0.0f, 1e-6f);
+    FN(m.crossover_angle, 100.0f, 1e-6f);
+    CHECK(!m.use_wot_model);
     {
         float k0 = 0.0f;
 
         mock(&m, &k0);
         CHECK(ce_fisfinite(ce_thr_estimate(&m, 100.0f, 0.0f, 45.0f, 20.0f)));
-        CHECK(ce_fisfinite(ce_thr_estimate(&m, 100.0f, 50.0f, 45.0f, 20.0f)));
-        FN(m.crossover_angle, 0.0f, 1e-6f);
+        FN(ce_thr_estimate(&m, 100.0f, 50.0f, 45.0f, 20.0f), 296.754333f, 1e-3f);
+        FN(m.crossover_angle, 100.0f, 1e-6f);
     }
 
     /* flat start (the solver starts at 50 %, derivative 0): 0 and not NaN */
@@ -448,19 +477,24 @@ static void zero_division(void)
     ce_bq_init(&bq);
     CHECK(!ce_bq_lowpass(&bq, 0.0f, 0.0f, 0.54f));
     CHECK(!ce_bq_bandpass(&bq, 0.0f, 0.0f, 3.0f));
+    /* q <= 0 would divide by zero (k / q): rejected */
+    CHECK(!ce_bq_bandpass(&bq, 1000.0f, 10.0f, 0.0f));
+    CHECK(!ce_bq_lowpass(&bq, 1000.0f, 10.0f, -1.0f));
+    CHECK(!ce_bq_highpass(&bq, 1000.0f, 10.0f, 0.0f));
     FN(bq.a0, 1.0f, 1e-9f);
     /* bandpass(1000, 10, 3), double precision evaluation of biquad.cpp */
     CHECK(ce_bq_bandpass(&bq, 1000.0f, 10.0f, 3.0f));
     FN(bq.a0, 0.0103567028f, 1e-6f);
     FN(bq.a1, 0.0f, 1e-9f);
     FN(bq.a2, -0.0103567028f, 1e-6f);
-    FN(bq.b1, -1.97538092f, 1e-5f);
-    FN(bq.b2, 0.979286594f, 1e-5f);
+    FN(bq.b1, -1.97538102f, 1e-5f);
+    FN(bq.b2, 0.979286611f, 1e-5f);
 }
 
 void test_thrm(void)
 {
     zero_division();
+    flat_start_table();
     part_throttle();
     inverse_low_pr();
     inverse_high_pr();
