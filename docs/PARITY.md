@@ -349,33 +349,33 @@ One row per `engine_type_e` value (controllers/algo/engine_type_e.h, 106 values)
 | # | Feature | rusEFI source (lines) | cefi | Note |
 |---|---|---|---|---|
 | 1 | Main advance table, ignition load axis, minimumIgnitionTiming clamp | `controllers/algo/ignition/ignition_state.cpp` (443)<br>`controllers/algo/ignition/ignition_state.h` (21)<br>`controllers/algo/advance_map.h` (21)<br>`controllers/algo/ignition/ignition_state.txt` (34) | Done | ign 16x16 |
-| 2 | Ignition blends (ignBlends) and second ignition table (pin or blend) | `controllers/algo/ignition/ignition_state.cpp` (443)<br>`controllers/second_tables.cpp` (88) | Missing |  |
-| 3 | IAT timing correction (2-D, load x IAT) | `controllers/algo/ignition/ignition_state.cpp` (443) | Partial | cefi 8-point curve vs IAT |
-| 4 | CLT timing correction (2-D, load x CLT) | `controllers/algo/ignition/ignition_state.cpp` (443) | Partial | cefi 8-point curve vs CLT |
-| 5 | Separate idle advance table with TPS blend to running | `controllers/algo/ignition/ignition_state.cpp` (443) | Missing | cefi has idle timing control (proportional), not an idle table |
-| 6 | Idle timing control (getIdleTimingAdjustment, PID) | `controllers/actuators/idle_thread.cpp` (592) | Partial | cefi proportional + clamp |
-| 7 | Cranking advance (fixed or table) and cranking->running taper | `controllers/algo/ignition/ignition_state.cpp` (443) | Partial | cefi fixed crank_advance |
+| 2 | Ignition blends (ignBlends) and second ignition table (pin or blend) | `controllers/algo/ignition/ignition_state.cpp` (443)<br>`controllers/second_tables.cpp` (88) | Library (not wired) | step 7: ce_igx / ce_blend: the second table (page 4) and the four ignBlends (blend area) are read in place |
+| 3 | IAT timing correction (2-D, load x IAT) | `controllers/algo/ignition/ignition_state.cpp` (443) | Library (not wired) | cefi 8-point curve vs IAT; step 7: ce_igx: ignitionIatCorrTable on the tune (rusEFI's default, non-zero) |
+| 4 | CLT timing correction (2-D, load x CLT) | `controllers/algo/ignition/ignition_state.cpp` (443) | Library (not wired) | cefi 8-point curve vs CLT; step 7: ce_igx: ignitionCltCorrTable on the tune |
+| 5 | Separate idle advance table with TPS blend to running | `controllers/algo/ignition/ignition_state.cpp` (443) | Library (not wired) | cefi has idle timing control (proportional), not an idle table; step 7: ce_igx: useSeparateAdvanceForIdle, idleAdvance (ign area) |
+| 6 | Idle timing control (getIdleTimingAdjustment, PID) | `controllers/actuators/idle_thread.cpp` (592) | Library (not wired) | cefi proportional + clamp; step 7: ce_ix timing PID (idleTimingPid, soft entry) |
+| 7 | Cranking advance (fixed or table) and cranking->running taper | `controllers/algo/ignition/ignition_state.cpp` (443) | Library (not wired) | cefi fixed crank_advance; step 7: ce_igx: crankingAdvance table, or the cranking angle to the running one (page 1 crank_advance, crank_rpm) |
 | 8 | Fixed timing mode (timing light) | `controllers/algo/ignition/ignition_state.cpp` (443) | Done | timing_mode |
-| 9 | Per-cylinder timing trim tables | `controllers/algo/ignition/ignition_state.cpp` (443) | Partial | cefi one value per cylinder |
-| 10 | Dwell vs rpm table + battery-voltage multiplier curve, cranking dwell | `controllers/algo/ignition/ignition_state.cpp` (443) | Partial | cefi dwell vs battery (8 pts), crank_dwell, max_dwell; no rpm axis |
-| 11 | Multispark | `controllers/algo/ignition/ignition_state.cpp` (443)<br>`controllers/engine_cycle/spark_logic.cpp` (741) | Missing | getMultiSparkCount, overFireSparkAndPrepareNextSchedule |
+| 9 | Per-cylinder timing trim tables | `controllers/algo/ignition/ignition_state.cpp` (443) | Library (not wired) | cefi one value per cylinder; step 7: ce_igx: ignTrims1..12 on the tune |
+| 10 | Dwell vs rpm table + battery-voltage multiplier curve, cranking dwell | `controllers/algo/ignition/ignition_state.cpp` (443) | Library (not wired) | cefi dwell vs battery (8 pts), crank_dwell, max_dwell; no rpm axis; step 7: ce_igx: sparkDwell*, dwellVoltageCorr*, duty mode (cranking dwell is page 1 crank_dwell) |
+| 11 | Multispark | `controllers/algo/ignition/ignition_state.cpp` (443)<br>`controllers/engine_cycle/spark_logic.cpp` (741) | Library (not wired) | getMultiSparkCount, overFireSparkAndPrepareNextSchedule; step 7: ce_igx: multispark on the tune (multisparkMaxExtraSparkCount is 1..5) |
 | 12 | Spark scheduling: dwell start, fire, overdwell guard, coil duty | `controllers/engine_cycle/spark_logic.cpp` (741)<br>`controllers/engine_cycle/spark_logic.h` (17) | Done | ce_engine.c coil scheduling |
 | 13 | Ignition modes: one coil, individual (COP), wasted spark, two coils | `controllers/engine_cycle/spark_logic.cpp` (741) | Partial | cefi single/COP/wasted; no IM_TWO_COILS |
-| 14 | Trailing spark (rotary, trailingCoilPins) | `controllers/engine_cycle/spark_logic.cpp` (741) | Missing |  |
-| 15 | Spark hardware latency correction | `controllers/algo/ignition/ignition_state.cpp` (443) | Missing |  |
+| 14 | Trailing spark (rotary, trailingCoilPins) | `controllers/engine_cycle/spark_logic.cpp` (741) | Library (not wired) | step 7: ce_igx: trailingSpark* on the tune |
+| 15 | Spark hardware latency correction | `controllers/algo/ignition/ignition_state.cpp` (443) | Library (not wired) | step 7: ce_igx: sparkHardwareLatencyCorrection on the tune |
 | 16 | Per-cylinder angle offsets for odd-fire engines (timing_offset_cylinder) | `integration/rusefi_config.txt` (2988)<br>`controllers/algo/engine_cylinder.cpp` (64) | Missing | cefi spaces TDCs evenly; ROADMAP lists odd-fire |
 | 17 | Firing orders (37 in firing_order_e) | `controllers/math/firing_order.cpp` (294)<br>`controllers/algo/firing_order.h` (95) | Done | cefi firing_order[12] array: any order |
 | 18 | Soft rev limit: timing retard and fuel added | `controllers/limp_manager.cpp` (437) | Partial | cefi soft_window/soft_retard; no fuel added |
-| 19 | Launch / nitrous / torque-reduction / antilag / traction timing changes | `controllers/algo/ignition/ignition_state.cpp` (443) | Partial | cefi launch timing and nitrous retard only |
+| 19 | Launch / nitrous / torque-reduction / antilag / traction timing changes | `controllers/algo/ignition/ignition_state.cpp` (443) | Library (not wired) | cefi launch timing and nitrous retard only; step 7: ce_igx: launch retard, flat-shift retard, nitrous retard, antilag and traction control tables on the tune (the controllers themselves are not ported) |
 | 20 | Flex-fuel timing | `controllers/algo/ignition/ignition_state.cpp` (443) | Done | flex_adv curve |
-| 21 | Rotational idle (skip-fire idle) | `controllers/engine_cycle/rotational_idle.cpp` (120)<br>`controllers/engine_cycle/rotational_idle.h` (21)<br>`controllers/engine_cycle/rotational_idle.txt` (20) | Missing |  |
+| 21 | Rotational idle (skip-fire idle) | `controllers/engine_cycle/rotational_idle.cpp` (120)<br>`controllers/engine_cycle/rotational_idle.h` (21)<br>`controllers/engine_cycle/rotational_idle.txt` (20) | Library (not wired) | step 7: ce_igx: rotationalIdleController_* on the tune |
 | 22 | Ignition-on detection / ignition controller | `controllers/ignition_controller.cpp` (55)<br>`controllers/ignition_controller.h` (29) | Done | VIGN key sense |
 
 ## Idle
 
 | # | Feature | rusEFI source (lines) | cefi | Note |
 |---|---|---|---|---|
-| 1 | Idle controller: phases, open loop vs CLT, closed-loop PID, cranking position + taper | `controllers/actuators/idle_thread.cpp` (592)<br>`controllers/actuators/idle_thread.h` (157)<br>`controllers/actuators/idle_state.txt` (52) | Partial | cefi has these (ce_aux.c); missing: rpm-dependent open loop, iacByTpsTaper, Lua adders |
+| 1 | Idle controller: phases, open loop vs CLT, closed-loop PID, cranking position + taper | `controllers/actuators/idle_thread.cpp` (592)<br>`controllers/actuators/idle_thread.h` (157)<br>`controllers/actuators/idle_state.txt` (52) | Library (not wired) | cefi has these (ce_aux.c); missing: rpm-dependent open loop, iacByTpsTaper, Lua adders; step 7: ce_ix on the tune (idle area, rusEFI's fields: phases, open loop, closed-loop PID industrial or CIC, timing PID) |
 | 2 | Idle target rpm vs CLT, A/C and fan bumps | `controllers/actuators/idle_thread.cpp` (592) | Done | idle_target curve, idle_ac_add/fan_add/ac_rpm |
 | 3 | Coasting / dashpot position | `controllers/actuators/idle_thread.cpp` (592) | Done | coast curve vs rpm |
 | 4 | Long-term idle trim (LTIT) | `controllers/math/closed_loop_idle.cpp` (297)<br>`controllers/math/closed_loop_idle.h` (48)<br>`controllers/math/closed_loop_idle.txt` (6) | Missing |  |
@@ -389,19 +389,19 @@ One row per `engine_type_e` value (controllers/algo/engine_type_e.h, 106 values)
 
 | # | Feature | rusEFI source (lines) | cefi | Note |
 |---|---|---|---|---|
-| 1 | VVT closed loop per cam (up to 4: intake/exhaust x 2 banks), target tables 1/2, offsets, activation delay, min CLT/rpm, invert | `controllers/actuators/vvt.cpp` (282)<br>`controllers/actuators/vvt.h` (85)<br>`controllers/actuators/vvt.txt` (7) | Partial | cefi one cam (NB2 OCV) PID, one 8x8 target; for rusEFI triggers ce_aux reads the position from ce_tcam (cam 1, offset vvt_cam_off1) |
-| 2 | Advanced VVT mode (duty and P-factor vs oil pressure / distance) | `controllers/actuators/vvt_advanced_engineConfiguration.txt` (10)<br>`controllers/actuators/vvt_advanced_tables.txt` (10) | Missing |  |
+| 1 | VVT closed loop per cam (up to 4: intake/exhaust x 2 banks), target tables 1/2, offsets, activation delay, min CLT/rpm, invert | `controllers/actuators/vvt.cpp` (282)<br>`controllers/actuators/vvt.h` (85)<br>`controllers/actuators/vvt.txt` (7) | Library (not wired) | cefi one cam (NB2 OCV) PID, one 8x8 target; for rusEFI triggers ce_aux reads the position from ce_tcam (cam 1, offset vvt_cam_off1); step 7: ce_vx on the tune (auxPid1/2, vvtTable1/2) |
+| 2 | Advanced VVT mode (duty and P-factor vs oil pressure / distance) | `controllers/actuators/vvt_advanced_engineConfiguration.txt` (10)<br>`controllers/actuators/vvt_advanced_tables.txt` (10) | Library (not wired) | step 7: ce_vx advanced mode on the tune |
 | 3 | VVT cam position decoders | `controllers/trigger/trigger_central.cpp` (1456) | Partial | every rusEFI cam type except MAP V-twin and custom (ce_tcam.c); one cam input with a pin; see Trigger infrastructure |
-| 4 | VVL (VTEC-style two-step) controller | `controllers/modules/vvl_controller` (148) | Missing |  |
+| 4 | VVL (VTEC-style two-step) controller | `controllers/modules/vvl_controller` (148) | Library (not wired) | step 7: ce_vl on the tune |
 | 5 | Harley automatic compression release (ACR) | `controllers/actuators/harley_acr.cpp` (116)<br>`controllers/actuators/harley_acr.h` (12) | Missing |  |
 
 ## Boost
 
 | # | Feature | rusEFI source (lines) | cefi | Note |
 |---|---|---|---|---|
-| 1 | Boost control: open-loop table, closed-loop target + PID, min MAP/rpm/TPS, safe duty | `controllers/actuators/boost_control.cpp` (395)<br>`controllers/actuators/boost_control.h` (75)<br>`controllers/actuators/boost_control.txt` (28)<br>`controllers/actuators/boost_control_config.txt` (11)<br>`controllers/actuators/boost_control_engineConfiguration.txt` (6) | Partial | cefi open/closed loop 8x8 tables + PID |
-| 2 | Boost blends (2 open-loop, 2 closed-loop) | `controllers/actuators/boost_control.cpp` (395) | Missing |  |
-| 3 | CLT/IAT boost corrections and adders, gear-based open-loop adder | `controllers/actuators/boost_control.cpp` (395)<br>`controllers/actuators/boost_control.curves.ini` (31) | Missing |  |
+| 1 | Boost control: open-loop table, closed-loop target + PID, min MAP/rpm/TPS, safe duty | `controllers/actuators/boost_control.cpp` (395)<br>`controllers/actuators/boost_control.h` (75)<br>`controllers/actuators/boost_control.txt` (28)<br>`controllers/actuators/boost_control_config.txt` (11)<br>`controllers/actuators/boost_control_engineConfiguration.txt` (6) | Library (not wired) | cefi open/closed loop 8x8 tables + PID; step 7: ce_bx on the tune (boost area, boostPid) |
+| 2 | Boost blends (2 open-loop, 2 closed-loop) | `controllers/actuators/boost_control.cpp` (395) | Library (not wired) | step 7: ce_bx with ce_blend: the four boost blends of the blend area |
+| 3 | CLT/IAT boost corrections and adders, gear-based open-loop adder | `controllers/actuators/boost_control.cpp` (395)<br>`controllers/actuators/boost_control.curves.ini` (31) | Library (not wired) | step 7: ce_bx: clt/iat boost curves and gearBasedOpenLoopBoostAdder on the tune |
 | 4 | Electronic wastegate (DC motor + position sensor, etbWastegatePid) | `controllers/actuators/electronic_throttle.cpp` (1179) | Missing | needs the DC-motor/ETB layer |
 | 5 | Overboost cut with hysteresis | `controllers/limp_manager.cpp` (437) | Done | boost_cut (no hysteresis setting) |
 

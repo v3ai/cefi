@@ -708,7 +708,7 @@ const char *ce_cfg_check_tsk(const ce_cfg *c, const struct ce_tsk_cfg *tsk);
    area never loads as zero. Every page record carries the revision it was written with in a
    read-only field (tune1_rev, tune2_rev, tune4_rev): TunerStudio cannot write them, the .ini does not
    list them, and every burn stamps CE_TUNE_REV. */
-#define CE_TUNE_REV 8
+#define CE_TUNE_REV 9
 #define CE_TUNE1_REV_OFF 4088     /* tune1_rev in page 1 */
 #define CE_TUNE2_REV_OFF 8188     /* tune2_rev in page 2 */
 
@@ -722,7 +722,7 @@ extern const ce_since_row ce_since_tab[];     /* ends with a row whose name is N
 int ce_field_since(int field);
 /* the revision of every field at once (out has CE_SINCE_MAXF bytes): out[i] == ce_field_since(i);
    returns the number of fields */
-#define CE_SINCE_MAXF 1024
+#define CE_SINCE_MAXF 2048
 int ce_since_fill(p_u8 *out);
 /* 1 if TunerStudio and ce_tune_set may not change the field: the revision stamps */
 int ce_field_readonly(int field);

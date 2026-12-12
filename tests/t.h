@@ -83,5 +83,19 @@ void test_tune_fuzz(void);
 void test_lua(void);
 void test_lua_rf(void);
 void test_engtest(void);
+void test_fpid(void);
+void test_boostx(void);
+void test_vvtx(void);
+void test_idlex(void);
+void test_igx(void);
+void test_fxdef(void);
+
+/* float checks like googletest's (tests/t_f.c): FLT_EQ = EXPECT_FLOAT_EQ (4 ulps),
+   FLT_NEAR = EXPECT_NEAR; both mix the value into the digest */
+void tf_mix(float f);
+void tf_eq(float got, float want, const char *what, const char *file, int line);
+void tf_near(float got, float want, float tol, const char *what, const char *file, int line);
+#define FLT_EQ(got, want)        tf_eq((got), (want), #got, __FILE__, __LINE__)
+#define FLT_NEAR(got, want, tol) tf_near((got), (want), (tol), #got, __FILE__, __LINE__)
 
 #endif

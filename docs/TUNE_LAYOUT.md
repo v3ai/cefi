@@ -399,6 +399,44 @@ curves about 2 KB, the Lua script 8000 bytes.
   still logs through `ce_log` and `ce_fat` (the playbook keeps `ce_fat` until the writers are wired), so the log files keep their
   `LOGnnnnn` names and no RAM changes (no firmware object references them; `ce_sdm` is 3.5 KB, `ce_fs` 1736 and 548 per open file
   when the platform instantiates them).
+  **Step 7 (ignidle)**: tune revision 9 (`tests/tune_fields_rev9.txt`), 209 page-2 fields in rusEFI's names, storage types, scales
+  and limits, read in place (the float copies of the four libraries, 10.9 KB, are gone). **ign** 720 declared bytes
+  (`useSeparateAdvanceForCranking`, `crankingAdvance*`, `idleAdvance*`, the IAT and CLT correction tables, `ignTrims1..12_table`,
+  the trailing spark, traction control, antilag, launch / nitrous retard, `sparkDwell*`, `dwellVoltageCorr*`, multispark, the
+  rotational idle controller; 13 bits). **idle** 445 (`idleMode`, the target curve, the cranking and taper curves, the open loop
+  tables, `idleRpmPid_*`, `idleTimingPid_*`, the PID multiplier table). **boost** 367 (`boostType`, `isBoostControlEnabled`, the gates,
+  `boostTableOpenLoop` / `boostTableClosedLoop`, the temperature curves, `gearBasedOpenLoopBoostAdder`, `boostPid_*`). **vvt** 506 beside
+  the MAP cam's 5 (`auxPid1/2`, `vvtTable1/2`, the advanced mode's curves, `vvlController_*`). What the libraries read that is not new:
+  the main table, its axes, the cranking rpm, angle and dwell and the fixed timing mode are **page 1's** (`ign`, `ign_map`, `ign_rpm`,
+  `crank_rpm`, `crank_advance`, `crank_dwell`, `timing_mode`, `fixed_adv`; their ranges are narrower than rusEFI's: -10 .. 40 degrees of
+  fixed timing), the second ignition table is page 4's, the ignition, boost and target AFR blends are the blend area's, `twoStroke` is
+  sys's. rusEFI S32 fields whose limits are not negative (`launchRpmWindow`, `ALSIdleAdd`, `vvlController_minimumTps`) are U32 (the same
+  wire bytes), a float with a display scale in the rusEFI .ini (`vvtAdvPFactor*`, x100) holds the real value. Pins and frequencies
+  (`boostControlPin`, `vvtPins`, `boostPwmFrequency`, `vvtOutputFrequency`) are not new fields: the hardware layer keeps page 1's `pin_boost`,
+  `pin_vvt`, `boost_hz`, `vvt_hz` and the libraries take "pin ok" as an input.
+  **Shared code**: `ce_fpid` (rusEFI's `Pid`, `PidIndustrial`, `PidCic`: one canonical PID, from ignidle's `ce_ctlf` split; the settings are
+  the tune's `pid_s` members, `CE_FPID_VIEW` makes the 28-byte view a library reads), `ce_blend` (rusEFI's `calculateBlend` over the 14
+  blend instances, `CE_GPPWM_*`: fuel2 adds its second tables and fuel users to this file at step 8), `ce_thelp` (`setLinearCurve`,
+  `setRpmBin`, `setRpmTableBin`: for the defaults), `ce_f3d` is `ce_tab2_*`. A PID view and a library's derived values are rebuilt on every
+  call that runs them (`ce_ix_config_changed`, `ce_bx_config_changed`, `ce_vx_snapshot` compare for the PID reset). **Behaviour of the port
+  that changed to rusEFI's**: `idleMode` starts as `IM_MANUAL` (the port's library started AUTO), the boost closed-loop part is always the
+  int8 channel with its wrap (the port's `cl_wrap` saturation option is gone). Defaults are `ce_p2_<area>_defaults` (values taken from the
+  port's own `ce_*_defaults`; `tests/test_fxdef.c` compares the two, the only difference `idleMode`). The ported tests keep their numbers:
+  `tests/fx_ignidle.c` holds the old float structs and the wrappers that write them into a tune (rounded to the storage, as rusEFI
+  stores them) and call the library; the inputs that cannot be stored are set to the field's limits and listed in the test comments
+  (`multisparkMaxExtraSparkCount` is 1..5, the closed loop table is even, `vvtTable1/2` are int8, the main table is -20 .. 60 degrees,
+  `fixed_adv` -10 .. 40). **Output channels** 1160 - 1229 (`tractionAdvanceDrop` ... `ignBlendYAxis4`, `ignFlags`), 1240 - 1277 (`idleState`,
+  `baseIdlePosition`, `idleClosedLoop`, `currentIdlePosition`, `idleTargetRpm`, `idleEntryRpm`, `idleExitRpm`, `targetRpmByClt`, `targetRpmAc`,
+  `idleFlags`), 1288 - 1311 (`boostControlTarget`, `boostOutput`, `openLoopPart`, `luaTargetMult`, `luaOpenLoopAdd`, `luaTargetAdd`,
+  `openLoopYAxis`, `boostControllerClosedLoopPart`, `boostFlags`), 1360 - 1368 (`vvtTargets1..4`, `vvtOutput1..4`, `vvlFlags`), published by
+  `ce_ignidle_publish` into a `ce_ignidle_out` the platform points `ce_engine.ig` at (none: zero). The channel block's free bytes are
+  1424 - 1535. **Not wired**: no engine or platform code calls the four libraries (cefi's own ignition, idle, boost and VVT in `ce_engine.c` /
+  `ce_aux.c` and their page-1 fields are as before; the retirement batch R7 and its migration are not done), so the firmware is
+  unchanged by this merge but for the tune and the channels; `sa_ignidle` stays in the budget link until the libraries are instantiated.
+  **Tests**: the host test count is 735429 with digest 2d6844c8 (armtest: identical). The Cortex-M4 test's static data (the log and SD tests'
+  RAM disks hold records of every channel, the SD card test's sparse card, the tune fixtures) no longer fits the 4 MB SRAM of the QEMU board:
+  `src/plat/qemu/mps2.ld` keeps the stack and `.data` in the 4 MB SRAM and puts `.bss` in the board's 16 MB PSRAM (0x21000000).
+  Firmware (./build.sh fw, miata-ecus) after step 7: text 379312, data 12, bss 80108; Lua heap SRAM 54296 + CCM 3144 = 57440, +2144 over CE_LUA_HEAP_MIN.
   Behaviour changes: the key-on prime follows rusEFI (due `primingDelay` 0.5 s + 100 ms after key-on, none without a coolant
   reading, in flood clear, under a fuel cut or while the engine turns; it was drv_delay + 50 ms and ignored those); an unknown
   TunerStudio command drops sync; replies up to 2048 bytes; the MLG log number space is shared with the tooth logs; the SD log
@@ -577,7 +615,7 @@ test fails otherwise); ask before borrowing from a neighbour.
 
 The Sensors area uses page-2 bytes 4352 - 5158 (207 fields, 4352 - 4991 the sensor layer and 4992 - 5158 MAP averaging and the gear detector; the rest of its 1024 is free) and output channels 336 - 406. Its fields carry rusEFI's names (`clt_tempC_1`, `oilPressure_v1`, `tpsMax`, ...), scaled integers where rusEFI has floats; `sens_en` (offset 4352) switches the whole layer on, `sens_use_*` let it replace the engine's own readings.
 
-Output channel bytes 992 - 1023 are unassigned. The areas for which the sizes were estimated
+Output channel bytes 1024 - 1535 are the areas' extension ranges (`CE_P2_<AREA>_OCH2_OFF`): knock 1024 - 1087, ign2 1088 - 1103, prot 1104 - 1135, sys 1136 - 1159, ign 1160 - 1239, idle 1240 - 1287, boost 1288 - 1359, vvt 1360 - 1423; 1424 - 1535 are unassigned. Bytes 992 - 1023 hold trigio's channels (992 - 1006). The areas for which the sizes were estimated
 (each from its branch's tune-field report and rusEFI's `rusefi_config.txt`):
 
 - ETB: rusEFI is about 1.5 KB for two throttles, the pedal map, PID x3 (20 bytes each), bias

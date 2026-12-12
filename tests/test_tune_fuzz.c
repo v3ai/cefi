@@ -27,6 +27,11 @@
 #include "ce_swknock.h"
 #include "ce_misfire.h"
 #include "ce_dtc.h"
+#include "ce_igx.h"
+#include "ce_idlex.h"
+#include "ce_boostx.h"
+#include "ce_vvtx.h"
+#include "ce_ignidle_out.h"
 #ifdef CE_LUA
 #include "ce_lua.h"
 #include "ce_lua_eng.h"
@@ -241,6 +246,139 @@ static p_u32 fz_diag_run(const ce_cfg *c, p_u32 seed)
     return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
 }
 
+/* the ignition, idle, boost and VVT libraries on the tune (ignidle): every table, curve, blend and PID of a random tune
+   at a few speeds and loads, the corner inputs (NaN-free but arbitrary), and the channels they publish */
+static ce_igx fz_igx;
+static ce_ix fz_ix;
+static ce_bx fz_bx;
+static ce_vx fz_vx[CE_VX_CAMS];
+static ce_vl fz_vl;
+static ce_ignidle_out fz_igo;
+static unsigned char fz_igb[CE_OCH_SIZE];
+
+static p_bool fz_rd(void *ctx, int ch, float *out)
+{
+    p_u32 *seed = (p_u32 *)ctx;
+
+    *seed = (p_u32)(*seed * 1664525UL + 1013904223UL);
+    if ((*seed >> 28) == 0u)
+        return P_FALSE;
+    *out = (float)((int)((*seed >> 8) & 1023u) - 100) * (ch & 1 ? 0.7f : 3.1f);
+    return P_TRUE;
+}
+
+static p_u32 fz_ignidle_run(const ce_cfg *c, p_u32 seed)
+{
+    static const float rpm[] = { 0.0f, 650.0f, 900.0f, 3000.0f, 7000.0f, 30000.0f };
+    static const float load[] = { -10.0f, 0.0f, 35.0f, 100.0f, 400.0f };
+    ce_igx_in gi;
+    ce_ix_env *env;
+    ce_bx_in bi;
+    ce_vx_in vi;
+    ce_vl_in li;
+    float acc_f = 0.0f, a;
+    p_u32 acc = 0u;
+    int i, j, k;
+
+    ce_igx_init(&fz_igx);
+    memset(&gi, 0, sizeof(gi));
+    gi.rd = fz_rd;
+    gi.rd_ctx = &seed;
+    gi.clt_ok = gi.iat_ok = gi.tps_ok = 1;
+    gi.battery_v = 13.5f;
+    gi.engine_cycle = 720.0f;
+    gi.lua_mult = 1.0f;
+    gi.sparks_per_cycle = 4.0f;
+    gi.min_cranking_rpm = 100.0f;
+    ce_ix_init(&fz_ix, c);
+    env = &fz_ix.env;
+    env->running = 1;
+    env->ac_secs_since_change = 1.0f;
+    ce_bx_init(&fz_bx, c);
+    memset(&bi, 0, sizeof(bi));
+    bi.rd = fz_rd;
+    bi.rd_ctx = &seed;
+    bi.intent_ok = bi.ol_ok = bi.map_ok = bi.clt_ok = bi.iat_ok = 1;
+    for (j = 0; j < CE_VX_CAMS; j++)
+        ce_vx_init(&fz_vx[j], c, j);
+    ce_vl_init(&fz_vl);
+    memset(&vi, 0, sizeof(vi));
+    vi.plant_ok = 1;
+    vi.secs_since_start = 20.0f;
+    memset(&li, 0, sizeof(li));
+    li.rpm_ok = li.tps_ok = li.clt_ok = li.map_ok = li.lambda_ok = 1;
+    for (i = 0; i < 6; i++)
+        for (j = 0; j < 5; j++) {
+            gi.rpm = rpm[i];
+            gi.load = load[j];
+            gi.cranking = (i == 1);
+            gi.clt = (float)(((seed >> 3) & 255u)) - 40.0f;
+            gi.iat = (float)(((seed >> 5) & 127u)) - 20.0f;
+            gi.tps = (float)((seed >> (i + j)) & 127u);
+            gi.vss = (float)((seed >> 2) & 255u);
+            gi.wheel_slip = (float)((seed >> 4) & 15u) * 0.1f;
+            gi.t2_pin_active = (int)((seed >> j) & 1u);
+            gi.als_cond = (int)((seed >> 7) & 1u);
+            gi.pre_launch = (int)((seed >> 9) & 1u);
+            gi.launch_cond = (int)((seed >> 10) & 1u);
+            gi.flat_shift = (int)((seed >> 11) & 1u);
+            gi.nitrous_cond = (int)((seed >> 12) & 1u);
+            gi.idle_idling_or_taper = (int)((seed >> 13) & 1u);
+            seed = (p_u32)(seed * 1664525UL + 1013904223UL);
+            acc_f += ce_igx_wrapped_advance(&fz_igx, c, &gi);
+            for (k = 0; k < 12; k++)
+                acc_f += ce_igx_cyl_trim(c, k, gi.rpm, gi.load);
+            acc_f += ce_igx_trailing_angle(c, gi.rpm, gi.load, 1) + ce_igx_hw_latency_angle(c, 100.0f);
+            ce_igx_update_dwell(&fz_igx, c, &gi, gi.cranking);
+            acc_f += fz_igx.spark_dwell + fz_igx.dwell_angle;
+            acc += (p_u32)ce_igx_multispark_count(&fz_igx, c, gi.rpm);
+            acc += (p_u32)ce_ri_skip_spark(&fz_igx, c, gi.clt, gi.tps) + (p_u32)ce_ri_skip_fuel(&fz_igx, c, gi.clt, gi.tps);
+            /* idle */
+            env->now_us += 20000u;
+            env->revs_since_start += 3.0f;
+            env->secs_since_cranking += 0.02f;
+            env->ac_button = (int)((seed >> 14) & 1u);
+            env->fan1_on = (int)((seed >> 15) & 1u);
+            env->clutch_down = (int)((seed >> 16) & 1u);
+            acc_f += ce_ix_position(&fz_ix, c, rpm[i], gi.clt, 1, gi.tps, gi.vss, load[j]);
+            acc_f += ce_ix_timing_adjust_cached(&fz_ix, c, rpm[i]);
+            /* boost */
+            bi.rpm = rpm[i];
+            bi.tps1 = gi.tps;
+            bi.intent = bi.ol_axis = load[j];
+            bi.map = load[j] + 100.0f;
+            bi.clt = gi.clt;
+            bi.iat = gi.iat;
+            bi.gear = (float)((seed >> 17) & 15u) - 2.0f;
+            acc_f += ce_bx_fast(&fz_bx, c, &bi);
+            /* VVT */
+            vi.rpm = rpm[i];
+            vi.clt = gi.clt;
+            vi.load = load[j];
+            vi.plant = (float)((seed >> 3) & 127u) - 30.0f;
+            vi.oil_pressure = (float)((seed >> 6) & 511u);
+            for (k = 0; k < CE_VX_CAMS; k++)
+                acc_f += ce_vx_fast(&fz_vx[k], c, &vi);
+            li.rpm = rpm[i];
+            li.tps = gi.tps;
+            li.clt = gi.clt;
+            li.map = load[j];
+            li.lambda = 0.8f + (float)((seed >> 5) & 15u) * 0.02f;
+            ce_vl_slow(&fz_vl, c, &li);
+            acc_f += ce_vl_fuel_coefficient(&fz_vl, c) + ce_vl_timing_modifier(&fz_vl, c);
+        }
+    ce_ignidle_publish(&fz_igo, &fz_igx, &fz_ix, &fz_bx, fz_vx, &fz_vl);
+    memset(fz_igb, 0, sizeof(fz_igb));
+    ce_ignidle_och_ign(&fz_igo, fz_igb);
+    ce_ignidle_och_idle(&fz_igo, fz_igb);
+    ce_ignidle_och_boost(&fz_igo, fz_igb);
+    ce_ignidle_och_vvt(&fz_igo, fz_igb);
+    for (i = 0; i < CE_OCH_SIZE; i++)
+        acc += fz_igb[i];
+    a = acc_f;
+    return acc + (p_u32)(a > 0.0f ? 1 : 0);
+}
+
 /* one simulated engine speed per tune: stopped, cranking, idle, running, high */
 static const p_u32 fz_rev[] = { 0u, 400000u, 120000u, 40000u, 15000u, 6000u, 4000u };
 #define FZ_NREV ((int)(sizeof(fz_rev) / sizeof(fz_rev[0])))
@@ -341,7 +479,7 @@ void test_tune_fuzz(void)
             sum += tr;
         }
         {
-            p_u32 dr = fz_diag_run(&fz_cfg, seed);
+            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed);
 
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(dr);

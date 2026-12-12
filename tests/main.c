@@ -97,6 +97,12 @@ int main(void)
     test_lua();
     test_lua_rf();
     test_engtest();
+    test_fpid();
+    test_boostx();
+    test_vvtx();
+    test_idlex();
+    test_igx();
+    test_fxdef();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);
     return t_fail ? 1 : 0;

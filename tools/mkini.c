@@ -356,10 +356,18 @@ static const char *const st_bits[32] = {
 /* bit 3 is not an input: the tooth logger's "buffer ready" flag (ce_tlog.h CE_IN_TOOTHLOG), set when the block is read */
 static const char *const in_bits[4] = { "acSwitch", "clutchSwitch", "n2oSwitch", "toothLogReady" };
 /* flag bytes of the diagnostics (ce_p2_knock.h knockFlags, ce_p2_ign2.h burstFlags, ce_p2_prot.h misfireFlags) */
-static const struct { const char *ch; const char *bits[2]; int n; } flag_bytes[] = {
+static const struct { const char *ch; const char *bits[14]; int n; } flag_bytes[] = {
     { "knockFlags", { "hasKnockRecently", "hasKnockRetardNow" }, 2 },
     { "burstFlags", { "isBurstKnockActive", 0 }, 1 },
-    { "misfireFlags", { "misfireDetectionActive", "misfireLatched" }, 2 }
+    { "misfireFlags", { "misfireDetectionActive", "misfireLatched" }, 2 },
+    { "ignFlags", { "isSecondIgnitionTableActive", "rotationalIdleEngaged", "rotationalIdleTooLowClt", "rotationalIdleTpsTooHigh" }, 4 },
+    { "idleFlags", { "isCranking", "isIacTableForCoasting", "needReset", "isInDeadZone", "isBadTps", "looksLikeRunning",
+                     "looksLikeCoasting", "looksLikeCrankToIdle", "isIdleCoasting", "isIdleClosedLoop", "isIdling",
+                     "mightResetPid", "shouldResetPid", "wasResetPid" }, 14 },
+    { "boostFlags", { "isPlantValid", "isNotClosedLoop", "isTpsInvalid", "isZeroRpm", "isBelowClosedLoopThreshold",
+                      "rpmTooLow", "tpsTooLow", "mapTooLow", "isBoostControlled" }, 9 },
+    { "vvlFlags", { "isVvlTpsCondition", "isVvlCltCondition", "isVvlMapCondition", "isVvlAfrCondition",
+                    "isVvlRpmCondition", "isVvlCondition" }, 6 }
 };
 /* the trigio flags byte (ce_p2_trigio.h): the cams' input levels and the trigger scope's "buffer ready" (the platform's) */
 static const char *const tio_bits[5] = { "vvtChannel1", "vvtChannel2", "vvtChannel3", "vvtChannel4", "triggerScopeReady" };

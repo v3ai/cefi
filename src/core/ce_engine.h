@@ -220,6 +220,7 @@ typedef struct ce_bench {
 } ce_bench;
 
 struct ce_sdm_out;
+struct ce_ignidle_out;
 
 typedef struct ce_engine {
     const ce_cfg *cfg;
@@ -308,6 +309,7 @@ typedef struct ce_engine {
     ce_misfire misfire;
     ce_dtc dtc;
     ce_mil mil;
+    const struct ce_ignidle_out *ig;   /* what the ignition, idle, boost and VVT libraries publish for the channels (0: none); set by the platform */
     const struct ce_sdm_out *sd;   /* what the SD manager publishes for the channels (0: no manager); set by the platform */
     unsigned char sd_wb_status;    /* canReWidebandCmdStatus (ce_wbsd): CE_WBO_RE_* */
     p_u16 dtc_recent[8];       /* ce_dtc_channels, every slow tick */
