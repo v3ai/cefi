@@ -191,9 +191,16 @@ strict() {
     # sanitizers on the host run
     if command -v gcc >/dev/null 2>&1; then
         mkdir -p build/host
+        # the interpreter is not cefi's code: it divides by zero on purpose (Lua's float semantics), so it is built
+        # without float-divide-by-zero; cefi's own code and tests have it
+        LUASAN=
+        if [ "$LUA" = 1 ]; then
+            lua_objs gcc build/host/lua_san "-O1 -g -fsanitize=undefined,address -fno-sanitize-recover=all"
+            LUASAN=$(ls build/host/lua_san/*.o)
+        fi
         # shellcheck disable=SC2086
         gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,float-divide-by-zero,address -fno-sanitize-recover=all \
-            -Isrc/core $TESTDEF $LUAFLAGS $CORE $TESTS $LUA_CE $LUA_LIB -o build/host/cefi_test_san -lm
+            -Isrc/core $TESTDEF $LUAFLAGS $CORE $TESTS $LUA_CE $LUASAN -o build/host/cefi_test_san -lm
         st=0
         ./build/host/cefi_test_san > build/host/san.out 2>&1 || st=$?
         tail -2 build/host/san.out

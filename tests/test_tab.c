@@ -121,8 +121,8 @@ void test_f32(void)
         }
     }
     {
-        volatile float zero = 0.0f;
-        float nan = zero / zero, inf = 1.0f / zero;
+        volatile float big = 3.0e38f;       /* an overflow, not a division by zero: the sanitizer run has float-divide-by-zero */
+        float inf = big * big, nan = inf - inf;
         EQ(ce_f32_to_bits(nan), 0);
         EQ(ce_f32_to_bits(inf), 0);
         EQ(ce_f32_to_bits(-inf), 0);
@@ -152,7 +152,7 @@ void test_f32(void)
         ce_range r;
         unsigned char b[4];
         float v, nan, inf;
-        volatile float zero = 0.0f;
+        volatile float big = 3.0e38f;       /* inf and NaN by overflow: the sanitizer run has float-divide-by-zero */
 
         memset(&f, 0, sizeof(f));
         f.name = "synthetic";
@@ -177,8 +177,8 @@ void test_f32(void)
         CHECK(!ce_range_outside_f(&r, 123.25f));
         CHECK(!ce_range_outside_f(&r, -10.0f) && !ce_range_outside_f(&r, 1000.5f));
         CHECK(ce_range_outside_f(&r, -10.01f) && ce_range_outside_f(&r, 1000.51f));
-        nan = zero / zero;
-        inf = 1.0f / zero;
+        inf = big * big;
+        nan = inf - inf;
         CHECK(ce_range_outside_f(&r, nan) && ce_range_outside_f(&r, inf));
         /* stored bytes: legal, out of range, NaN, Inf */
         p_store_u32le(b, ce_f32_to_bits(5.0f));
@@ -278,8 +278,8 @@ static void hand(void)
     static const p_s16 zs16[] = { 0, 10, 20, 30,  100, 110, 120, 130,  200, 210, 220, 230 };
     static const p_s8 cv[] = { 0, 100, 50 };
     static const p_u8 cb[] = { 0, 10, 20 };
-    volatile float zero = 0.0f;
-    float nan = zero / zero;
+    volatile float big = 3.0e38f;
+    float nan = (big * big) - (big * big);
 
     /* a 4-column (x) by 3-row (y) table */
     CHECK(same(ce_tab2_s16_u16_u08(zs16, 1.0f, xb, 1.0f, 4, yb, 1.0f, 3, 0.0f, 0.0f), 0.0f));
@@ -416,12 +416,12 @@ static void total(void)
     static const p_s16 corner[] = { -32768, -1, 0, 1, 32767 };
     p_s16 bins[4], vals[4];
     float xs[6], got;
-    volatile float zero = 0.0f;
+    volatile float big = 3.0e38f;
     int a, b, c, d, i;
 
-    xs[0] = zero / zero;
-    xs[1] = 1.0f / zero;
-    xs[2] = -1.0f / zero;
+    xs[0] = (big * big) - (big * big);
+    xs[1] = big * big;
+    xs[2] = -(big * big);
     xs[3] = 0.0f;
     xs[4] = 32767.0f;
     xs[5] = -32768.0f;
