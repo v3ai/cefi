@@ -2576,13 +2576,32 @@ static void ltft_page_tests(void)
     u = 0x3F000000UL;                                              /* 0.5 */
     w[0] = (unsigned char)(u & 0xFFu); w[1] = (unsigned char)((u >> 8) & 0xFFu);
     w[2] = (unsigned char)((u >> 16) & 0xFFu); w[3] = (unsigned char)(u >> 24);
-    EQ(ce_ltft_page_write(&a, 0, w, 4), 0);
+    EQ(ce_ltft_page_write(&a, 0, w, 4), -1);                       /* refused: the caller answers with an error */
     FEQ(a.trims[0][0][0], 0.0f);
     w[0] = 0; w[1] = 0; w[2] = 0xC0; w[3] = 0x7F;                  /* NaN */
-    EQ(ce_ltft_page_write(&a, 4, w, 4), 0);
+    EQ(ce_ltft_page_write(&a, 4, w, 4), -1);
     w[0] = 0; w[1] = 0; w[2] = 0x80; w[3] = 0x7F;                  /* +Inf */
-    EQ(ce_ltft_page_write(&a, 8, w, 4), 0);
+    EQ(ce_ltft_page_write(&a, 8, w, 4), -1);
     FEQ(a.trims[0][0][1], 0.0f);
+    /* an element split by a chunk boundary: the first half alone makes a value the page refuses (0x3EB3FFFF is above 0.35), so it
+       is held; the second half completes 0x3EB33333 (0.35, the limit), which is taken. The element held 0x3E99FFFF (0.3). */
+    u = 0x3E99FFFFUL;
+    w[0] = (unsigned char)(u & 0xFFu); w[1] = (unsigned char)((u >> 8) & 0xFFu);
+    w[2] = (unsigned char)((u >> 16) & 0xFFu); w[3] = (unsigned char)(u >> 24);
+    EQ(ce_ltft_page_write(&a, 20u * 4u, w, 4), 1);
+    u = 0x3EB33333UL;
+    w[0] = (unsigned char)(u & 0xFFu); w[1] = (unsigned char)((u >> 8) & 0xFFu);
+    w[2] = (unsigned char)((u >> 16) & 0xFFu); w[3] = (unsigned char)(u >> 24);
+    EQ(ce_ltft_page_write(&a, 20u * 4u + 2u, w + 2, 2), 0);        /* held, the element keeps its value */
+    CHECK(a.trims[0][1][4] < 0.31f);
+    EQ(ce_ltft_page_write(&a, 20u * 4u, w, 2), 1);
+    FEQ(a.trims[0][1][4], 0.35f);
+    /* a split element that never forms a value: refused when its last byte is written, and nothing is held afterwards */
+    w[0] = 0; w[1] = 0; w[2] = 0x80; w[3] = 0x7F;                  /* +Inf in two halves */
+    EQ(ce_ltft_page_write(&a, 24u * 4u + 2u, w + 2, 2), 0);        /* 0x7F80 with the old low bytes 0 is +Inf: held */
+    EQ(ce_ltft_page_write(&a, 24u * 4u, w, 2), -1);
+    FEQ(a.trims[0][1][8], 0.0f);
+    EQ(a.hold_mask, 0);
     /* past the page: ignored */
     EQ(ce_ltft_page_write(&a, (size_t)CE_LTFT_PAGE_SIZE, w, 4), 0);
     /* the record and its source */
@@ -2602,6 +2621,7 @@ static void ltft_page_tests(void)
 
 void test_prot(void)
 {
+    fx_inexact_begin();
     ltft_page_tests();
     limp_basic();
     limp_boost();
@@ -2619,4 +2639,17 @@ void test_prot(void)
     defaults_tests();
     wrap_tests();
     ltft_ref_tests();
+    /* The inputs the tune's storage or limits change (the old float struct is written into the tune, tests/fx_prot.c): the
+       fields the rusEFI tests of this file write with a value that is not the one the library then reads. The list is exact. */
+    {
+        static const char *const lim[] = {
+            "minimumOilPressureBins",     /* 650 rpm: U08 in steps of 100 rpm, read back as 700 (rusEFI's storage) */
+            "maximumOilPressureBins",     /* the same */
+            "minimumOilPressureValues",   /* 75 kPa: U08 in steps of 10 kPa, read back as 80 */
+            "boostCutPressure",           /* limit 650 kPa (rusEFI's .ini): boostCutUint8Overflow's 1500 kPa runs at 650 kPa; the pressure is above a byte's 255 either way */
+            "dfcoRetardDeg"               /* limit 30 degrees: the 90 of the old test runs at 30 */
+        };
+        (void)fx_inexact_check("test_prot: inexact fixture inputs", lim, (int)(sizeof(lim) / sizeof(lim[0])));
+    }
+
 }

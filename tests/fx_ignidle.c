@@ -356,6 +356,60 @@ void ce_blend_zero(ce_blend_cfg *b)
 int fx_inexact;
 int fx_verbose;
 
+/* the names of the fields written inexactly (rounded to the storage or kept in the limits) since fx_inexact_begin(): each
+   ported test lists the ones it expects (fx_inexact_check), so a changed input of a rusEFI test cannot pass unnoticed */
+#define FX_NAMES 512
+static char fx_names[FX_NAMES][48];
+static int fx_nnames;
+
+static void fx_note(const char *name)
+{
+    int i;
+
+    for (i = 0; i < fx_nnames; i++)
+        if (strcmp(fx_names[i], name) == 0)
+            return;
+    if (fx_nnames < FX_NAMES && strlen(name) < sizeof(fx_names[0])) {
+        strcpy(fx_names[fx_nnames++], name);
+    } else {
+        t_check(0, "fx_note: too many inexact fields", __FILE__, __LINE__);
+    }
+}
+
+void fx_inexact_begin(void)
+{
+    fx_nnames = 0;
+}
+
+/* The fields written inexactly since fx_inexact_begin() must be exactly the n names of `allowed` (each a field written with a
+   value the storage rounds or the limits change: the input is not the one rusEFI's test used, the tests say why). Prints the
+   difference; returns the number of names missing from or extra to the list. */
+int fx_inexact_check(const char *what, const char *const *allowed, int n)
+{
+    int i, j, bad = 0;
+
+    for (i = 0; i < fx_nnames; i++) {
+        for (j = 0; j < n; j++)
+            if (strcmp(allowed[j], fx_names[i]) == 0)
+                break;
+        if (j == n) {
+            printf("  %s: inexact input not in the list: %s\n", what, fx_names[i]);
+            bad++;
+        }
+    }
+    for (j = 0; j < n; j++) {
+        for (i = 0; i < fx_nnames; i++)
+            if (strcmp(allowed[j], fx_names[i]) == 0)
+                break;
+        if (i == fx_nnames) {
+            printf("  %s: listed inexact input no longer happens: %s\n", what, allowed[j]);
+            bad++;
+        }
+    }
+    t_check(bad == 0, what, __FILE__, __LINE__);
+    return bad;
+}
+
 /* element k of the field `name`, value v in user units, rounded to the storage type as rusEFI stores it and kept in the
    limits; a value that was changed counts in fx_inexact */
 /* ce_tune_find is a linear search over every field: the names of a sync are looked up through a small hash table of
@@ -408,6 +462,7 @@ void fx_put(ce_cfg *c, const char *name, int k, float v)
         if (r.on && (v < r.flo || v > r.fhi)) {
             if (fx_verbose)
                 printf("/* limited %s[%d] %g */\n", name, k, (double)v);
+            fx_note(name);
             v = v < r.flo ? r.flo : r.fhi;
             fx_inexact++;
         }
@@ -419,7 +474,7 @@ void fx_put(ce_cfg *c, const char *name, int k, float v)
 
         for (i = 0; i < r.dd; i++)
             step /= 10.0f;
-        x = v / step;
+        x = v / step - (float)CE_FIELD_TRANSLATE(f->name);   /* the ini translate (cylinderBankSelect) */
         raw = ce_f2i_round(x);
         if (f->ty == CE_T_U08) { lo = 0; hi = 255; }
         else if (f->ty == CE_T_S08) { lo = -128; hi = 127; }
@@ -432,6 +487,7 @@ void fx_put(ce_cfg *c, const char *name, int k, float v)
             raw += (p_s64)raw * r.sm < r.lm ? 1 : -1;
         if (ce_fabs((float)raw - x) > 0.001f + ce_fabs(x) * 1.0e-6f) {
             fx_inexact++;
+            fx_note(name);
             if (fx_verbose)
                 printf("/* inexact %s[%d] %g -> %ld */\n", name, k, (double)v, (long)raw);
         }

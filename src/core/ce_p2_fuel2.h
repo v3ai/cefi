@@ -135,18 +135,18 @@ P_BEGIN_DECLS
  X(stft_cellCfgs4_maxAdd, U08, 6054, "%", "0.1", "0", "25", 1, "") \
  X(stft_cellCfgs4_maxRemove, U08, 6055, "%", "0.1", "0", "25", 1, "") \
  X(stft_cellCfgs4_timeConstant, U16, 6056, "sec", "0.1", "0.1", "100", 2, "") \
- X(cylinderBankSelect1, U08, 6058, "", "1", "0", "255", 0, "") \
- X(cylinderBankSelect2, U08, 6059, "", "1", "0", "255", 0, "") \
- X(cylinderBankSelect3, U08, 6060, "", "1", "0", "255", 0, "") \
- X(cylinderBankSelect4, U08, 6061, "", "1", "0", "255", 0, "") \
- X(cylinderBankSelect5, U08, 6062, "", "1", "0", "255", 0, "") \
- X(cylinderBankSelect6, U08, 6063, "", "1", "0", "255", 0, "") \
- X(cylinderBankSelect7, U08, 6064, "", "1", "0", "255", 0, "") \
- X(cylinderBankSelect8, U08, 6065, "", "1", "0", "255", 0, "") \
- X(cylinderBankSelect9, U08, 6066, "", "1", "0", "255", 0, "") \
- X(cylinderBankSelect10, U08, 6067, "", "1", "0", "255", 0, "") \
- X(cylinderBankSelect11, U08, 6068, "", "1", "0", "255", 0, "") \
- X(cylinderBankSelect12, U08, 6069, "", "1", "0", "255", 0, "") \
+ X(cylinderBankSelect1, U08, 6058, "", "1", "0", "1", 0, "") \
+ X(cylinderBankSelect2, U08, 6059, "", "1", "0", "1", 0, "") \
+ X(cylinderBankSelect3, U08, 6060, "", "1", "0", "1", 0, "") \
+ X(cylinderBankSelect4, U08, 6061, "", "1", "0", "1", 0, "") \
+ X(cylinderBankSelect5, U08, 6062, "", "1", "0", "1", 0, "") \
+ X(cylinderBankSelect6, U08, 6063, "", "1", "0", "1", 0, "") \
+ X(cylinderBankSelect7, U08, 6064, "", "1", "0", "1", 0, "") \
+ X(cylinderBankSelect8, U08, 6065, "", "1", "0", "1", 0, "") \
+ X(cylinderBankSelect9, U08, 6066, "", "1", "0", "1", 0, "") \
+ X(cylinderBankSelect10, U08, 6067, "", "1", "0", "1", 0, "") \
+ X(cylinderBankSelect11, U08, 6068, "", "1", "0", "1", 0, "") \
+ X(cylinderBankSelect12, U08, 6069, "", "1", "0", "1", 0, "") \
  X(injectorSecondary_flow, F32, 6072, "", "1", "0", "99999", 2, "") \
  X(secondaryInjectorCompensationMode, U08, 6132, "", "1", "", "", 0, CE_P2_FUEL2_SECONDARYINJECTORCOMPENSATIONMODE_OPTS) \
  X(secondaryInjectorFuelReferencePressure, F32, 6136, "kPa", "1", "0", "700000", 0, "")

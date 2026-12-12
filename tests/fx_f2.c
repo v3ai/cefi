@@ -346,3 +346,11 @@ float fxw_ce_roll_fuel_coef(const ce_roll *r, const ce_roll_cfg *c)
     return ce_roll_fuel_coef(r, fx_tune());
 }
 
+
+/* cylinder 3 with a raw cylinderBankSelect3 the tune's limits (0..1) refuse, as a damaged tune would hold it */
+float fx_stft_cyl3_trim_raw(const ce_stft_cfg *c, unsigned char raw, const ce_cl_result *stft, const ce_cl_result *ltft)
+{
+    sync_ce_stft_cfg(c);
+    fx_tune()->cylinderBankSelect3 = raw;
+    return ce_stft_cyl_trim(fx_tune(), 2, stft, ltft);
+}

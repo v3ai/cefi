@@ -36,6 +36,7 @@ ce_cl_result fxw_ce_stft_correct(ce_stft *s, const ce_stft_cfg *c, const ce_stft
 #define ce_stft_correct fxw_ce_stft_correct
 #endif
 float fxw_ce_stft_cyl_trim(const ce_stft_cfg *c, int cylinder, const ce_cl_result *stft, const ce_cl_result *ltft);
+float fx_stft_cyl3_trim_raw(const ce_stft_cfg *c, unsigned char raw, const ce_cl_result *stft, const ce_cl_result *ltft);
 #ifndef FX_NO_REDIRECT
 #define ce_stft_cyl_trim fxw_ce_stft_cyl_trim
 #endif

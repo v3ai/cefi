@@ -269,7 +269,7 @@ ce_cl_result ce_stft_correct(ce_stft *s, const ce_cfg *c, const ce_stft_in *in)
     return r;
 }
 
-/* cylinderBankSelect[cylinder]: rusEFI stores the bank 1-based (cylinderBankSelect1..12); the library's bank is 0-based */
+/* cylinderBankSelect[cylinder]: rusEFI shows the bank 1 or 2 (ini translate 1); the tune stores it 0 or 1, the library's bank */
 static int bank_select(const ce_cfg *c, int cyl)
 {
     const ce_t_U08 *p[CE_STFT_MAX_CYL];
@@ -278,7 +278,7 @@ static int bank_select(const ce_cfg *c, int cyl)
     p[3] = &c->cylinderBankSelect4; p[4] = &c->cylinderBankSelect5; p[5] = &c->cylinderBankSelect6;
     p[6] = &c->cylinderBankSelect7; p[7] = &c->cylinderBankSelect8; p[8] = &c->cylinderBankSelect9;
     p[9] = &c->cylinderBankSelect10; p[10] = &c->cylinderBankSelect11; p[11] = &c->cylinderBankSelect12;
-    return (int)*p[cyl] - 1;
+    return (int)*p[cyl];
 }
 
 float ce_stft_cyl_trim(const ce_cfg *c, int cylinder, const ce_cl_result *stft,

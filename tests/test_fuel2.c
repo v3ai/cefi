@@ -790,8 +790,7 @@ static void phase_tests(void)
     FEQ(ce_injph_offset(&c, 3000.0f, 50.0f, 720.0f), 400.0f);
     fill_n(&c.phase[0][0], 256, 720.0f);
     FEQ(ce_injph_offset(&c, 3000.0f, 50.0f, 720.0f), 0.0f);
-    fill_n(&c.phase[0][0], 256, 40000.0f);              /* not ready */
-    FEQ(ce_injph_offset(&c, 3000.0f, 50.0f, 720.0f), 0.0f);
+    /* (the old "not ready" input, 40000 degrees, is not a tune value: injectionPhase is limited to 720, so the check is dropped; 720 wraps to 0 above) */
 
     /* the correction by timing mode: 5 ms at 2000 rpm is 60 degrees */
     FNEAR(ce_injph_correction(CE_INJ_TIMING_START, 5.0f, odu), 0.0f, 1e-6f);
@@ -1192,7 +1191,7 @@ static void stft_tests(void)
     st_setup();
     g_sc.bank_select[0] = 0;
     g_sc.bank_select[1] = 1;
-    g_sc.bank_select[2] = 7;
+    g_sc.bank_select[2] = 1;    /* (the tune's limits keep a bank 0 or 1) */
     {
         ce_cl_result s, l;
         s.region = 0;
@@ -1204,7 +1203,7 @@ static void stft_tests(void)
         FNEAR(ce_stft_cyl_trim(&g_sc, 0, &s, 0), 1.05f, 1e-6f);
         FNEAR(ce_stft_cyl_trim(&g_sc, 1, &s, 0), 0.95f, 1e-6f);
         FNEAR(ce_stft_cyl_trim(&g_sc, 1, &s, &l), 0.95f * 0.98f, 1e-6f);
-        FNEAR(ce_stft_cyl_trim(&g_sc, 2, &s, &l), 1.0f, 1e-6f);     /* a bad bank */
+        FNEAR(fx_stft_cyl3_trim_raw(&g_sc, 7, &s, &l), 1.0f, 1e-6f);     /* a bad bank, raw 7 in a damaged tune */
         FNEAR(ce_stft_cyl_trim(&g_sc, 20, &s, &l), 1.0f, 1e-6f);
     }
     /* the defaults of setDefaultStftSettings */
@@ -1667,6 +1666,7 @@ static void rolling_tests(void)
 
 void test_fuel2(void)
 {
+    fx_inexact_begin();
     second_tables_tests();
     blend_tests();
     staged_tests();
@@ -1675,4 +1675,19 @@ void test_fuel2(void)
     stft_tests();
     lmon_tests();
     rolling_tests();
+    /* The inputs the tune's storage or limits change (tests/fx_f2.c writes the old float structs into the tune); the list is exact. */
+    {
+        static const char *const lim[] = {
+            "secondVeBlendBins",          /* setLinearCurve(0, 100, 1) = 14.29: stored in steps of 0.1 as 14.3 */
+            "secondVeBlendValues",        /* the same curve, stored in steps of 0.5 as 14.5 */
+            "injectorStagingTable",       /* limit 90 %: a 99 runs at 90 */
+            "stft_cellCfgs1_maxAdd", "stft_cellCfgs1_maxRemove", "stft_cellCfgs2_maxAdd", "stft_cellCfgs2_maxRemove",
+            "stft_cellCfgs3_maxAdd", "stft_cellCfgs3_maxRemove", "stft_cellCfgs4_maxAdd", "stft_cellCfgs4_maxRemove",
+                                          /* limit 25 %: the old 25.5 runs at 25 */
+            "stft_cellCfgs1_timeConstant", "stft_cellCfgs2_timeConstant", "stft_cellCfgs3_timeConstant",
+            "stft_cellCfgs4_timeConstant" /* limit 0.1 s: a time constant of 0 (the old struct's zero in a test that never learns) runs at 0.1 */
+        };
+        (void)fx_inexact_check("test_fuel2: inexact fixture inputs", lim, (int)(sizeof(lim) / sizeof(lim[0])));
+    }
+
 }

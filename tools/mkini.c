@@ -31,6 +31,7 @@
  * CE_CFG_SCALARS / CE_CFG_ARRAYS and CE_OCH_FIELDS. Universal C (C89). */
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "ce_cfg.h"
 #include "ce_engine.h"
 #include "ce_version.h"
@@ -102,8 +103,16 @@ static void constants(FILE *o, int page)
                 fputs(", \"INVALID\"", o);
             fputc('\n', o);
         } else {
-            fprintf(o, "   %-16s = scalar, %s, %4d, \"%s\", %s, 0, %s, %s, %d\n", f->name,
-                    f->type, f->offset, f->units, f->scale, f->lo, f->hi, f->digits);
+            int tr = CE_FIELD_TRANSLATE(f->name);
+
+            if (tr) {                   /* limits of a translated field are the user's (raw limits + translate) */
+                fprintf(o, "   %-16s = scalar, %s, %4d, \"%s\", %s, %d, %d, %d, %d\n", f->name,
+                        f->type, f->offset, f->units, f->scale, tr, atoi(f->lo) + tr, atoi(f->hi) + tr,
+                        f->digits);
+            } else {
+                fprintf(o, "   %-16s = scalar, %s, %4d, \"%s\", %s, 0, %s, %s, %d\n", f->name,
+                        f->type, f->offset, f->units, f->scale, f->lo, f->hi, f->digits);
+            }
         }
     }
 }

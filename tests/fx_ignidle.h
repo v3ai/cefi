@@ -234,6 +234,8 @@ void ce_vl_defaults(ce_vl_cfg *c);
 /* write the old struct into the tune (the fields rounded to their storage; fx_inexact counts the values that were not exact) */
 extern int fx_inexact;
 extern int fx_verbose;
+void fx_inexact_begin(void);
+int fx_inexact_check(const char *what, const char *const *allowed, int n);
 void fx_igx_sync(ce_cfg *c, const ce_igx_cfg *x);
 void fx_ix_sync(ce_cfg *c, const ce_ix_cfg *x);
 void fx_bx_sync(ce_cfg *c, const ce_bx_cfg *x);

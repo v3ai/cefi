@@ -459,7 +459,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   **fuel2** (rev 11, 72 fields): fuel2 area (753 of 1072 declared bytes with LTFT): `enableStagedInjection`, `injectorStaging*`,
   `injectionTimingMode`, `injectionPhase` 16x16 (factory -400), `injPhase*Bins`, the short-term trim settings (`fuelClosedLoopCorrectionEnabled`,
   `stftIgnoreErrorMagnitude`, `useEngineStateMachine`, `stateBasedStft`, `noFuelTrimAfter*`, `stft_*`, `stft_cellCfgs1..4_*`,
-  `cylinderBankSelect1..12`, 1-based as rusEFI), `injectorSecondary_*`, `injectorFlowAsMassFlow`, `secondaryInjectorCompensationMode` and
+  `cylinderBankSelect1..12`: stored 0 or 1, shown as bank 1 or 2 by the .ini's translate 1 and limits 1..2, as rusEFI; `msq2cefi` and `mkini` add the translate, `CE_FIELD_TRANSLATE`), `injectorSecondary_*`, `injectorFlowAsMassFlow`, `secondaryInjectorCompensationMode` and
   reference pressure; prot area (19): `lambdaProtection*`, `lambdaMaxDeviation*`, `rollingLaunch*`. The second VE table is page 4's, the
   blends the blend area's (`ce_blend` is ignidle's; fuel2 adds `ce_second_ve`, `ce_ve_blends`, `ce_target_lambda_blends`). The injector model keeps a
   160-byte view of one injector (`ce_inj_configure_secondary`; the primary's rusEFI fields arrive with gdi).
@@ -467,9 +467,9 @@ curves about 2 KB, the Lua script 8000 bytes.
   predictive MAP blend, the flex transient (`flexAeMult`), the cranking fuel (`cranking*`: cycle tables, CLT and TPS curves, flex table). `ce_accel_view`
   builds the library's pointers into the tune (no table is copied); `cranking.rpm` is page 1's `crank_rpm`.
   **cylfuel** (rev 13, 27 fields): `timing_offset_cylinder1..12` (ign), `fuelTrims1..12_table`, `fuelTrimLoadBins/RpmBins` (fuel2) and cefi's
-  own `wallWettingPerEvent`. `ce_cyl_view` builds the engine's `ce_cyl_cfg` (12 offsets copied, the trims pointed at); the platform sets `eng.cyl`
+  own `wallWettingPerEvent`. `ce_cyl_view` builds the engine's `ce_cyl_cfg` (12 offsets copied, the trims pointed at; 120 bytes on ARM); the platform sets `eng.cyl`
   from it, so the per-cylinder trims, odd fire offsets, two coils (ign mode 3), single point (inj mode 3) and the per-injection film run in the
-  engine. The tune still refuses an odd count on wasted spark. msq2cefi maps rusEFI's "Two Distributors" and "Single Point".
+  engine, on the engine's cycle (`ce_cyl_tdc_cdeg` takes it: 360 degrees on a two-stroke, where two coils run as coil on plug and an odd fire offset uses the one-turn paths); an odd-count four-stroke on coil on plug now fires as rusEFI's useOddFireWastedSpark before the cam is seen (PARITY row 16). The tune still refuses an odd count on wasted spark. msq2cefi maps rusEFI's "Two Distributors" and "Single Point".
   **LTFT page 0x0200**: `ce_ltft_page_read/write`, the record CEF5 (`ce_ltft_load_record`, `ce_ltft_src`); the platform holds `ce_ltft_state`
   (2048 bytes, SRAM) and `ce_ltft`, loads the record at boot (none or refused: zero), answers the page hooks and stores the record two seconds after
   the engine has stopped when TunerStudio or the learning changed it; there is no burn. The signature is `p4096+256+2048+1268+8192+26624`.
@@ -477,11 +477,12 @@ curves about 2 KB, the Lua script 8000 bytes.
   STFT, staging, injection offset), accel 1424 - 1453 (`accelFlags` and the rusEFI `tps_accel_state_s`, the predictive MAP): published by
   `ce_fuelout_publish_*` into a `ce_fuelout` the platform points `ce_engine.fo` at (none: zero; the free bytes of the block are 1488 - 1535).
   **Not wired**: nothing runs `ce_limp`, `ce_launch`, `ce_dfco`, `ce_ltft` (learning), `ce_stft`, `ce_lmon`, `ce_roll`, `ce_inj` staging, `ce_accel`,
-  `ce_pmap` or `ce_crank_fuel3` in the engine yet (cefi's own limiter, DFCO, launch, trim and enrichment keep running); `sa_fuel2` stays in the
-  budget link (524 bytes: the libraries' states). **Tests**: `tests/fx_prot.c` and `tests/fx_f2.c` (the old float structs, their defaults, the write into
+  `ce_pmap` or `ce_crank_fuel3` in the engine yet (cefi's own limiter, DFCO, launch, trim and enrichment keep running); `sa_fuel2` (524 bytes: the protection, launch, trim and fuel states) and `sa_transient` (1200 bytes, ARM sizeof: `ce_accel` 636, `ce_fuelout` 228, `ce_pmap` 60 and the views
+  `ce_accel_cfg` 72, `ce_crank_cfg` 44, `ce_inj_cfg` 160) stay in the budget link until wiring instances them. **Tests**: `tests/fx_prot.c` and `tests/fx_f2.c` (the old float structs, their defaults, the write into
   the tune and the wrappers: `test_prot`, `test_fuel2` keep their numbers; the differences are the storage's, listed in the merge commits);
   `test_fxdef_prot` / `test_fxdef_f2` compare the tune's defaults with the old ones; the libraries are in the tune fuzz. Firmware (miata-ecus)
-  after step 8: text 409104, data 12, bss 84992; Lua heap SRAM 54296 + CCM 2584 = 56880, +1584 over `CE_LUA_HEAP_MIN`.
+  after step 8 (with the review fixes): text 409392, data 12, bss 85000; Lua heap SRAM 53088 + CCM 2584 = 55672, **+376** over `CE_LUA_HEAP_MIN`
+  (the first projection, +1584, left out the 1200 bytes of `sa_transient`; the plan's figure is +332). `ce_ltft_state` is 2056 bytes (the 2048 of trims and an 8-byte hold for an element a TunerStudio chunk splits).
 
   - **The big buffer** (`ce_bigbuf.h`): one 8192-byte block lent to one user at a time, as rusEFI's
     `BigBuffer`. `ce_cfg_check` borrows it (`CE_BB_TRIGCHECK`) for the milliseconds the trigger

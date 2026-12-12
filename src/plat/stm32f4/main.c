@@ -41,7 +41,7 @@ static ce_ltft_state ltft_st;                    /* the long-term trims: TunerSt
 static ce_ltft ltft_rt;                          /* the long-term trim library's state (not run by the engine yet) */
 static unsigned char ltft_dirty;                 /* the trims changed since they were stored */
 static uint32_t ltft_dirty_ms;
-static ce_cyl_cfg cyl_view CE_RAM_CPU;          /* the per-cylinder trims, odd fire, two coils, single point: a view of the tune (ce_cyl_view, 188 bytes) */
+static ce_cyl_cfg cyl_view CE_RAM_CPU;          /* the per-cylinder trims, odd fire, two coils, single point: a view of the tune (ce_cyl_view, 120 bytes on ARM) */
 static ce_sensrt sens_rt CE_RAM_CPU;             /* the rusEFI sensor layer (sens_en): about 8 KB, no DMA */
 static ce_ts ts;
 static ce_can can;
@@ -234,11 +234,13 @@ static int ts_page_write(void *ctx, int pg, size_t off, const unsigned char *in,
     if (pg == CE_PG_LUA)
         return ce_p3_write(&p3, off, in, n);
     if (pg == CE_PG_LTFT) {
-        if (ce_ltft_page_write(&ltft_st, off, in, n)) {
+        int w = ce_ltft_page_write(&ltft_st, off, in, n);
+
+        if (w > 0) {
             ltft_dirty = 1;                /* stored by the firmware when the engine has stopped (no burn command) */
             ltft_dirty_ms = ms_now;
         }
-        return CE_TS_OK;
+        return w < 0 ? CE_TS_RANGE : CE_TS_OK;     /* a refused value is an error, not a silent CRC mismatch */
     }
     return ce_tune_write(&tune, pg, off, in, n, ms_now);
 }

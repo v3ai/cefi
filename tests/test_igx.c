@@ -216,6 +216,13 @@ static void second_table(void)
     in.t2_pin_active = 1;
     CHECK(fxw_igx_running_advance(&G, &in, &v));
     FLT_NEAR(v, 30.0f, 0.01f);
+    /* a failed blend input leaves the primary value, and the second table is not active (port-fuel2 info.active) */
+    in.t2_pin_active = 0;
+    in.t2_param = 100.0f;
+    in.t2_param_ok = 0;
+    CHECK(fxw_igx_running_advance(&G, &in, &v));
+    FLT_NEAR(v, 10.0f, 0.01f);
+    CHECK(!G.second_table_active);
 }
 
 static void cranking(void)
@@ -605,6 +612,28 @@ static void extras(void)
     FLT_NEAR(v, 14.0f, 0.0001f);
     FLT_EQ(G.blend_bias[1], 50.0f);
     FLT_EQ(G.blend_out[1], 4.0f);
+
+    /* two ignition blends add (the port-fuel2 ce_ign_blends case, 20 + 10 + 2.5 = 32.5 at 2500 rpm / 50: the same
+       additions, 10 + 10 + 2.5 here over the primary table's 10) */
+    fresh();
+    in_clear(&in);
+    in.rpm = 2500.0f;
+    for (i = 0; i < 2; i++) {
+        ce_blend_zero(&C.blends[i]);
+        C.blends[i].param_on = 1;
+        for (j = 0; j < CE_BLEND_N * CE_BLEND_N; j++)
+            C.blends[i].table[j] = i == 0 ? 10.0f : 5.0f;
+        for (j = 0; j < CE_BLEND_FACTOR; j++) {
+            C.blends[i].blend_bins[j] = (float)j * 100.0f / (float)(CE_BLEND_FACTOR - 1);
+            C.blends[i].blend_values[j] = (float)j * 100.0f / (float)(CE_BLEND_FACTOR - 1);
+        }
+        in.blend_param_ok[i] = 1;
+    }
+    in.blend_param[0] = 100.0f;
+    in.blend_param[1] = 50.0f;
+    CHECK(fxw_igx_running_advance(&G, &in, &v));
+    FLT_NEAR(v, 10.0f + 10.0f + 2.5f, 0.001f);
+    FLT_NEAR(G.blend_out[0] + G.blend_out[1], 12.5f, 0.001f);
 
     /* antilag timing correction */
     fresh();

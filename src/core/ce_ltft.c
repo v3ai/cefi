@@ -20,6 +20,10 @@
 void ce_ltft_state_reset(ce_ltft_state *s)
 {
     int b, i, j;
+
+    s->hold_mask = 0u;
+    s->hold_e = 0u;
+    s->hold[0] = s->hold[1] = s->hold[2] = s->hold[3] = 0u;
     for (b = 0; b < CE_LTFT_BANKS; b++) {
         for (i = 0; i < CE_LTFT_LOAD; i++) {
             for (j = 0; j < CE_LTFT_RPM; j++) {
@@ -261,7 +265,7 @@ int ce_ltft_page_write(ce_ltft_state *s, size_t off, const unsigned char *in, si
 {
     float *t = &s->trims[0][0][0];
     size_t first, last, e;
-    int changed = 0;
+    int changed = 0, refused = 0;
 
     if (off >= (size_t)CE_LTFT_PAGE_SIZE || n == 0u)
         return 0;
@@ -273,38 +277,57 @@ int ce_ltft_page_write(ce_ltft_state *s, size_t off, const unsigned char *in, si
         unsigned char b[4];
         size_t k;
         int ok = 0;
+        unsigned mask = 0u;
         float v;
         p_u32 u;
 
-        ce_ltft_page_read(s, e * 4u, b, 4u);                 /* the element's bytes, then the written ones over them */
+        if (s->hold_mask != 0u && (size_t)s->hold_e == e) {
+            for (k = 0; k < 4u; k++)
+                b[k] = s->hold[k];                           /* the element as the last chunk left it */
+            mask = s->hold_mask;
+        } else {
+            ce_ltft_page_read(s, e * 4u, b, 4u);             /* the element's bytes, then the written ones over them */
+        }
         for (k = 0; k < 4u; k++) {
             size_t at = e * 4u + k;
 
-            if (at >= off && at < off + n)
+            if (at >= off && at < off + n) {
                 b[k] = in[at - off];
+                mask |= 1u << k;
+            }
         }
         u = (p_u32)b[0] | ((p_u32)b[1] << 8) | ((p_u32)b[2] << 16) | ((p_u32)b[3] << 24);
         v = ce_f32_from_bits(u, &ok);
-        if (!ok || v < -LTFT_LIMIT || v > LTFT_LIMIT)
-            continue;
-        if (t[e] < v || t[e] > v) {
-            t[e] = v;
-            changed = 1;
+        if (ok && v >= -LTFT_LIMIT && v <= LTFT_LIMIT) {
+            if (s->hold_mask != 0u && (size_t)s->hold_e == e)
+                s->hold_mask = 0u;
+            if (t[e] < v || t[e] > v) {
+                t[e] = v;
+                changed = 1;
+            }
+        } else if (mask == 0xFu) {
+            if (s->hold_mask != 0u && (size_t)s->hold_e == e)
+                s->hold_mask = 0u;
+            refused = 1;                                     /* the whole element was written and is no value of the page */
+        } else {
+            for (k = 0; k < 4u; k++)
+                s->hold[k] = b[k];                           /* wait for the rest of the element */
+            s->hold_e = (p_u16)e;
+            s->hold_mask = (p_u8)mask;
         }
     }
-    return changed;
+    return refused ? -1 : changed;
 }
 
 int ce_ltft_load_record(ce_ltft_state *s, const unsigned char *p, size_t n)
 {
-    ce_ltft_state tmp;
     size_t i;
 
-    ce_ltft_state_reset(&tmp);
     if (p != 0 && n > (size_t)CE_LTFT_PAGE_SIZE) {
         ce_ltft_state_reset(s);
         return 0;
     }
+    /* validate the record first, then copy it: no copy of the state on the stack (2 KB at boot) */
     for (i = 0; p != 0 && i < n / 4u; i++) {
         int ok = 0;
         p_u32 u = (p_u32)p[4u * i] | ((p_u32)p[4u * i + 1u] << 8) | ((p_u32)p[4u * i + 2u] << 16) | ((p_u32)p[4u * i + 3u] << 24);
@@ -314,9 +337,14 @@ int ce_ltft_load_record(ce_ltft_state *s, const unsigned char *p, size_t n)
             ce_ltft_state_reset(s);
             return 0;
         }
-        (&tmp.trims[0][0][0])[i] = v;
     }
-    memcpy(s, &tmp, sizeof(*s));
+    ce_ltft_state_reset(s);
+    for (i = 0; p != 0 && i < n / 4u; i++) {
+        int ok = 0;
+        p_u32 u = (p_u32)p[4u * i] | ((p_u32)p[4u * i + 1u] << 8) | ((p_u32)p[4u * i + 2u] << 16) | ((p_u32)p[4u * i + 3u] << 24);
+
+        (&s->trims[0][0][0])[i] = ce_f32_from_bits(u, &ok);
+    }
     return 1;
 }
 

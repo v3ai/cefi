@@ -226,6 +226,22 @@ run $T/sim2.msq $T/sim2.out $T/sim2.rep
 eq "twoStroke Two Stroke status" "$rc" 2
 report_has "twoStroke Two Stroke" "$T/sim2.rep" 'two-stroke'
 
+# cylinderBankSelect: rusEFI shows bank 1 or 2 (translate 1, limits 1..2) over a stored 0 or 1; the .ini says so,
+# the importer reads the shown value (a bank 1 is stored 0, a bank 2 is stored 1; a value outside 1..2 is clamped)
+eq "cylinderBankSelect1 ini" "$(sed -n 's/^   cylinderBankSelect1 *= *//p' ini/cefi.ini)" 'scalar, U08, 6058, "", 1, 1, 1, 2, 0'
+bank() {
+    printf '<msq><page><constant name="cylinderBankSelect1">%s</constant><constant name="cylinderBankSelect2">%s</constant></page></msq>\n' "$1" "$2" > $T/bank.msq
+    run $T/bank.msq $T/bank.out $T/bank.rep
+}
+bank 1 2
+eq "bank status" "$rc" 0
+eq "bank 1 shown" "$(val $T/bank.out cylinderBankSelect1)" 1
+eq "bank 2 shown" "$(val $T/bank.out cylinderBankSelect2)" 2
+bank 0 3
+eq "bank 0 clamped" "$(val $T/bank.out cylinderBankSelect1)" 1
+eq "bank 3 clamped" "$(val $T/bank.out cylinderBankSelect2)" 2
+report_has "bank clamp note" "$T/bank.rep" 'cylinderBankSelect'
+
 # rusEFI trigger types: cefi's own decoder where it has one, rusEFI's shape and decoder
 # (trigger_type "rusEFI trigger", trig_rusefi = the rusEFI number) for the rest, and
 # neither for a shape cefi refuses. trig() <name> <extra constants> converts a one-line

@@ -87,17 +87,25 @@ void ce_cyl_slow(ce_engine *e)
 
     /* odd fire: every cylinder's TDC with its offset */
     for (i = 0; i < n; i++)
-        g->tdc[g->fire[i]] = ce_cyl_tdc_cdeg(y, n, i, g->fire[i]);
+        g->tdc[g->fire[i]] = ce_cyl_tdc_cdeg(y, n, i, g->fire[i], g->cyc);
 
     /* ignition per event: two coils, odd fire on one or shared coils, odd-count wasted spark */
-    g->ev_odd = ce_cyl_is_odd_fire(y, n) || (n & 1);
-    g->ev_ign = mode == CE_IGN_TWO || (mode == CE_IGN_SINGLE && ce_cyl_is_odd_fire(y, n));
+    if (g->cyc != CE_CYCLE) {
+        /* two-stroke: the cycle is one turn and every cylinder has its own coil (two coils
+           run as coil on plug, ce_engine.c); only odd fire needs the per-event paths, and an
+           odd count is no wasted-spark case */
+        g->ev_odd = ce_cyl_is_odd_fire(y, n);
+        g->ev_ign = mode == CE_IGN_SINGLE && g->ev_odd;
+    } else {
+        g->ev_odd = ce_cyl_is_odd_fire(y, n) || (n & 1);
+        g->ev_ign = mode == CE_IGN_TWO || (mode == CE_IGN_SINGLE && ce_cyl_is_odd_fire(y, n));
+    }
 
     /* per-event ignition: the smallest angle between two events on one coil, for the dwell cap
        (odd fire can bring two events of a shared coil closer than the even spacing) */
     g->coil_gap = 0;
     if (g->ev_ign && n >= 1) {
-        p_s32 gap = CE_CYCLE, d;
+        p_s32 gap = g->cyc, d;
         int j;
 
         for (i = 0; i < n; i++) {
@@ -105,9 +113,9 @@ void ce_cyl_slow(ce_engine *e)
                 if (mode != CE_IGN_SINGLE &&
                     g->fire[ce_cyl_coil_index(mode, n, i)] != g->fire[ce_cyl_coil_index(mode, n, j)])
                     continue;
-                d = ce_wrap(g->tdc[g->fire[i]] - g->tdc[g->fire[j]], CE_CYCLE);
-                if (d > CE_CYCLE - d)
-                    d = CE_CYCLE - d;
+                d = ce_wrap(g->tdc[g->fire[i]] - g->tdc[g->fire[j]], g->cyc);
+                if (d > g->cyc - d)
+                    d = g->cyc - d;
                 if (d < gap)
                     gap = d;
             }
@@ -116,7 +124,7 @@ void ce_cyl_slow(ce_engine *e)
     }
 
     /* single point: the smallest angle between two events, to share the duty cap */
-    g->pt_gap[0] = pt_gap(g, n, CE_CYCLE, 0);
+    g->pt_gap[0] = pt_gap(g, n, g->cyc, 0);
     g->pt_gap[1] = pt_gap(g, n, CE_REV, !(n & 1));
 
     /* wall wetting with a film per cylinder, advanced by each injection of that cylinder */

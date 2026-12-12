@@ -907,8 +907,8 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
            rusEFI's getIgnitionPinForIndex gives its firing position. The state of an event
            is kept per cylinder (the slot), as a coil can serve several events. Per event
            trim: the firing cylinder's own (rusEFI looks it up by coil). */
-        a = ce_wrap(t->angle, CE_CYCLE);
-        dwm = smin(dwa, CE_CYCLE * (mode == CE_IGN_SINGLE ? 1 : 2) / n * 4 / 10);
+        a = ce_wrap(t->angle, cyc);
+        dwm = smin(dwa, cyc * (mode == CE_IGN_SINGLE ? 1 : 2) / n * 4 / 10);
         if (g->coil_gap > 0)              /* odd fire: the closest two events of one coil */
             dwm = smin(dwm, g->coil_gap * 4 / 10);
         for (i = 0; i < n; i++) {
@@ -916,7 +916,7 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
             int out = mode == CE_IGN_SINGLE ? 0 : g->fire[pos];
 
             c = g->fire[i];
-            schedule_coil(e, CE_OUT_IGN(out), c, g->tdc[c], g->adv + g->cyl_adv[c], CE_CYCLE, a, win,
+            schedule_coil(e, CE_OUT_IGN(out), c, g->tdc[c], g->adv + g->cyl_adv[c], cyc, a, win,
                           t0, sc, dwm);
         }
         return;

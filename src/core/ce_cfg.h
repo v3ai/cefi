@@ -606,6 +606,14 @@ typedef struct ce_field {
     p_u8 since;            /* BIT field: the tune revision that added it (ce_field_since for the others) */
 } ce_field;
 
+/* The ini translate of a field: the user's value is (raw + translate) * scale. rusEFI shows
+   cylinderBankSelect as bank 1 or 2 over a stored 0 or 1 (translate 1, limits 1..2); the
+   field table keeps the raw limits (0, 1), and mkini and msq2cefi add the translate. */
+#define CE_FIELD_TRANSLATE(name) \
+    ((name)[0] == 'c' && (name)[1] == 'y' && (name)[2] == 'l' && (name)[3] == 'i' && \
+     (name)[4] == 'n' && (name)[5] == 'd' && (name)[6] == 'e' && (name)[7] == 'r' && \
+     (name)[8] == 'B' && (name)[9] == 'a' && (name)[10] == 'n' && (name)[11] == 'k' ? 1 : 0)
+
 /* every field: page 1's first, then page 2's, each in declaration order */
 extern const ce_field ce_cfg_fields[];
 extern const int ce_cfg_nfields;

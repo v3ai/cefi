@@ -13,6 +13,7 @@
 #include <string.h>
 #include "t.h"
 #include "ce_engine.h"
+#include "ce_cyl.h"
 #include "ce_trigrf.h"
 #include "ce_tt.h"
 #include "ce_fmath.h"
@@ -170,6 +171,7 @@ static void symmetrical(void)
 typedef struct sim {
     ce_cfg c;
     ce_engine e;
+    ce_cyl_cfg y;                        /* the per-cylinder view of the tune, as the firmware always sets it */
     ce_stim_edge pat[MAXPAT];
     int npat, pi;
     p_s32 cyc, ang0;                     /* engine cycle; the engine angle at t0 */
@@ -235,6 +237,8 @@ static int sim_start(sim *s, const ce_tsk_cfg *k, int first, p_u32 rpm)
         return 0;
     }
     ce_engine_init_tsk(&s->e, &s->c, k);
+    ce_cyl_view(&s->y, &s->c);
+    s->e.cyl = &s->y;
     s->cyc = s->e.trig.rf.cyc;
     s->npat = ce_trigrf_edges(&s->e.trig, s->c.trigger_offset * 10L, s->pat, MAXPAT);
     CHECK(s->npat > 0);
@@ -331,13 +335,17 @@ static void play(sim *s, int edges)
     }
 }
 
+/* the cylinder's TDC on the engine cycle: its place in the firing order spread over the cycle (rusEFI getAngleOffset takes
+   getEngineCycle(operationMode), 360 degrees on a two-stroke) plus its timing offset */
 static p_s32 want_tdc(const ce_cfg *c, int k, p_s32 cyc)
 {
     int i;
+    ce_cyl_cfg v;
 
+    ce_cyl_view(&v, c);
     for (i = 0; i < c->cylinders; i++)
         if (c->firing_order[i] == k + 1)
-            return (p_s32)i * cyc / (p_s32)c->cylinders;
+            return ce_wrap((p_s32)i * cyc / (p_s32)c->cylinders + ce_f2i_round(v.timing_offset[k] * 100.0f), cyc);
     return -1;
 }
 
@@ -490,6 +498,48 @@ static void engine_two_stroke(void)
             can_duty(s, 1);
             t_mix_u32((p_u32)fires);
         }
+    }
+    /* The engine's per-cylinder view (e.cyl, which the firmware always sets) on the 360 degree cycle: the TDCs are spread over
+       the engine cycle, not 720 degrees (a twin has its cylinders 180 degrees apart, a three-cylinder 120), and an odd-fire offset
+       moves one cylinder's spark and squirt. The same shapes without the view are the cases above. */
+    for (rpm = 1000u; rpm <= 6000u; rpm += 5000u) {
+        sim_init(s, CE_TT_TOOTHED_WHEEL_36_1, 0, -900L, 3, "132");
+        if (sim_start(s, &k, 0, rpm)) {
+            steady(s, rpm, "two-stroke 36-1 three cylinders, per-cylinder view");
+            (void)analyze(s, 0, "two-stroke 36-1 three cylinders, per-cylinder view");
+            NEAR(ign_count(s, CE_OUT_IGN1), 12, 1);
+            NEAR(ign_count(s, CE_OUT_IGN(2)), 12, 1);
+        }
+    }
+    sim_init(s, CE_TT_TOOTHED_WHEEL_36_1, 0, -900L, 2, "12");
+    s->c.timing_offset_cylinder2 = 25.0f;                /* odd fire: cylinder 2 25 degrees late */
+    if (sim_start(s, &k, 0, 3000u)) {
+        steady(s, 3000u, "two-stroke 36-1 twin, odd fire");
+        (void)analyze(s, 0, "two-stroke 36-1 twin, odd fire");
+        EQ(want_tdc(&s->c, 1, s->cyc), 18000 + 2500);
+        NEAR(ign_count(s, CE_OUT_IGN1), 12, 1);
+        NEAR(ign_count(s, CE_OUT_IGN2), 12, 1);
+    }
+    /* two coils on a two-stroke run as coil on plug (the cycle is one turn); with odd fire, too */
+    sim_init(s, CE_TT_TOOTHED_WHEEL_36_1, 0, -900L, 2, "12");
+    s->c.ign_mode = CE_IGN_TWO;
+    s->c.timing_offset_cylinder1 = -10.0f;
+    if (sim_start(s, &k, 0, 3000u)) {
+        steady(s, 3000u, "two-stroke 36-1 twin, two coils");
+        (void)analyze(s, 0, "two-stroke 36-1 twin, two coils");
+        NEAR(ign_count(s, CE_OUT_IGN1), 12, 1);
+        NEAR(ign_count(s, CE_OUT_IGN2), 12, 1);
+    }
+    /* the same shape on one coil with odd fire (per-event path on the 360 degree cycle) */
+    sim_init(s, CE_TT_TOOTHED_WHEEL_36_1, 0, -900L, 2, "12");
+    s->c.ign_mode = CE_IGN_SINGLE;
+    s->c.timing_offset_cylinder2 = 25.0f;
+    if (sim_start(s, &k, 0, 3000u)) {
+        play(s, s->npat * 20);
+        EQ(s->e.trig.sync, CE_SYNC_FULL);
+        EQ(s->e.cur.cyc, CE_REV);
+        EQ(s->e.cur.coil_gap, 15500);                  /* the events 0 and 205 degrees apart: 155 degrees the short way */
+        EQ(s->bad_order, 0);
     }
     /* the same 36-1 on a four-stroke engine: the cycle is two turns, duty half as big */
     {

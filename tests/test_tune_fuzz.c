@@ -706,7 +706,7 @@ static p_u32 fz_cyl_run(const ce_cfg *c, p_u32 seed)
     }
     for (n = 1; n <= CE_NCYL_MAX; n++) {
         for (i = 0; i < n; i++) {
-            acc += (p_u32)ce_cyl_tdc_cdeg(&v, n, i, i);
+            acc += (p_u32)ce_cyl_tdc_cdeg(&v, n, i, i, CE_CYCLE);
             acc_f += ce_cyl_angle_offset(&v, n, i, i, 720.0f);
         }
         acc += (p_u32)ce_cyl_is_odd_fire(&v, n);

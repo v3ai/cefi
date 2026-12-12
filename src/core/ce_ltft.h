@@ -39,6 +39,11 @@ typedef struct ce_cl_result {
 
 typedef struct ce_ltft_state {
     float trims[CE_LTFT_BANKS][CE_LTFT_LOAD][CE_LTFT_RPM];
+    /* a page write that ends inside an element (a TunerStudio chunk boundary) whose bytes so far do not form a value the page takes:
+       the merged bytes wait here for the rest of the element (ce_ltft_page_write) */
+    unsigned char hold[4];
+    p_u16 hold_e;               /* the element held */
+    p_u8 hold_mask;             /* the bytes of it written since (bit k: byte k); 0: nothing held */
 } ce_ltft_state;
 
 /* TunerStudio's page 0x0200 (rusEFI TS_PAGE_LTFT_TRIMS): ltft_table_bank1 then ltft_table_bank2, F32 little-endian 16x16 each (the
@@ -48,7 +53,10 @@ typedef struct ce_ltft_state {
 /* the page bytes [off, off + n) of the trims (n and off within the page) */
 void ce_ltft_page_read(const ce_ltft_state *s, size_t off, unsigned char *out, size_t n);
 /* a write into the page: whole and partial elements; a value that is not finite or is outside the page's limits (-0.35 .. 0.35, the .ini shows percent)
-   is not taken (the element keeps its value). Returns 1 when any element changed. */
+   is not taken (the element keeps its value). A chunk that ends inside an element is merged over the element's bytes: when that is a value the page
+   takes it is taken at once; when it is not, the merged bytes are held until the rest of the element comes (one element at a time), and an element all
+   four bytes of which have been written without forming a value the page takes is refused. Returns 1 when any element changed, 0 when none did,
+   -1 when a value was refused (the platform answers the write with an error code, so TunerStudio's CRC check does not pass silently). */
 int ce_ltft_page_write(ce_ltft_state *s, size_t off, const unsigned char *in, size_t n);
 /* the stored record (CEF5: the page's bytes, trailing zero words trimmed) into the state; a record that is too long or has a bad
    element is refused (0), the state is then reset */

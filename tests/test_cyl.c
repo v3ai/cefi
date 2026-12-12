@@ -328,13 +328,13 @@ static void lib_odd(void)
     CHECK(near_f(a[1] - a[0], 190.0f, 0.01f));
     CHECK(near_f(a[2] - a[0], 355.0f, 0.01f));
     CHECK(near_f(a[3] - a[0], 540.0f, 0.01f));
-    EQ(ce_cyl_tdc_cdeg(&y, 4, 1, 2), 19000);
-    EQ(ce_cyl_tdc_cdeg(&y, 4, 2, 3), 35500);
-    EQ(ce_cyl_tdc_cdeg(&y, 4, 3, 1), 54000);
-    EQ(ce_cyl_tdc_cdeg(&y, 4, 0, 0), 0);
+    EQ(ce_cyl_tdc_cdeg(&y, 4, 1, 2, CE_CYCLE), 19000);
+    EQ(ce_cyl_tdc_cdeg(&y, 4, 2, 3, CE_CYCLE), 35500);
+    EQ(ce_cyl_tdc_cdeg(&y, 4, 3, 1, CE_CYCLE), 54000);
+    EQ(ce_cyl_tdc_cdeg(&y, 4, 0, 0, CE_CYCLE), 0);
     /* an offset that goes below 0 wraps */
     y.timing_offset[0] = -19.0f;
-    EQ(ce_cyl_tdc_cdeg(&y, 4, 0, 0), 70100);
+    EQ(ce_cyl_tdc_cdeg(&y, 4, 0, 0, CE_CYCLE), 70100);
     /* invalid: no offset */
     CHECK(near_f(ce_cyl_angle_offset(&y, 0, 0, 0, 720.0f), 0.0f, 0.0f));
     CHECK(near_f(ce_cyl_angle_offset(&y, 4, 4, 0, 720.0f), 0.0f, 0.0f));
@@ -349,12 +349,12 @@ static void lib_odd(void)
     /* EngineCylinders.getAngleOffset: 1-3-4-2 without offsets, angles 0, 540, 180, 360 for
        cylinders 1..4 (positions 0, 3, 1, 2); an invalid cylinder count gives 0 */
     ce_cyl_defaults(&y);
-    EQ(ce_cyl_tdc_cdeg(&y, 4, 0, 0), 0);
-    EQ(ce_cyl_tdc_cdeg(&y, 4, 3, 1), 54000);
-    EQ(ce_cyl_tdc_cdeg(&y, 4, 1, 2), 18000);
-    EQ(ce_cyl_tdc_cdeg(&y, 4, 2, 3), 36000);
-    EQ(ce_cyl_tdc_cdeg(&y, 0, 0, 0), 0);
-    EQ(ce_cyl_tdc_cdeg(&y, CE_NCYL_MAX + 1, 1, 1), 0);
+    EQ(ce_cyl_tdc_cdeg(&y, 4, 0, 0, CE_CYCLE), 0);
+    EQ(ce_cyl_tdc_cdeg(&y, 4, 3, 1, CE_CYCLE), 54000);
+    EQ(ce_cyl_tdc_cdeg(&y, 4, 1, 2, CE_CYCLE), 18000);
+    EQ(ce_cyl_tdc_cdeg(&y, 4, 2, 3, CE_CYCLE), 36000);
+    EQ(ce_cyl_tdc_cdeg(&y, 0, 0, 0, CE_CYCLE), 0);
+    EQ(ce_cyl_tdc_cdeg(&y, CE_NCYL_MAX + 1, 1, 1, CE_CYCLE), 0);
 }
 
 /* ignition.twoCoils (FRANKENSO_BMW_M73_F, 12 cylinders, order 1-7-5-11-3-9-6-12-2-8-4-10):
@@ -371,7 +371,7 @@ static void lib_m73(void)
         int pos = ce_cyl_coil_index(CE_IGN_TWO, 12, i);
 
         EQ(fire[pos], i % 2 ? 6 : 0);
-        EQ(ce_cyl_tdc_cdeg(&y, 12, i, fire[i]), i * 6000);
+        EQ(ce_cyl_tdc_cdeg(&y, 12, i, fire[i], CE_CYCLE), i * 6000);
     }
 }
 
@@ -1275,6 +1275,7 @@ static void lib_tune(void)
 
 void test_cyl(void)
 {
+    fx_inexact_begin();
     lib_modes();
     lib_masks();
     lib_trim();
@@ -1300,4 +1301,9 @@ void test_cyl(void)
     test_duty_report();
     test_single_point_odd();
     test_wall_off();
+    {
+        static const char *const none[1] = { "" };      /* every input this test writes into the tune is exact */
+        (void)fx_inexact_check("test_cyl: inexact fixture inputs", none, 0);
+    }
+
 }

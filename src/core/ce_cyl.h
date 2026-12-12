@@ -64,7 +64,7 @@ p_s32 ce_cyl_fuel_trim10(const ce_cyl_cfg *c, int cyl, float rpm, float load);
    count is not 1..CE_NCYL_MAX */
 float ce_cyl_angle_offset(const ce_cyl_cfg *c, int ncyl, int index, int cyl, float cycle);
 /* the same in cdeg wrapped to [0, 72000): the TDC of cylinder `cyl` in cefi's scheduler */
-p_s32 ce_cyl_tdc_cdeg(const ce_cyl_cfg *c, int ncyl, int index, int cyl);
+p_s32 ce_cyl_tdc_cdeg(const ce_cyl_cfg *c, int ncyl, int index, int cyl, p_s32 cycle);
 /* any cylinder with a non-zero offset */
 p_bool ce_cyl_is_odd_fire(const ce_cyl_cfg *c, int ncyl);
 

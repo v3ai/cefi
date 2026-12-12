@@ -133,16 +133,16 @@ float ce_cyl_angle_offset(const ce_cyl_cfg *c, int ncyl, int index, int cyl, flo
     return base + adj;
 }
 
-p_s32 ce_cyl_tdc_cdeg(const ce_cyl_cfg *c, int ncyl, int index, int cyl)
+p_s32 ce_cyl_tdc_cdeg(const ce_cyl_cfg *c, int ncyl, int index, int cyl, p_s32 cycle)
 {
     p_s32 base, adj = 0;
 
-    if (ncyl < 1 || ncyl > CE_NCYL_MAX || index < 0 || index >= ncyl)
+    if (ncyl < 1 || ncyl > CE_NCYL_MAX || index < 0 || index >= ncyl || cycle < 1)
         return 0;
-    base = ((p_s32)index * CE_CYCLE) / (p_s32)ncyl;     /* the stock layout, in integers */
+    base = ((p_s32)index * cycle) / (p_s32)ncyl;      /* the stock layout, in integers */
     if (c != (const ce_cyl_cfg *)0 && cyl >= 0 && cyl < CE_NCYL_MAX)
         adj = ce_f2i_round(c->timing_offset[cyl] * 100.0f);
-    return ce_wrap(base + adj, CE_CYCLE);
+    return ce_wrap(base + adj, cycle);
 }
 
 p_bool ce_cyl_is_odd_fire(const ce_cyl_cfg *c, int ncyl)
