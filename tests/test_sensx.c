@@ -134,7 +134,8 @@ static void t_sent_decode(void)
     XEQ(ce_sent_tps_decode(&c, 500.0f), 50.0f);
     XEQ(ce_sent_tps_decode(&c, 100.0f), 0.0f);
     XEQ(ce_sent_tps_decode(&c, 900.0f), 100.0f);
-    /* cefi: equal limits (the default 0/0) give 0 where rusEFI's interpolateMsg gives NaN */
+    /* cefi: equal limits (the default 0/0) give 0 in the pure conversion where rusEFI's
+       interpolateMsg gives NaN; the frame handler never posts it (t_review) */
     c.sent_tps_min = 0;
     c.sent_tps_max = 0;
     XEQ(ce_sent_tps_decode(&c, 500.0f), 0.0f);
@@ -399,6 +400,7 @@ static void t_obd(void)
     CHECK(ce_sensor_has(&S.reg, CE_ST_SmoothedLambda1));
 
     RC.consume_obd = 1;
+    RC.can_write = 1;                  /* requests need CAN write (CanWrite::PeriodicTask) */
     EQ(ce_rcan_start(&H, &RC), 0);
     CHECK(ce_sensor_has(&S.reg, CE_ST_Rpm));
     CHECK(ce_sensor_has(&S.reg, CE_ST_Clt));
@@ -825,6 +827,133 @@ static void t_wbo_version(void)
        secondary fault there too) */
 }
 
+/* ------------------------------------------------------------------ review fixes */
+static int req_a(ce_rcan_l *l, ce_can_frame *out)
+{
+    (void)l;
+    out->id = 0x100; out->ext = 0; out->len = 0;
+    return 1;
+}
+
+static int req_b(ce_rcan_l *l, ce_can_frame *out)
+{
+    (void)l;
+    out->id = 0x101; out->ext = 0; out->len = 0;
+    return 1;
+}
+
+static void t_review(void)
+{
+    ce_can_frame f, req;
+    unsigned char d[8];
+    ce_rcan_l la, lb;
+    ce_rcan_sens cs;
+    ce_rcan_obd ob;
+    ce_sres r;
+    const ce_wbo_state *st;
+    int i;
+
+    /* CUSTOM SENT TPS with equal limits (default 0/0): invalid (CONFIG), never a valid 0 % */
+    sent_cfg_tps(CE_SENT_ETB_CUSTOM, 1);
+    CHECK(ce_sensor_has(&S.reg, CE_ST_Tps1Unfiltered));
+    ce_sensors_sent_frame(&S, 0, 500, 500, now);
+    r = get(CE_ST_Tps1Unfiltered);
+    CHECK(!r.ok);
+    EQ(r.code, CE_SC_CONFIG);
+    C.sent_tps_min = 100;
+    C.sent_tps_max = 900;
+    ce_sensors_sent_frame(&S, 0, 500, 500, now);
+    XEQ(val(CE_ST_Tps1Unfiltered, -1.0f), 50.0f);
+    C.sent_tps_max = 100;                    /* equal again: back to invalid */
+    ce_sensors_sent_frame(&S, 0, 500, 500, now);
+    CHECK(!get(CE_ST_Tps1Unfiltered).ok);
+
+    /* the silent state latches: more than 2^31 us without a frame in steps, still silent */
+    wb_aem_cfg();
+    RC.wbo[1].type = CE_WBO_DISABLED;
+    memset(d, 0, sizeof d);
+    d[0] = 0x1F; d[1] = 0x40; d[6] = (unsigned char)(1 << 1 | 1 << 7);
+    frame(&f, 0x180, 1, 8, d);
+    rxd(&f, d);
+    EQ(ce_rcan_wbo_state(&H, 0, now)->can_silent, 0);
+    advance(100000u);
+    EQ(ce_rcan_wbo_state(&H, 0, now)->can_silent, 1);
+    for (i = 0; i < 70; i++) {
+        advance(0x3FFFFFFFu);                /* 70 steps of about 1073 s: past 2^32 in total */
+        st = ce_rcan_wbo_state(&H, 0, now);
+        EQ(st->can_silent, 1);
+        EQ(st->is_valid, 0);
+    }
+    /* a frame stamped after the caller's clock sample is fresh, not silent */
+    rxd(&f, d);
+    st = ce_rcan_wbo_state(&H, 0, now - 10u);
+    EQ(st->can_silent, 0);
+
+    /* the two enable flags must agree */
+    fresh();
+    C.can_wideband = 1;
+    ce_sensors_start(&S, &C);
+    RC.can_read = 1;
+    RC.can_write = 1;
+    RC.enable_aem_x = 0;
+    EQ(ce_rcan_start(&H, &RC), -1);
+    CHECK(!ce_sensor_has(&S.reg, CE_ST_Lambda1));
+    fresh();
+    ce_sensors_start(&S, &C);                /* can_wideband 0: the analog provider */
+    RC.can_read = 1;
+    RC.can_write = 1;
+    RC.enable_aem_x = 1;
+    EQ(ce_rcan_start(&H, &RC), -1);
+    EQ(H.n, 0);
+
+    /* a refused registration leaves no listener behind */
+    fresh();
+    ce_rcan_sens_init(&cs, 0x300, 0, CE_RC_U8, 1u, CE_ST_Rpm, 0);
+    cs.s.type = CE_ST_COUNT;
+    EQ(ce_rcan_register(&H, &cs.l, &cs.s), 0);
+    EQ(H.n, 0);
+
+    /* scale 0: no value, an error, no division */
+    fresh();
+    ce_rcan_sens_init(&cs, 0x300, 0, CE_RC_U8, 0u, CE_ST_Rpm, 0);
+    EQ(ce_rcan_register(&H, &cs.l, &cs.s), 1);
+    memset(d, 0, sizeof d);
+    d[0] = 5;
+    frame(&f, 0x300, 0, 8, d);
+    rxd(&f, d);
+    CHECK(!get(CE_ST_Rpm).ok);
+    EQ(H.errors, 1);
+    fresh();
+    ce_rcan_obd_init(&ob, CE_OBD_PID_RPM, 1, 0, 0.0f, CE_ST_Rpm);
+    EQ(ce_rcan_register(&H, &ob.l, &ob.s), 1);
+    d[2] = CE_OBD_PID_RPM; d[3] = 7;
+    frame(&f, 0x7E8, 0, 8, d);
+    rxd(&f, d);
+    CHECK(!get(CE_ST_Rpm).ok);
+    EQ(H.errors, 1);
+
+    /* listeners that request without a delay each get their own frame (no overwrite) */
+    fresh();
+    la.id = 1; la.accept = 0; la.decode = 0; la.request = req_a; la.delay_ms = 0;
+    lb.id = 2; lb.accept = 0; lb.decode = 0; lb.request = req_b; lb.delay_ms = 0;
+    EQ(ce_rcan_add(&H, &la), 1);
+    EQ(ce_rcan_add(&H, &lb), 1);
+    EQ(ce_rcan_request(&H, 10u, &req), 1);
+    EQ(req.id, 0x101);                       /* newest first */
+    EQ(ce_rcan_request(&H, 10u, &req), 1);
+    EQ(req.id, 0x100);
+
+    /* requests only while CAN write is enabled */
+    fresh();
+    ce_sensors_start(&S, &C);
+    RC.consume_obd = 1;
+    RC.can_write = 0;
+    EQ(ce_rcan_start(&H, &RC), 0);
+    EQ(ce_rcan_request(&H, 1000u, &req), 0);
+    RC.can_write = 1;
+    EQ(ce_rcan_request(&H, 1000u, &req), 1);
+}
+
 void test_sensx(void)
 {
     t_sent_decode();
@@ -840,4 +969,5 @@ void test_sensx(void)
     t_wbo_aem();
     t_wbo_rusefi();
     t_wbo_version();
+    t_review();
 }

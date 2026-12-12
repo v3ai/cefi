@@ -36,14 +36,6 @@ int ce_rcan_add(ce_rcan *H, ce_rcan_l *l)
     return 1;
 }
 
-int ce_rcan_register(ce_rcan *H, ce_rcan_l *l, ce_sens *s)
-{
-    int ok = ce_rcan_add(H, l);
-
-    (void)ce_sens_register(H->reg, s);
-    return ok;
-}
-
 static void rcan_remove(ce_rcan *H, const ce_rcan_l *l)
 {
     int i;
@@ -56,6 +48,19 @@ static void rcan_remove(ce_rcan *H, const ce_rcan_l *l)
             return;
         }
     }
+}
+
+int ce_rcan_register(ce_rcan *H, ce_rcan_l *l, ce_sens *s)
+{
+    int ok = ce_rcan_add(H, l);
+
+    /* cefi: a sensor the registry refuses (e.g. its type is already provided, as when the
+       analog Lambda owns it) gets no listener: two writers must never feed one sensor */
+    if (!ce_sens_register(H->reg, s)) {
+        rcan_remove(H, l);
+        return 0;
+    }
+    return ok;
 }
 
 void ce_rcan_rx(ce_rcan *H, int bus, const ce_can_frame *f, p_u32 now_us)
@@ -80,6 +85,9 @@ int ce_rcan_request(ce_rcan *H, p_u32 now_ms, ce_can_frame *out)
 {
     int cur, sent = 0;
 
+    /* rusEFI runs CanWrite::PeriodicTask only while canWriteEnabled */
+    if (H->cfg && !H->cfg->can_write)
+        return 0;
     if ((p_u32)(now_ms - H->last_req_ms) < H->req_delay_ms)
         return 0;
     /* the walk resumes at the listener after the last one that asked and then waited */
@@ -93,7 +101,9 @@ int ce_rcan_request(ce_rcan *H, p_u32 now_ms, ce_can_frame *out)
         if (l->request && l->request(l, out))
             sent = 1;
         cur--;
-        if (delay) {
+        /* cefi: one output frame, so stop after a frame was produced (rusEFI queues each
+           CanTxMessage); a listener without a delay resumes the walk on the next call */
+        if (delay || sent) {
             H->pending = cur;
             H->has_pending = 1;
             H->last_req_ms = now_ms;
@@ -114,7 +124,12 @@ static void csens_decode(ce_rcan_l *l, ce_rcan *H, const ce_can_frame *f, p_u32 
     unsigned raw = 0;
     long v;
 
-    (void)H;
+    /* cefi: a zero scale would divide by zero (undefined in universal C): no value, an error */
+    if (c->scale == 0u) {
+        H->errors++;
+        H->last_error = "CAN sensor with scale 0";
+        return;
+    }
     /* cefi: bytes beyond the frame buffer read as 0 (rusEFI reads whatever is next in memory) */
     for (i = size - 1; i >= 0; i--)
         raw = (raw << 8) | (o + i < 8 ? (unsigned)f->d[o + i] : 0u);   /* little endian */
@@ -148,9 +163,14 @@ static void obd_decode(ce_rcan_l *l, ce_rcan *H, const ce_can_frame *f, p_u32 no
     ce_rcan_obd *c = (ce_rcan_obd *)l;
     int iv;
 
-    (void)H;
     if (f->d[2] != c->pid)
         return;
+    /* cefi: a zero scale would divide by zero (undefined in universal C): no value, an error */
+    if (!(c->scale > 0.0f || c->scale < 0.0f)) {
+        H->errors++;
+        H->last_error = "OBD sensor with scale 0";
+        return;
+    }
     if (c->size == 2)
         iv = f->d[3] * 256 + f->d[4];
     else
@@ -257,12 +277,19 @@ void ce_rcan_wbo_refresh(ce_rcan *H, ce_rcan_wbo *w, p_u32 now_us)
 {
     ce_wbo_state *st = &w->st;
     int type = wbo_type(H, w);
+    p_u32 d;
 
     /* Report ECU to WBO allow state */
     st->allowed = (p_u8)wbo_heater_allowed(H, w);
-    /* cefi: never heard is silent (rusEFI: m_lastUpdate starts at 0 ticks); the 32-bit
-       microsecond difference stands in for the tick compare, ce_rcan_time() keeps it fresh */
-    if (!w->heard || (p_u32)(now_us - w->last_us) > WBO_TIMEOUT_US) {
+    /* cefi: never heard is silent (rusEFI: m_lastUpdate starts at 0 ticks). The 32-bit
+       microsecond difference stands in for the tick compare, with the registry's rules: a
+       frame stamped after 'now' (the receive context is ahead of the caller's clock sample)
+       gives a difference above half the range and is fresh, and the silent state latches
+       (heard cleared) so the 2^32 us wrap cannot make a stale frame look fresh again. */
+    d = ce_time_since(now_us, w->last_us);
+    if (w->heard && d > WBO_TIMEOUT_US && d < 0x80000000u)
+        w->heard = 0;
+    if (!w->heard) {
         st->can_silent = 1;
         st->is_valid = 0;
         /* reset all gauges and indicator not to confuse users */
@@ -567,7 +594,12 @@ int ce_rcan_start(ce_rcan *H, const ce_rcan_cfg *cfg)
 
     H->cfg = cfg;
     /* initLambda: registerCanSensor(aem1), (aem2) */
-    if (cfg->enable_aem_x) {
+    if (H->S && H->S->cfg && (cfg->enable_aem_x != 0) != (H->S->cfg->can_wideband != 0)) {
+        /* cefi: rusEFI has one setting (enableAemXSeries); the two flags must agree or the
+           analog and the CAN Lambda would both be registered */
+        wbo_error(H, "enable_aem_x and can_wideband differ.");
+        rc = -1;
+    } else if (cfg->enable_aem_x) {
         if (!cfg->can_write || !cfg->can_read) {
             wbo_error(H, "CAN read and write are required to use CAN wideband.");
             rc = -1;

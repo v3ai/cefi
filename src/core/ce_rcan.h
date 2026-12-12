@@ -22,7 +22,12 @@
  *     (serviceCanSubscribers);
  *   - calls ce_rcan_request(now_ms, &frame) from its CAN transmit loop (CanWrite) and
  *     sends the frame when it returns 1 (the OBD-II request of ObdCanSensor, bus 0);
- *   - calls ce_rcan_time(now_us) every loop (the silent state of the wideband).
+ *   - calls ce_rcan_time(now_us) every loop (the silent state of the wideband);
+ *   - keeps H->heater_control current (rusEFI: engine->engineState.heaterControlEnabled);
+ *   - calls ce_rcan_request() only while CAN write is enabled (rusEFI gates CanWrite's
+ *     PeriodicTask by canWriteEnabled; cefi also returns 0 when cfg->can_write is 0);
+ *   - uses ONE tune field for enableAemXSeries: ce_rcan_cfg.enable_aem_x and
+ *     ce_scfg.can_wideband must be equal, ce_rcan_start() refuses (-1) when they differ.
  * ce_rcan_rx() and the readers are meant for the CAN receive context; ce_rcan_time()
  * for the main loop; there is no locking. */
 #ifndef CE_RCAN_H
