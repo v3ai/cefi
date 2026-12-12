@@ -184,15 +184,8 @@ static int crank_divider(int mode)
 
 static void inst_reset(cap_engine *e)
 {
-    memset(e->time_of_last, 0, sizeof(e->time_of_last));
-    memset(e->spin_events, 0, sizeof(e->spin_events));
-    e->spin_index = 0;
-    e->prev_inst = 0.0f;
+    ce_irpm_reset(&e->ir);
     e->inst = 0.0f;
-    e->cycle_min = 0.0f;
-    e->cycle_max = 0.0f;
-    e->range_last = 0.0f;
-    e->last_range_index = 0u;
 }
 
 void cap_engine_init(cap_engine *e, const cap_cfg *c)
@@ -287,15 +280,6 @@ static void stop_spinning(cap_engine *e)
     e->state = CAP_STOPPED;
 }
 
-/* rusEFI: InstantRpmCalculator::setLastEventTimeForInstantRpm */
-static void inst_spin_event(cap_engine *e, p_u32 now32)
-{
-    if (e->spin_index >= CAP_SPIN_EVENTS)
-        return;
-    e->spin_events[e->spin_index] = now32;
-    e->spin_index += e->shape.only_rising ? 2 : 1;
-}
-
 /* rusEFI: RpmCalculator::setSpinningUp (Engine::OnTriggerStateProperState) */
 static void set_spinning_up(cap_engine *e, p_u32 now32)
 {
@@ -303,68 +287,11 @@ static void set_spinning_up(cap_engine *e, p_u32 now32)
         return;
     if (is_stopped(e) && !e->spinning) {
         e->state = CAP_SPINNING_UP;
-        e->spin_index = 0;
+        e->ir.spin_n = 0;
         e->spinning = P_TRUE;
     }
     if (e->state == CAP_SPINNING_UP && !e->dec.synced)
-        inst_spin_event(e, now32);
-}
-
-/* rusEFI: InstantRpmCalculator::movePreSynchTimestamps */
-static void inst_move_presync(cap_engine *e)
-{
-    int size = ce_tw_length(&e->shape);
-    int n = e->spin_index < size ? e->spin_index : size;
-    int src, dst;
-
-    if (n >= size) {
-        src = e->spin_index - size;
-        dst = 0;
-    } else {
-        src = 0;
-        dst = size - e->spin_index;
-    }
-    if (n > 0)
-        memcpy(e->time_of_last + dst, e->spin_events + src, (size_t)n * sizeof(e->time_of_last[0]));
-}
-
-/* rusEFI: InstantRpmCalculator::calculateInstantRpm */
-static float inst_calc(cap_engine *e, p_u32 index, p_u32 now32)
-{
-    p_u32 prev_at_index = e->time_of_last[index], time90ago, t;
-    float current = e->angles.a[index], previous, angle_diff, rpm;
-    int prev_index;
-
-    e->time_of_last[index] = now32;
-    previous = ce_tw_wrap(current - 90.0f, e->engine_cycle);
-    prev_index = ce_tw_find_angle_index(&e->shape, &e->angles, previous);
-    time90ago = e->time_of_last[prev_index];
-    angle_diff = ce_tw_wrap(current - e->angles.a[prev_index], e->engine_cycle);
-    if (prev_index == (int)index) {        /* single-tooth trigger: one cycle back */
-        time90ago = prev_at_index;
-        angle_diff = e->engine_cycle;
-    }
-    if (time90ago == 0u)
-        return e->prev_inst;
-    t = now32 - time90ago;
-    if (t == 0u)
-        return e->prev_inst;
-    rpm = (60000000.0f / 360.0f * (float)NT_PER_US) * angle_diff / (float)t;
-    e->inst_value[index] = rpm;
-    if (rpm < (float)RPM_LOW_THRESHOLD)
-        return e->prev_inst;
-    e->prev_inst = rpm;
-    if (index <= e->last_range_index) {
-        e->range_last = e->cycle_min > 0.0f ? e->cycle_max - e->cycle_min : 0.0f;
-        e->cycle_min = rpm;
-        e->cycle_max = rpm;
-    } else {
-        /* std::min(a, b) is (b < a) ? b : a, std::max(a, b) is (a < b) ? b : a */
-        e->cycle_min = feq(e->cycle_min, 0.0f) ? rpm : (rpm < e->cycle_min ? rpm : e->cycle_min);
-        e->cycle_max = e->cycle_max < rpm ? rpm : e->cycle_max;
-    }
-    e->last_range_index = index;
-    return rpm;
+        ce_irpm_spin_event(&e->ir, &e->shape, now32);
 }
 
 /* rusEFI: TriggerCentral::engineMovedRecently */
@@ -407,11 +334,12 @@ static void rpm_callback(cap_engine *e, p_u32 index, p_u32 now32)
                 }
             }
         } else {
-            inst_move_presync(e);
+            ce_irpm_move_presync(&e->ir, &e->shape);
         }
         e->revolutions++;
     }
-    e->inst = inst_calc(e, index, now32);
+    e->inst = ce_irpm_update(&e->ir, &e->shape, &e->angles, index, now32, (float)NT_PER_US,
+                             e->engine_cycle);
     if (e->cfg.instant_rpm)
         set_rpm(e, e->inst);
     else if (e->state == CAP_SPINNING_UP)
@@ -697,7 +625,7 @@ void cap_process(cap_reader *r, cap_engine *e)
                 e->state, (double)e->angle_error, (unsigned long)e->too_many_teeth);
         for (i = 0; i < e->warn_n; i++)
             fprintf(e->trace, "%d,", e->warn[i]);
-        fprintf(e->trace, " rr=%.4f\n", (double)e->range_last);
+        fprintf(e->trace, " rr=%.4f\n", (double)ce_irpm_range(&e->ir));
     }
 }
 

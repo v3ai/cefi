@@ -13,7 +13,8 @@
  *   firmware/controllers/algo/engine.cpp (Engine as TriggerStateListener)
  *   firmware/controllers/engine_cycle/rpm_calculator.cpp (RpmCalculator,
  *     rpmShaftPositionCallback)
- *   firmware/controllers/trigger/instant_rpm_calculator.{h,cpp} (InstantRpmCalculator)
+ *   firmware/controllers/trigger/instant_rpm_calculator.{h,cpp} (InstantRpmCalculator: cefi's
+ *     library ce_irpm.c, which this harness exercises on the captures)
  *   firmware/libfirmware/util/src/timer.cpp (Timer: elapsed time as rusEFI rounds it)
  *
  * The decoder itself is cefi's (ce_tdec, ce_tw, ce_tws_init): this file is only the
@@ -34,6 +35,7 @@
 #include <stdio.h>
 #include "ce_tw.h"
 #include "ce_tdec.h"
+#include "ce_irpm.h"
 
 /* ObdCode values of the warnings the trigger path raises (obd_error_codes.h) */
 #define CAP_W_UNEXPECTED_SHAFT_EVENT 6144  /* CUSTOM_ERR_UNEXPECTED_SHAFT_EVENT */
@@ -116,14 +118,8 @@ typedef struct cap_engine {
     cap_timer last_tdc;          /* lastTdcTimer */
     p_u32 revolutions;           /* revolutionCounterSinceStart */
     /* instant rpm */
-    p_u32 time_of_last[CAP_MAX_EVENTS];
-    float inst_value[CAP_MAX_EVENTS];
-    p_u32 spin_events[CAP_SPIN_EVENTS];
-    int spin_index;
-    float prev_inst;
-    float inst;
-    float cycle_min, cycle_max, range_last;
-    p_u32 last_range_index;
+    ce_irpm ir;                  /* InstantRpmCalculator: cefi's library (ce_irpm.c) */
+    float inst;                  /* instantRpm.getInstantRpm() */
     /* counters: rusEFI's global tooManyTeethCounter (the sync point search included) */
     p_u32 too_many_teeth;
     p_u32 init_too_many_teeth;   /* the part from the sync point search */
