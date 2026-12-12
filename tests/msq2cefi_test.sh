@@ -62,8 +62,9 @@ eq "fixture status" "$rc" 0
 M=$T/small.msq
 
 # every constant of ini/cefi.ini's page, and nothing else, with the ini's signature
-# (gear_num is an alias of the first ten bytes of cyl_num, the x axis of the gear ratio curve: no field of its own)
-sed -n '/^page = 1/,/^\[/p' ini/cefi.ini | sed -n 's/^   \([a-zA-Z0-9_]*\) *= *\(scalar\|array\|bits\|string\).*/\1/p' | grep -v '^gear_num$' | sort > $T/ini.names
+# (gear_num is an alias of the first ten bytes of cyl_num, the x axis of the gear ratio curve: no field of its own;
+# noMsqSave constants, such as wue_target_afr, are views of other bytes)
+sed -n '/^page = 1/,/^\[/p' ini/cefi.ini | grep -v noMsqSave | sed -n 's/^   \([a-zA-Z0-9_]*\) *= *\(scalar\|array\|bits\|string\).*/\1/p' | grep -v '^gear_num$' | sort > $T/ini.names
 sed -n 's/.*<constant [^>]*name="\([^"]*\)".*/\1/p' $M | sort > $T/out.names
 if cmp -s $T/ini.names $T/out.names; then ok; else bad "the .msq constants differ from ini/cefi.ini"; fi
 [ -s $T/ini.names ] && ok || bad "no constants read from ini/cefi.ini"

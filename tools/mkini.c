@@ -8,6 +8,7 @@
  *   @LUASIZE@    CE_PAGE3_SIZE - 1: the luaScript string, one byte short of the page so
  *                TunerStudio never writes the last byte, which stays the terminator
  *   @OCHSIZE@    CE_OCH_SIZE
+ *   @OFFSET:name@ the page offset of the tune field name
  * and these whole lines:
  *   @CONSTANTS@  one line per page-1 field of ce_cfg_fields
  *   @CONSTANTS2@ one line per page-2 field (offsets within page 2)
@@ -312,6 +313,21 @@ static int line_out(FILE *o, const char *s, long lineno)
             fprintf(o, "%d", CE_PAGE3_SIZE - 1);
         else if (n == 7 && memcmp(at + 1, "OCHSIZE", n) == 0)
             fprintf(o, "%d", CE_OCH_SIZE);
+        else if (n > 7 && memcmp(at + 1, "OFFSET:", 7) == 0) {
+            /* @OFFSET:name@ - the page offset of a tune field */
+            int k, found = 0;
+            for (k = 0; k < ce_cfg_nfields; k++)
+                if (strlen(ce_cfg_fields[k].name) == n - 7 &&
+                    memcmp(ce_cfg_fields[k].name, at + 8, n - 7) == 0) {
+                    fprintf(o, "%d", ce_cfg_fields[k].offset);
+                    found = 1;
+                    break;
+                }
+            if (!found) {
+                fprintf(stderr, "mkini: line %ld: unknown field\n", lineno);
+                return 0;
+            }
+        }
         else {
             fprintf(stderr, "mkini: line %ld: unknown token\n", lineno);
             return 0;
