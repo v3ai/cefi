@@ -73,9 +73,9 @@ static void gen_one(const char *name, int n, int rows, int cols, double lo, doub
 }
 
 #define GEN_S(name, type, off, u, sc, lo, hi, dg, opts) \
-    gen_one(#name, CE_N_##name, CE_ROWS_##name, CE_COLS_##name, CE_LO_##name, CE_HI_##name, CE_RESTART_##name);
+    gen_one(#name, CE_N_##name, CE_ROWS_##name, CE_COLS_##name, (double)(CE_LO_##name), (double)(CE_HI_##name), CE_RESTART_##name);
 #define GEN_A(name, type, off, rows, cols, u, sc, lo, hi, dg) \
-    gen_one(#name, CE_N_##name, CE_ROWS_##name, CE_COLS_##name, CE_LO_##name, CE_HI_##name, CE_RESTART_##name);
+    gen_one(#name, CE_N_##name, CE_ROWS_##name, CE_COLS_##name, (double)(CE_LO_##name), (double)(CE_HI_##name), CE_RESTART_##name);
 
 static void gen_header(void)
 {
@@ -84,7 +84,7 @@ static void gen_header(void)
     CE_CFG_ARRAYS(GEN_A)
     CE_CFG2_SCALARS(GEN_S)
     CE_CFG2_ARRAYS(GEN_A)
-    /* the F32 literal path (the layout has no F32 field yet): fractional, negative, large limits */
+    /* the F32 literal path (also the sensors' floats above): fractional, negative, large limits */
     CHECK(f32_lit(-0.5, ce_dec_f("-0.5")) && f32_lit(2.25, ce_dec_f("2.25")));
     CHECK(f32_lit(0.005, ce_dec_f("0.005")) && f32_lit(1000000.0, ce_dec_f("1000000")));
     CHECK(f32_lit(65.535, ce_dec_f("65.535")) && !f32_lit(65.536, ce_dec_f("65.535")));

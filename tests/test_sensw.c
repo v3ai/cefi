@@ -4,6 +4,7 @@
 #include "t.h"
 #include "ce_cfg.h"
 #include "ce_engine.h"
+#include "ce_tune.h"
 
 /* ADC counts for `mv` millivolts at the connector (before the board's divider) */
 static p_u16 cnt(p_s32 mv)
@@ -27,8 +28,12 @@ typedef struct {
     p_u32 ms;
 } rig;
 
+/* an F32 field of the tune against a value: within 1/100 */
+#define FEQ(got, want) CHECK((got) - (float)(want) < 0.01f && (float)(want) - (got) < 0.01f)
+
 static rig R;
 static ce_sensrt RT;
+static ce_cfg seen;          /* the tune as last configured: stands in for the platform's ok_ver check */
 
 static void rig_init(void)
 {
@@ -44,15 +49,21 @@ static void rig_init(void)
     ce_engine_init(&R.e, &R.c);
     memset(&RT, 0, sizeof(RT));
     R.e.sr = &RT;
+    memcpy(&seen, &R.c, sizeof(seen));
 }
 
-/* n main-loop passes of 1 ms */
+/* n main-loop passes of 1 ms; a changed tune is configured first, as the platform does when the
+   tune's ok_ver changes (and after a restart: the first call finds the library not configured) */
 static void run(int n)
 {
     int i;
 
     for (i = 0; i < n; i++) {
         R.ms++;
+        if (memcmp(&seen, &R.c, sizeof(seen)) != 0 || (R.c.sens_en && !RT.run && !RT.init)) {
+            memcpy(&seen, &R.c, sizeof(seen));
+            ce_p2_sens_configure(&R.e, R.ms * 1000u, 0);
+        }
         ce_engine_slow(&R.e, R.ms, R.ms * 1000u, R.adc);
     }
 }
@@ -87,28 +98,28 @@ static void t_defaults(void)
     /* rusEFI's defaults (ce_scfg_defaults, default_base_engine.cpp) */
     EQ(c.map_sensor_type, CE_MT_MPX4250);
     EQ(c.map_sensor_hwChannel, 0);
-    EQ(c.mapErrorDetectionTooLow, 50);
-    EQ(c.mapErrorDetectionTooHigh, 4100);
-    EQ(c.mapHighValueVoltage, 5000);
-    EQ(c.baroSensor_highValue, 5000);
-    EQ(c.clt_tempC_2, 2389);
-    EQ(c.clt_resistance_1, 9500);
-    EQ(c.clt_bias_resistor, 1500);
+    FEQ(c.mapErrorDetectionTooLow, 5.0);
+    FEQ(c.mapErrorDetectionTooHigh, 410.0);
+    FEQ(c.mapHighValueVoltage, 5.0);
+    FEQ(c.baroSensor_highValue, 500.0);
+    FEQ(c.clt_tempC_2, 23.89);
+    FEQ(c.clt_resistance_1, 9500.0);
+    FEQ(c.clt_bias_resistor, 1500.0);
     EQ(c.afr_type, CE_ES_14POINT7_FREE);
-    EQ(c.afrExpAverageAlpha, 10000);
+    FEQ(c.afrExpAverageAlpha, 1.0);
     EQ(c.tpsMax, 1000);
     EQ(c.tps1SecondaryMin, 1000);
-    EQ(c.wastegatePositionOpenedVoltage, 5000);
+    FEQ(c.wastegatePositionOpenedVoltage, 5.0);
     EQ(c.idlePositionMax, 5000);
-    EQ(c.fuelLevelAveragingAlpha, 10);
-    EQ(c.fuelLevelUpdatePeriodSec, 100);
+    FEQ(c.fuelLevelAveragingAlpha, 0.001);
+    FEQ(c.fuelLevelUpdatePeriodSec, 0.1);
     EQ(c.fuelLevelBins[7], 5000);
-    EQ(c.oilPressure_value2, 6895);
+    FEQ(c.oilPressure_value2, 689.476);
     EQ(c.etbSplit, 50);
     EQ(c.vssFilterReciprocal, 3);
     EQ(c.vssGearRatio, 3730);
-    EQ(c.driveWheelRevPerKm, 1000);
-    EQ(c.tpsExpAverageAlpha, 10000);
+    FEQ(c.driveWheelRevPerKm, 1000.0);
+    FEQ(c.tpsExpAverageAlpha, 1.0);
     EQ(ce_cfg_check(&c) == 0 ? 0 : 1, 0);
 }
 
@@ -153,9 +164,9 @@ static void t_run(void)
     R.c.map_sensor_type = CE_MT_CUSTOM;
     R.c.map_sensor_hwChannel = 4;
     R.c.map_sensor_lowValue = 0;
-    R.c.map_sensor_highValue = 2000;       /* 200.0 kPa */
+    R.c.map_sensor_highValue = 200.0f;       /* kPa */
     R.c.mapLowValueVoltage = 0;
-    R.c.mapHighValueVoltage = 5000;
+    R.c.mapHighValueVoltage = 5.0f;
     R.adc[CE_AN_MAP] = cnt(2000L);         /* 2 V = 80 kPa */
     run(300);
     get_och();
@@ -173,7 +184,7 @@ static void t_run(void)
     NEAR(R.e.map10, s16at(336), 1);
 
     /* a burn that changes the calibration reconfigures the library within 50 ms */
-    R.c.map_sensor_highValue = 1000;       /* 100 kPa: the same 2 V is now 40 kPa */
+    R.c.map_sensor_highValue = 100.0f;       /* 100 kPa: the same 2 V is now 40 kPa */
     run(300);
     get_och();
     NEAR(s16at(336), 400, 3);
@@ -281,7 +292,7 @@ static void t_vss(void)
     R.c.sens_vss_en = 1;
     R.c.sens_use_vss = 1;
     R.c.vssToothCount = 1;
-    R.c.driveWheelRevPerKm = 500;
+    R.c.driveWheelRevPerKm = 500.0f;
     R.c.vssGearRatio = 1000;               /* 1.000 */
     R.c.vssFilterReciprocal = 3;
     run(100);
@@ -333,7 +344,7 @@ static void t_zeroed(void)
 
     ce_cfg_defaults(&c);
     ce_cfg2_encode(&c, page);
-    memset(page + CE_P2_SENS_OFF, 0, 431);          /* 4352 .. 4782 */
+    memset(page + CE_P2_SENS_OFF, 0, CE_P2_SENS_SIZE);
     ce_cfg_defaults(&d);
     ce_cfg2_decode(&d, page);
     EQ(d.sens_en, 0);
@@ -352,6 +363,83 @@ static void t_zeroed(void)
     CHECK(ce_cfg_check(&d) != 0);
 }
 
+/* The platform's tune service (stm32f4/main.c tune_service) for the sensors: the tune's tick, the
+   configure after a restart, and after an ok_ver change. */
+static ce_tune T;
+static p_u32 ok_seen;
+
+static void svc(int n, int stopped)
+{
+    int i;
+
+    for (i = 0; i < n; i++) {
+        R.ms++;
+        if (ce_tune_tick(&T, R.ms, stopped) == CE_TUNE_RESTART)
+            ce_p2_sens_configure(&R.e, R.ms * 1000u, 1);
+        if (T.ok_ver != ok_seen) {
+            ok_seen = T.ok_ver;
+            ce_p2_sens_configure(&R.e, R.ms * 1000u, 0);
+        }
+        ce_engine_slow(&R.e, R.ms, R.ms * 1000u, R.adc);
+    }
+}
+
+/* An edit of a setting the library does not use leaves it running (its filters, the checker's
+   quiet period); a sensor channel (a restart field) is held while the engine runs, and when it
+   stops is applied and the library reconfigured with the new channel. */
+static void t_edit(void)
+{
+    p_u32 burn;
+    int old_ch, f, r;
+
+    rig_init();
+    R.c.sens_en = 1;
+    ce_tune_init(&T, &R.c);
+    ok_seen = T.ok_ver;
+    ce_p2_sens_configure(&R.e, R.ms * 1000u, 1);
+    svc(50, 0);
+    EQ(RT.run, 1);
+    old_ch = R.c.clt_adcChannel;
+    EQ(RT.cfg.clt.ch, old_ch);
+    burn = RT.S.chk.burn_us;
+    CHECK(burn != 0u);
+
+    /* a table cell: checked, ok_ver moves, the library is not restarted */
+    f = ce_tune_find("rev_limit");
+    r = ce_tune_set(&T, f, 0, 6500.0f, R.ms);
+    EQ(r, CE_TUNE_APPLIED);
+    svc(10, 0);
+    CHECK(T.ok_ver != 0u);
+    EQ(R.c.rev_limit, 6500);
+    EQ(RT.S.chk.burn_us, burn);
+    EQ(RT.run, 1);
+
+    /* a sensor setting the library uses (not a restart field): it restarts */
+    f = ce_tune_find("clt_bias_resistor");
+    r = ce_tune_set(&T, f, 0, 2500.0f, R.ms);
+    EQ(r, CE_TUNE_APPLIED);
+    svc(10, 0);
+    CHECK(RT.S.chk.burn_us != burn);
+    burn = RT.S.chk.burn_us;
+    CHECK(RT.cfg.clt.c.bias_ohm > 2499.0f && RT.cfg.clt.c.bias_ohm < 2501.0f);
+
+    /* a channel, engine running: held, the tune and the library unchanged */
+    f = ce_tune_find("clt_adcChannel");
+    r = ce_tune_set(&T, f, 0, (float)(old_ch == 9 ? 8 : 9), R.ms);
+    EQ(r, CE_TUNE_HELD);
+    svc(20, 0);
+    EQ(R.c.clt_adcChannel, old_ch);
+    EQ(RT.cfg.clt.ch, old_ch);
+    EQ(RT.S.chk.burn_us, burn);
+
+    /* the engine stops: applied, the library reconfigured with the new channel */
+    svc(10, 1);
+    EQ(R.c.clt_adcChannel, old_ch == 9 ? 8 : 9);
+    EQ(RT.cfg.clt.ch, R.c.clt_adcChannel);
+    CHECK(RT.S.chk.burn_us != burn);
+    EQ(RT.run, 1);
+}
+
 void test_sensw(void)
 {
     t_zeroed();
@@ -360,4 +448,5 @@ void test_sensw(void)
     t_run();
     t_vss();
     t_tune();
+    t_edit();
 }

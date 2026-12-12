@@ -81,9 +81,9 @@ curves about 2 KB, the Lua script 8000 bytes.
   | Item | Bytes | |
   |---|---:|---|
   | `cfg`, the one tune (cap `CE_CFG_RAM_MAX`; 4364 today) | 18432 | cap |
-  | `tune` (`ce_tune`: the 1024-byte hold, 32 ranges, counters) | 1312 today (1280 planned) | measured |
+  | `tune` (`ce_tune`: the 1024-byte hold, **64 ranges** (plan: 32), counters) | 1572 | measured (see below) |
   | `eng` (`ce_engine` 21136; **moved here at step 3**) + diag's 5000 inside `ce_trig` | 26136 | measured |
-  | `sens_rt` (`ce_sensors` 7304 + `ce_scfg` 808 + 24) | 8136 | measured |
+  | `sens_rt` (`ce_sensors` 7304 + `ce_scfg` 808 + 20, with the 4-byte settings hash) | 8132 | measured |
   | Lua runtime (`ce_lua_eng` 7328 minus the settings now in the tune) | 4716 | measured |
   | Lua heap, region 1 (what is left) | about 6800 | |
 
@@ -113,6 +113,20 @@ curves about 2 KB, the Lua script 8000 bytes.
   scratch (`chk_s`, `chk_d`, 3552) left `ce_trigrf.c` for the big buffer, page 3 left the CCM (8192
   in the CCM before), and the stack reserve is now 12288: `end` is **20564** (SRAM) and `.ccm`
   **34952** (`./build.sh fw`).
+
+  **Step 4 (sensors)**: the sensor channels are restart fields (32 names; 80 restart fields in all),
+  so the hold holds **64 ranges** instead of the plan's 32 (`CE_HOLD_RANGES`, +256 bytes of CCM,
+  `ce_tune` 1572): a TunerStudio write of the whole sensor block, or a page of the 80, could not be
+  held with 32. The area's floats are `F32` with rusEFI's limits (thermistor points, resistances,
+  linear sensor and wideband calibration, MAP/baro pressure, pedal and wastegate volts, the
+  smoothing alphas, `driveWheelRevPerKm`); a limit whose lower end is above 0 in rusEFI
+  (`driveWheelRevPerKm` 100) starts at 0 here so that a page 2 stored before the area existed
+  (zeros) still decodes. Scaled integers stay where rusEFI has them (`tps_limit_t`, `etbSplit`,
+  `vssGearRatio`, the idle position, the fuel level bins). `.ccm` 35416, `end` 20620, `sens_rt` 8132,
+  `cfg` 4572 (`./build.sh fw`); Lua heap with every branch merged: SRAM 50136 + CCM 6536 = 56672
+  against the least allowed 55296. `ce_p2_sens_configure` restarts the library only when its
+  derived settings changed (a hash), or after `restart_engine`, as rusEFI reconfigures sensors on a
+  burn, not on an online map edit.
 
   - **The big buffer** (`ce_bigbuf.h`): one 8192-byte block lent to one user at a time, as rusEFI's
     `BigBuffer`. `ce_cfg_check` borrows it (`CE_BB_TRIGCHECK`) for the milliseconds the trigger

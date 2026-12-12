@@ -15,11 +15,20 @@ cd "$(dirname "$0")/.."
 names=$(
     {
         sed -n '/#define CE_CFG_RESTART(X)/,/^$/p' src/core/ce_cfg.h
-        grep -h 'define CE_P2_[A-Z0-9]*_RESTART(X)' src/core/ce_p2_*.h
-    } | grep -o 'X([A-Za-z0-9_]*)' | sed 's/^X(//; s/)$//' | sort -u
+        # an area's list continues over the lines that end in a backslash
+        sed -n '/#define CE_P2_[A-Z0-9]*_RESTART(X)/,/[^\\]$/p' src/core/ce_p2_*.h
+    } | grep -o 'X([A-Za-z0-9_]*)' | sed 's/^X(//; s/)$//' | grep -vx name | sort -u
 )
 if [ -z "$names" ]; then
     echo "restart_lint: no restart fields found" >&2
+    exit 1
+fi
+# the lists must name exactly the fields the generated header flags as restart (a list that
+# was not read, or a name that is not a field, shows here)
+gen=$(grep -c 'define CE_RESTART_[A-Za-z0-9_]* (1)' src/core/ce_cfg_gen.h)
+have=$(echo "$names" | wc -l | tr -d ' ')
+if [ "$gen" != "$have" ]; then
+    echo "restart_lint: the lists name $have restart fields, ce_cfg_gen.h flags $gen" >&2
     exit 1
 fi
 alt=$(echo "$names" | tr '\n' '|' | sed 's/|$//')

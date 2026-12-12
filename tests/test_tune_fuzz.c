@@ -20,6 +20,7 @@
 #include "t.h"
 #include "ce_cfg.h"
 #include "ce_engine.h"
+#include "ce_p2_sens.h"
 
 #ifndef FUZZ_TUNES
 #define FUZZ_TUNES 2000
@@ -31,6 +32,7 @@
 
 static ce_cfg fz_cfg;
 static ce_engine fz_eng;
+static ce_sensrt fz_sr;
 static unsigned char fz_och[CE_OCH_SIZE];
 
 /* one simulated engine speed per tune: stopped, cranking, idle, running, high */
@@ -49,7 +51,12 @@ void test_tune_fuzz(void)
         int lvl = 0;
 
         t_random_tune(&fz_cfg, &seed);
+        if ((t & 3) != 3)
+            fz_cfg.sens_en = 1;               /* the sensor library runs on most of the tunes */
         ce_engine_init(&fz_eng, &fz_cfg);
+        memset(&fz_sr, 0, sizeof(fz_sr));
+        fz_eng.sr = &fz_sr;
+        ce_p2_sens_configure(&fz_eng, 0u, 1);    /* as the platform does on a checked tune */
         /* a tune edited live keeps running: the engine behaves as if the check passed */
         fz_eng.tune_ok = 1;
         fz_eng.key_on = 1;
@@ -68,6 +75,8 @@ void test_tune_fuzz(void)
                     if (step >= next_edge) {
                         lvl ^= 1;
                         (void)ce_engine_edge(&fz_eng, 0, lvl, step);
+                        if (lvl)
+                            ce_p2_sens_vss_edge(&fz_eng, step);   /* the speed interrupt */
                         if ((seed >> 5) & 1u)
                             (void)ce_engine_edge(&fz_eng, 1, lvl, step + 50u);
                         next_edge = step + (tp ? tp : 1u);

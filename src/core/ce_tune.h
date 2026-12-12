@@ -37,7 +37,7 @@
 P_BEGIN_DECLS
 
 #define CE_HOLD_BYTES  1024
-#define CE_HOLD_RANGES 32
+#define CE_HOLD_RANGES 64
 enum { CE_HOLD_RANGE = 1, CE_HOLD_RESTART = 2 };   /* why bytes are held */
 
 typedef struct ce_tune_hold {

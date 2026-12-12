@@ -34,189 +34,202 @@ P_BEGIN_DECLS
  X(sens_vss_en, U08, 4359, "", "1", "0", "1", 0, "\"off\", \"on\"") \
  X(map_sensor_type, U08, 4360, "", "1", "0", "16", 0, "\"Custom\", \"DENSO183\", \"MPX4250\", \"HONDA3BAR\", \"DODGE_NEON_2003\", \"SUBY_DENSO\", \"GM_3_BAR\", \"MPX4100\", \"TOYOTA_89420_02010\", \"MPX4250A\", \"BOSCH_2_5\", \"MAZDA_1_BAR\", \"GM_2_BAR\", \"GM_1_BAR\", \"MPXH6400\", \"MPXH6300\", \"BOSCH_3_BAR\"") \
  X(map_sensor_hwChannel, U08, 4361, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(map_sensor_lowValue, S16, 4362, "kPa", "0.1", "-400", "800", 1, "") \
- X(map_sensor_highValue, S16, 4364, "kPa", "0.1", "-400", "800", 1, "") \
- X(mapLowValueVoltage, U16, 4366, "V", "0.001", "0", "5", 3, "") \
- X(mapHighValueVoltage, U16, 4368, "V", "0.001", "0", "5", 3, "") \
- X(mapErrorDetectionTooLow, S16, 4370, "kPa", "0.1", "-400", "800", 1, "") \
- X(mapErrorDetectionTooHigh, S16, 4372, "kPa", "0.1", "-400", "800", 1, "") \
- X(baroSensor_type, U08, 4374, "", "1", "0", "16", 0, "\"Custom\", \"DENSO183\", \"MPX4250\", \"HONDA3BAR\", \"DODGE_NEON_2003\", \"SUBY_DENSO\", \"GM_3_BAR\", \"MPX4100\", \"TOYOTA_89420_02010\", \"MPX4250A\", \"BOSCH_2_5\", \"MAZDA_1_BAR\", \"GM_2_BAR\", \"GM_1_BAR\", \"MPXH6400\", \"MPXH6300\", \"BOSCH_3_BAR\"") \
- X(baroSensor_hwChannel, U08, 4375, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(baroSensor_lowValue, S16, 4376, "kPa", "0.1", "-400", "800", 1, "") \
- X(baroSensor_highValue, S16, 4378, "kPa", "0.1", "-400", "800", 1, "") \
- X(throttleInletPressureChannel, U08, 4380, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(compressorDischargePressureChannel, U08, 4381, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(useFixedBaroCorrFromMap, U08, 4382, "", "1", "0", "1", 0, "\"off\", \"on\"") \
- X(useLinearCltSensor, U08, 4383, "", "1", "0", "1", 0, "\"off\", \"on\"") \
- X(useLinearIatSensor, U08, 4384, "", "1", "0", "1", 0, "\"off\", \"on\"") \
- X(cltSensorPulldown, U08, 4385, "", "1", "0", "1", 0, "\"off\", \"on\"") \
- X(iatSensorPulldown, U08, 4386, "", "1", "0", "1", 0, "\"off\", \"on\"") \
- X(clt_tempC_1, S16, 4388, "C", "0.01", "-55", "200", 2, "") \
- X(clt_tempC_2, S16, 4390, "C", "0.01", "-55", "200", 2, "") \
- X(clt_tempC_3, S16, 4392, "C", "0.01", "-55", "200", 2, "") \
- X(clt_resistance_1, U32, 4396, "Ohm", "1", "0", "1000000", 0, "") \
- X(clt_resistance_2, U32, 4400, "Ohm", "1", "0", "1000000", 0, "") \
- X(clt_resistance_3, U32, 4404, "Ohm", "1", "0", "1000000", 0, "") \
- X(clt_bias_resistor, U32, 4408, "Ohm", "1", "0", "200000", 0, "") \
- X(clt_adcChannel, U08, 4412, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(iat_tempC_1, S16, 4414, "C", "0.01", "-55", "200", 2, "") \
- X(iat_tempC_2, S16, 4416, "C", "0.01", "-55", "200", 2, "") \
- X(iat_tempC_3, S16, 4418, "C", "0.01", "-55", "200", 2, "") \
- X(iat_resistance_1, U32, 4420, "Ohm", "1", "0", "1000000", 0, "") \
- X(iat_resistance_2, U32, 4424, "Ohm", "1", "0", "1000000", 0, "") \
- X(iat_resistance_3, U32, 4428, "Ohm", "1", "0", "1000000", 0, "") \
- X(iat_bias_resistor, U32, 4432, "Ohm", "1", "0", "200000", 0, "") \
- X(iat_adcChannel, U08, 4436, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(oilTempSensor_tempC_1, S16, 4438, "C", "0.01", "-55", "200", 2, "") \
- X(oilTempSensor_tempC_2, S16, 4440, "C", "0.01", "-55", "200", 2, "") \
- X(oilTempSensor_tempC_3, S16, 4442, "C", "0.01", "-55", "200", 2, "") \
- X(oilTempSensor_resistance_1, U32, 4444, "Ohm", "1", "0", "1000000", 0, "") \
- X(oilTempSensor_resistance_2, U32, 4448, "Ohm", "1", "0", "1000000", 0, "") \
- X(oilTempSensor_resistance_3, U32, 4452, "Ohm", "1", "0", "1000000", 0, "") \
- X(oilTempSensor_bias_resistor, U32, 4456, "Ohm", "1", "0", "200000", 0, "") \
- X(oilTempSensor_adcChannel, U08, 4460, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(fuelTempSensor_tempC_1, S16, 4462, "C", "0.01", "-55", "200", 2, "") \
- X(fuelTempSensor_tempC_2, S16, 4464, "C", "0.01", "-55", "200", 2, "") \
- X(fuelTempSensor_tempC_3, S16, 4466, "C", "0.01", "-55", "200", 2, "") \
- X(fuelTempSensor_resistance_1, U32, 4468, "Ohm", "1", "0", "1000000", 0, "") \
- X(fuelTempSensor_resistance_2, U32, 4472, "Ohm", "1", "0", "1000000", 0, "") \
- X(fuelTempSensor_resistance_3, U32, 4476, "Ohm", "1", "0", "1000000", 0, "") \
- X(fuelTempSensor_bias_resistor, U32, 4480, "Ohm", "1", "0", "200000", 0, "") \
- X(fuelTempSensor_adcChannel, U08, 4484, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(ambientTempSensor_tempC_1, S16, 4486, "C", "0.01", "-55", "200", 2, "") \
- X(ambientTempSensor_tempC_2, S16, 4488, "C", "0.01", "-55", "200", 2, "") \
- X(ambientTempSensor_tempC_3, S16, 4490, "C", "0.01", "-55", "200", 2, "") \
- X(ambientTempSensor_resistance_1, U32, 4492, "Ohm", "1", "0", "1000000", 0, "") \
- X(ambientTempSensor_resistance_2, U32, 4496, "Ohm", "1", "0", "1000000", 0, "") \
- X(ambientTempSensor_resistance_3, U32, 4500, "Ohm", "1", "0", "1000000", 0, "") \
- X(ambientTempSensor_bias_resistor, U32, 4504, "Ohm", "1", "0", "200000", 0, "") \
- X(ambientTempSensor_adcChannel, U08, 4508, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(compressorDischargeTemperature_tempC_1, S16, 4510, "C", "0.01", "-55", "200", 2, "") \
- X(compressorDischargeTemperature_tempC_2, S16, 4512, "C", "0.01", "-55", "200", 2, "") \
- X(compressorDischargeTemperature_tempC_3, S16, 4514, "C", "0.01", "-55", "200", 2, "") \
- X(compressorDischargeTemperature_resistance_1, U32, 4516, "Ohm", "1", "0", "1000000", 0, "") \
- X(compressorDischargeTemperature_resistance_2, U32, 4520, "Ohm", "1", "0", "1000000", 0, "") \
- X(compressorDischargeTemperature_resistance_3, U32, 4524, "Ohm", "1", "0", "1000000", 0, "") \
- X(compressorDischargeTemperature_bias_resistor, U32, 4528, "Ohm", "1", "0", "200000", 0, "") \
- X(compressorDischargeTemperature_adcChannel, U08, 4532, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(auxTempSensor1_tempC_1, S16, 4534, "C", "0.01", "-55", "200", 2, "") \
- X(auxTempSensor1_tempC_2, S16, 4536, "C", "0.01", "-55", "200", 2, "") \
- X(auxTempSensor1_tempC_3, S16, 4538, "C", "0.01", "-55", "200", 2, "") \
- X(auxTempSensor1_resistance_1, U32, 4540, "Ohm", "1", "0", "1000000", 0, "") \
- X(auxTempSensor1_resistance_2, U32, 4544, "Ohm", "1", "0", "1000000", 0, "") \
- X(auxTempSensor1_resistance_3, U32, 4548, "Ohm", "1", "0", "1000000", 0, "") \
- X(auxTempSensor1_bias_resistor, U32, 4552, "Ohm", "1", "0", "200000", 0, "") \
- X(auxTempSensor1_adcChannel, U08, 4556, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(auxTempSensor2_tempC_1, S16, 4558, "C", "0.01", "-55", "200", 2, "") \
- X(auxTempSensor2_tempC_2, S16, 4560, "C", "0.01", "-55", "200", 2, "") \
- X(auxTempSensor2_tempC_3, S16, 4562, "C", "0.01", "-55", "200", 2, "") \
- X(auxTempSensor2_resistance_1, U32, 4564, "Ohm", "1", "0", "1000000", 0, "") \
- X(auxTempSensor2_resistance_2, U32, 4568, "Ohm", "1", "0", "1000000", 0, "") \
- X(auxTempSensor2_resistance_3, U32, 4572, "Ohm", "1", "0", "1000000", 0, "") \
- X(auxTempSensor2_bias_resistor, U32, 4576, "Ohm", "1", "0", "200000", 0, "") \
- X(auxTempSensor2_adcChannel, U08, 4580, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(oilPressure_hwChannel, U08, 4581, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(oilPressure_v1, U16, 4582, "V", "0.001", "0", "10", 3, "") \
- X(oilPressure_value1, S16, 4584, "", "0.1", "-3276", "3276", 1, "") \
- X(oilPressure_v2, U16, 4586, "V", "0.001", "0", "10", 3, "") \
- X(oilPressure_value2, S16, 4588, "", "0.1", "-3276", "3276", 1, "") \
- X(lowPressureFuel_hwChannel, U08, 4590, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(lowPressureFuel_v1, U16, 4592, "V", "0.001", "0", "10", 3, "") \
- X(lowPressureFuel_value1, S16, 4594, "", "0.1", "-3276", "3276", 1, "") \
- X(lowPressureFuel_v2, U16, 4596, "V", "0.001", "0", "10", 3, "") \
- X(lowPressureFuel_value2, S16, 4598, "", "0.1", "-3276", "3276", 1, "") \
- X(highPressureFuel_hwChannel, U08, 4600, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(highPressureFuel_v1, U16, 4602, "V", "0.001", "0", "10", 3, "") \
- X(highPressureFuel_value1, S16, 4604, "", "1", "-32768", "32767", 0, "") \
- X(highPressureFuel_v2, U16, 4606, "V", "0.001", "0", "10", 3, "") \
- X(highPressureFuel_value2, S16, 4608, "", "1", "-32768", "32767", 0, "") \
- X(acPressure_hwChannel, U08, 4610, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(acPressure_v1, U16, 4612, "V", "0.001", "0", "10", 3, "") \
- X(acPressure_value1, S16, 4614, "", "0.1", "-3276", "3276", 1, "") \
- X(acPressure_v2, U16, 4616, "V", "0.001", "0", "10", 3, "") \
- X(acPressure_value2, S16, 4618, "", "0.1", "-3276", "3276", 1, "") \
- X(auxLinear1_hwChannel, U08, 4620, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(auxLinear1_v1, U16, 4622, "V", "0.001", "0", "10", 3, "") \
- X(auxLinear1_value1, S16, 4624, "", "0.1", "-3276", "3276", 1, "") \
- X(auxLinear1_v2, U16, 4626, "V", "0.001", "0", "10", 3, "") \
- X(auxLinear1_value2, S16, 4628, "", "0.1", "-3276", "3276", 1, "") \
- X(auxLinear2_hwChannel, U08, 4630, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(auxLinear2_v1, U16, 4632, "V", "0.001", "0", "10", 3, "") \
- X(auxLinear2_value1, S16, 4634, "", "0.1", "-3276", "3276", 1, "") \
- X(auxLinear2_v2, U16, 4636, "V", "0.001", "0", "10", 3, "") \
- X(auxLinear2_value2, S16, 4638, "", "0.1", "-3276", "3276", 1, "") \
- X(auxLinear3_hwChannel, U08, 4640, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(auxLinear3_v1, U16, 4642, "V", "0.001", "0", "10", 3, "") \
- X(auxLinear3_value1, S16, 4644, "", "0.1", "-3276", "3276", 1, "") \
- X(auxLinear3_v2, U16, 4646, "V", "0.001", "0", "10", 3, "") \
- X(auxLinear3_value2, S16, 4648, "", "0.1", "-3276", "3276", 1, "") \
- X(auxLinear4_hwChannel, U08, 4650, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(auxLinear4_v1, U16, 4652, "V", "0.001", "0", "10", 3, "") \
- X(auxLinear4_value1, S16, 4654, "", "0.1", "-3276", "3276", 1, "") \
- X(auxLinear4_v2, U16, 4656, "V", "0.001", "0", "10", 3, "") \
- X(auxLinear4_value2, S16, 4658, "", "0.1", "-3276", "3276", 1, "") \
- X(injectorPressureType, U08, 4660, "", "1", "0", "1", 0, "\"Low\", \"High\"") \
- X(afr_hwChannel, U08, 4661, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(afr_hwChannel2, U08, 4662, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(afr_type, U08, 4663, "", "1", "0", "6", 0, "\"BPSX\", \"Innovate\", \"14Point7\", \"INVALID\", \"PLX\", \"Custom\", \"AEM\"") \
- X(afr_v1, U16, 4664, "V", "0.001", "0", "10", 3, "") \
- X(afr_value1, U16, 4666, "AFR", "0.01", "0", "655", 2, "") \
- X(afr_v2, U16, 4668, "V", "0.001", "0", "10", 3, "") \
- X(afr_value2, U16, 4670, "AFR", "0.01", "0", "655", 2, "") \
- X(egoValueShift, S16, 4672, "", "0.01", "-10", "10", 2, "") \
- X(afrExpAverageAlpha, U16, 4674, "", "0.0001", "0", "1", 4, "") \
- X(enableAemXSeries, U08, 4676, "", "1", "0", "1", 0, "\"off\", \"on\"") \
- X(fuelLevelSensor, U08, 4677, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(fuelLevelAveragingAlpha, U16, 4678, "", "0.0001", "0", "1", 4, "") \
- X(fuelLevelUpdatePeriodSec, U16, 4680, "s", "0.001", "0", "60", 3, "") \
- X(fuelLevelLowThresholdVoltage, U16, 4682, "V", "0.01", "0", "10", 2, "") \
- X(fuelLevelHighThresholdVoltage, U16, 4684, "V", "0.01", "0", "10", 2, "") \
- X(tps1_1AdcChannel, U08, 4710, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(tps1_2AdcChannel, U08, 4711, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(tps2_1AdcChannel, U08, 4712, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(tps2_2AdcChannel, U08, 4713, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(throttlePedalPositionAdcChannel, U08, 4714, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(throttlePedalPositionSecondAdcChannel, U08, 4715, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(wastegatePositionSensor, U08, 4716, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(idlePositionChannel, U08, 4717, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
- X(tpsMin, S16, 4718, "V", "0.005", "0", "5", 2, "") \
- X(tpsMax, S16, 4720, "V", "0.005", "0", "5", 2, "") \
- X(tps1SecondaryMin, S16, 4722, "V", "0.005", "0", "5", 2, "") \
- X(tps1SecondaryMax, S16, 4724, "V", "0.005", "0", "5", 2, "") \
- X(tps2Min, S16, 4726, "V", "0.005", "0", "5", 2, "") \
- X(tps2Max, S16, 4728, "V", "0.005", "0", "5", 2, "") \
- X(tps2SecondaryMin, S16, 4730, "V", "0.005", "0", "5", 2, "") \
- X(tps2SecondaryMax, S16, 4732, "V", "0.005", "0", "5", 2, "") \
- X(throttlePedalUpVoltage, S16, 4734, "V", "0.001", "-6", "6", 3, "") \
- X(throttlePedalWOTVoltage, S16, 4736, "V", "0.001", "-6", "6", 3, "") \
- X(throttlePedalSecondaryUpVoltage, S16, 4738, "V", "0.001", "-6", "6", 3, "") \
- X(throttlePedalSecondaryWOTVoltage, S16, 4740, "V", "0.001", "-6", "6", 3, "") \
- X(wastegatePositionClosedVoltage, U16, 4742, "V", "0.001", "0", "10", 3, "") \
- X(wastegatePositionOpenedVoltage, U16, 4744, "V", "0.001", "0", "10", 3, "") \
- X(idlePositionMin, U16, 4746, "mv", "1", "0", "5000", 0, "") \
- X(idlePositionMax, U16, 4748, "mv", "1", "0", "5000", 0, "") \
- X(useFordRedundantTps, U08, 4750, "", "1", "0", "1", 0, "\"off\", \"on\"") \
- X(useFordRedundantPps, U08, 4751, "", "1", "0", "1", 0, "\"off\", \"on\"") \
- X(allowIdenticalPps, U08, 4752, "", "1", "0", "1", 0, "\"off\", \"on\"") \
- X(tpsSecondaryMaximum, U08, 4753, "%", "0.5", "0", "100", 1, "") \
- X(ppsSecondaryMaximum, U08, 4754, "%", "0.5", "0", "100", 1, "") \
- X(etbSplit, U08, 4755, "%", "0.1", "0", "5", 1, "") \
- X(tpsErrorDetectionTooLow, S16, 4756, "%", "1", "-100", "100", 0, "") \
- X(tpsErrorDetectionTooHigh, S16, 4758, "%", "1", "0", "200", 0, "") \
- X(tpsExpAverageAlpha, U16, 4760, "", "0.0001", "0", "1", 4, "") \
- X(tpsExpAverageResetThreshold, U16, 4762, "%", "0.01", "0", "100", 2, "") \
- X(tpsExpAverageResetTimeMs, U16, 4764, "ms", "1", "0", "60000", 0, "") \
- X(ppsExpAverageAlpha, U16, 4766, "", "0.0001", "0", "1", 4, "") \
- X(vssFilterReciprocal, U08, 4768, "", "1", "0", "200", 0, "") \
- X(driveWheelRevPerKm, U16, 4770, "rev/km", "1", "0", "65535", 0, "") \
- X(vssGearRatio, U16, 4772, "", "0.001", "0", "65", 3, "") \
- X(vssToothCount, U08, 4774, "", "1", "0", "255", 0, "")
-#define CE_P2_SENS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
-#define CE_P2_SENS_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
+ X(map_sensor_lowValue, F32, 4364, "kPa", "1", "-400", "800", 2, "") \
+ X(map_sensor_highValue, F32, 4368, "kPa", "1", "-400", "800", 2, "") \
+ X(mapLowValueVoltage, F32, 4372, "V", "1", "0", "10", 2, "") \
+ X(mapHighValueVoltage, F32, 4376, "V", "1", "0", "10", 2, "") \
+ X(mapErrorDetectionTooLow, F32, 4380, "kPa", "1", "-100", "100", 2, "") \
+ X(mapErrorDetectionTooHigh, F32, 4384, "kPa", "1", "-100", "800", 2, "") \
+ X(baroSensor_type, U08, 4388, "", "1", "0", "16", 0, "\"Custom\", \"DENSO183\", \"MPX4250\", \"HONDA3BAR\", \"DODGE_NEON_2003\", \"SUBY_DENSO\", \"GM_3_BAR\", \"MPX4100\", \"TOYOTA_89420_02010\", \"MPX4250A\", \"BOSCH_2_5\", \"MAZDA_1_BAR\", \"GM_2_BAR\", \"GM_1_BAR\", \"MPXH6400\", \"MPXH6300\", \"BOSCH_3_BAR\"") \
+ X(baroSensor_hwChannel, U08, 4389, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(baroSensor_lowValue, F32, 4392, "kPa", "1", "-400", "800", 2, "") \
+ X(baroSensor_highValue, F32, 4396, "kPa", "1", "-400", "800", 2, "") \
+ X(throttleInletPressureChannel, U08, 4400, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(compressorDischargePressureChannel, U08, 4401, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(useFixedBaroCorrFromMap, U08, 4402, "", "1", "0", "1", 0, "\"off\", \"on\"") \
+ X(useLinearCltSensor, U08, 4403, "", "1", "0", "1", 0, "\"off\", \"on\"") \
+ X(useLinearIatSensor, U08, 4404, "", "1", "0", "1", 0, "\"off\", \"on\"") \
+ X(cltSensorPulldown, U08, 4405, "", "1", "0", "1", 0, "\"off\", \"on\"") \
+ X(iatSensorPulldown, U08, 4406, "", "1", "0", "1", 0, "\"off\", \"on\"") \
+ X(clt_tempC_1, F32, 4408, "C", "1", "-55", "200", 1, "") \
+ X(clt_tempC_2, F32, 4412, "C", "1", "-55", "200", 1, "") \
+ X(clt_tempC_3, F32, 4416, "C", "1", "-55", "200", 1, "") \
+ X(clt_resistance_1, F32, 4420, "Ohm", "1", "0", "1000000", 1, "") \
+ X(clt_resistance_2, F32, 4424, "Ohm", "1", "0", "1000000", 1, "") \
+ X(clt_resistance_3, F32, 4428, "Ohm", "1", "0", "1000000", 1, "") \
+ X(clt_bias_resistor, F32, 4432, "Ohm", "1", "0", "200000", 1, "") \
+ X(clt_adcChannel, U08, 4436, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(iat_tempC_1, F32, 4440, "C", "1", "-55", "200", 1, "") \
+ X(iat_tempC_2, F32, 4444, "C", "1", "-55", "200", 1, "") \
+ X(iat_tempC_3, F32, 4448, "C", "1", "-55", "200", 1, "") \
+ X(iat_resistance_1, F32, 4452, "Ohm", "1", "0", "1000000", 1, "") \
+ X(iat_resistance_2, F32, 4456, "Ohm", "1", "0", "1000000", 1, "") \
+ X(iat_resistance_3, F32, 4460, "Ohm", "1", "0", "1000000", 1, "") \
+ X(iat_bias_resistor, F32, 4464, "Ohm", "1", "0", "200000", 1, "") \
+ X(iat_adcChannel, U08, 4468, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(oilTempSensor_tempC_1, F32, 4472, "C", "1", "-55", "200", 1, "") \
+ X(oilTempSensor_tempC_2, F32, 4476, "C", "1", "-55", "200", 1, "") \
+ X(oilTempSensor_tempC_3, F32, 4480, "C", "1", "-55", "200", 1, "") \
+ X(oilTempSensor_resistance_1, F32, 4484, "Ohm", "1", "0", "1000000", 1, "") \
+ X(oilTempSensor_resistance_2, F32, 4488, "Ohm", "1", "0", "1000000", 1, "") \
+ X(oilTempSensor_resistance_3, F32, 4492, "Ohm", "1", "0", "1000000", 1, "") \
+ X(oilTempSensor_bias_resistor, F32, 4496, "Ohm", "1", "0", "200000", 1, "") \
+ X(oilTempSensor_adcChannel, U08, 4500, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(fuelTempSensor_tempC_1, F32, 4504, "C", "1", "-55", "200", 1, "") \
+ X(fuelTempSensor_tempC_2, F32, 4508, "C", "1", "-55", "200", 1, "") \
+ X(fuelTempSensor_tempC_3, F32, 4512, "C", "1", "-55", "200", 1, "") \
+ X(fuelTempSensor_resistance_1, F32, 4516, "Ohm", "1", "0", "1000000", 1, "") \
+ X(fuelTempSensor_resistance_2, F32, 4520, "Ohm", "1", "0", "1000000", 1, "") \
+ X(fuelTempSensor_resistance_3, F32, 4524, "Ohm", "1", "0", "1000000", 1, "") \
+ X(fuelTempSensor_bias_resistor, F32, 4528, "Ohm", "1", "0", "200000", 1, "") \
+ X(fuelTempSensor_adcChannel, U08, 4532, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(ambientTempSensor_tempC_1, F32, 4536, "C", "1", "-55", "200", 1, "") \
+ X(ambientTempSensor_tempC_2, F32, 4540, "C", "1", "-55", "200", 1, "") \
+ X(ambientTempSensor_tempC_3, F32, 4544, "C", "1", "-55", "200", 1, "") \
+ X(ambientTempSensor_resistance_1, F32, 4548, "Ohm", "1", "0", "1000000", 1, "") \
+ X(ambientTempSensor_resistance_2, F32, 4552, "Ohm", "1", "0", "1000000", 1, "") \
+ X(ambientTempSensor_resistance_3, F32, 4556, "Ohm", "1", "0", "1000000", 1, "") \
+ X(ambientTempSensor_bias_resistor, F32, 4560, "Ohm", "1", "0", "200000", 1, "") \
+ X(ambientTempSensor_adcChannel, U08, 4564, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(compressorDischargeTemperature_tempC_1, F32, 4568, "C", "1", "-55", "200", 1, "") \
+ X(compressorDischargeTemperature_tempC_2, F32, 4572, "C", "1", "-55", "200", 1, "") \
+ X(compressorDischargeTemperature_tempC_3, F32, 4576, "C", "1", "-55", "200", 1, "") \
+ X(compressorDischargeTemperature_resistance_1, F32, 4580, "Ohm", "1", "0", "1000000", 1, "") \
+ X(compressorDischargeTemperature_resistance_2, F32, 4584, "Ohm", "1", "0", "1000000", 1, "") \
+ X(compressorDischargeTemperature_resistance_3, F32, 4588, "Ohm", "1", "0", "1000000", 1, "") \
+ X(compressorDischargeTemperature_bias_resistor, F32, 4592, "Ohm", "1", "0", "200000", 1, "") \
+ X(compressorDischargeTemperature_adcChannel, U08, 4596, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(auxTempSensor1_tempC_1, F32, 4600, "C", "1", "-55", "200", 1, "") \
+ X(auxTempSensor1_tempC_2, F32, 4604, "C", "1", "-55", "200", 1, "") \
+ X(auxTempSensor1_tempC_3, F32, 4608, "C", "1", "-55", "200", 1, "") \
+ X(auxTempSensor1_resistance_1, F32, 4612, "Ohm", "1", "0", "1000000", 1, "") \
+ X(auxTempSensor1_resistance_2, F32, 4616, "Ohm", "1", "0", "1000000", 1, "") \
+ X(auxTempSensor1_resistance_3, F32, 4620, "Ohm", "1", "0", "1000000", 1, "") \
+ X(auxTempSensor1_bias_resistor, F32, 4624, "Ohm", "1", "0", "200000", 1, "") \
+ X(auxTempSensor1_adcChannel, U08, 4628, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(auxTempSensor2_tempC_1, F32, 4632, "C", "1", "-55", "200", 1, "") \
+ X(auxTempSensor2_tempC_2, F32, 4636, "C", "1", "-55", "200", 1, "") \
+ X(auxTempSensor2_tempC_3, F32, 4640, "C", "1", "-55", "200", 1, "") \
+ X(auxTempSensor2_resistance_1, F32, 4644, "Ohm", "1", "0", "1000000", 1, "") \
+ X(auxTempSensor2_resistance_2, F32, 4648, "Ohm", "1", "0", "1000000", 1, "") \
+ X(auxTempSensor2_resistance_3, F32, 4652, "Ohm", "1", "0", "1000000", 1, "") \
+ X(auxTempSensor2_bias_resistor, F32, 4656, "Ohm", "1", "0", "200000", 1, "") \
+ X(auxTempSensor2_adcChannel, U08, 4660, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(oilPressure_hwChannel, U08, 4661, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(oilPressure_v1, F32, 4664, "V", "1", "0", "10", 2, "") \
+ X(oilPressure_value1, F32, 4668, "", "1", "-100000", "1000000", 2, "") \
+ X(oilPressure_v2, F32, 4672, "V", "1", "0", "10", 2, "") \
+ X(oilPressure_value2, F32, 4676, "", "1", "-100000", "1000000", 2, "") \
+ X(lowPressureFuel_hwChannel, U08, 4680, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(lowPressureFuel_v1, F32, 4684, "V", "1", "0", "10", 2, "") \
+ X(lowPressureFuel_value1, F32, 4688, "", "1", "-100000", "1000000", 2, "") \
+ X(lowPressureFuel_v2, F32, 4692, "V", "1", "0", "10", 2, "") \
+ X(lowPressureFuel_value2, F32, 4696, "", "1", "-100000", "1000000", 2, "") \
+ X(highPressureFuel_hwChannel, U08, 4700, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(highPressureFuel_v1, F32, 4704, "V", "1", "0", "10", 2, "") \
+ X(highPressureFuel_value1, F32, 4708, "", "1", "-100000", "1000000", 2, "") \
+ X(highPressureFuel_v2, F32, 4712, "V", "1", "0", "10", 2, "") \
+ X(highPressureFuel_value2, F32, 4716, "", "1", "-100000", "1000000", 2, "") \
+ X(acPressure_hwChannel, U08, 4720, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(acPressure_v1, F32, 4724, "V", "1", "0", "10", 2, "") \
+ X(acPressure_value1, F32, 4728, "", "1", "-100000", "1000000", 2, "") \
+ X(acPressure_v2, F32, 4732, "V", "1", "0", "10", 2, "") \
+ X(acPressure_value2, F32, 4736, "", "1", "-100000", "1000000", 2, "") \
+ X(auxLinear1_hwChannel, U08, 4740, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(auxLinear1_v1, F32, 4744, "V", "1", "0", "10", 2, "") \
+ X(auxLinear1_value1, F32, 4748, "", "1", "-100000", "1000000", 2, "") \
+ X(auxLinear1_v2, F32, 4752, "V", "1", "0", "10", 2, "") \
+ X(auxLinear1_value2, F32, 4756, "", "1", "-100000", "1000000", 2, "") \
+ X(auxLinear2_hwChannel, U08, 4760, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(auxLinear2_v1, F32, 4764, "V", "1", "0", "10", 2, "") \
+ X(auxLinear2_value1, F32, 4768, "", "1", "-100000", "1000000", 2, "") \
+ X(auxLinear2_v2, F32, 4772, "V", "1", "0", "10", 2, "") \
+ X(auxLinear2_value2, F32, 4776, "", "1", "-100000", "1000000", 2, "") \
+ X(auxLinear3_hwChannel, U08, 4780, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(auxLinear3_v1, F32, 4784, "V", "1", "0", "10", 2, "") \
+ X(auxLinear3_value1, F32, 4788, "", "1", "-100000", "1000000", 2, "") \
+ X(auxLinear3_v2, F32, 4792, "V", "1", "0", "10", 2, "") \
+ X(auxLinear3_value2, F32, 4796, "", "1", "-100000", "1000000", 2, "") \
+ X(auxLinear4_hwChannel, U08, 4800, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(auxLinear4_v1, F32, 4804, "V", "1", "0", "10", 2, "") \
+ X(auxLinear4_value1, F32, 4808, "", "1", "-100000", "1000000", 2, "") \
+ X(auxLinear4_v2, F32, 4812, "V", "1", "0", "10", 2, "") \
+ X(auxLinear4_value2, F32, 4816, "", "1", "-100000", "1000000", 2, "") \
+ X(injectorPressureType, U08, 4820, "", "1", "0", "1", 0, "\"Low\", \"High\"") \
+ X(afr_hwChannel, U08, 4821, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(afr_hwChannel2, U08, 4822, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(afr_type, U08, 4823, "", "1", "0", "6", 0, "\"BPSX\", \"Innovate\", \"14Point7\", \"INVALID\", \"PLX\", \"Custom\", \"AEM\"") \
+ X(afr_v1, F32, 4824, "V", "1", "0", "10", 2, "") \
+ X(afr_value1, F32, 4828, "AFR", "1", "0", "1000", 2, "") \
+ X(afr_v2, F32, 4832, "V", "1", "0", "10", 2, "") \
+ X(afr_value2, F32, 4836, "AFR", "1", "0", "1000", 2, "") \
+ X(egoValueShift, F32, 4840, "", "1", "-10", "10", 2, "") \
+ X(afrExpAverageAlpha, F32, 4844, "", "1", "0", "1", 4, "") \
+ X(enableAemXSeries, U08, 4848, "", "1", "0", "1", 0, "\"off\", \"on\"") \
+ X(fuelLevelSensor, U08, 4849, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(fuelLevelAveragingAlpha, F32, 4852, "", "1", "0", "1", 4, "") \
+ X(fuelLevelUpdatePeriodSec, F32, 4856, "s", "1", "0", "60000", 3, "") \
+ X(fuelLevelLowThresholdVoltage, F32, 4860, "V", "1", "0", "10", 2, "") \
+ X(fuelLevelHighThresholdVoltage, F32, 4864, "V", "1", "0", "10", 2, "") \
+ X(tps1_1AdcChannel, U08, 4892, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(tps1_2AdcChannel, U08, 4893, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(tps2_1AdcChannel, U08, 4894, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(tps2_2AdcChannel, U08, 4895, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(throttlePedalPositionAdcChannel, U08, 4896, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(throttlePedalPositionSecondAdcChannel, U08, 4897, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(wastegatePositionSensor, U08, 4898, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(idlePositionChannel, U08, 4899, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
+ X(tpsMin, S16, 4900, "V", "0.005", "0", "5", 2, "") \
+ X(tpsMax, S16, 4902, "V", "0.005", "0", "5", 2, "") \
+ X(tps1SecondaryMin, S16, 4904, "V", "0.005", "0", "5", 2, "") \
+ X(tps1SecondaryMax, S16, 4906, "V", "0.005", "0", "5", 2, "") \
+ X(tps2Min, S16, 4908, "V", "0.005", "0", "5", 2, "") \
+ X(tps2Max, S16, 4910, "V", "0.005", "0", "5", 2, "") \
+ X(tps2SecondaryMin, S16, 4912, "V", "0.005", "0", "5", 2, "") \
+ X(tps2SecondaryMax, S16, 4914, "V", "0.005", "0", "5", 2, "") \
+ X(throttlePedalUpVoltage, F32, 4916, "V", "1", "-6", "6", 2, "") \
+ X(throttlePedalWOTVoltage, F32, 4920, "V", "1", "-6", "6", 2, "") \
+ X(throttlePedalSecondaryUpVoltage, F32, 4924, "V", "1", "-6", "6", 2, "") \
+ X(throttlePedalSecondaryWOTVoltage, F32, 4928, "V", "1", "-6", "6", 2, "") \
+ X(wastegatePositionClosedVoltage, F32, 4932, "V", "1", "0", "10", 2, "") \
+ X(wastegatePositionOpenedVoltage, F32, 4936, "V", "1", "0", "10", 2, "") \
+ X(idlePositionMin, U16, 4940, "mv", "1", "0", "5000", 0, "") \
+ X(idlePositionMax, U16, 4942, "mv", "1", "0", "5000", 0, "") \
+ X(useFordRedundantTps, U08, 4944, "", "1", "0", "1", 0, "\"off\", \"on\"") \
+ X(useFordRedundantPps, U08, 4945, "", "1", "0", "1", 0, "\"off\", \"on\"") \
+ X(allowIdenticalPps, U08, 4946, "", "1", "0", "1", 0, "\"off\", \"on\"") \
+ X(tpsSecondaryMaximum, U08, 4947, "%", "0.5", "0", "100", 1, "") \
+ X(ppsSecondaryMaximum, U08, 4948, "%", "0.5", "0", "100", 1, "") \
+ X(etbSplit, U08, 4949, "%", "0.1", "0", "5", 1, "") \
+ X(tpsErrorDetectionTooLow, S16, 4950, "%", "1", "-100", "100", 0, "") \
+ X(tpsErrorDetectionTooHigh, S16, 4952, "%", "1", "0", "200", 0, "") \
+ X(tpsExpAverageAlpha, F32, 4956, "", "1", "0", "1", 3, "") \
+ X(tpsExpAverageResetThreshold, F32, 4960, "%", "1", "0", "100", 1, "") \
+ X(tpsExpAverageResetTimeMs, F32, 4964, "ms", "1", "0", "1000", 0, "") \
+ X(ppsExpAverageAlpha, F32, 4968, "", "1", "0", "1", 4, "") \
+ X(vssFilterReciprocal, U08, 4972, "", "1", "0", "200", 0, "") \
+ X(driveWheelRevPerKm, F32, 4976, "rev/km", "1", "0", "1000", 1, "") \
+ X(vssGearRatio, U16, 4980, "", "0.001", "0", "65", 3, "") \
+ X(vssToothCount, U08, 4982, "", "1", "0", "255", 0, "")
+/* the ADC input of every sensor: which pin a sensor reads is hardware, so a change is applied with
+   the engine stopped and the library is reconfigured at the restart (docs/TUNE_LAYOUT.md) */
+#define CE_P2_SENS_RESTART(X) \
+ X(map_sensor_hwChannel) X(baroSensor_hwChannel) X(throttleInletPressureChannel) \
+ X(compressorDischargePressureChannel) X(clt_adcChannel) X(iat_adcChannel) \
+ X(oilTempSensor_adcChannel) X(fuelTempSensor_adcChannel) X(ambientTempSensor_adcChannel) \
+ X(compressorDischargeTemperature_adcChannel) X(auxTempSensor1_adcChannel) \
+ X(auxTempSensor2_adcChannel) X(oilPressure_hwChannel) X(lowPressureFuel_hwChannel) \
+ X(highPressureFuel_hwChannel) X(acPressure_hwChannel) X(auxLinear1_hwChannel) \
+ X(auxLinear2_hwChannel) X(auxLinear3_hwChannel) X(auxLinear4_hwChannel) X(afr_hwChannel) \
+ X(afr_hwChannel2) X(fuelLevelSensor) X(tps1_1AdcChannel) X(tps1_2AdcChannel) \
+ X(tps2_1AdcChannel) X(tps2_2AdcChannel) X(throttlePedalPositionAdcChannel) \
+ X(throttlePedalPositionSecondAdcChannel) X(wastegatePositionSensor) X(idlePositionChannel) \
+ X(auxAnalogInputs)
+#define CE_P2_SENS_F(X)   /* X(name, factor): none; the rusEFI floats are F32, read as c->name */
 #define CE_P2_SENS_ARRAYS(X) \
- X(fuelLevelBins, U16, 4686, 8, 1, "V", "0.001", "0", "5", 3) \
- X(fuelLevelValues, U08, 4702, 8, 1, "%", "1", "0", "100", 0) \
- X(auxAnalogInputs, U08, 4775, 8, 1, "", "1", "0", "10", 0)
+ X(fuelLevelBins, U16, 4868, 8, 1, "V", "0.001", "0", "5", 3) \
+ X(fuelLevelValues, U08, 4884, 8, 1, "%", "1", "0", "100", 0) \
+ X(auxAnalogInputs, U08, 4983, 8, 1, "", "1", "0", "10", 0)
 #define CE_P2_SENS_OCH(X) \
  X(sens_map,       S16, 336, "kPa",  "0.1",   1) \
  X(sens_baro,      S16, 338, "kPa",  "0.1",   1) \
@@ -249,13 +262,13 @@ P_BEGIN_DECLS
    15 vehicle speed */
 typedef struct ce_sensrt {
     ce_sensors S;
-    ce_scfg cfg;               /* what the library runs with (it repairs some settings) */
-    p_u32 prev_hash;           /* of the settings the tune had when the library was last (re)started */
+    ce_scfg cfg;               /* derived cache: what the library runs with, built only from a checked tune
+                                  (ce_p2_sens_configure; the library repairs some settings) */
     const unsigned short *adc; /* the counts of the current loop */
     float volts_per_count;
+    p_u32 chash;               /* hash of the settings the library was started with (before its repairs) */
     p_u8 init;
     volatile p_u8 run;         /* read by the VSS interrupt */
-    p_u32 chk_ms;              /* last 50 ms housekeeping */
     p_u16 valid;
     p_u8 faults;
 } ce_sensrt;
@@ -265,6 +278,10 @@ struct ce_engine;
 /* fill the library's settings from the tune (after ce_scfg_defaults, the board's ADC scale
    comes from an_div and vref) */
 void ce_p2_sens_scfg(const struct ce_cfg *c, ce_scfg *s);
+/* (re)build the library from the checked tune (sens_en off: stop it). The platform calls it with
+   force 0 when tune.ok_ver changes (the library restarts only if its derived settings changed)
+   and with force 1 after restart_engine; now_us is the microsecond clock */
+void ce_p2_sens_configure(struct ce_engine *e, p_u32 now_us, int force);
 /* the engine's main loop, after its own sensors: runs the library (sens_en) from the
    counts, and lets it replace the engine's own readings (sens_use_*) */
 void ce_p2_sens_slow(struct ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc);

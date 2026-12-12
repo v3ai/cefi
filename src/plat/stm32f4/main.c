@@ -144,6 +144,8 @@ static void restart_engine(void)
     ce_trig_level(&eng.trig, 1, hw_in(1));
     hw_timer_arm();
     irq_enable();
+    if (eng.tune_ok)                       /* the sensor channels are restart fields: applied here, from a checked tune */
+        ce_p2_sens_configure(&eng, hw_us(), 1);
     ce_bigbuf_give(CE_BB_TRIGCHECK);
 }
 
@@ -174,6 +176,8 @@ static void tune_service(uint32_t ms)
     if (tune.ok_ver != ok_seen) {          /* the whole tune passed the checks after a change */
         ok_seen = tune.ok_ver;
         eng.tune_ok = 1;
+        ce_p2_sens_configure(&eng, hw_us(), 0);   /* rebuilt from a checked tune; the library restarts only if what it uses changed
+                                                     (and not again after the restart_engine of this pass: same settings) */
         if (!tune.bad)
             eng.ext_status &= ~(uint32_t)CE_ST_TUNE_BAD;
     }
