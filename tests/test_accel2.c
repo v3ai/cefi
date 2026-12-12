@@ -3,7 +3,11 @@
  * and the stop functions of the four ChibiOS-Contrib drivers. rusEFI has no tests for
  * any of this (no unit test touches accelerometer.cpp or the drivers), so the frames
  * are checked against the register maps of the drivers (lis2dw12.h, lsm303agr.h,
- * lis302dl.h, lis3dsh.h) and the expected numbers follow their formulas. */
+ * lis302dl.h, lis3dsh.h) and the expected numbers follow their formulas. They were
+ * computed by hand and then confirmed bit for bit (frames, raw values, sensitivities,
+ * biases) against rusEFI's own ChibiOS-Contrib drivers (4185dc5) compiled on the host
+ * with a stub HAL; the only difference found was the compass bias at start (see the
+ * deviations in ce_accel.c). Failing bus transfers have no rusEFI counterpart. */
 #include <string.h>
 #include "t.h"
 #include "ce_accel.h"
@@ -22,6 +26,7 @@ typedef struct sp_emu {
     p_u8 log[24][8];
     size_t len[24];
     int n;
+    int fail_at;                    /* 1-based frame number (since the last n = 0) that fails */
 } sp_emu;
 
 static int sp_xfer(void *c, int dev, const p_u8 *tx, p_u8 *rx, size_t n)
@@ -36,6 +41,8 @@ static int sp_xfer(void *c, int dev, const p_u8 *tx, p_u8 *rx, size_t n)
             e->log[e->n][i] = tx[i];
         e->len[e->n] = n;
         e->n++;
+        if (e->fail_at == e->n)
+            return -1;
     }
     reg = (unsigned)(tx[0] & e->mask);
     if (tx[0] & 0x80) {
@@ -243,6 +250,41 @@ static void test_i2c(void)
     EQ(e.n, 1);                                         /* the probe only, nothing written */
 }
 
+/* a failing bus transfer in set_full_scale must leave the chip and the scaling alone */
+static void test_fs_bus_fail(void)
+{
+    static const p_u8 who[3] = { 0x44, 0x3B, 0x3F };
+    static const p_u8 cr[3] = { 0x25, 0x20, 0x24 };
+    static const p_u8 fs[3] = { CE_ACCEL_FS_8G, 0x00u, CE_ACCEL_L3D_FS_8G };
+    sp_emu e;
+    ce_spi spi;
+    ce_accel a;
+    ce_accel_cfg cfg;
+    int k, f;
+    float s0;
+
+    ce_accel_defaults(&cfg);
+    cfg.dev = 3;
+    for (k = 0; k < 3; k++) {
+        for (f = 1; f <= 2; f++) {
+            p_u8 before;
+            sp_setup(&e, &spi, k == 1 ? 0x3F : 0x7F, who[k]);
+            EQ(ce_accel_init(&a, &spi, &cfg) != CE_ACCEL_NONE, 1);
+            before = e.regs[cr[k]];
+            s0 = a.sens[0];
+            e.n = 0;
+            e.fail_at = f;
+            EQ(ce_accel_set_full_scale(&a, fs[k]), -1);
+            e.fail_at = 0;
+            CHECK(fbits(a.sens[0]) == fbits(s0));
+            if (f == 1) {
+                EQ(e.n, 1);                     /* the read failed: nothing written */
+                EQ(e.regs[cr[k]], before);
+            }
+        }
+    }
+}
+
 static void test_spi_setters(void)
 {
     sp_emu e;
@@ -400,5 +442,6 @@ static void test_spi_setters(void)
 void test_accel2(void)
 {
     test_i2c();
+    test_fs_bus_fail();
     test_spi_setters();
 }

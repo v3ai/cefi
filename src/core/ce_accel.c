@@ -23,6 +23,16 @@
  * returns MSG_OK without reading, leaving its buffer uninitialised) returns -1; an
  * unsupported full scale in the cfg (an osalDbgAssert only in rusEFI, which then leaves
  * the sensitivity unset) makes init return CE_ACCEL_NONE before any register is written;
+ * a failed bus transfer in ce_accel_set_full_scale of the LIS2DW12 / LIS302DL / LIS3DSH
+ * returns -1 (read failed: nothing written; write failed: sensitivity and bias not
+ * rescaled; fs_g is updated first as in rusEFI), rusEFI's SPI cannot fail; the compass
+ * setters (set/reset bias and sensitivity) return -1 in SPI mode, rusEFI returns MSG_OK
+ * as they only store values; cfg.comp_bias does not exist in rusEFI (lsm303agrStart
+ * never reads config->compbias and keeps the old devp->compbias, zero for a fresh static
+ * driver): start sets the compass bias from cfg.comp_bias or to 0; rusEFI's macros
+ * lis2dw12AccelerometerSetFullScale / lis302dlAccelerometerSetFullScale call
+ * vmt->acc_set_full_scale but those VMTs name it set_full_scale, so they do not compile
+ * and the full scale change is reachable only through the VMT; here it is public API;
  * the (int32_t) bias conversions of LIS2DW12 / LIS302DL are clamped to +-2e9 (and NaN
  * is 0) instead of being undefined for huge values; a failed bus transfer of the
  * LSM303AGR WHO_AM_I read counts as not found (rusEFI tests an uninitialised byte).
@@ -579,9 +589,11 @@ int ce_accel_set_full_scale(ce_accel *a, p_u8 fs)
     scale = g / a->fs_g;
     a->fs_g = g;
     if (a->type == CE_ACCEL_LIS2DW12) {
-        rd(a, (p_u8)(W12_CTRL6 | W12_RW), &cr, 1);
+        if (rd(a, (p_u8)(W12_CTRL6 | W12_RW), &cr, 1) != 0)
+            return -1;
         cr = (p_u8)((cr & ~W12_CR6_FS_MASK) | fs);
-        wr(a, (p_u8)(W12_CTRL6 & W12_AD_MASK), &cr, 1);
+        if (wr(a, (p_u8)(W12_CTRL6 & W12_AD_MASK), &cr, 1) != 0)
+            return -1;
     } else if (a->type == CE_ACCEL_LIS2DH12) {
         if (h12_rd(a, H12_SAD_ACC, H12_CTRL4, &cr, 1) != 0)
             return -1;
@@ -589,13 +601,17 @@ int ce_accel_set_full_scale(ce_accel *a, p_u8 fs)
         if (h12_wr(a, H12_SAD_ACC, H12_CTRL4, &cr, 1) != 0)
             return -1;
     } else if (a->type == CE_ACCEL_LIS302DL) {
-        rd(a, (p_u8)(L302_CTRL1 | L302_RW), &cr, 1);
+        if (rd(a, (p_u8)(L302_CTRL1 | L302_RW), &cr, 1) != 0)
+            return -1;
         cr = (p_u8)((cr & ~L302_CR1_FS_MASK) | fs);
-        wr(a, L302_CTRL1, &cr, 1);
+        if (wr(a, L302_CTRL1, &cr, 1) != 0)
+            return -1;
     } else {
-        rd(a, (p_u8)(L3D_CTRL5 | L3D_RW), &cr, 1);
+        if (rd(a, (p_u8)(L3D_CTRL5 | L3D_RW), &cr, 1) != 0)
+            return -1;
         cr = (p_u8)((cr & ~L3D_CR5_FS_MASK) | fs);
-        wr(a, L3D_CTRL5, &cr, 1);
+        if (wr(a, L3D_CTRL5, &cr, 1) != 0)
+            return -1;
     }
     for (i = 0; i < 3; i++) {
         a->sens[i] *= scale;
