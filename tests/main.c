@@ -90,6 +90,7 @@ int main(void)
     test_tune_fuzz();
     test_lua();
     test_lua_rf();
+    test_engtest();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);
     return t_fail ? 1 : 0;

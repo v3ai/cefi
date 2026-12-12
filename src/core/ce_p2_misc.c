@@ -4,7 +4,7 @@
 
 void ce_p2_misc_defaults(ce_cfg *c)
 {
-    P_UNUSED(c);
+    c->primingDelay = 50;               /* rusEFI default: 0.5 s (0.01 s counts) */
 }
 
 const char *ce_p2_misc_check(const ce_cfg *c)

@@ -208,11 +208,11 @@ curves about 2 KB, the Lua script 8000 bytes.
   |---|---:|---|
   | core and platform statics (today `end` is 20564 with the big buffer; the rest of the row is the branches below) | 12352 | measured |
   | big buffer `bb` (`ce_bigbuf.c`: tooth log 2 x 4024, trigger scope, Lua edit buffer, trigger-check scratch) | 8192 | design |
-  | diag 2500, tslog 2684, ignidle 2160, fuel2 + LTFT trims 2636, etb 1428, can 4556, candash 528 | 16492 | measured |
+  | diag 2500, ignidle 2160, fuel2 + LTFT trims 2636, etb 1428, can 4556, candash 528 (tslog is real since step 6: `con` 2080, `logger`, `tlog` 136, the transmit buffers) | 13808 | measured |
   | smart chips (worst board; miata-ecus 0) 1600, drv-io 3492, drv-sens 1208, gdi 450 | 6750 | measured |
   | trigio 592 + engine sniffer 5076 (rusEFI `WAVE_LOGGING_SIZE` 5000) | 5668 | measured |
   | blt 1232, console 6664 (`CE_LOG_LINES` 32; rusEFI 64), conn 2064 | 9960 | measured |
-  | output channels growth to rusEFI's 2252 + tx buffer | 2048 | estimate |
+  | output channels growth to rusEFI's 2252 (the plan's 2048 included the transmit buffers, 1896 of them real since step 6) | 152 | estimate |
   | derived caches of all the libraries | 3000 | estimate |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
   | `ce_ram_margin`, never allocated (4096 in the plan; 3840 since step 4d, L7 in part) | 3840 | design |
@@ -332,6 +332,37 @@ curves about 2 KB, the Lua script 8000 bytes.
   `luaMemoryUsed`, `luaGauge1..8`, `luaState`, `luaDash`, `luaCanTxDropped`, `luaCanRxDropped`), published by
   `ce_lua_eng` into `ce_engine.lua`. Still to come: `canBaudRate` and `can2BaudRate` (the CAN port),
   the shared PID (`ce_fpid`, step 7), `CE_SYS_LUA_RESET` stays 5.
+
+  **Step 6 (tslog, trigio, twostroke, enginetests)**: tune revisions 3 - 6 (`tests/tune_fields_rev3 .. 6.txt`). New
+  page-2 fields, rusEFI's names, types and limits: **log** area 23 declared bytes (`sdLoggerMode`, `sdCardLogFrequency`,
+  `sdCardConditionalLogging`, `sdLogStartRpm`, `sdLogStopRpm`, `sdLogStopDelay`, `sdLogMinTps`, `sdLogMinMap`, `sdLogMinVss`,
+  `sdLogTriggerPin` and its mode, `engineSnifferRpmThreshold`, then `engineChartSize`, `engineSnifferFocusOnInputs`,
+  `debugMode`), **trigio** 37 (`triggerSimulatorRpm`, `triggerSimulatorPinModes[2]`, `camSimulatorPinMode` bit, the four
+  `triggerComp*` bytes, `vrThreshold1/2_rpmBins/values/pin`), **boards** 14 (`triggerSimulatorPins[2]`, `camSimulatorPin`,
+  `logicAnalyzerPins[4]`), **vvt** 5 (`mapCamDetectionAnglePosition`, `mapSyncThreshold`), **sys** 2 bits (`twoStroke`,
+  `allow_no_sync`), **misc** 146 + 3 bits (`kickStartCranking`, `useNoiselessTriggerDecoder`, `overrideTriggerGaps`,
+  `gapTrackingLengthOverride`, `primingDelay`, `triggerGapOverrideFrom/To` F32[18]); every area is inside its budget. The
+  restart bits (`camSimulatorPinMode`, `twoStroke`, `allow_no_sync`, `kickStartCranking`, `useNoiselessTriggerDecoder`,
+  `overrideTriggerGaps`) are the first restart BITs: a restart bit sits in a byte of its own and `ce_tune` holds that
+  byte. The log options live in a 36-byte cache (`ce_logopt_configure`); the vr curves, the comparator bytes, the
+  emulator speed, the sniffer, the gap override, the priming delay and the MAP cam are read from the tune in place.
+  **The tooth log is the big buffer's**: `ce_tlog` holds `CE_TL_BUFS` 2 buffers of 4024 bytes in `CE_BB_TOOTH` /
+  `CE_BB_COMPOSITE` while it is on (rusEFI's `CompositeBuffers`; rusEFI has 4 buffers only where the RAM allows), the
+  trigger scope's 4096 two-byte records are `CE_BB_SCOPE`. New output channels 992 - 1006 (the 32 bytes the plan left
+  unassigned: the other cams' VVT positions, `vvtCamCounter`, the MAP cam's counters, the `vvtChannel` and
+  `triggerScopeReady` bits); the logic analyzer's `debugFloatField` / `debugIntField` channels (32 bytes) do not fit and wait
+  for the channel block re-plan. The transmit buffers (TunerStudio and USB) are 2048 bytes now (a composite logger buffer is
+  one reply): +1896 of SRAM, measured, so `sa_och` falls from 2048 to 152.
+  Measured (`./build.sh fw`, miata-ecus): text 340928, data 12, bss 71624; `cfg` 10420 and `eng` 21336 (the engine
+  carries the trigger emulator's self-stimulation, the MAP cam's counters, the noise filter and the kick-start state);
+  Lua heap with every branch merged **SRAM 50280 + CCM 5176 = 55456, +160** over `CE_LUA_HEAP_MIN` 55296 (step 5: +368; tslog
+  cost 40, trigio 80, twostroke 24, enginetests 64). `sa_tslog` is deleted; `sa_trigio` (592 + 5076) stays until the
+  emulator, the scope, the analyzer and the sniffer are linked by the platform.
+  Behaviour changes: the key-on prime follows rusEFI (due `primingDelay` 0.5 s + 100 ms after key-on, none without a coolant
+  reading, in flood clear, under a fuel cut or while the engine turns; it was drv_delay + 50 ms and ignored those); an unknown
+  TunerStudio command drops sync; replies up to 2048 bytes; the MLG log number space is shared with the tooth logs; the SD log
+  rate default is rusEFI's 50 Hz (cefi ran 20); a tune that selects the MAP cam, two-stroke, a no-sync shape or kick-start
+  now runs it.
 
   - **The big buffer** (`ce_bigbuf.h`): one 8192-byte block lent to one user at a time, as rusEFI's
     `BigBuffer`. `ce_cfg_check` borrows it (`CE_BB_TRIGCHECK`) for the milliseconds the trigger

@@ -22,17 +22,34 @@ P_BEGIN_DECLS
 #define CE_P2_MISC_OCH_OFF  496
 #define CE_P2_MISC_OCH_SIZE 16
 
-#define CE_P2_MISC_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
-#define CE_P2_MISC_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
+/* The engine tests' settings (enginetests, tune revision 6): rusEFI's names, types and limits
+   (rusefi_config.txt at 4185dc5). kickStartCranking, useNoiselessTriggerDecoder and overrideTriggerGaps
+   are read by the trigger interrupt (copied into the engine when it starts: restart bits, each in a
+   byte of its own), and so are the gap override's length and ratios, which rebuild the trigger shape.
+   gapTrackingLengthOverride's lower limit is 0 here, not rusEFI's 1: 0 is "none" and the
+   tune's zero bytes must decode. primingDelay is read each pass of the main loop. */
+#define CE_P2_MISC_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
+ X(kickStartCranking, 7826, 0, "no", "yes", 6) \
+ X(useNoiselessTriggerDecoder, 7827, 0, "no", "yes", 6) \
+ X(overrideTriggerGaps, 7828, 0, "no", "yes", 6)
+#define CE_P2_MISC_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
+ X(kickStartCranking) X(useNoiselessTriggerDecoder) X(overrideTriggerGaps)
 #define CE_P2_MISC_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
- X(vinNumber, 2)
-#define CE_P2_MISC_SCALARS(X)
-#define CE_P2_MISC_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
-#define CE_P2_MISC_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
+ X(vinNumber, 2) X(gapTrackingLengthOverride, 6) X(primingDelay, 6) X(triggerGapOverrideFrom, 6) \
+ X(triggerGapOverrideTo, 6)
+#define CE_P2_MISC_SCALARS(X) \
+ X(gapTrackingLengthOverride, S08, 7829, "count", "1", "0", "18", 0, "") \
+ X(primingDelay, U08, 7830, "sec", "0.01", "0", "1", 2, "")
+#define CE_P2_MISC_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
+ X(gapTrackingLengthOverride) X(triggerGapOverrideFrom) X(triggerGapOverrideTo)
+#define CE_P2_MISC_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
+ X(primingDelay, 0.01f)
 /* vinNumber: rusEFI vin_number_t, 17 characters, getVin() of a script; declared here by the Lua port, the
    CAN and console ports reuse it (one VIN field, rusEFI's) */
 #define CE_P2_MISC_ARRAYS(X) \
- X(vinNumber, U08, 7808, 1, 17, "ASCII", "1", "0", "255", 0)
+ X(vinNumber, U08, 7808, 1, 17, "ASCII", "1", "0", "255", 0) \
+ X(triggerGapOverrideFrom, F32, 7832, 18, 1, "ratio", "1", "0", "20", 3) \
+ X(triggerGapOverrideTo, F32, 7904, 18, 1, "ratio", "1", "0", "20", 3)
 #define CE_P2_MISC_OCH(X)
 
 struct ce_cfg;

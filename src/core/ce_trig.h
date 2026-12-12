@@ -16,6 +16,7 @@
 #include "ce_tw.h"
 #include "ce_tdec.h"
 #include "ce_tcam.h"
+#include "ce_trignf.h"
 
 P_BEGIN_DECLS
 
@@ -137,6 +138,7 @@ typedef struct ce_trig {
     p_u32 tt_gd;           /* last gap, us, and the table's angle for it, cdeg */
     p_s32 tt_gn;
     ce_trigrf rf;          /* rusEFI trigger (ce_trigrf.c) */
+    ce_trignf nf;          /* noiseless decoder filter for rf (ce_trignf.c), off by default */
 } ce_trig;
 
 void ce_tsk_defaults(ce_tsk_cfg *k);

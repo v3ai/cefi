@@ -55,11 +55,34 @@ static int sync_edges(const ce_tw *s)
     return n;
 }
 
+/* rusEFI: TriggerCentral::applyTriggerGapOverride (only useful while troubleshooting a new
+   trigger shape in the field), from the tune */
+void ce_trigrf_gap_override(ce_tw *s, const ce_cfg *c)
+{
+    int i = 0, n;
+
+    if (!CE_B(c, overrideTriggerGaps))
+        return;
+    /* cefi: clamp the tune value to 0..CE_TW_GAPS (rusEFI relies on the INI maximum and
+       a criticalAssert); the decoder loops over gap_len and must not pass the arrays.
+       The tune field's limit is 0..18 (CE_HI_gapTrackingLengthOverride). */
+    n = c->gapTrackingLengthOverride < 0 ? 0 :
+        (c->gapTrackingLengthOverride > CE_TW_GAPS ? CE_TW_GAPS : (int)c->gapTrackingLengthOverride);
+    s->gap_len = n;
+    /* copy however many the user wants */
+    for (; i < n; i++)
+        ce_tw_gap3(s, i, c->triggerGapOverrideFrom[i], c->triggerGapOverrideTo[i]);
+    /* fill the remainder with the default gaps: rusEFI NaN, here "not checked" (as
+       ce_tcam's cam_gap_override) */
+    for (; i < CE_TW_GAPS; i++)
+        s->ratio_set[i] = P_FALSE;
+}
+
 /* rusEFI: applyShapesConfiguration up to calculateTriggerSynchPoint. The sync point
    search runs at 100 ticks per microsecond, as rusEFI's unit tests and the trigger
    export (test_tws.c, trigdump.c) do. */
 static int build(ce_tw *s, ce_tdec *d, int type, int on_cam, int total, int skipped,
-                 const ce_tsk_cfg *k)
+                 const ce_tsk_cfg *k, const ce_cfg *gc)
 {
     int size, om;
 
@@ -71,6 +94,9 @@ static int build(ce_tw *s, ce_tdec *d, int type, int on_cam, int total, int skip
        other shape has its own mode (doesTriggerImplyOperationMode). */
     om = k->two_stroke ? CE_OM_TWO_STROKE : on_cam ? CE_OM_CAM : CE_OM_CRANK;
     ce_tws_init(s, type, om, total, skipped);
+    /* rusEFI: applyTriggerGapOverride, before the sync point is searched (from the tune) */
+    if (gc != 0)
+        ce_trigrf_gap_override(s, gc);
     memset(d, 0, sizeof(*d));
     d->ticks_per_s = 100000000UL;
     d->trigger_type = type;
@@ -108,11 +134,17 @@ int ce_trig_rusefi(ce_trig *t, int type, int on_cam, int total, int skipped)
     ce_tsk_cfg k;
 
     ce_tsk_defaults(&k);
-    return ce_trig_rusefi_tsk(t, type, on_cam, total, skipped, &k);
+    return ce_trig_rusefi_gaps(t, type, on_cam, total, skipped, &k, 0);
 }
 
 int ce_trig_rusefi_tsk(ce_trig *t, int type, int on_cam, int total, int skipped,
                        const ce_tsk_cfg *k)
+{
+    return ce_trig_rusefi_gaps(t, type, on_cam, total, skipped, k, 0);
+}
+
+int ce_trig_rusefi_gaps(ce_trig *t, int type, int on_cam, int total, int skipped,
+                        const ce_tsk_cfg *k, const ce_cfg *gc)
 {
     ce_trigrf *r = &t->rf;
     int i, j;
@@ -121,7 +153,7 @@ int ce_trig_rusefi_tsk(ce_trig *t, int type, int on_cam, int total, int skipped,
 
     r->ok = 0;
     r->k = *k;
-    if (build(&r->s, &r->d, type, on_cam, total, skipped, k) != RF_OK)
+    if (build(&r->s, &r->d, type, on_cam, total, skipped, k, gc) != RF_OK)
         return -1;
     /* rusEFI: getEngineCycle(operation mode) */
     r->cyc = cycle_cd(&r->s);
@@ -158,6 +190,7 @@ int ce_trig_rusefi_tsk(ce_trig *t, int type, int on_cam, int total, int skipped,
     r->expect = 0;
     r->last_nx = 0;
     r->ok = 1;
+    ce_trignf_reset(&t->nf);
     /* no cam inputs until ce_trigrf_cams says otherwise (and the live ticks) */
     ce_trigrf_cams(t, 0, 0);
     return 0;
@@ -233,6 +266,10 @@ void ce_trigrf_reset(ce_trig *t)
     ce_tcam_reset_phase(&r->cam);
     r->expect = 0;
     r->map_tdc = 0;
+    /* cefi deviation: rusEFI calls resetAccumSignalData only in the TriggerCentral
+       constructor and on a trigger configuration change. cefi also resets the filter
+       here so periods learned at a different speed before a stall are dropped. */
+    ce_trignf_reset(&t->nf);
 }
 
 /* Channel 1 when the crank shape does not use it: rusEFI's cam input 1
@@ -338,6 +375,12 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
         ce_trigrf_cam_edge(t, 0, lv, now);   /* rusEFI: cam input 1, not the trigger */
         return CE_TRIG_NOTHING;
     }
+    /* rusEFI: useNoiselessTriggerDecoder: the primary edges, both of them, go through the
+       noise filter first (ce_trignf.c); a dropped edge is not an error */
+    /* rusEFI: TriggerNoiseFilter::noiseFilter returns true at once for T_SECONDARY
+       ("currently only primary channel is filtered"): only channel 0 is filtered */
+    if (t->nf.cfg.enabled && ch == 0 && !ce_trignf_pass(&t->nf, &r->s, &r->d, lv, now))
+        return CE_TRIG_NOTHING;
     /* rusEFI: isUsefulSignal: with useOnlyRisingEdges a fall is not decoded at all.
        trigger_invert has already turned an inverted input's edges round, as rusEFI's
        invertPrimaryTriggerSignal / invertSecondaryTriggerSignal do. */
@@ -456,7 +499,7 @@ const char *ce_trigrf_check_tsk(int type, int on_cam, int total, int skipped, in
             return ce_trigrf_busy;             /* new arguments and nowhere to build: later */
         hit = !chk_c[0].have ? 0 : (!chk_c[1].have ? 1 : (chk_c[0].age < chk_c[1].age ? 0 : 1));
         e = &chk_c[hit];
-        e->st = build(&scr->s, &scr->d, type, on_cam, total, skipped, k);
+        e->st = build(&scr->s, &scr->d, type, on_cam, total, skipped, k, 0);
         e->div = e->st == RF_OK ? ce_tw_length(&scr->s) / ce_tw_size(&scr->s) : 0;
         e->need2 = e->st == RF_OK && scr->s.need_second;
         e->type = type;

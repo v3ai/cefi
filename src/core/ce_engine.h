@@ -22,6 +22,8 @@
 #include "ce_sched.h"
 #include "ce_ctl.h"
 #include "ce_fuel.h"
+#include "ce_prime.h"
+#include "ce_kick.h"
 
 P_BEGIN_DECLS
 
@@ -289,6 +291,9 @@ typedef struct ce_engine {
     ce_bench bench;
     p_u32 bench_aux_until;     /* ms: aux bench pulse end */
     int primed;
+    ce_kick kick;              /* kick-start cranking (kickStartCranking): the interrupt side's copy of the tune's bit */
+    int prime_armed;           /* key-on seen, prime_t0 valid */
+    p_u32 prime_t0;            /* ms of the key-on the delay counts from */
     unsigned char log_status, bench_status;
 
     /* interrupt-side state */

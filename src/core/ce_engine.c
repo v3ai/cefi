@@ -62,10 +62,20 @@ void ce_engine_init_tsk(ce_engine *e, const ce_cfg *cfg, const ce_tsk_cfg *tsk)
         ce_trig_shape(&e->trig, cfg->trig_shape);
     if (cfg->trigger_type == CE_TRIG_RUSEFI) {
         ce_tcam_cfg k;                    /* the cam inputs: engine phase, VVT position */
-        (void)ce_trig_rusefi_tsk(&e->trig, cfg->trig_rusefi, cfg->trig_rf_cam,
-                                 cfg->trig_rf_teeth, cfg->trig_rf_skip, &e->tsk);
+        /* the gap override is the tune's (overrideTriggerGaps and its settings, page 2) */
+        (void)ce_trig_rusefi_gaps(&e->trig, cfg->trig_rusefi, cfg->trig_rf_cam,
+                                  cfg->trig_rf_teeth, cfg->trig_rf_skip, &e->tsk, cfg);
+        /* useNoiselessTriggerDecoder: the interrupt reads the engine's copy, not the tune */
+        e->trig.nf.cfg.enabled = CE_B(cfg, useNoiselessTriggerDecoder) ? P_TRUE : P_FALSE;
         ce_tcam_cfg_tune(&k, cfg);
         ce_trigrf_cams(&e->trig, &k, cfg->cylinders);
+    }
+    {
+        ce_kick_cfg kc;
+
+        ce_kick_defaults(&kc);              /* KICK_START_MODE_MAX_RPM 800 */
+        kc.enabled = CE_B(cfg, kickStartCranking) ? P_TRUE : P_FALSE;
+        ce_kick_init(&e->kick, &kc);
     }
     e->tune_ok = ce_cfg_check_tsk(cfg, &e->tsk) == 0;
     e->baro10 = 1013;
@@ -864,7 +874,9 @@ static void schedule(ce_engine *e)
         return;
     tscale_set(&scale, rev);
 
-    schedule_spark(e, full, win, t0, sc);
+    /* LimpManager: below KICK_START_MODE_MAX_RPM the kick-start cranking mode owns the spark */
+    if (!ce_kick_suppress_spark(&e->kick.cfg, e->rpm))
+        schedule_spark(e, full, win, t0, sc);
 
     /* knock windows, per cylinder (needs the engine cycle position: 720, or 360 on a two-stroke) */
     if (g->knock && full) {
@@ -929,6 +941,18 @@ void ce_engine_self_stim(ce_engine *e, int on)
     e->trig.rf.self_stim = on ? P_TRUE : P_FALSE;
 }
 
+/* rusEFI handleKickStart (ce_kick.c): the coils it asks for go on now, their release is queued */
+static void kick_start(ce_engine *e, int level, p_u32 now)
+{
+    unsigned on = ce_kick_edge(&e->kick, &e->q, level, e->rpm, e->key_on ? P_TRUE : P_FALSE,
+                               e->cur.spark_cut ? P_FALSE : P_TRUE, e->cur.dwell_us, now);
+    int i;
+
+    for (i = 0; i < 2; i++)
+        if (on & (1u << i))
+            (void)ce_q_add(&e->q, now, CE_OUT_IGN(i), 1);
+}
+
 int ce_engine_stim_edge(ce_engine *e, int ch, int level, p_u32 now_us)
 {
     int r;
@@ -939,6 +963,8 @@ int ce_engine_stim_edge(ce_engine *e, int ch, int level, p_u32 now_us)
     if (ch == 0 && e->trig.type == CE_TRIG_RUSEFI && e->trig.rf.cam.cfg.mode[0] == CE_VVT_MAP_V_TWIN)
         ce_trigrf_map(&e->trig, (float)e->map10 * 0.1f);
     r = ce_trig_edge(&e->trig, ch, level, now_us);
+    if (ch == 0 && e->kick.cfg.enabled)     /* rusEFI handleKickStart: both coils at the mark, fired a dwell later */
+        kick_start(e, (level ? 1 : 0) ^ (e->trig.invert[0] ? 1 : 0), now_us);
     if (r == CE_TRIG_TOOTH)
         schedule(e);
     return r;
@@ -965,6 +991,7 @@ int ce_engine_stall(ce_engine *e, p_u32 now_us)
     if (!ce_trig_timeout(&e->trig, now_us))
         return 0;
     e->q.n = 0;
+    ce_kick_reset(&e->kick);                /* its pending release went with the queue */
     for (i = 0; i < CE_NOUT; i++)
         ce_q_add(&e->q, now_us, i, 0);
     e->armed = 0;

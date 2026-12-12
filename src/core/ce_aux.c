@@ -180,13 +180,25 @@ static void bench(ce_engine *e)
     if (e->bench_status)
         e->status |= CE_ST_BENCH;
 
-    if (!e->primed && e->drivers && e->rpm == 0u && e->key_on && e->tune_ok && b->left == 0 &&
-        !b->pending && ms >= (p_u32)c->drv_delay * 10u + 50u) {
-        p_s32 p = ce_interp1(c->prime_bins, c->prime, 8, e->clt10);
+    if (e->key_on && !e->prime_armed) {
+        e->prime_armed = 1;               /* rusEFI onIgnitionStateChanged(true) */
+        e->prime_t0 = ms;
+    }
+    if (!e->key_on && !e->primed)
+        e->prime_armed = 0;               /* key off before the prime: the delay starts again at the next key-on */
+    /* rusEFI: due primingDelay + 100 ms after key-on (was drv_delay + 50 ms), then the
+       gates of onPrimeStart; the pulse is one-shot whether it fires or is skipped */
+    if (!e->primed && e->drivers && e->prime_armed && e->key_on && e->tune_ok && b->left == 0 &&
+        !b->pending && ce_time_age(ms, e->prime_t0) >= ce_prime_delay_ms(c)) {
+        p_u32 p = ce_prime_duration(!(e->status & CE_ST_CLT_FAIL), e->clt10, c->prime_bins,
+                                    c->prime, 8);
+
         e->primed = 1;
-        if (p > 0) {
+        if (p > 0u &&
+            !ce_prime_skip(e->rpm != 0u || e->trig.sync != CE_SYNC_NONE,
+                           e->tps10 >= (p_s32)c->flood_tps, P_TRUE, !e->next.fuel_cut)) {
             b->pending = 1;
-            b->pend_us = (p_u32)p + e->next.dead_us;
+            b->pend_us = p + e->next.dead_us;
             b->pend_mask = 0x0Fu;         /* all four injectors */
         }
     }

@@ -60,6 +60,8 @@
 @ELEMENTS:triggerSimulatorPins@
 @ELEMENTS:triggerSimulatorPinModes@
 @ELEMENTS:logicAnalyzerPins@
+@ELEMENTS:triggerGapOverrideFrom@
+@ELEMENTS:triggerGapOverrideTo@
 
 ; 'A' returns the whole output block in one command (rusEFI's [BurstMode] getCommand)
 [BurstMode]
@@ -203,6 +205,12 @@
    requiresPowerCycle = mapSyncThreshold
    requiresPowerCycle = twoStroke
    requiresPowerCycle = allow_no_sync
+   requiresPowerCycle = kickStartCranking
+   requiresPowerCycle = useNoiselessTriggerDecoder
+   requiresPowerCycle = overrideTriggerGaps
+   requiresPowerCycle = gapTrackingLengthOverride
+   requiresPowerCycle = triggerGapOverrideFrom
+   requiresPowerCycle = triggerGapOverrideTo
    requiresPowerCycle = can_on
    requiresPowerCycle = sd_log
 
@@ -915,6 +923,7 @@
       subMenu = benchTest,    "Bench test"
       subMenu = system,       "Controller: reboot, DFU, wideband firmware, SD log"
       subMenu = trigioPins,   "Trigger emulator, comparator and logic analyzer"
+      subMenu = triggerDecoderOptions, "Trigger decoder options, kick-start, priming"
 
 [UserDefined]
 @SETTINGS@
@@ -981,6 +990,52 @@
    dialog = vrThreshold2, "VR 2 Threshold"
       field = "Pin", vrThreshold2_pin
       panel = vrThresholdCurve2
+   ; rusEFI's trigger decoder troubleshooting settings (enginetests): the noiseless decoder, the kick-start
+   ; cranking mode (bikes: both coils charged at the trigger mark, fired a dwell later, below 800 RPM) and the
+   ; gap override (gap ratios to match instead of the shape's own). The priming delay is the key-on injector
+   ; pulse's wait after the sensors wake up (rusEFI: plus 100 ms)
+   dialog = triggerDecoderOptions, "Trigger decoder options"
+      field = "Use noiseless trigger decoder", useNoiselessTriggerDecoder
+      field = "Kick-start cranking", kickStartCranking
+      field = "Priming delay", primingDelay
+      field = "Override trigger gaps", overrideTriggerGaps
+      field = "Gap tracking length override", gapTrackingLengthOverride, { overrideTriggerGaps }
+      field = "Gap #1 from", triggerGapOverrideFrom1, { overrideTriggerGaps }
+      field = "Gap #1 to", triggerGapOverrideTo1, { overrideTriggerGaps }
+      field = "Gap #2 from", triggerGapOverrideFrom2, { overrideTriggerGaps }
+      field = "Gap #2 to", triggerGapOverrideTo2, { overrideTriggerGaps }
+      field = "Gap #3 from", triggerGapOverrideFrom3, { overrideTriggerGaps }
+      field = "Gap #3 to", triggerGapOverrideTo3, { overrideTriggerGaps }
+      field = "Gap #4 from", triggerGapOverrideFrom4, { overrideTriggerGaps }
+      field = "Gap #4 to", triggerGapOverrideTo4, { overrideTriggerGaps }
+      field = "Gap #5 from", triggerGapOverrideFrom5, { overrideTriggerGaps }
+      field = "Gap #5 to", triggerGapOverrideTo5, { overrideTriggerGaps }
+      field = "Gap #6 from", triggerGapOverrideFrom6, { overrideTriggerGaps }
+      field = "Gap #6 to", triggerGapOverrideTo6, { overrideTriggerGaps }
+      field = "Gap #7 from", triggerGapOverrideFrom7, { overrideTriggerGaps }
+      field = "Gap #7 to", triggerGapOverrideTo7, { overrideTriggerGaps }
+      field = "Gap #8 from", triggerGapOverrideFrom8, { overrideTriggerGaps }
+      field = "Gap #8 to", triggerGapOverrideTo8, { overrideTriggerGaps }
+      field = "Gap #9 from", triggerGapOverrideFrom9, { overrideTriggerGaps }
+      field = "Gap #9 to", triggerGapOverrideTo9, { overrideTriggerGaps }
+      field = "Gap #10 from", triggerGapOverrideFrom10, { overrideTriggerGaps }
+      field = "Gap #10 to", triggerGapOverrideTo10, { overrideTriggerGaps }
+      field = "Gap #11 from", triggerGapOverrideFrom11, { overrideTriggerGaps }
+      field = "Gap #11 to", triggerGapOverrideTo11, { overrideTriggerGaps }
+      field = "Gap #12 from", triggerGapOverrideFrom12, { overrideTriggerGaps }
+      field = "Gap #12 to", triggerGapOverrideTo12, { overrideTriggerGaps }
+      field = "Gap #13 from", triggerGapOverrideFrom13, { overrideTriggerGaps }
+      field = "Gap #13 to", triggerGapOverrideTo13, { overrideTriggerGaps }
+      field = "Gap #14 from", triggerGapOverrideFrom14, { overrideTriggerGaps }
+      field = "Gap #14 to", triggerGapOverrideTo14, { overrideTriggerGaps }
+      field = "Gap #15 from", triggerGapOverrideFrom15, { overrideTriggerGaps }
+      field = "Gap #15 to", triggerGapOverrideTo15, { overrideTriggerGaps }
+      field = "Gap #16 from", triggerGapOverrideFrom16, { overrideTriggerGaps }
+      field = "Gap #16 to", triggerGapOverrideTo16, { overrideTriggerGaps }
+      field = "Gap #17 from", triggerGapOverrideFrom17, { overrideTriggerGaps }
+      field = "Gap #17 to", triggerGapOverrideTo17, { overrideTriggerGaps }
+      field = "Gap #18 from", triggerGapOverrideFrom18, { overrideTriggerGaps }
+      field = "Gap #18 to", triggerGapOverrideTo18, { overrideTriggerGaps }
    dialog = trigioEmulator, "Trigger emulator"
       field = "Emulator RPM", triggerSimulatorRpm
       field = "Trigger output #1", triggerSimulatorPins1

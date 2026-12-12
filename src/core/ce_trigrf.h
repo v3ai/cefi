@@ -73,8 +73,11 @@
  *     for an N-0 wheel); a cam only resolves the turn (which 360), not the tooth: that
  *     risk is the opt-in of allow_no_sync. Always refused: shapes that repeat within a crank turn when the tune has
  *     no cam input on cam input 1 that syncs the engine;
- *   - rusEFI's board hooks, trigger debounce and noise filter (all off by default),
- *     the tooth logger, the wave chart and the TDC mark are left out.
+ *   - rusEFI's board hooks and trigger debounce (off by default), the tooth logger, the
+ *     wave chart and the TDC mark are left out. The noiseless decoder filter is
+ *     ce_trignf (t->nf.cfg.enabled, the tune's useNoiselessTriggerDecoder, set when the
+ *     engine starts); the gap override is the tune's overrideTriggerGaps and its
+ *     gapTrackingLengthOverride / triggerGapOverrideFrom / To (ce_trigrf_gap_override).
  */
 #ifndef CE_TRIGRF_H
 #define CE_TRIGRF_H
@@ -94,6 +97,17 @@ int ce_trig_rusefi(ce_trig *t, int type, int on_cam, int total, int skipped);
 /* the same with the two-stroke / no-sync settings (ce_tsk_defaults = ce_trig_rusefi) */
 int ce_trig_rusefi_tsk(ce_trig *t, int type, int on_cam, int total, int skipped,
                        const ce_tsk_cfg *k);
+
+/* Trigger gap override (rusEFI applyTriggerGapOverride; troubleshooting a new shape in the
+   field). The tune's settings, read in place: overrideTriggerGaps (bit), gapTrackingLengthOverride
+   (int8_t, 0..18, 0 = none), triggerGapOverrideFrom / To (float[18], ratio 0..20; page 2, area
+   misc). ce_trig_rusefi_gaps is ce_trig_rusefi_tsk with the override applied to the shape
+   before its sync point is searched (gc = the tune, 0 = no override); ce_trigrf_check does not
+   know the override. */
+struct ce_cfg;
+void ce_trigrf_gap_override(ce_tw *s, const struct ce_cfg *c);
+int ce_trig_rusefi_gaps(ce_trig *t, int type, int on_cam, int total, int skipped,
+                        const ce_tsk_cfg *k, const struct ce_cfg *gc);
 
 /* The cam inputs (k: from ce_tcam_cfg_tune; 0 = none) and the cylinder count, after
    ce_trig_rusefi: sets up ce_tcam (the cam shapes, their sync points: heavy too). The

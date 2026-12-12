@@ -1311,9 +1311,134 @@ static void decoder(void)
         }
 }
 
+/* ---------------------------------------------------------------- spark outputs */
+
+/* Translated from rusEFI unit_tests/tests/ignition_injection/test_spark_outputs.cpp
+ * (SparkOutputs.AdvanceStepLargerThanDwellAngle) at 4185dc5, (C) rusEFI contributors,
+ * GPL v3. A crank-mounted 36-2 at 1450 rpm, wasted spark, 4 cylinders, dwell 1.9 ms,
+ * advance 12 deg; after 20 revolutions the advance jumps to 35 deg: a step of 23 deg,
+ * more than the dwell angle (1.9 ms at 1450 rpm is 16.5 deg). Every coil keeps firing once
+ * per charge, at the angle asked for, with the dwell it was planned with.
+ * Differences: rusEFI's wasted spark counts 4 ignition events per 720 degrees (each
+ * cylinder's event drives the coil's two sparks); cefi charges each of the two coils
+ * once per crank turn, so the period is 360 degrees and a coil fires once per turn
+ * (rusEFI: (4 + 8) / 2 sparks per cylinder event in 12 revolutions; cefi 12 per coil).
+ * rusEFI's overdwell backup and warning counter have no cefi counterpart (cefi's coil
+ * on and off are one pair); the checks that stand for them are the order checks. */
+static void spark_step(void)
+{
+    sim *s = &S;
+    const p_u32 rpm = 1450u;
+    const p_s32 old_adv = 1200L, new_adv = 3500L, period = CE_REV;
+    p_u32 e0, sy0;
+    int i, o, mark, settled_mark, ign, errs = 0;
+    p_s32 old_angle[CE_NCYL_MAX], want, got, d, dwell_ms10;
+    int have_old[CE_NCYL_MAX], sparks[CE_NCYL_MAX], settled[CE_NCYL_MAX];
+    int charging[CE_NCYL_MAX];
+    p_u32 on_t[CE_NCYL_MAX];
+
+    sim_init(s, CE_TT_TOOTHED_WHEEL_36_2, 0, 0L);
+    set_order(&s->c, 4, "1342");
+    s->c.ign_mode = CE_IGN_WASTED;
+    for (i = 0; i < 8; i++)
+        s->c.dwell[i] = 1900;                   /* setArrayValues(sparkDwellValues, 1.9) */
+    for (i = 0; i < (int)(sizeof(s->c.ign) / sizeof(s->c.ign[0])); i++)
+        s->c.ign[i] = (p_s16)(old_adv / 10L);    /* setWholeTimingTable(12) */
+    if (!sim_start(s))
+        return;
+    if (!pat_lib(s, 0L)) {
+        CHECK(0);
+        return;
+    }
+    resume(s);
+    run(s, 250, 4);
+    ramp(s, 250, rpm);
+    run(s, rpm, 4);
+    s->n = 0;
+    s->bad_order = 0;
+    run(s, rpm, 10);                            /* 20 revolutions */
+    NEAR((long)ce_trig_rpm(&s->e.trig), (long)rpm, 1L);
+    CHECK(s->e.trig.sync != CE_SYNC_NONE);
+    dwell_ms10 = (p_s32)s->e.cur.dwell_us;
+    EQ(dwell_ms10, 1900);
+
+    /* where each coil sparks before the step: the reference for the angle check */
+    memset(have_old, 0, sizeof(have_old));
+    for (i = 0; i < s->n; i++)
+        if (CE_IS_IGN(s->lo[i]) && !s->lon[i]) {
+            old_angle[s->lo[i] - CE_OUT_IGN1] = s->la[i];
+            have_old[s->lo[i] - CE_OUT_IGN1] = 1;
+        }
+
+    mark = s->n;
+    e0 = s->e.trig.errors;
+    sy0 = s->e.trig.syncs;
+    for (i = 0; i < (int)(sizeof(s->c.ign) / sizeof(s->c.ign[0])); i++)
+        s->c.ign[i] = (p_s16)(new_adv / 10L);   /* setWholeTimingTable(35) */
+    run(s, rpm, 2);                             /* revolutionsToSettle = 4 */
+    settled_mark = s->n;
+    run(s, rpm, 4);                             /* revolutionsSettled = 8 */
+
+    /* no trigger errors, sync kept, no queue loss, no coil switched on twice */
+    EQ(s->e.trig.errors, e0);
+    EQ(s->e.trig.syncs, sy0);
+    CHECK(s->e.trig.sync != CE_SYNC_NONE);
+    EQ(s->e.q.dropped, 0);
+    EQ(s->bad_order, 0);
+
+    memset(sparks, 0, sizeof(sparks));
+    memset(settled, 0, sizeof(settled));
+    memset(charging, 0, sizeof(charging));
+    ign = 0;
+    for (i = 0; i < s->n; i++) {
+        o = s->lo[i];
+        if (!CE_IS_IGN(o))
+            continue;
+        o -= CE_OUT_IGN1;
+        if (s->lon[i]) {
+            CHECK(!charging[o]);                /* charged twice */
+            charging[o] = 1;
+            on_t[o] = s->lt[i];
+            continue;
+        }
+        /* nothing fired twice, and no spark without charge */
+        CHECK(charging[o]);
+        charging[o] = 0;
+        if (i < mark)
+            continue;
+        sparks[o]++;
+        ign++;
+        d = (p_s32)ce_time_since(s->lt[i], on_t[o]);
+        CHECK(d > dwell_ms10 * 3 / 4);          /* > 0.75 dwell */
+        CHECK(d < dwell_ms10 * 18 / 10);        /* < 1.8 dwell */
+        if (i >= settled_mark) {
+            /* once the step has gone through, every spark is where it was asked for:
+               the angle moved by 35 - 12 deg (rusEFI: within 0.5 deg) */
+            settled[o]++;
+            CHECK(have_old[o]);
+            got = ce_wrap(old_angle[o] - s->la[i] + period / 2, period) - period / 2;
+            want = new_adv - old_adv;
+            if (got > want + 50 || got < want - 50)
+                errs++;
+        }
+    }
+    EQ(errs, 0);
+    /* the two wasted-spark coils fire once per turn: 12 revolutions after the step, 8
+       once settled (rusEFI: 6 and 4 per cylinder event, once per cycle) */
+    EQ(ign, 24);
+    for (i = 0; i < 4; i++)
+        if (sparks[i] != 0) {
+            NEAR(sparks[i], 12, 1);
+            NEAR(settled[i], 8, 1);
+        }
+    t_mix_u32((p_u32)ign);
+    t_mix_u32((p_u32)s->e.trig.syncs);
+}
+
 void test_trigrf(void)
 {
     decoder();
+    spark_step();
     engine_4g63();
     engine_60_2();
     engine_36_2_2_2();

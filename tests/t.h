@@ -76,5 +76,6 @@ void test_gen(void);
 void test_tune_fuzz(void);
 void test_lua(void);
 void test_lua_rf(void);
+void test_engtest(void);
 
 #endif
