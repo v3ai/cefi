@@ -5578,6 +5578,20 @@
 #define CE_HI_engineSnifferFocusOnInputs (1)
 #define CE_RESTART_engineSnifferFocusOnInputs (0)
 
+#define CE_N_isSdCardEnabled (1)
+#define CE_ROWS_isSdCardEnabled (1)
+#define CE_COLS_isSdCardEnabled (1)
+#define CE_LO_isSdCardEnabled (0)
+#define CE_HI_isSdCardEnabled (1)
+#define CE_RESTART_isSdCardEnabled (1)
+
+#define CE_N_alwaysWriteSdCard (1)
+#define CE_ROWS_alwaysWriteSdCard (1)
+#define CE_COLS_alwaysWriteSdCard (1)
+#define CE_LO_alwaysWriteSdCard (0)
+#define CE_HI_alwaysWriteSdCard (1)
+#define CE_RESTART_alwaysWriteSdCard (0)
+
 #define CE_N_kickStartCranking (1)
 #define CE_ROWS_kickStartCranking (1)
 #define CE_COLS_kickStartCranking (1)

@@ -31,8 +31,14 @@ P_BEGIN_DECLS
    literals may have, so it shows the number) are trigio's (tune revision 4). */
 #define CE_P2_LOG_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
  X(sdCardConditionalLogging, 7698, 0, "disabled", "enabled", 3) \
- X(engineSnifferFocusOnInputs, 7704, 0, "no", "yes", 4)
-#define CE_P2_LOG_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
+ X(engineSnifferFocusOnInputs, 7704, 0, "no", "yes", 4) \
+ X(isSdCardEnabled, 7707, 0, "no", "yes", 8) \
+ X(alwaysWriteSdCard, 7708, 0, "no", "yes", 8)
+/* the SD card manager (sdcard, tune revision 8): isSdCardEnabled starts the card at boot (a restart bit: its byte is its own),
+   alwaysWriteSdCard keeps the log files open while the card is ejected from the PC side. ce_sdm_configure copies them with
+   sdLoggerMode into the manager's three-integer cache. */
+#define CE_P2_LOG_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
+ X(isSdCardEnabled)
 #define CE_P2_LOG_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
  X(sdLoggerMode, 3) X(sdCardLogFrequency, 3) X(sdLogStartRpm, 3) X(sdLogStopRpm, 3) \
  X(sdLogMinMap, 3) X(sdLogTriggerPin, 3) X(engineSnifferRpmThreshold, 3) X(sdLogStopDelay, 3) \
@@ -59,7 +65,18 @@ P_BEGIN_DECLS
  X(sdLogTriggerPin) X(sdLogTriggerPinMode)
 #define CE_P2_LOG_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_LOG_ARRAYS(X)
-#define CE_P2_LOG_OCH(X)
+/* the SD manager's channels (rusEFI output_channels.txt sd_error, sdCardMode, canReWidebandCmdStatus and the sd_* bits; sdStatus is
+   cefi's console number): the platform points ce_engine.sd at what ce_sdm_outputs fills (0: no manager, all zero) */
+#define CE_P2_LOG_OCH(X) \
+ X(sd_error, U08, 480, "", "1", 0) \
+ X(sdCardMode, U08, 481, "", "1", 0) \
+ X(sdFlags, U08, 482, "", "1", 0) \
+ X(canReWidebandCmdStatus, U08, 483, "", "1", 0) \
+ X(sd_status, U08, 484, "", "1", 0)
+#define CE_SD_FL_PRESENT   0x01u
+#define CE_SD_FL_FORMATING 0x02u
+#define CE_SD_FL_ACTIVE_WR 0x04u
+#define CE_SD_FL_ACTIVE_RD 0x08u
 
 struct ce_cfg;
 struct ce_engine;

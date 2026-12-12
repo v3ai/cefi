@@ -388,6 +388,17 @@ curves about 2 KB, the Lua script 8000 bytes.
   what is not wired: the knock sensor's ADC window and the knock input of the controller, retard and fuel trim into the ignition and
   injection, the misfire detector's tooth callback, the DTC producers and the lamp pin (the page-1 knock and the CEL logic are as
   before). `sa_diag` and `sa_diag_trig` are deleted from the budget link: **Lua heap SRAM 54296 + CCM 3152 = 57448, +2152**.
+  **Step 7 (sdcard)**: tune revision 8. The SD manager's settings are `isSdCardEnabled` (a restart bit: the card is started at
+  boot) and `alwaysWriteSdCard` (log area, byte 7707 and 7708, 2 bits) beside the `sdLoggerMode` that tslog declared;
+  `ce_sdm_configure` copies the three into `ce_sdm.cfg` (a derived cache of three integers; `ce_sdm_cfg` is no longer a tune).
+  The factory tune has the card on (rusEFI's default is off and each board turns it on). New output channels in the log area's
+  480 - 484 (`sd_error`, `sdCardMode`, the `sdFlags` byte with `sd_present`, `sd_formating`, `sd_active_wr`, `sd_active_rd`,
+  `canReWidebandCmdStatus`, `sd_status`), published from `ce_engine.sd` (the platform points it at `ce_sdm_out`; 0: all zero).
+  The file system (`ce_fs`, a FatFs port with FAT16/32, long names, format), the writers (`ce_sdw`: `re_<n>.mlg` /
+  `.teeth` / `.teethbin` with `index.txt`, the DTC and tooth writers) and the wideband update (`ce_wbsd`) are libraries: the firmware
+  still logs through `ce_log` and `ce_fat` (the playbook keeps `ce_fat` until the writers are wired), so the log files keep their
+  `LOGnnnnn` names and no RAM changes (no firmware object references them; `ce_sdm` is 3.5 KB, `ce_fs` 1736 and 548 per open file
+  when the platform instantiates them).
   Behaviour changes: the key-on prime follows rusEFI (due `primingDelay` 0.5 s + 100 ms after key-on, none without a coolant
   reading, in flood clear, under a fuel cut or while the engine turns; it was drv_delay + 50 ms and ignored those); an unknown
   TunerStudio command drops sync; replies up to 2048 bytes; the MLG log number space is shared with the tooth logs; the SD log

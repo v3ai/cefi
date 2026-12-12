@@ -197,6 +197,7 @@
    requiresPowerCycle = triggerCompHystMax
    requiresPowerCycle = triggerCompSensorSatRpm
    requiresPowerCycle = vrThreshold1_pin
+   requiresPowerCycle = isSdCardEnabled
    requiresPowerCycle = vrThreshold2_pin
    requiresPowerCycle = triggerSimulatorPins
    requiresPowerCycle = camSimulatorPin
@@ -1007,6 +1008,7 @@
       subMenu = sensorStatus, "Sensor and fuel status"
       subMenu = benchTest,    "Bench test"
       subMenu = system,       "Controller: reboot, DFU, wideband firmware, SD log"
+      subMenu = sdCardOptions, "SD card and logging"
       subMenu = trigioPins,   "Trigger emulator, comparator and logic analyzer"
       subMenu = triggerDecoderOptions, "Trigger decoder options, kick-start, priming"
 
@@ -1187,6 +1189,22 @@
       field = "Wobble alpha when rising", misfireWobbleAlphaRise, { misfireDetectionEnabled }
       field = "Wobble alpha when falling", misfireWobbleAlphaFall, { misfireDetectionEnabled }
       field = "Warning period", warningPeriod
+   ; the SD card manager and the log options (sdcard, tslog): the card starts at boot with isSdCardEnabled; the log
+   ; modes are rusEFI's SDLoggerMode. The manager is a library (the firmware still logs through ce_log and ce_fat)
+   dialog = sdCardOptions, "SD card and logging"
+      field = "Enable SD card", isSdCardEnabled
+      field = "Always write the card", alwaysWriteSdCard
+      field = "Logger mode", sdLoggerMode
+      field = "Log rate", sdCardLogFrequency
+      field = "Log conditionally", sdCardConditionalLogging
+      field = "Start at RPM", sdLogStartRpm, { sdCardConditionalLogging }
+      field = "Stop below RPM", sdLogStopRpm, { sdCardConditionalLogging }
+      field = "Stop delay", sdLogStopDelay, { sdCardConditionalLogging }
+      field = "Minimum TPS", sdLogMinTps, { sdCardConditionalLogging }
+      field = "Minimum MAP", sdLogMinMap, { sdCardConditionalLogging }
+      field = "Minimum speed", sdLogMinVss, { sdCardConditionalLogging }
+      field = "Log switch input", sdLogTriggerPin
+      field = "Log switch input mode", sdLogTriggerPinMode
    dialog = trigioEmulator, "Trigger emulator"
       field = "Emulator RPM", triggerSimulatorRpm
       field = "Trigger output #1", triggerSimulatorPins1
@@ -1468,6 +1486,7 @@
    misfireCountGauge = misfireTotalCount, "Misfire count", "events", 0, 100, 0, 0, 100, 100, 0, 0
    warningCounterGauge = warningCounter, "Warning: counter", "", 0, 100, 0, 0, 100, 100, 0, 0
    lastErrorCodeGauge = lastErrorCode, "Warning: last", "", 0, 18000, 0, 0, 18000, 18000, 0, 0
+   sdErrorGauge = sd_error, "SD card error", "", 0, 255, 0, 0, 255, 255, 0, 0
 
 [FrontPage]
    gauge1 = rpmGauge

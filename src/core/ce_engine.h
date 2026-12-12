@@ -219,6 +219,8 @@ typedef struct ce_bench {
     unsigned pend_mask;  /* CE_OUT_* bit mask */
 } ce_bench;
 
+struct ce_sdm_out;
+
 typedef struct ce_engine {
     const ce_cfg *cfg;
     ce_tsk_cfg tsk;      /* two-stroke / no-sync trigger settings (the tune's: ce_tsk_tune; the engine's copy, read at init and by the interrupt side) */
@@ -306,6 +308,8 @@ typedef struct ce_engine {
     ce_misfire misfire;
     ce_dtc dtc;
     ce_mil mil;
+    const struct ce_sdm_out *sd;   /* what the SD manager publishes for the channels (0: no manager); set by the platform */
+    unsigned char sd_wb_status;    /* canReWidebandCmdStatus (ce_wbsd): CE_WBO_RE_* */
     p_u16 dtc_recent[8];       /* ce_dtc_channels, every slow tick */
     p_u16 dtc_last;
     int dtc_count;
