@@ -209,7 +209,7 @@ typedef struct ce_bench {
 typedef struct ce_engine {
     const ce_cfg *cfg;
     ce_tsk_cfg tsk;      /* two-stroke / no-sync trigger settings (not on the tune yet) */
-    ce_irpm_cfg irpm;    /* instant rpm / faster spin-up settings (not on the tune yet) */
+    ce_spinup_cfg spinup;  /* faster spin-up settings (not on the tune yet) */
     ce_trig trig;
     ce_queue q;
     ce_targets next, cur;
@@ -300,12 +300,14 @@ void  ce_engine_init_tsk(ce_engine *e, const ce_cfg *cfg, const ce_tsk_cfg *k);
 /* init again on a live engine (tune burn): keeps the self-stimulation flag and the
    trigger settings */
 void  ce_engine_reload(ce_engine *e, const ce_cfg *cfg);
-/* Instant rpm and faster engine spin-up settings (ce_irpm.h; ce_engine_init leaves both
-   off: cefi's own speed). Live, and kept by ce_engine_reload. With faster spin-up the
-   engine has a speed (and starts spark and fuel) at the first synchronized tooth, and
-   while spinning up (ce_trigrf_spinning_up) individual coils fire as wasted spark until
-   the cycle start, as rusEFI's getCurrentIgnitionMode does. */
-void  ce_engine_set_irpm(ce_engine *e, const ce_irpm_cfg *k);
+/* Faster engine spin-up and alwaysInstantRpm settings (ce_spinup.h; ce_engine_init leaves
+   both off: cefi's own speed). Live, and kept by ce_engine_reload. Scope: the rusEFI
+   trigger types (CE_TRIG_RUSEFI) only; the native NA/NB/wheel/shape decoders ignore it and
+   keep cefi's own speed. With faster spin-up the engine has a speed (and starts spark and
+   fuel) at the first synchronized tooth, and while spinning up (ce_trigrf_spinning_up)
+   coil on plug runs as two-wire wasted spark until the cycle start, as rusEFI's
+   getCurrentIgnitionMode does (not on a two-stroke). */
+void  ce_engine_set_spinup(ce_engine *e, const ce_spinup_cfg *k);
 int   ce_engine_edge(ce_engine *e, int ch, int level, p_u32 now_us);
 /* A cam edge on cam input `input` (0..3 = bank * 2 + cam; input 0 is also what ch 1 of
    ce_engine_edge gives) for CE_TRIG_RUSEFI: the engine phase and the VVT position of that

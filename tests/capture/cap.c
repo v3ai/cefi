@@ -195,6 +195,7 @@ void cap_engine_init(cap_engine *e, const cap_cfg *c)
 
     memset(e, 0, sizeof(*e));
     e->cfg = *c;
+    ce_irpm_init(&e->ir, NT_PER_US);
     /* rusEFI: TriggerCentral::applyShapesConfiguration */
     ce_tw_reset(&e->shape);
     ce_tws_init(&e->shape, c->trigger_type, lookup_mode(c), c->custom_total,
@@ -287,11 +288,11 @@ static void set_spinning_up(cap_engine *e, p_u32 now32)
         return;
     if (is_stopped(e) && !e->spinning) {
         e->state = CAP_SPINNING_UP;
-        e->ir.spin_n = 0;
+        e->ir.spin_index = 0;
         e->spinning = P_TRUE;
     }
     if (e->state == CAP_SPINNING_UP && !e->dec.synced)
-        ce_irpm_spin_event(&e->ir, &e->shape, now32);
+        ce_irpm_spin_event(&e->ir, now32, e->shape.only_rising);
 }
 
 /* rusEFI: TriggerCentral::engineMovedRecently */
@@ -334,12 +335,11 @@ static void rpm_callback(cap_engine *e, p_u32 index, p_u32 now32)
                 }
             }
         } else {
-            ce_irpm_move_presync(&e->ir, &e->shape);
+            ce_irpm_move_presync(&e->ir, ce_tw_length(&e->shape));
         }
         e->revolutions++;
     }
-    e->inst = ce_irpm_update(&e->ir, &e->shape, &e->angles, index, now32, (float)NT_PER_US,
-                             e->engine_cycle);
+    e->inst = ce_irpm_update(&e->ir, &e->shape, &e->angles, e->engine_cycle, index, now32);
     if (e->cfg.instant_rpm)
         set_rpm(e, e->inst);
     else if (e->state == CAP_SPINNING_UP)

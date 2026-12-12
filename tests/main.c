@@ -65,6 +65,7 @@ int main(void)
     test_trigrf();
     test_twostroke();
     test_irpm();
+    test_spinup();
     test_trigio();
     test_ts();
     test_feat();

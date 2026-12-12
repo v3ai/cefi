@@ -17,6 +17,7 @@
 #include "ce_tdec.h"
 #include "ce_tcam.h"
 #include "ce_irpm.h"
+#include "ce_spinup.h"
 
 P_BEGIN_DECLS
 
@@ -59,9 +60,10 @@ typedef struct ce_trigrf {
     int map_tdc;                   /* TDC marks seen since the stop (0..2): the MAP cam's rpm is known from the 2nd */
     float instant_map;             /* the instant MAP, kPa, for VVT_MAP_V_TWIN (ce_trigrf_map) */
     p_bool self_stim;              /* directSelfStimulation: the sensors are ignored (ce_engine) */
-    ce_irpm_cfg ik;                /* instant rpm / faster spin-up settings (all off: cefi's own rpm) */
-    ce_irpm ir;                    /* rusEFI InstantRpmCalculator and the spinning-up state */
-    int ir_ok;                     /* the shape fits the instant rpm (ce_irpm_usable) */
+    ce_spinup_cfg ik;              /* faster spin-up settings (all off: cefi's own rpm) */
+    ce_irpm irpm;                  /* rusEFI InstantRpmCalculator: the speed at each tooth */
+    ce_spinup sp;                  /* the spinning-up state around it */
+    int ir_ok;                     /* the shape fits the instant rpm (ce_spinup_usable) */
 } ce_trigrf;
 
 #define CE_SYNC_NONE 0

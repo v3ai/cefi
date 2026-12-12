@@ -25,17 +25,17 @@ void ce_engine_reload(ce_engine *e, const ce_cfg *cfg)
 {
     p_bool ss = e->trig.rf.self_stim;
     ce_tsk_cfg k = e->tsk;
-    ce_irpm_cfg ik = e->irpm;
+    ce_spinup_cfg ik = e->spinup;
 
     ce_engine_init_tsk(e, cfg, &k);
     e->trig.rf.self_stim = ss;
-    ce_engine_set_irpm(e, &ik);
+    ce_engine_set_spinup(e, &ik);
 }
 
-void ce_engine_set_irpm(ce_engine *e, const ce_irpm_cfg *k)
+void ce_engine_set_spinup(ce_engine *e, const ce_spinup_cfg *k)
 {
-    e->irpm = *k;
-    ce_trigrf_irpm_cfg(&e->trig, k);
+    e->spinup = *k;
+    ce_trigrf_spinup_cfg(&e->trig, k);
 }
 
 void ce_engine_init(ce_engine *e, const ce_cfg *cfg)
@@ -780,12 +780,13 @@ static p_u32 trim_pw(p_u32 base, p_s32 trim10, p_u32 dead, p_u32 cap)
    Wasted spark: the coil of the cylinder that fires first in each pair 360 degrees
    apart, once per turn, at the most retarded trim of the pair. One coil (distributor):
    coil 1 at every cylinder's TDC. */
-static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const tscale *sc)
+static void schedule_spark(ce_engine *e, int full, int spin_up, p_s32 win, p_u32 t0, const tscale *sc)
 {
     const ce_targets *g = &e->cur;
     const ce_trig *t = &e->trig;
     int n = g->ncyl, i, c, mode = g->ign_mode;
     p_s32 evp, a, trim, dwa = us_ang(g->dwell_us, sc), dwm, cyc = ecyc(e);
+    int pair = 0;
 
     /* two-stroke: the cycle is one crank turn, so each cylinder's own coil fires once per
        turn: coil on plug. ce_cfg_check_tsk refuses wasted spark (rusEFI shares a coil
@@ -794,7 +795,18 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
     if (cyc != CE_CYCLE && mode != CE_IGN_SINGLE)
         mode = CE_IGN_COP;
     if (mode == CE_IGN_COP && !full)
-        mode = CE_IGN_WASTED;             /* until the cam has been seen */
+        mode = CE_IGN_WASTED;             /* until the cam has been seen (only the first coil of
+                                             each pair fires: a pre-existing half-coil fallback) */
+    /* rusEFI getCurrentIgnitionMode: while spinning up (faster spin-up) individual coils run
+       as wasted spark, the phase being a guess. rusEFI's prepareIgnitionSchedule then fires
+       the paired cylinder's coil too (isTwoWireWasted: individual coils), so each pair of
+       coils fires together at the wasted angle (pair). An odd cylinder count has no wasted
+       spark; a two-stroke (cyc != CE_CYCLE) keeps its coil on plug: its cylinders n/2 apart
+       share no crank angle (ce_cfg_check_tsk refuses wasted spark there) */
+    if (mode == CE_IGN_COP && spin_up && cyc == CE_CYCLE && !(n & 1)) {
+        mode = CE_IGN_WASTED;
+        pair = 1;
+    }
     if (mode == CE_IGN_SINGLE) {
         if (!full && (n & 1))
             return;
@@ -817,6 +829,10 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
             schedule_coil(e, CE_OUT_IGN(c), g->tdc[c],
                           g->adv + smin(g->cyl_adv[c], g->cyl_adv[g->fire[i + n / 2]]), CE_REV, a, win,
                           t0, sc, dwm);
+            if (pair)                     /* the second wire of the pair, rusEFI's secondOutput */
+                schedule_coil(e, CE_OUT_IGN(g->fire[i + n / 2]), g->tdc[c],
+                              g->adv + smin(g->cyl_adv[c], g->cyl_adv[g->fire[i + n / 2]]), CE_REV,
+                              a, win, t0, sc, dwm);
         }
     }
 }
@@ -837,9 +853,7 @@ static void schedule(ce_engine *e)
         return;
     tscale_set(&scale, rev);
 
-    /* rusEFI getCurrentIgnitionMode: while spinning up (faster spin-up) individual coils run
-       as wasted spark, the phase being a guess; an odd cylinder count has no wasted spark */
-    schedule_spark(e, full && !(ce_trigrf_spinning_up(&e->trig) && !(n & 1)), win, t0, sc);
+    schedule_spark(e, full, ce_trigrf_spinning_up(&e->trig), win, t0, sc);
 
     /* knock windows, per cylinder (needs the engine cycle position: 720, or 360 on a two-stroke) */
     if (g->knock && full) {
