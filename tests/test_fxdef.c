@@ -9,6 +9,7 @@
 #include "ce_tune.h"
 #include "fx_ignidle.h"
 #include "fx_prot.h"
+#include "fx_f2.h"
 
 static unsigned char pa[CE_PAGE2_SIZE], pb[CE_PAGE2_SIZE];
 
@@ -118,4 +119,61 @@ void test_fxdef_prot(void)
         }
     }
     EQ(diff, 0);
+}
+
+/* the staging, injection phase, short-term trim, lambda monitor, rolling launch and secondary injector settings of the factory tune
+   are the defaults of the fuel2 libraries (port-fuel2's ce_*_cfg_defaults and ce_inj_cfg_defaults, rusEFI's setDefault* values;
+   tests/fx_f2.c), as the tune stores them (the injector's lag table to the storage's 0.01 ms, the bins to 0.01 V and 0.1 kPa) */
+void test_fxdef_f2(void)
+{
+    static ce_cfg a, b;
+    static ce_stage_cfg sg;
+    static ce_injph_cfg ip;
+    static ce_stft_cfg st;
+    static ce_lmon_cfg lm;
+    static ce_roll_cfg rl;
+    static ce_inj_cfg ij, iv;
+    static const char *const area[2] = { "fuel2", "prot" };
+    int i, j, diff = 0;
+
+    ce_cfg_defaults(&a);
+    ce_cfg_defaults(&b);
+    ce_stage_cfg_defaults(&sg);
+    ce_injph_cfg_defaults(&ip);
+    ce_stft_cfg_defaults(&st);
+    ce_lmon_cfg_defaults(&lm);
+    ce_roll_cfg_defaults(&rl);
+    fx_ce_stage_cfg_sync(&b, &sg);
+    fx_ce_injph_cfg_sync(&b, &ip);
+    fx_ce_stft_cfg_sync(&b, &st);
+    fx_ce_lmon_cfg_sync(&b, &lm);
+    fx_ce_roll_cfg_sync(&b, &rl);
+    memset(pa, 0, sizeof(pa));
+    memset(pb, 0, sizeof(pb));
+    ce_cfg2_encode(&a, pa);
+    ce_cfg2_encode(&b, pb);
+    for (i = 0; i < 2; i++) {
+        for (j = 0; j < CE_P2_NAREAS; j++) {
+            int k;
+
+            if (strcmp(ce_p2_areas[j].id, area[i]) != 0)
+                continue;
+            for (k = ce_p2_areas[j].off; k < ce_p2_areas[j].off + ce_p2_areas[j].size; k++)
+                if (pa[k] != pb[k]) {
+                    diff++;
+                    printf("default differs: area %s byte %d: tune %d, fixture %d\n", area[i], k, pa[k], pb[k]);
+                }
+        }
+    }
+    EQ(diff, 0);
+    ce_inj_cfg_defaults(&ij, 1);
+    ce_inj_configure_secondary(&iv, &a);
+    FLT_EQ(iv.flow, ij.flow);
+    for (i = 0; i < CE_INJ_LAG_BATT; i++)
+        FLT_NEAR(iv.batt_bins[i], ij.batt_bins[i], 0.0051f);
+    for (i = 0; i < CE_INJ_LAG_PRESS; i++) {
+        FLT_NEAR(iv.press_bins[i], ij.press_bins[i], 0.051f);
+        for (j = 0; j < CE_INJ_LAG_BATT; j++)
+            FLT_NEAR(iv.lag[i][j], ij.lag[i][j], 0.0051f);
+    }
 }

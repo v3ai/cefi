@@ -26,7 +26,13 @@ P_BEGIN_DECLS
 
 #define CE_P2_FUEL2_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
  X(ltft_enabled, 5376, 0, "no", "yes", 10) \
- X(ltft_correctionEnabled, 5376, 1, "no", "yes", 10)
+ X(ltft_correctionEnabled, 5376, 1, "no", "yes", 10) \
+ X(enableStagedInjection, 5388, 0, "disabled", "enabled", 11) \
+ X(fuelClosedLoopCorrectionEnabled, 5388, 1, "disabled", "enabled", 11) \
+ X(stftIgnoreErrorMagnitude, 5388, 2, "no", "yes", 11) \
+ X(useEngineStateMachine, 5388, 3, "disabled", "enabled", 11) \
+ X(stateBasedStft, 5388, 4, "disabled", "enabled", 11) \
+ X(injectorFlowAsMassFlow, 5388, 5, "cc/min", "grams per second", 11)
 #define CE_P2_FUEL2_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
 #define CE_P2_FUEL2_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
  X(ltft_deadband, 10) \
@@ -35,7 +41,54 @@ P_BEGIN_DECLS
  X(ltft_timeConstant1, 10) \
  X(ltft_timeConstant2, 10) \
  X(ltft_timeConstant3, 10) \
- X(ltft_timeConstant4, 10)
+ X(ltft_timeConstant4, 10) \
+ X(injectorStagingTable, 11) \
+ X(injectorStagingLoadBins, 11) \
+ X(injectorStagingRpmBins, 11) \
+ X(injectionTimingMode, 11) \
+ X(injectionPhase, 11) \
+ X(injPhaseLoadBins, 11) \
+ X(injPhaseRpmBins, 11) \
+ X(noFuelTrimAfterDfcoTime, 11) \
+ X(noFuelTrimAfterAccelTime, 11) \
+ X(stft_maxIdleRegionRpm, 11) \
+ X(stft_maxOverrunLoad, 11) \
+ X(stft_minPowerLoad, 11) \
+ X(stft_deadband, 11) \
+ X(stft_minClt, 11) \
+ X(stft_minAfr, 11) \
+ X(stft_maxAfr, 11) \
+ X(stft_startupDelay, 11) \
+ X(stft_cellCfgs1_maxAdd, 11) \
+ X(stft_cellCfgs1_maxRemove, 11) \
+ X(stft_cellCfgs1_timeConstant, 11) \
+ X(stft_cellCfgs2_maxAdd, 11) \
+ X(stft_cellCfgs2_maxRemove, 11) \
+ X(stft_cellCfgs2_timeConstant, 11) \
+ X(stft_cellCfgs3_maxAdd, 11) \
+ X(stft_cellCfgs3_maxRemove, 11) \
+ X(stft_cellCfgs3_timeConstant, 11) \
+ X(stft_cellCfgs4_maxAdd, 11) \
+ X(stft_cellCfgs4_maxRemove, 11) \
+ X(stft_cellCfgs4_timeConstant, 11) \
+ X(cylinderBankSelect1, 11) \
+ X(cylinderBankSelect2, 11) \
+ X(cylinderBankSelect3, 11) \
+ X(cylinderBankSelect4, 11) \
+ X(cylinderBankSelect5, 11) \
+ X(cylinderBankSelect6, 11) \
+ X(cylinderBankSelect7, 11) \
+ X(cylinderBankSelect8, 11) \
+ X(cylinderBankSelect9, 11) \
+ X(cylinderBankSelect10, 11) \
+ X(cylinderBankSelect11, 11) \
+ X(cylinderBankSelect12, 11) \
+ X(injectorSecondary_flow, 11) \
+ X(injectorSecondary_battLagCorrBattBins, 11) \
+ X(injectorSecondary_battLagCorrPressBins, 11) \
+ X(injectorSecondary_battLagCorrTable, 11) \
+ X(secondaryInjectorCompensationMode, 11) \
+ X(secondaryInjectorFuelReferencePressure, 11)
 #define CE_P2_FUEL2_SCALARS(X) \
  X(ltft_deadband, U08, 5377, "%", "0.1", "0", "3", 1, "") \
  X(ltft_maxAdd, U08, 5378, "%", "0.1", "0", "25", 1, "") \
@@ -43,7 +96,45 @@ P_BEGIN_DECLS
  X(ltft_timeConstant1, U16, 5380, "sec", "0.1", "0.1", "3000", 1, "") \
  X(ltft_timeConstant2, U16, 5382, "sec", "0.1", "0.1", "3000", 1, "") \
  X(ltft_timeConstant3, U16, 5384, "sec", "0.1", "0.1", "3000", 1, "") \
- X(ltft_timeConstant4, U16, 5386, "sec", "0.1", "0.1", "3000", 1, "")
+ X(ltft_timeConstant4, U16, 5386, "sec", "0.1", "0.1", "3000", 1, "") \
+ X(injectionTimingMode, U08, 5450, "", "1", "", "", 0, CE_P2_FUEL2_INJECTIONTIMINGMODE_OPTS) \
+ X(noFuelTrimAfterDfcoTime, U08, 6028, "sec", "0.1", "0", "10", 1, "") \
+ X(noFuelTrimAfterAccelTime, U08, 6029, "sec", "0.1", "0", "10", 1, "") \
+ X(stft_maxIdleRegionRpm, U08, 6030, "RPM", "50.0", "0", "12000", 0, "") \
+ X(stft_maxOverrunLoad, U16, 6032, "load", "1", "0", "250", 0, "") \
+ X(stft_minPowerLoad, U16, 6034, "load", "1", "0", "250", 0, "") \
+ X(stft_deadband, U08, 6036, "%", "0.1", "0", "3", 1, "") \
+ X(stft_minClt, S08, 6037, "C", "1", "-20", "100", 0, "") \
+ X(stft_minAfr, U08, 6038, "afr", "0.1", "10", "20", 1, "") \
+ X(stft_maxAfr, U08, 6039, "afr", "0.1", "10", "20", 1, "") \
+ X(stft_startupDelay, U08, 6040, "seconds", "1", "0", "250", 0, "") \
+ X(stft_cellCfgs1_maxAdd, U08, 6041, "%", "0.1", "0", "25", 1, "") \
+ X(stft_cellCfgs1_maxRemove, U08, 6042, "%", "0.1", "0", "25", 1, "") \
+ X(stft_cellCfgs1_timeConstant, U16, 6044, "sec", "0.1", "0.1", "100", 2, "") \
+ X(stft_cellCfgs2_maxAdd, U08, 6046, "%", "0.1", "0", "25", 1, "") \
+ X(stft_cellCfgs2_maxRemove, U08, 6047, "%", "0.1", "0", "25", 1, "") \
+ X(stft_cellCfgs2_timeConstant, U16, 6048, "sec", "0.1", "0.1", "100", 2, "") \
+ X(stft_cellCfgs3_maxAdd, U08, 6050, "%", "0.1", "0", "25", 1, "") \
+ X(stft_cellCfgs3_maxRemove, U08, 6051, "%", "0.1", "0", "25", 1, "") \
+ X(stft_cellCfgs3_timeConstant, U16, 6052, "sec", "0.1", "0.1", "100", 2, "") \
+ X(stft_cellCfgs4_maxAdd, U08, 6054, "%", "0.1", "0", "25", 1, "") \
+ X(stft_cellCfgs4_maxRemove, U08, 6055, "%", "0.1", "0", "25", 1, "") \
+ X(stft_cellCfgs4_timeConstant, U16, 6056, "sec", "0.1", "0.1", "100", 2, "") \
+ X(cylinderBankSelect1, U08, 6058, "", "1", "0", "255", 0, "") \
+ X(cylinderBankSelect2, U08, 6059, "", "1", "0", "255", 0, "") \
+ X(cylinderBankSelect3, U08, 6060, "", "1", "0", "255", 0, "") \
+ X(cylinderBankSelect4, U08, 6061, "", "1", "0", "255", 0, "") \
+ X(cylinderBankSelect5, U08, 6062, "", "1", "0", "255", 0, "") \
+ X(cylinderBankSelect6, U08, 6063, "", "1", "0", "255", 0, "") \
+ X(cylinderBankSelect7, U08, 6064, "", "1", "0", "255", 0, "") \
+ X(cylinderBankSelect8, U08, 6065, "", "1", "0", "255", 0, "") \
+ X(cylinderBankSelect9, U08, 6066, "", "1", "0", "255", 0, "") \
+ X(cylinderBankSelect10, U08, 6067, "", "1", "0", "255", 0, "") \
+ X(cylinderBankSelect11, U08, 6068, "", "1", "0", "255", 0, "") \
+ X(cylinderBankSelect12, U08, 6069, "", "1", "0", "255", 0, "") \
+ X(injectorSecondary_flow, F32, 6072, "", "1", "0", "99999", 2, "") \
+ X(secondaryInjectorCompensationMode, U08, 6132, "", "1", "", "", 0, CE_P2_FUEL2_SECONDARYINJECTORCOMPENSATIONMODE_OPTS) \
+ X(secondaryInjectorFuelReferencePressure, F32, 6136, "kPa", "1", "0", "700000", 0, "")
 #define CE_P2_FUEL2_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_FUEL2_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
  X(ltft_deadband, (1.0f / 10.0f)) \
@@ -52,9 +143,59 @@ P_BEGIN_DECLS
  X(ltft_timeConstant1, (1.0f / 10.0f)) \
  X(ltft_timeConstant2, (1.0f / 10.0f)) \
  X(ltft_timeConstant3, (1.0f / 10.0f)) \
- X(ltft_timeConstant4, (1.0f / 10.0f))
-#define CE_P2_FUEL2_ARRAYS(X)
-#define CE_P2_FUEL2_OCH(X)
+ X(ltft_timeConstant4, (1.0f / 10.0f)) \
+ X(noFuelTrimAfterDfcoTime, (1.0f / 10.0f)) \
+ X(noFuelTrimAfterAccelTime, (1.0f / 10.0f)) \
+ X(stft_maxIdleRegionRpm, 50.0f) \
+ X(stft_deadband, (1.0f / 10.0f)) \
+ X(stft_minAfr, (1.0f / 10.0f)) \
+ X(stft_maxAfr, (1.0f / 10.0f)) \
+ X(stft_cellCfgs1_maxAdd, (1.0f / 10.0f)) \
+ X(stft_cellCfgs1_maxRemove, (1.0f / 10.0f)) \
+ X(stft_cellCfgs1_timeConstant, (1.0f / 10.0f)) \
+ X(stft_cellCfgs2_maxAdd, (1.0f / 10.0f)) \
+ X(stft_cellCfgs2_maxRemove, (1.0f / 10.0f)) \
+ X(stft_cellCfgs2_timeConstant, (1.0f / 10.0f)) \
+ X(stft_cellCfgs3_maxAdd, (1.0f / 10.0f)) \
+ X(stft_cellCfgs3_maxRemove, (1.0f / 10.0f)) \
+ X(stft_cellCfgs3_timeConstant, (1.0f / 10.0f)) \
+ X(stft_cellCfgs4_maxAdd, (1.0f / 10.0f)) \
+ X(stft_cellCfgs4_maxRemove, (1.0f / 10.0f)) \
+ X(stft_cellCfgs4_timeConstant, (1.0f / 10.0f))
+#define CE_P2_FUEL2_ARRAYS(X) \
+ X(injectorStagingTable, U08, 5389, 6, 6, "%", "1", "0", "90", 0) \
+ X(injectorStagingLoadBins, U16, 5426, 6, 1, "load", "1", "0", "650", 0) \
+ X(injectorStagingRpmBins, U16, 5438, 6, 1, "RPM", "1", "0", "18000", 0) \
+ X(injectionPhase, S16, 5452, 16, 16, "deg", "1", "-720", "720", 0) \
+ X(injPhaseLoadBins, U16, 5964, 16, 1, "kPa", "1", "0", "650", 0) \
+ X(injPhaseRpmBins, U16, 5996, 16, 1, "RPM", "1", "0", "18000", 0) \
+ X(injectorSecondary_battLagCorrBattBins, S16, 6076, 8, 1, "volts", "0.01", "0", "22", 2) \
+ X(injectorSecondary_battLagCorrPressBins, U32, 6092, 2, 1, "kPa", "0.1", "0", "30000", 2) \
+ X(injectorSecondary_battLagCorrTable, S16, 6100, 2, 8, "ms", "0.01", "0", "50", 2)
+#define CE_P2_FUEL2_OCH(X) \
+ X(ltftFlags, U08, 408, "", "1", 0) \
+ X(lambdaMonitorFlags, U08, 409, "", "1", 0) \
+ X(rollingLaunchFlags, U08, 410, "", "1", 0) \
+ X(stftCorrectionState, U08, 411, "", "1", 0) \
+ X(stftLearningState1, U08, 412, "", "1", 0) \
+ X(stftLearningState2, U08, 413, "", "1", 0) \
+ X(stftCorrectionBinIdx, S08, 414, "", "1", 0) \
+ X(stftLearningBinIdx, S08, 415, "", "1", 0) \
+ X(stftInputError1, S16, 416, "", "0.0001", 4) \
+ X(stftInputError2, S16, 418, "", "0.0001", 4) \
+ X(stftCorrection1, U16, 420, "", "0.0001", 4) \
+ X(stftCorrection2, U16, 422, "", "0.0001", 4) \
+ X(lambdaTimeSinceGood, U16, 424, "s", "0.1", 1) \
+ X(injectionStage2Fraction, U16, 426, "", "0.0001", 4) \
+ X(injectionDurationStage2, U16, 428, "ms", "0.001", 3) \
+ X(injectorDutyStage2, U16, 430, "%", "0.01", 2) \
+ X(injectionOffset, S16, 432, "deg", "0.1", 1) \
+ X(rollingLaunchSparkSkipRatio, U16, 434, "", "0.0001", 4) \
+ X(rollingLaunchTimingRetardOut, S16, 436, "deg", "0.1", 1) \
+ X(rollingLaunchTargetRpm, U16, 438, "rpm", "1", 0) \
+ X(rollingLaunchCapturedRpm, U16, 440, "rpm", "1", 0) \
+ X(ltftCorrection1, U16, 442, "", "0.0001", 4) \
+ X(ltftCorrection2, U16, 444, "", "0.0001", 4)
 
 #define CE_F_ltft_deadband(c) ((float)(c)->ltft_deadband * (1.0f / 10.0f))
 #define CE_F_ltft_maxAdd(c) ((float)(c)->ltft_maxAdd * (1.0f / 10.0f))
@@ -63,6 +204,33 @@ P_BEGIN_DECLS
 #define CE_F_ltft_timeConstant2(c) ((float)(c)->ltft_timeConstant2 * (1.0f / 10.0f))
 #define CE_F_ltft_timeConstant3(c) ((float)(c)->ltft_timeConstant3 * (1.0f / 10.0f))
 #define CE_F_ltft_timeConstant4(c) ((float)(c)->ltft_timeConstant4 * (1.0f / 10.0f))
+
+#define CE_P2_FUEL2_INJECTIONTIMINGMODE_OPTS "\"End of injection\", \"Start of injection\", \"Center of injection\", \"INVALID\""
+#define CE_S_injectorSecondary_battLagCorrBattBins (1.0f / 100.0f)
+#define CE_BM_injectorSecondary_battLagCorrBattBins 100.0f
+#define CE_S_injectorSecondary_battLagCorrPressBins (1.0f / 10.0f)
+#define CE_BM_injectorSecondary_battLagCorrPressBins 10.0f
+#define CE_S_injectorSecondary_battLagCorrTable (1.0f / 100.0f)
+#define CE_BM_injectorSecondary_battLagCorrTable 100.0f
+#define CE_P2_FUEL2_SECONDARYINJECTORCOMPENSATIONMODE_OPTS "\"None\", \"Fixed rail pressure\", \"Sensed Rail Pressure\", \"HPFP fuel mass compensation\""
+#define CE_F_noFuelTrimAfterDfcoTime(c) ((float)(c)->noFuelTrimAfterDfcoTime * (1.0f / 10.0f))
+#define CE_F_noFuelTrimAfterAccelTime(c) ((float)(c)->noFuelTrimAfterAccelTime * (1.0f / 10.0f))
+#define CE_F_stft_maxIdleRegionRpm(c) ((float)(c)->stft_maxIdleRegionRpm * 50.0f)
+#define CE_F_stft_deadband(c) ((float)(c)->stft_deadband * (1.0f / 10.0f))
+#define CE_F_stft_minAfr(c) ((float)(c)->stft_minAfr * (1.0f / 10.0f))
+#define CE_F_stft_maxAfr(c) ((float)(c)->stft_maxAfr * (1.0f / 10.0f))
+#define CE_F_stft_cellCfgs1_maxAdd(c) ((float)(c)->stft_cellCfgs1_maxAdd * (1.0f / 10.0f))
+#define CE_F_stft_cellCfgs1_maxRemove(c) ((float)(c)->stft_cellCfgs1_maxRemove * (1.0f / 10.0f))
+#define CE_F_stft_cellCfgs1_timeConstant(c) ((float)(c)->stft_cellCfgs1_timeConstant * (1.0f / 10.0f))
+#define CE_F_stft_cellCfgs2_maxAdd(c) ((float)(c)->stft_cellCfgs2_maxAdd * (1.0f / 10.0f))
+#define CE_F_stft_cellCfgs2_maxRemove(c) ((float)(c)->stft_cellCfgs2_maxRemove * (1.0f / 10.0f))
+#define CE_F_stft_cellCfgs2_timeConstant(c) ((float)(c)->stft_cellCfgs2_timeConstant * (1.0f / 10.0f))
+#define CE_F_stft_cellCfgs3_maxAdd(c) ((float)(c)->stft_cellCfgs3_maxAdd * (1.0f / 10.0f))
+#define CE_F_stft_cellCfgs3_maxRemove(c) ((float)(c)->stft_cellCfgs3_maxRemove * (1.0f / 10.0f))
+#define CE_F_stft_cellCfgs3_timeConstant(c) ((float)(c)->stft_cellCfgs3_timeConstant * (1.0f / 10.0f))
+#define CE_F_stft_cellCfgs4_maxAdd(c) ((float)(c)->stft_cellCfgs4_maxAdd * (1.0f / 10.0f))
+#define CE_F_stft_cellCfgs4_maxRemove(c) ((float)(c)->stft_cellCfgs4_maxRemove * (1.0f / 10.0f))
+#define CE_F_stft_cellCfgs4_timeConstant(c) ((float)(c)->stft_cellCfgs4_timeConstant * (1.0f / 10.0f))
 
 struct ce_cfg;
 struct ce_engine;

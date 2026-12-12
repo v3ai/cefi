@@ -192,14 +192,14 @@ strict() {
     if command -v gcc >/dev/null 2>&1; then
         mkdir -p build/host
         # shellcheck disable=SC2086
-        gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,address -fno-sanitize-recover=all \
+        gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,float-divide-by-zero,address -fno-sanitize-recover=all \
             -Isrc/core $TESTDEF $LUAFLAGS $CORE $TESTS $LUA_CE $LUA_LIB -o build/host/cefi_test_san -lm
         st=0
         ./build/host/cefi_test_san > build/host/san.out 2>&1 || st=$?
         tail -2 build/host/san.out
         [ $st = 0 ] || { echo "strict: sanitizer run failed with $st" >&2; tail -20 build/host/san.out >&2; exit 1; }
         # shellcheck disable=SC2086
-        gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,address -fno-sanitize-recover=all \
+        gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,float-divide-by-zero,address -fno-sanitize-recover=all \
             -Isrc/core -Itests/capture $CAPTURE $CORE -o build/host/trigcap_san
         ./build/host/trigcap_san
     fi

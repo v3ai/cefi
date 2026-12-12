@@ -33,6 +33,7 @@
 #include "ce_vvtx.h"
 #include "ce_ignidle_out.h"
 #include "ce_fuelout.h"
+#include "ce_blend.h"
 #ifdef CE_LUA
 #include "ce_lua.h"
 #include "ce_lua_eng.h"
@@ -549,6 +550,98 @@ static p_u32 fz_prot_run(const ce_cfg *c, p_u32 seed)
     return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
 }
 
+/* the staging, injection phase, short-term trim, lambda monitor, rolling launch, blend and second VE table, secondary injector
+   (fuel2) on the tune: random tunes at corner inputs, and the channels they publish */
+static ce_stft fz_stft;
+static ce_lmon fz_lmon;
+static ce_roll fz_roll;
+static ce_stage fz_stage;
+static ce_injev fz_injev;
+
+static p_u32 fz_f2_run(const ce_cfg *c, p_u32 seed)
+{
+    static const float rpm[] = { 0.0f, 650.0f, 2500.0f, 7000.0f, 30000.0f };
+    static const float load[] = { -10.0f, 0.0f, 35.0f, 100.0f, 400.0f };
+    ce_stft_in si;
+    ce_lmon_in mi;
+    ce_blend_result br[4];
+    ce_blend_info bi;
+    ce_inj_cfg ic;
+    ce_inj_model im;
+    float acc_f = 0.0f, d1, d2;
+    p_u32 acc = 0u, now = 1000u;
+    int i, j, b;
+
+    ce_stft_init(&fz_stft);
+    ce_lmon_init(&fz_lmon);
+    ce_roll_init(&fz_roll);
+    ce_stage_init(&fz_stage);
+    ce_injev_init(&fz_injev);
+    memset(&si, 0, sizeof(si));
+    memset(&mi, 0, sizeof(mi));
+    si.running = 1;
+    si.dt_s = 0.005f;
+    ce_inj_configure_secondary(&ic, c);
+    for (i = 0; i < 5; i++)
+        for (j = 0; j < 5; j++) {
+            p_u32 r = fz_next(&seed);
+
+            now += 100000u;
+            si.rpm = rpm[i];
+            si.load = load[j];
+            si.clt_valid = (p_bool)(r & 1u);
+            si.clt = (float)((r >> 1) & 127u);
+            for (b = 0; b < CE_STFT_BANKS; b++) {
+                si.lambda_valid[b] = (p_bool)((r >> (3 + b)) & 1u);
+                si.lambda[b] = 0.7f + (float)((r >> (5 + b)) & 15u) * 0.04f;
+            }
+            si.target_lambda = 1.0f;
+            si.secs_since_cranking = (float)((r >> 9) & 127u);
+            si.secs_since_dfco = (float)((r >> 12) & 15u);
+            si.secs_since_accel = (float)((r >> 14) & 15u);
+            si.secs_since_cut = (float)((r >> 16) & 15u);
+            si.sm_state = (int)((r >> 18) & 15u);
+            si.tuning_ve_now = (p_bool)((r >> 22) & 1u);
+            si.launch_active = (p_bool)((r >> 23) & 1u);
+            {
+                ce_cl_result cr = ce_stft_correct(&fz_stft, c, &si);
+
+                acc_f += cr.banks[0] + cr.banks[1];
+                for (b = 0; b < 12; b++)
+                    acc_f += ce_stft_cyl_trim(c, b, &cr, 0);
+            }
+            for (b = 0; b < 4; b++)
+                acc_f += ce_stft_cell_max(c, b) + ce_stft_cell_min(c, b) + ce_stft_cell_gain(c, b);
+            mi.now_us = now;
+            mi.rpm = rpm[i];
+            mi.load = load[j];
+            mi.tps = (float)((r >> 3) & 127u);
+            mi.lambda_valid = (p_bool)((r >> 4) & 1u);
+            mi.lambda = 0.7f + (float)((r >> 5) & 31u) * 0.04f;
+            mi.target_lambda = 1.0f;
+            mi.secs_since_dfco = (float)((r >> 12) & 15u);
+            mi.secs_since_cut = (float)((r >> 16) & 15u);
+            ce_lmon_update(&fz_lmon, c, &mi);
+            acc += (p_u32)ce_lmon_is_cut(&fz_lmon);
+            ce_roll_slow(&fz_roll, c, now, 1, rpm[i], 1, (float)((r >> 2) & 255u), (p_bool)((r >> 10) & 1u));
+            acc_f += ce_roll_spark_skip(&fz_roll) + ce_roll_fuel_coef(&fz_roll, c) + ce_roll_timing_retard(&fz_roll);
+            acc_f += ce_stage_fraction(&fz_stage, c, rpm[i], load[j]);
+            acc_f += ce_injph_offset(c, rpm[i], load[j], 720.0f);
+            acc += (p_u32)ce_injev_update(&fz_injev, (int)((r >> 4) & 3u), ce_injph_offset(c, rpm[i], load[j], 720.0f),
+                                        (float)((r >> 6) & 31u), 100.0f + (float)((r >> 8) & 255u), 120.0f, 720.0f, 0);
+            acc_f += ce_second_ve(c, fz_rd, &seed, (p_bool)((r >> 5) & 1u), rpm[i], load[j], 80.0f, &bi);
+            acc_f += ce_ve_blends(c, fz_rd, &seed, rpm[i], load[j], 80.0f, br);
+            acc_f += ce_target_lambda_blends(c, fz_rd, &seed, rpm[i], load[j], 1.0f, br);
+            acc_f += ce_inj_lag(&ic, load[j] + 100.0f, 8.0f + (float)((r >> 4) & 15u));
+            ce_inj_prepare_secondary(&im, &ic, 1.0f, ce_inj_lag(&ic, 300.0f, 12.0f));
+            ce_stage_split(&fz_stage, c, &im, &ic, &im, &ic, rpm[i], load[j], 0.01f, &d1, &d2);
+            acc_f += d1 + d2;
+        }
+    memset(&fz_fo, 0, sizeof(fz_fo));
+    ce_fuelout_publish_fuel2(&fz_fo, &fz_stft, &fz_lmon, &fz_roll, 0, &fz_stage, &fz_injev, d2, 1.0f);
+    return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
+}
+
 /* one simulated engine speed per tune: stopped, cranking, idle, running, high */
 static const p_u32 fz_rev[] = { 0u, 400000u, 120000u, 40000u, 15000u, 6000u, 4000u };
 #define FZ_NREV ((int)(sizeof(fz_rev) / sizeof(fz_rev[0])))
@@ -649,7 +742,7 @@ void test_tune_fuzz(void)
             sum += tr;
         }
         {
-            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed);
+            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed);
 
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(dr);

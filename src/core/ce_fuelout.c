@@ -56,3 +56,47 @@ void ce_fuelout_publish_prot(ce_fuelout *o, const ce_limp *limp, const ce_launch
         o->dfco_retard = c != 0 ? ce_dfco_timing_retard(dfco, c, now_us) : 0.0f;
     }
 }
+
+void ce_fuelout_publish_fuel2(ce_fuelout *o, const ce_stft *stft, const ce_lmon *lmon, const ce_roll *roll,
+                              const ce_ltft *ltft, const ce_stage *stage, const ce_injev *ev, float stage2_ms,
+                              float stage2_duty)
+{
+    int i, bin;
+
+    if (stft != 0) {
+        bin = stft->correction_bin;
+        if (bin < 0 || bin >= CE_STFT_CELLS)
+            bin = 0;
+        o->stft_bin = stft->correction_bin;
+        o->stft_learning_bin = stft->learning_bin;
+        o->stft_correction_state = stft->correction_state;
+        for (i = 0; i < 2; i++) {
+            o->stft_learning_state[i] = stft->learning_state[i];
+            o->stft_error[i] = stft->input_error[i];
+            o->stft_correction[i] = ce_stft_cell_adjustment(&stft->cells[i][bin]);
+        }
+    }
+    if (lmon != 0) {
+        o->lambda_cut = lmon->cut ? 1 : 0;
+        o->lambda_good = lmon->currently_good ? 1 : 0;
+        o->lambda_time_since_good = lmon->time_since_good;
+    }
+    if (roll != 0) {
+        o->roll_flags = FL(roll->armed, 1u) | FL(roll->active, 2u) | FL(roll->ramp_active, 4u);
+        o->roll_skip_ratio = roll->spark_skip_ratio;
+        o->roll_retard = roll->timing_retard_out;
+        o->roll_captured_rpm = roll->captured_rpm;
+        o->roll_target_rpm = roll->target_rpm;
+    }
+    if (ltft != 0) {
+        o->ltft_flags = FL(ltft->learning, CE_LTF_LEARNING) | FL(ltft->correcting, CE_LTF_CORRECTING);
+        for (i = 0; i < CE_LTFT_BANKS; i++)
+            o->ltft_correction[i] = ltft->correction[i];
+    }
+    if (stage != 0)
+        o->stage2_fraction = stage->fraction;
+    o->stage2_duration_ms = stage2_ms;
+    o->stage2_duty = stage2_duty;
+    if (ev != 0)
+        o->injection_offset = ev->cyl_angle;
+}

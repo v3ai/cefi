@@ -93,6 +93,38 @@ void ce_p2_prot_defaults(ce_cfg *c)
     c->coastingFuelCutTps = 2;
     c->coastingFuelCutRpmHigh = 1500;
     c->coastingFuelCutRpmLow = 1300;
+    c->lambdaProtectionMinRpm = 25;
+    c->lambdaProtectionMinLoad = 6;
+    c->lambdaProtectionMinTps = 50;
+    c->lambdaProtectionTimeout = 5;
+    c->lambdaProtectionRestoreRpm = 20;
+    c->lambdaProtectionRestoreLoad = 3;
+    c->lambdaProtectionRestoreTps = 20;
+    {
+        static const ce_t_U16 d[4] = {
+            20, 40, 60, 80
+        };
+        int i;
+
+        for (i = 0; i < 4; i++)
+            c->lambdaMaxDeviationLoadBins[i] = d[i];
+    }
+    {
+        static const ce_t_U16 d[4] = {
+            1000, 2000, 3000, 4000
+        };
+        int i;
+
+        for (i = 0; i < 4; i++)
+            c->lambdaMaxDeviationRpmBins[i] = d[i];
+    }
+    c->rollingLaunchRpmWindow = 500;
+    c->rollingLaunchMinArmRpm = 2500;
+    c->rollingLaunchMaxRpm = 7000;
+    c->rollingLaunchMinVss = 10;
+    c->rollingLaunchTimingRetard = 10;
+    c->rollingLaunchFuelAdderPercent = 5;
+    c->rollingLaunchRampOutTime = 10;
 }
 
 const char *ce_p2_prot_check(const ce_cfg *c)

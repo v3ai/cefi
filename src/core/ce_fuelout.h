@@ -12,6 +12,9 @@
 #include "ce_launch.h"
 #include "ce_dfco.h"
 #include "ce_ltft.h"
+#include "ce_stft.h"
+#include "ce_roll.h"
+#include "ce_inj.h"
 
 P_BEGIN_DECLS
 
@@ -88,6 +91,11 @@ typedef struct ce_fuelout {
 /* the protection and launch libraries' states (any pointer may be NULL: its channels stay zero) */
 void ce_fuelout_publish_prot(ce_fuelout *o, const ce_limp *limp, const ce_launch *launch, const ce_trq *trq,
                              const ce_nos *nos, const ce_als *als, const ce_dfco *dfco, const ce_cfg *c, p_u32 now_us);
+
+/* the trim, lambda monitor, rolling launch, staging and injection angle states (fuel2) */
+void ce_fuelout_publish_fuel2(ce_fuelout *o, const ce_stft *stft, const ce_lmon *lmon, const ce_roll *roll,
+                              const ce_ltft *ltft, const ce_stage *stage, const ce_injev *ev, float stage2_ms,
+                              float stage2_duty);
 
 P_END_DECLS
 

@@ -4,6 +4,9 @@
  * place (ce_tab) in their stored types, as rusEFI's scaled_channel does. */
 #include "ce_blend.h"
 #include "ce_tab.h"
+#include "ce_fuel.h"
+#include "ce_fmath.h"
+#include "ce_prot.h"
 
 #define BLEND_PERCENT_TO_RATIO (1.0f / 100.0f)
 
@@ -87,4 +90,75 @@ ce_blend_result ce_blend_calc(const ce_cfg *c, int which, float rpm, float load,
     r.value = BLEND_PERCENT_TO_RATIO * factor * table_value;
     r.y_axis = load;
     return r;
+}
+
+/* the flat second VE table (page 4), rows by load, columns by rpm */
+static float second_ve_table(const ce_cfg *c, float load, float rpm)
+{
+    return ce_tab2_u16_u16_u16(c->secondVeTable, 1.0f / 10.0f, c->secondVeRpmBins, 1.0f, 16, c->secondVeLoadBins, 1.0f, 16,
+                               rpm, load);
+}
+
+float ce_second_ve(const ce_cfg *c, ce_blend_read_fn rd, void *ctx, p_bool pin_active, float rpm, float load, float ve,
+                   ce_blend_info *info)
+{
+    p_bool active = 0;
+    float param = 0.0f, bias = 0.0f;
+
+    if (pin_active) {
+        ve = second_ve_table(c, load, rpm);                 /* the pin overrides everything */
+        active = 1;
+    } else {
+        int ch = (int)c->secondVeBlendParameter;
+        float value = 0.0f;
+
+        /* calculateBlend, flat overload: Value is the raw table lookup */
+        if (ch != CE_GPPWM_ZERO && rd != 0 && rd(ctx, ch, &param)) {
+            value = second_ve_table(c, load, rpm);
+            bias = ce_curve_s16_u08(c->secondVeBlendBins, 10.0f, c->secondVeBlendValues, 0.5f, CE_BLEND_FACTOR_N, param);
+        } else {
+            param = 0.0f;
+        }
+        if (bias > 0.0f) {
+            ve = ce_fx_interp_clamped(0.0f, ve, 100.0f, value, bias);
+            active = 1;
+        }
+    }
+    if (info != 0) {
+        info->active = active;
+        info->parameter = param;
+        info->bias = bias;
+    }
+    return ve;
+}
+
+float ce_ve_blends(const ce_cfg *c, ce_blend_read_fn rd, void *ctx, float rpm, float load, float ve, ce_blend_result *res)
+{
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        ce_blend_result r = ce_blend_calc(c, CE_BLEND_VE(i), rpm, load, rd, ctx);
+
+        if (res != 0)
+            res[i] = r;
+        if (ce_pr_is0(r.value))
+            continue;                                       /* nothing to add: skip the math */
+        ve *= ((100.0f + r.value) * 0.01f);                 /* a multiplier, not an adder: +5 means x1.05 */
+    }
+    return ve;
+}
+
+float ce_target_lambda_blends(const ce_cfg *c, ce_blend_read_fn rd, void *ctx, float rpm, float load, float target,
+                              ce_blend_result *res)
+{
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        ce_blend_result r = ce_blend_calc(c, CE_BLEND_AFR(i), rpm, load, rd, ctx);
+
+        if (res != 0)
+            res[i] = r;
+        target += r.value;
+    }
+    return target;
 }

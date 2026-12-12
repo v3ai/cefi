@@ -44,7 +44,9 @@ P_BEGIN_DECLS
  X(antiLagEnabled, 3440, 4, "disabled", "enabled", 10) \
  X(coastingFuelCutEnabled, 3440, 5, "disabled", "enabled", 10) \
  X(coastingFuelCutRequiresGear, 3440, 6, "disabled", "enabled", 10) \
- X(useHardSkipInTraction, 3440, 7, "no", "yes", 10)
+ X(useHardSkipInTraction, 3440, 7, "no", "yes", 10) \
+ X(lambdaProtectionEnable, 3748, 0, "disabled", "enabled", 11) \
+ X(rollingLaunchEnabled, 3748, 1, "disabled", "enabled", 11)
 #define CE_P2_PROT_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
 #define CE_P2_PROT_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
  X(misfireConsecutiveCount, 7) X(misfireWindowFirings, 7) X(misfireCountThreshold, 7) X(misfireSettleCycles, 7) \
@@ -124,7 +126,24 @@ P_BEGIN_DECLS
  X(torqueReductionCutXaxis, 10) \
  X(torqueReductionTimeXaxis, 10) \
  X(torqueReductionIgnitionRetardXaxis, 10) \
- X(nitrousLuaGauge, 10)
+ X(nitrousLuaGauge, 10) \
+ X(lambdaProtectionMinRpm, 11) \
+ X(lambdaProtectionMinLoad, 11) \
+ X(lambdaProtectionMinTps, 11) \
+ X(lambdaProtectionTimeout, 11) \
+ X(lambdaProtectionRestoreRpm, 11) \
+ X(lambdaProtectionRestoreLoad, 11) \
+ X(lambdaProtectionRestoreTps, 11) \
+ X(lambdaMaxDeviationTable, 11) \
+ X(lambdaMaxDeviationLoadBins, 11) \
+ X(lambdaMaxDeviationRpmBins, 11) \
+ X(rollingLaunchRpmWindow, 11) \
+ X(rollingLaunchMinArmRpm, 11) \
+ X(rollingLaunchMaxRpm, 11) \
+ X(rollingLaunchMinVss, 11) \
+ X(rollingLaunchTimingRetard, 11) \
+ X(rollingLaunchFuelAdderPercent, 11) \
+ X(rollingLaunchRampOutTime, 11)
 #define CE_P2_PROT_SCALARS(X) \
  X(misfireConsecutiveCount, U08, 3329, "events", "1", "1", "20", 0, "") \
  X(misfireWindowFirings, U08, 3330, "firings", "1", "1", "32", 0, "") \
@@ -192,7 +211,21 @@ P_BEGIN_DECLS
  X(torqueReductionCutXaxis, U08, 3744, "", "1", "", "", 0, CE_GPPWM_OPTS) \
  X(torqueReductionTimeXaxis, U08, 3745, "", "1", "", "", 0, CE_GPPWM_OPTS) \
  X(torqueReductionIgnitionRetardXaxis, U08, 3746, "", "1", "", "", 0, CE_GPPWM_OPTS) \
- X(nitrousLuaGauge, U08, 3747, "", "1", "", "", 0, CE_P2_PROT_NITROUSLUAGAUGE_OPTS)
+ X(nitrousLuaGauge, U08, 3747, "", "1", "", "", 0, CE_P2_PROT_NITROUSLUAGAUGE_OPTS) \
+ X(lambdaProtectionMinRpm, U08, 3749, "RPM", "100.0", "0", "25000", 0, "") \
+ X(lambdaProtectionMinLoad, U08, 3750, "%", "10.0", "0", "650", 0, "") \
+ X(lambdaProtectionMinTps, U08, 3751, "%", "1", "0", "100", 0, "") \
+ X(lambdaProtectionTimeout, U08, 3752, "s", "0.1", "0", "10", 1, "") \
+ X(lambdaProtectionRestoreRpm, U08, 3753, "RPM", "100.0", "0", "25000", 0, "") \
+ X(lambdaProtectionRestoreLoad, U08, 3754, "%", "10.0", "0", "650", 0, "") \
+ X(lambdaProtectionRestoreTps, U08, 3755, "%", "1", "0", "100", 0, "") \
+ X(rollingLaunchRpmWindow, U16, 3788, "rpm", "1", "0", "4000", 0, "") \
+ X(rollingLaunchMinArmRpm, U16, 3790, "rpm", "1", "0", "15000", 0, "") \
+ X(rollingLaunchMaxRpm, U16, 3792, "rpm", "1", "0", "15000", 0, "") \
+ X(rollingLaunchMinVss, U16, 3794, "km/h", "1", "0", "300", 0, "") \
+ X(rollingLaunchTimingRetard, U08, 3796, "deg", "1", "0", "30", 0, "") \
+ X(rollingLaunchFuelAdderPercent, U08, 3797, "%", "1", "0", "50", 0, "") \
+ X(rollingLaunchRampOutTime, U08, 3798, "s", "0.1", "0", "10", 1, "")
 #define CE_P2_PROT_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_PROT_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
  X(rpmHardLimitHyst, 10.0f) \
@@ -204,7 +237,13 @@ P_BEGIN_DECLS
  X(maxInjectorDutySustainedTimeout, (1.0f / 10.0f)) \
  X(nitrousMaximumAfr, (1.0f / 10.0f)) \
  X(dfcoDelay, (1.0f / 10.0f)) \
- X(dfcoRetardRampInTime, (1.0f / 10.0f))
+ X(dfcoRetardRampInTime, (1.0f / 10.0f)) \
+ X(lambdaProtectionMinRpm, 100.0f) \
+ X(lambdaProtectionMinLoad, 10.0f) \
+ X(lambdaProtectionTimeout, (1.0f / 10.0f)) \
+ X(lambdaProtectionRestoreRpm, 100.0f) \
+ X(lambdaProtectionRestoreLoad, 10.0f) \
+ X(rollingLaunchRampOutTime, (1.0f / 10.0f))
 #define CE_P2_PROT_ARRAYS(X) \
  X(cltRevLimitRpmBins, S16, 3372, 4, 1, "C", "1", "-40", "200", 0) \
  X(cltRevLimitRpm, U16, 3380, 4, 1, "RPM", "1", "0", "20000", 0) \
@@ -224,7 +263,10 @@ P_BEGIN_DECLS
  X(alsFuelAdjustmentLoadBins, U16, 3640, 4, 1, "TPS", "1", "0", "100", 0) \
  X(alsFuelAdjustmentrpmBins, U16, 3648, 4, 1, "RPM", "1", "0", "25000", 0) \
  X(ALSFuelAdjustment, S16, 3656, 4, 4, "percent", "0.1", "0", "50", 1) \
- X(tractionControlEtbDrop, S08, 3688, 6, 6, "%", "1", "-100", "0", 0)
+ X(tractionControlEtbDrop, S08, 3688, 6, 6, "%", "1", "-100", "0", 0) \
+ X(lambdaMaxDeviationTable, U08, 3756, 4, 4, "lambda", "0.01", "0", "1", 2) \
+ X(lambdaMaxDeviationLoadBins, U16, 3772, 4, 1, "load", "1", "0", "650", 0) \
+ X(lambdaMaxDeviationRpmBins, U16, 3780, 4, 1, "RPM", "1", "0", "18000", 0)
 /* misfire_detection_state_s (rusEFI output_channels): the two bits and the count, five times in microseconds
    as floats; the channel block's extension */
 #define CE_P2_PROT_OCH(X) \
@@ -280,6 +322,15 @@ P_BEGIN_DECLS
 #define CE_F_nitrousMaximumAfr(c) ((float)(c)->nitrousMaximumAfr * (1.0f / 10.0f))
 #define CE_F_dfcoDelay(c) ((float)(c)->dfcoDelay * (1.0f / 10.0f))
 #define CE_F_dfcoRetardRampInTime(c) ((float)(c)->dfcoRetardRampInTime * (1.0f / 10.0f))
+
+#define CE_S_lambdaMaxDeviationTable (1.0f / 100.0f)
+#define CE_BM_lambdaMaxDeviationTable 100.0f
+#define CE_F_lambdaProtectionMinRpm(c) ((float)(c)->lambdaProtectionMinRpm * 100.0f)
+#define CE_F_lambdaProtectionMinLoad(c) ((float)(c)->lambdaProtectionMinLoad * 10.0f)
+#define CE_F_lambdaProtectionTimeout(c) ((float)(c)->lambdaProtectionTimeout * (1.0f / 10.0f))
+#define CE_F_lambdaProtectionRestoreRpm(c) ((float)(c)->lambdaProtectionRestoreRpm * 100.0f)
+#define CE_F_lambdaProtectionRestoreLoad(c) ((float)(c)->lambdaProtectionRestoreLoad * 10.0f)
+#define CE_F_rollingLaunchRampOutTime(c) ((float)(c)->rollingLaunchRampOutTime * (1.0f / 10.0f))
 
 struct ce_cfg;
 struct ce_engine;

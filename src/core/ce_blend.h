@@ -83,6 +83,24 @@ ce_blend_result ce_blend_calc(const ce_cfg *c, int which, float rpm, float load,
 int ce_blend_parameter(const ce_cfg *c, int which);
 int ce_blend_yaxis(const ce_cfg *c, int which);
 
+/* what a second table's blend did, for the output channels */
+typedef struct ce_blend_info {
+    p_bool active;          /* isSecondVeTableActive */
+    float  parameter;       /* secondVeBlendParameter */
+    float  bias;            /* secondVeBlendBias */
+} ce_blend_info;
+
+/* the second VE table of getVe (rusEFI page 4: secondVe*): replaces ve (%) with the second table when pin_active (a hard
+   switch), else blends toward it by the weight of the blend curve; returns the new ve in %. The second ignition table is
+   ce_igx's. */
+float ce_second_ve(const ce_cfg *c, ce_blend_read_fn rd, void *ctx, p_bool pin_active, float rpm, float load, float ve,
+                   ce_blend_info *info);
+/* getVe: the four veBlends, each result a percentage multiplier (+5 = x1.05); res (may be NULL) receives four results */
+float ce_ve_blends(const ce_cfg *c, ce_blend_read_fn rd, void *ctx, float rpm, float load, float ve, ce_blend_result *res);
+/* getTargetLambda: the two targetAfrBlends added to the lambda table's value; res (may be NULL) receives two results */
+float ce_target_lambda_blends(const ce_cfg *c, ce_blend_read_fn rd, void *ctx, float rpm, float load, float target,
+                              ce_blend_result *res);
+
 P_END_DECLS
 
 #endif /* CE_BLEND_H */

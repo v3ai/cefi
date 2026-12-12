@@ -61,6 +61,7 @@ void test_ts(void);
 void test_feat(void);
 void test_rfuel(void);
 void test_prot(void);
+void test_fuel2(void);
 void test_log(void);
 void test_tslog(void);
 void test_wbf(void);
@@ -91,6 +92,7 @@ void test_idlex(void);
 void test_igx(void);
 void test_fxdef(void);
 void test_fxdef_prot(void);
+void test_fxdef_f2(void);
 
 /* float checks like googletest's (tests/t_f.c): FLT_EQ = EXPECT_FLOAT_EQ (4 ulps),
    FLT_NEAR = EXPECT_NEAR; both mix the value into the digest */
