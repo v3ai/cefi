@@ -53,11 +53,26 @@
  *     useOnlyRisingEdges), not findNextTriggerToothAngle's next event at another
  *     angle, which on two-wheel rising-only shapes can name a fall that is never
  *     reported (TT_FORD_ASPIRE, TT_MAZDA_DOHC_1_4);
- *   - refused by ce_trigrf_check, though rusEFI runs them: two-stroke shapes, shapes
- *     with no single sync edge (isSynchronizationNeeded off with several edges per
- *     cycle: shapeWithoutTdc shapes such as Mazda SOHC 4, Toyota 3 tooth), the
- *     simulation-only 2JZ shape, and shapes that repeat within a crank turn when the
- *     tune has no cam input on cam input 1 that syncs the engine;
+ *   - two-stroke (ce_tsk_cfg.two_stroke, rusEFI twoStroke): the engine cycle is one crank
+ *     turn (360 degrees, getEngineCycle), positions are in [0, 36000) and the sync level
+ *     is full at once (the shape's cycle is the engine cycle, getCrankDivider 1). The
+ *     shape and the setting must agree: the shapes whose builder takes the operation mode
+ *     (TOOTHED_WHEEL, 60_2, 36_1, 36_2, 32_2, NARROW_SINGLE_TOOTH, HALF_MOON,
+ *     VVT_TOYOTA_4_1, CUSTOM_1/2) accept it, 3_1_CAM and 36_2_2_2 are refused with it
+ *     (they need a shape that runs on one crank turn), as is any four-stroke shape.
+ *     Arctic Cat is a two-stroke shape: rusEFI runs it as a two-stroke even with
+ *     twoStroke=false (the shape implies the mode), cefi DEVIATES and requires
+ *     two_stroke=1. No cam inputs;
+ *   - refused by ce_trigrf_check unless ce_tsk_cfg.allow_no_sync is set, though rusEFI
+ *     runs them: shapes with no single sync edge (isSynchronizationNeeded off with
+ *     several edges per cycle: shapeWithoutTdc shapes such as Mazda SOHC 4, Toyota 3
+ *     tooth), and the simulation-only 2JZ shape. The decoder takes the first edge it
+ *     sees as the shape's event 0, as rusEFI does, so the position is right only if
+ *     that edge is the shape's own first one. A crank-speed shape of this kind runs at
+ *     half sync WITHOUT a cam, on a guessed tooth (off by any multiple of 360 / teeth
+ *     for an N-0 wheel); a cam only resolves the turn (which 360), not the tooth: that
+ *     risk is the opt-in of allow_no_sync. Always refused: shapes that repeat within a crank turn when the tune has
+ *     no cam input on cam input 1 that syncs the engine;
  *   - rusEFI's board hooks, trigger debounce and noise filter (all off by default),
  *     the tooth logger, the wave chart and the TDC mark are left out.
  */
@@ -76,6 +91,9 @@ P_BEGIN_DECLS
    and finds its sync point: heavy (milliseconds), so never in an interrupt. An unusable
    shape leaves the decoder off (no position ever). Returns 0 if the shape is usable. */
 int ce_trig_rusefi(ce_trig *t, int type, int on_cam, int total, int skipped);
+/* the same with the two-stroke / no-sync settings (ce_tsk_defaults = ce_trig_rusefi) */
+int ce_trig_rusefi_tsk(ce_trig *t, int type, int on_cam, int total, int skipped,
+                       const ce_tsk_cfg *k);
 
 /* The cam inputs (k: from ce_tcam_cfg_tune; 0 = none) and the cylinder count, after
    ce_trig_rusefi: sets up ce_tcam (the cam shapes, their sync points: heavy too). The
@@ -125,8 +143,13 @@ typedef struct ce_trigchk_scratch {
 const char *ce_trigrf_check(int type, int on_cam, int total, int skipped, int cylinders,
                             const ce_tcam_cfg *cams, ce_trigchk_scratch *scr);
 extern const char ce_trigrf_busy[];   /* the "no scratch yet" answer, compared by address */
+/* the same with the two-stroke / no-sync settings (k must not be 0) */
+const char *ce_trigrf_check_tsk(int type, int on_cam, int total, int skipped, int cylinders,
+                                const ce_tcam_cfg *cams, const ce_tsk_cfg *k,
+                                ce_trigchk_scratch *scr);
 
-/* The edges of a set-up rusEFI trigger over one 720 degree cycle, as the sensors would
+/* The edges of a set-up rusEFI trigger over one engine cycle (720 degrees, 360 on a
+   two-stroke), as the sensors would
    give them, in the engine frame (cdeg after TDC 1, trigger_offset `offset` applied),
    sorted by angle: for the tests, the bench and the stimulator. Returns the number of
    edges, or -1 if the shape is not usable or they do not fit in max. */

@@ -154,7 +154,7 @@ static void old_record(void)
     ce_cfg2_encode(&c, r2);
     for (i = 0; i < ce_cfg_nfields; i++) {
         f = &ce_cfg_fields[i];
-        if (f->ty == CE_T_BIT) {
+        if (f->ty == CE_T_BIT && !ce_field_restart(i)) {    /* (a restart bit decides what a tune may be: twoStroke) */
             r2[f->offset] = (unsigned char)((n++ & 1) ? 1 : 0);      /* alternate 1, 0 as a U08 would */
         }
     }
@@ -162,7 +162,7 @@ static void old_record(void)
     n = 0;
     for (i = 0; i < ce_cfg_nfields; i++) {
         f = &ce_cfg_fields[i];
-        if (f->ty == CE_T_BIT && ce_field_get(&a, f, 0) != ((n++ & 1) ? 1 : 0))
+        if (f->ty == CE_T_BIT && !ce_field_restart(i) && ce_field_get(&a, f, 0) != ((n++ & 1) ? 1 : 0))
             bad++;
     }
     EQ(bad, 0);

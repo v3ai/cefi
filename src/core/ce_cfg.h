@@ -688,6 +688,10 @@ const char *ce_cfg2_check(const ce_cfg *c);
 void ce_cfg_defaults(ce_cfg *c);
 /* NULL if the tune is usable, else a short reason (bins not ascending, ...) */
 const char *ce_cfg_check(const ce_cfg *c);
+/* the same with the two-stroke / no-sync trigger settings given (ce_trig.h); ce_cfg_check is this
+   with the tune's own (twoStroke, allow_no_sync: ce_tsk_tune) */
+struct ce_tsk_cfg;
+const char *ce_cfg_check_tsk(const ce_cfg *c, const struct ce_tsk_cfg *tsk);
 
 /* The page layout. tune_layout (offset 4092) and year_preset (4094) never move.
    Bump CE_CFG_LAYOUT when a field moves or changes meaning; a field added in free space
@@ -704,7 +708,7 @@ const char *ce_cfg_check(const ce_cfg *c);
    area never loads as zero. Every page record carries the revision it was written with in a
    read-only field (tune1_rev, tune2_rev, tune4_rev): TunerStudio cannot write them, the .ini does not
    list them, and every burn stamps CE_TUNE_REV. */
-#define CE_TUNE_REV 4
+#define CE_TUNE_REV 5
 #define CE_TUNE1_REV_OFF 4088     /* tune1_rev in page 1 */
 #define CE_TUNE2_REV_OFF 8188     /* tune2_rev in page 2 */
 

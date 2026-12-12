@@ -186,6 +186,7 @@ typedef struct ce_targets {
     p_s32 tdc[CE_NCYL_MAX];      /* per cylinder: compression TDC in the cycle, cdeg */
     int fire[CE_NCYL_MAX];       /* cylinder index at each firing position */
     int ncyl;
+    p_s32 cyc;           /* the engine cycle, cdeg: 72000, or 36000 on a two-stroke */
     p_u32 dwell_us;
     p_u32 max_dwell_us;
     p_s32 inj_end;       /* end of injection, cdeg BTDC compression */
@@ -213,6 +214,7 @@ typedef struct ce_bench {
 
 typedef struct ce_engine {
     const ce_cfg *cfg;
+    ce_tsk_cfg tsk;      /* two-stroke / no-sync trigger settings (the tune's: ce_tsk_tune; the engine's copy, read at init and by the interrupt side) */
     ce_trig trig;
     ce_queue q;
     ce_targets next, cur;
@@ -302,7 +304,12 @@ typedef struct ce_engine {
 } ce_engine;
 
 void  ce_engine_init(ce_engine *e, const ce_cfg *cfg);
-/* init again on a live engine (tune burn): keeps the self-stimulation flag */
+/* init with the two-stroke / no-sync trigger settings given (ce_trig.h; ce_engine_init takes the
+   tune's: twoStroke, allow_no_sync). Two-stroke: the cycle is one crank turn, so every cylinder's
+   coil and injector run once per turn at the angle ahead of its TDC (cylinder i of the
+   firing order at i * 360 / cylinders), as rusEFI's getEngineCycle does. */
+void  ce_engine_init_tsk(ce_engine *e, const ce_cfg *cfg, const ce_tsk_cfg *k);
+/* init again on a live engine (a restart field of the tune applied): keeps the self-stimulation flag */
 void  ce_engine_reload(ce_engine *e, const ce_cfg *cfg);
 int   ce_engine_edge(ce_engine *e, int ch, int level, p_u32 now_us);
 /* A cam edge on cam input `input` (0..3 = bank * 2 + cam; input 0 is also what ch 1 of

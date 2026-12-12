@@ -201,6 +201,8 @@
    requiresPowerCycle = logicAnalyzerPins
    requiresPowerCycle = mapCamDetectionAnglePosition
    requiresPowerCycle = mapSyncThreshold
+   requiresPowerCycle = twoStroke
+   requiresPowerCycle = allow_no_sync
    requiresPowerCycle = can_on
    requiresPowerCycle = sd_log
 

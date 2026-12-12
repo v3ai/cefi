@@ -818,6 +818,14 @@ static const char *check_ranges(const ce_cfg *c)
 
 const char *ce_cfg_check(const ce_cfg *c)
 {
+    ce_tsk_cfg k;
+
+    ce_tsk_tune(&k, c);
+    return ce_cfg_check_tsk(c, &k);
+}
+
+const char *ce_cfg_check_tsk(const ce_cfg *c, const ce_tsk_cfg *tsk)
+{
     const char *why;
 
     ce_cfg_unused();
@@ -826,6 +834,10 @@ const char *ce_cfg_check(const ce_cfg *c)
         return why;
     if (c->trigger_type > CE_TRIG_RUSEFI)
         return "unknown trigger type";
+    if (tsk->two_stroke && c->trigger_type != CE_TRIG_RUSEFI)
+        return "a two-stroke engine needs a rusEFI trigger shape";
+    if (tsk->two_stroke && (c->ign_mode == CE_IGN_WASTED || c->inj_mode != CE_INJ_SEQ))
+        return "a two-stroke engine needs coil on plug (or one coil) ignition and sequential injection";
     if (c->trigger_type == CE_TRIG_RUSEFI) {
         const char *m;
         ce_tcam_cfg k;
@@ -835,8 +847,8 @@ const char *ce_cfg_check(const ce_cfg *c)
         ce_bigbuf *bb = ce_bigbuf_take(CE_BB_TRIGCHECK);
 
         ce_tcam_cfg_tune(&k, c);
-        m = ce_trigrf_check(c->trig_rusefi, c->trig_rf_cam, c->trig_rf_teeth,
-                            c->trig_rf_skip, c->cylinders, &k, bb != 0 ? &bb->chk : 0);
+        m = ce_trigrf_check_tsk(c->trig_rusefi, c->trig_rf_cam, c->trig_rf_teeth,
+                                c->trig_rf_skip, c->cylinders, &k, tsk, bb != 0 ? &bb->chk : 0);
         if (!held)
             ce_bigbuf_give(CE_BB_TRIGCHECK);
         if (m)

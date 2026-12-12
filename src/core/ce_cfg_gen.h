@@ -5109,6 +5109,20 @@
 #define CE_HI_engineSnifferFocusOnInputs (1)
 #define CE_RESTART_engineSnifferFocusOnInputs (0)
 
+#define CE_N_twoStroke (1)
+#define CE_ROWS_twoStroke (1)
+#define CE_COLS_twoStroke (1)
+#define CE_LO_twoStroke (0)
+#define CE_HI_twoStroke (1)
+#define CE_RESTART_twoStroke (1)
+
+#define CE_N_allow_no_sync (1)
+#define CE_ROWS_allow_no_sync (1)
+#define CE_COLS_allow_no_sync (1)
+#define CE_LO_allow_no_sync (0)
+#define CE_HI_allow_no_sync (1)
+#define CE_RESTART_allow_no_sync (1)
+
 #define CE_N_luaCanRxWorkaround (1)
 #define CE_ROWS_luaCanRxWorkaround (1)
 #define CE_COLS_luaCanRxWorkaround (1)

@@ -27,8 +27,14 @@ P_BEGIN_DECLS
    Bytes 8064-8091 held the demo_* fields of the first page-2 firmware (rusefi-port): the fields are
    deleted, the bytes stay unused for good, since an older firmware reads them as the old fields
    (docs/TUNE_LAYOUT.md, "Revisions"). */
-#define CE_P2_SYS_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
-#define CE_P2_SYS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
+/* The two-stroke engine and the no-sync shapes (twostroke, tune revision 5): rusEFI's twoStroke (bit), and
+   allow_no_sync, cefi's own opt-in for the shapes with no single sync tooth (rusEFI always runs them: its
+   first edge is the sync point). Both rebuild the trigger: restart BITs, each in a byte of its own. */
+#define CE_P2_SYS_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
+ X(twoStroke, 8092, 0, "Four Stroke", "Two Stroke", 5) \
+ X(allow_no_sync, 8093, 0, "refuse", "allow", 5)
+#define CE_P2_SYS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
+ X(twoStroke) X(allow_no_sync)
 #define CE_P2_SYS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
  X(tune2_rev, 1)
 #define CE_P2_SYS_SCALARS(X) \

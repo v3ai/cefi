@@ -72,6 +72,7 @@ int main(void)
     test_trig();
     test_engine();
     test_trigrf();
+    test_twostroke();
     test_trigio();
     test_ts();
     test_feat();
