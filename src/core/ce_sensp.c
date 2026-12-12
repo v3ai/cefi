@@ -1219,7 +1219,7 @@ float ce_sent_tps_decode(const ce_scfg *cfg, float sig0)
         return ce_fx_interp_line(250.0f, 0.0f, 3560.0f, POSITION_FULLY_OPEN, sig0);
     default:
         /* cefi: two equal custom limits give 0 (ce_fx_interp_line) where rusEFI's interpolateMsg
-           gives NaN */
+           gives NaN; ce_sensors_sent_frame never posts that case (it invalidates instead) */
         return ce_fx_interp_line((float)cfg->sent_tps_min, 0.0f, (float)cfg->sent_tps_max,
                                  POSITION_FULLY_OPEN, sig0);
     }
@@ -1232,8 +1232,16 @@ void ce_sensors_sent_frame(ce_sensors *S, int n, unsigned sig0, unsigned sig1, p
     if (!c || n < 0)
         return;
     /* sentTpsDecode: isDigitalTps1() && EtbSentInput == sentCh; getSentValue() is sig0 */
-    if (c->sent_etb_type != CE_SENT_ETB_NONE && c->sent_etb_input == n + 1)
-        ce_sens_set_valid(&S->sent_tps, ce_sent_tps_decode(c, (float)sig0), now_us);
+    if (c->sent_etb_type != CE_SENT_ETB_NONE && c->sent_etb_input == n + 1) {
+        if (c->sent_etb_type == CE_SENT_ETB_CUSTOM && c->sent_tps_min == c->sent_tps_max) {
+            /* cefi: rusEFI's interpolateMsg warns and gives NaN for two equal limits (the
+               unset default 0/0); here the sensor is invalid (CONFIG) instead of a valid 0%,
+               so a closed loop never sees a healthy-looking stuck TPS */
+            ce_sens_invalidate(&S->sent_tps, CE_SC_CONFIG);
+        } else {
+            ce_sens_set_valid(&S->sent_tps, ce_sent_tps_decode(c, (float)sig0), now_us);
+        }
+    }
     /* sentPressureDecode: the two signals are averaged */
     if (c->sent_fp_input == n + 1 && c->sent_fp_type == CE_SENT_FP_GM)
         ce_sens_post_raw(&S->fuel_high_s, ((float)sig0 + (float)sig1) / 2.0f, now_us);
