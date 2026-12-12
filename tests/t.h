@@ -71,5 +71,7 @@ void test_f32(void);
 void test_tab(void);
 void test_gen(void);
 void test_tune_fuzz(void);
+void test_lua(void);
+void test_lua_rf(void);
 
 #endif

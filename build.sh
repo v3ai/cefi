@@ -30,7 +30,8 @@
 #   ./build.sh clean
 #
 # Env: BENCH_OPT (optimisation flag for bench, default -O2), CC (host compiler, default cc), CROSS (default arm-none-eabi-), JOBS, BOARD,
-# WBO_IMAGE (optional wideband controller binary to build in, see wbo_image below).
+# WBO_IMAGE (optional wideband controller binary to build in, see wbo_image below),
+# LUA=0 (leave Lua scripting out of the host and Cortex-M4 tests; src/lua). Every firmware has Lua.
 # If arm-none-eabi-gcc is not on PATH, the Arm GNU Toolchain unpacked under
 # ~/.local/opt/arm-gnu-toolchain-*/ is used.
 set -e
@@ -49,6 +50,34 @@ CORE=$(ls src/core/*.c)
 TESTS=$(ls tests/*.c)
 # rusEFI's real-engine trigger capture tests (host program build/trigcap, stdio)
 CAPTURE=$(ls tests/capture/*.c)
+
+# Lua scripting (src/lua): the Lua 5.4 interpreter as standard C (src/lua/l*.c, built with
+# its own warning set LWARN, see lua_objs) and cefi's runtime and bindings
+# (src/lua/ce_lua*.c, built like the core). LUA=0 leaves it all out of the host tests and
+# the Cortex-M4 test; the firmware always has it (the heap is what the linker script leaves).
+LUA=${LUA:-1}
+LUA_STD="-DLUA_USE_C89 -DLUA_USE_JUMPTABLE=0"
+if [ "$LUA" = 1 ]; then
+    LUAFLAGS="-DCE_LUA $LUA_STD -Isrc/lua"
+    LUA_CE=$(ls src/lua/ce_lua*.c)
+    LUA_LIB=$(ls src/lua/l*.c)
+else
+    LUAFLAGS=""
+    LUA_CE=""
+    LUA_LIB=""
+fi
+# the interpreter is C89 and pedantic, but not held to -Wconversion: it is not cefi's code
+LWARN="-Wall -Wextra -pedantic-errors -Werror"
+
+# lua_objs <compiler> <dir> <flags>: the interpreter's objects in <dir>
+lua_objs() {
+    mkdir -p "$2"
+    rm -f "$2"/*.o
+    for f in $LUA_LIB; do
+        # shellcheck disable=SC2086
+        $1 -std=c89 $LUA_STD $LWARN $FPFLAGS $3 -Isrc/lua -c "$f" -o "$2/$(basename "$f" .c).o"
+    done
+}
 
 find_cross() {
     if command -v "${CROSS}gcc" >/dev/null 2>&1; then
@@ -83,8 +112,13 @@ gen_check() {
 host_test() {
     gen_check
     mkdir -p build/host
+    LUAOBJ=
+    if [ "$LUA" = 1 ]; then
+        lua_objs "$CC" build/host/lua "-O2 -g"
+        LUAOBJ=$(ls build/host/lua/*.o)
+    fi
     # shellcheck disable=SC2086
-    $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core $CORE $TESTS -o build/host/cefi_test
+    $CC -std=c89 -O2 -g $CWARN $FPFLAGS -Isrc/core $LUAFLAGS $CORE $TESTS $LUA_CE $LUAOBJ -o build/host/cefi_test -lm
     # the exit status of the test binary must reach set -e (a pipe would hide it)
     st=0
     ./build/host/cefi_test > build/host/test.out 2>&1 || st=$?
@@ -97,7 +131,10 @@ strict() {
         command -v $c >/dev/null 2>&1 || { echo "strict: $c not found, skipped"; continue; }
         for s in c89 c99 c11 c17 c2x; do
             # shellcheck disable=SC2086
-            $c -std=$s $CWARN -Isrc/core -fsyntax-only $CORE $TESTS
+            $c -std=$s $CWARN -Isrc/core $LUAFLAGS -fsyntax-only $CORE $TESTS $LUA_CE
+            # the interpreter: standard C under its own warning set (no -Wconversion)
+            # shellcheck disable=SC2086
+            [ -z "$LUA_LIB" ] || $c -std=$s $LUA_STD $LWARN -Isrc/lua -fsyntax-only $LUA_LIB
             # shellcheck disable=SC2086
             $c -std=$s $CWARN -Isrc/core -Itests/capture -fsyntax-only $CAPTURE
             printf '%s ' "$c/$s"
@@ -115,7 +152,7 @@ strict() {
         mkdir -p build/host
         # shellcheck disable=SC2086
         gcc -std=c89 -O1 -g $FPFLAGS -fsanitize=undefined,address -fno-sanitize-recover=all \
-            -Isrc/core $CORE $TESTS -o build/host/cefi_test_san
+            -Isrc/core $LUAFLAGS $CORE $TESTS $LUA_CE $LUA_LIB -o build/host/cefi_test_san -lm
         st=0
         ./build/host/cefi_test_san > build/host/san.out 2>&1 || st=$?
         tail -2 build/host/san.out
@@ -181,23 +218,42 @@ firmware() {
     # access idioms, still with every warning an error.
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -I$PLAT -DCE_BOARD_RAM -c $CORE
+    # Lua scripting is part of every firmware (rusEFI's is): the runtime like the core, the
+    # interpreter with its own warning set; its heap is what the linker script leaves over
+    # (stm32f405vg.ld: two regions, as rusEFI's lua_heap.cpp), the script is page 3.
+    # shellcheck disable=SC2086
+    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN $LUA_STD -DCE_LUA -DCE_BOARD_RAM -Isrc/core -I$PLAT -Isrc/lua \
+        -c $(ls src/lua/ce_lua*.c)
+    LUA_LIB=$(ls src/lua/l*.c)
+    LUA_FWFLAGS="$LUA_STD -DCE_LUA -Isrc/lua"
+    lua_objs "${CROSS}gcc" "$FW/lua" "$ARMFLAGS -Os -g"
+    LFW_LIB=$(ls "$FW"/lua/*.o)
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
-        -Isrc/core -I"src/boards/$BOARD" -I$PLAT -c $PLAT/*.c
+        -Isrc/core -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS -c $PLAT/*.c
     mv ./*.o "$FW"/
     wbo_image
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/wbo_image.c" -o "$FW/wbo_image.o"
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
         -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
-        "$FW"/*.o -o "$FW/cefi.elf"
+        -Wl,--defsym=ce_lua_heap_min=55296 \
+        "$FW"/*.o $LFW_LIB -o "$FW/cefi.elf" -lm
+    # The firmware has a fixed heap and no operating system: nothing may reach newlib's malloc
+    # (an unbounded _sbrk heap that grows toward the stack) or its stdio, which float formatting
+    # through printf would pull in.
+    bad=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 ~ /^(malloc|_malloc_r|free|_free_r|realloc|_sbrk|_sbrk_r|_write|_read|_dtoa_r|_vfprintf_r|_svfprintf_r|_printf_float)$/ { print $3 }' | tr '\n' ' ')
+    if [ -n "$bad" ]; then
+        echo "build.sh: the firmware links the C library's heap or stdio: $bad" >&2
+        exit 1
+    fi
     # The merged firmware must still link: link this one once more with the measured RAM of every
     # unmerged branch as a stand-in (docs/TUNE_LAYOUT.md, "RAM", has the table: one row per branch,
     # sizes measured on the ARM build of that branch). It checks that, with everything merged, the
     # stack reserve and the margin still fit and the two Lua heap regions add up to the 55296 bytes
     # that an 8270-byte script needs (ce_lua_heap_min, stm32f405vg.ld). When a branch merges, its
-    # real objects replace its stand-in: delete that branch's line, and not before (the Lua merge
-    # too: LUA_FW does not drop any). The tune itself is real; sa_cfg_growth grows it to
+    # real objects replace its stand-in: delete that branch's line, and not before. Lua is merged:
+    # its runtime and heap regions are real in every link. The tune itself is real; sa_cfg_growth grows it to
     # CE_CFG_RAM_MAX, the most a tune may declare.
     mkdir -p "$FW/budget"
     cat > "$FW/budget/standin.c" <<'EOF'
@@ -208,7 +264,6 @@ firmware() {
 unsigned char sa_cfg_growth[CE_CFG_RAM_MAX - sizeof(ce_cfg)] __attribute__((section(".ccm"), aligned(4)));
 /* CCM, one per unmerged branch */
 unsigned char sa_diag_trig[5000] CCM;       /* diag: the instant-rpm buffer grows ce_trig (inside eng) */
-unsigned char sa_lua_ccm[4716] CCM;         /* lua: ce_lua_eng 7328 minus the settings now in the tune */
 /* SRAM, one per unmerged branch */
 unsigned char sa_diag[2500];                /* knockc 392, dtc 1000, misfire 408, burst 360, swknock 160, mil 176 */
 unsigned char sa_tslog[2684];               /* the log's state (the tooth log itself is the big buffer) */
@@ -228,7 +283,7 @@ unsigned char sa_conn[2064];
 unsigned char sa_och[2048];                 /* the output channels grown to rusEFI's 2252, and the tx buffer */
 unsigned char sa_caches[3000];              /* the libraries' derived caches */
 EOF
-    KEEP=sa_cfg_growth,sa_diag_trig,sa_lua_ccm,sa_diag,sa_tslog,sa_ignidle,sa_fuel2,sa_etb,sa_can,sa_candash
+    KEEP=sa_cfg_growth,sa_diag_trig,sa_diag,sa_tslog,sa_ignidle,sa_fuel2,sa_etb,sa_can,sa_candash
     KEEP=$KEEP,sa_chips,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_blt,sa_console,sa_conn,sa_och,sa_caches
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
@@ -238,7 +293,7 @@ EOF
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
         -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,--defsym=ce_lua_heap_min=55296 \
         -Wl,-Map="$FW/budget/budget.map" $U \
-        "$FW"/*.o "$FW/budget/standin.o" -o "$FW/budget/budget.elf" || {
+        "$FW"/*.o $LFW_LIB "$FW/budget/standin.o" -lm -o "$FW/budget/budget.elf" || {
         echo "build.sh: the merged firmware does not fit the RAM (docs/TUNE_LAYOUT.md, \"RAM\")" >&2
         exit 1
     }
@@ -301,10 +356,15 @@ armtest() {
     find_cross
     command -v qemu-system-arm >/dev/null 2>&1 || { echo "armtest: qemu-system-arm not found" >&2; exit 1; }
     mkdir -p build/armtest
+    LUAOBJ=
+    if [ "$LUA" = 1 ]; then
+        lua_objs "${CROSS}gcc" build/armtest/lua "$ARMFLAGS -O2 -g"
+        LUAOBJ=$(ls build/armtest/lua/*.o)
+    fi
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c89 $ARMFLAGS -O2 -g -Isrc/core -Itests \
+    ${CROSS}gcc -std=c89 $ARMFLAGS -O2 -g -Isrc/core -Itests $LUAFLAGS \
         -nostartfiles --specs=rdimon.specs -T src/plat/qemu/mps2.ld \
-        -DFUZZ_TUNES=20 src/plat/qemu/start.c $CORE $TESTS -o build/armtest/cefi_test.elf -lrdimon
+        -DFUZZ_TUNES=20 src/plat/qemu/start.c $CORE $TESTS $LUA_CE $LUAOBJ -o build/armtest/cefi_test.elf -lm -lrdimon
     qemu-system-arm -M mps2-an386 -nographic -monitor none -serial none \
         -semihosting-config enable=on,target=native \
         -kernel build/armtest/cefi_test.elf | tee build/armtest/test.out
@@ -413,5 +473,5 @@ case ${1:-fw} in
     tools)   tools ;;
     all)     host_test; tools_test; strict; all_boards; stim; stimboot; armtest ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,28p' "$0"; exit 1 ;;
+    *)       sed -n '2,31p' "$0"; exit 1 ;;
 esac

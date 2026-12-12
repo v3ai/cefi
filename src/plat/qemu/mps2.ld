@@ -14,7 +14,7 @@ SECTIONS
         KEEP(*(.init)) KEEP(*(.fini))
         . = ALIGN(4);
     } > ROM
-    .ARM.exidx : { *(.ARM.exidx*) } > ROM
+    .ARM.exidx : { __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; } > ROM   /* libm (Lua) pulls in the unwinder */
     _sidata = LOADADDR(.data);
     .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > ROM
     .bss (NOLOAD) : { _sbss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > RAM

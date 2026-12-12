@@ -265,6 +265,44 @@ void hw_timer_arm(void)
         TIM2_EGR = 1u << 1;
 }
 
+/* One-shot compare on TIM2 CC3 for the Lua time slice: hw_alarm(t) makes SysTick (priority
+   15, the callback of hw_systick_start) run when hw_us() reaches t, so a poll ends at its
+   limit and not at the next periodic SysTick (up to a tick late, ~10 ms on the HSI). The
+   TIM2 interrupt only clears its flag and pends SysTick, so Lua work never delays the
+   trigger or the output queue. */
+#define SCB_ICSR REG(0xE000ED04u)
+
+static uint32_t irq_save(void)
+{
+    uint32_t pm;
+
+    __asm__ volatile ("mrs %0, primask\n\tcpsid i" : "=r" (pm) :: "memory");
+    return pm;
+}
+
+static void irq_restore(uint32_t pm)
+{
+    __asm__ volatile ("msr primask, %0" :: "r" (pm) : "memory");
+}
+
+void hw_alarm(uint32_t at)
+{
+    /* TIM2_DIER is also read-modify-written by the priority-2 interrupts (hw_timer_arm sets
+       and clears CC1IE, pwm_apply CC2IE): this thread-mode update must not be interrupted
+       between its load and store, or a CC1IE set by a crank edge in between would be
+       written back as 0 and the output-queue compare lost. PRIMASK is saved and restored
+       (not a plain cpsie), so a caller that already has interrupts off stays safe. */
+    uint32_t pm = irq_save();
+
+    TIM2_DIER &= ~(1u << 3);
+    TIM2_CCR3 = at;
+    TIM2_SR = ~(1u << 3);
+    TIM2_DIER |= 1u << 3;                          /* CC3IE */
+    if (!ce_time_before(TIM2_CNT, at))             /* already due: fire now */
+        TIM2_EGR = 1u << 3;
+    irq_restore(pm);
+}
+
 void TIM2_IRQHandler(void);
 void TIM2_IRQHandler(void)
 {
@@ -274,6 +312,11 @@ void TIM2_IRQHandler(void)
     if (sr & (1u << 2)) {                          /* CC2: auxiliary PWM edges */
         TIM2_SR = ~(1u << 2);
         hw_pwm_irq();
+    }
+    if (sr & (1u << 3)) {                          /* CC3: the Lua slice alarm (one shot) */
+        TIM2_SR = ~(1u << 3);
+        TIM2_DIER &= ~(1u << 3);
+        SCB_ICSR = 1u << 26;                       /* PENDSTSET: ce_lua_timer_isr runs at priority 15 */
     }
     if (sr & (1u << 1)) {                          /* CC1: the engine output queue */
         TIM2_SR = ~(1u << 1);
@@ -523,4 +566,30 @@ void hw_mpu_guard(void)
     mpu[4] = (1u << 28) | (4u << 1) | 1u;           /* XN, AP 000 (no access), SIZE 4 = 32 B, enable */
     mpu[1] = 5u;                                    /* ENABLE | PRIVDEFENA */
     __asm__ volatile ("dsb\n\tisb" ::: "memory");
+}
+
+/* A 1 ms interrupt for the Lua time slice (ce_lua_timer_isr): SysTick at the lowest
+   priority, so it never delays the trigger or the output timers. Without the crystal the
+   core runs on the 16 MHz HSI and the tick is 10 times slower, which only makes the
+   slice check coarser; it is only the fallback of the CC3 alarm (hw_alarm). */
+#define SYST_CSR  REG(0xE000E010u)
+#define SYST_RVR  REG(0xE000E014u)
+#define SYST_CVR  REG(0xE000E018u)
+#define SCB_SHPR3 REG(0xE000ED20u)
+static void (*systick_cb)(void);
+
+void SysTick_Handler(void);
+void SysTick_Handler(void)
+{
+    if (systick_cb != NULL)
+        systick_cb();
+}
+
+void hw_systick_start(void (*cb)(void))
+{
+    systick_cb = cb;
+    SCB_SHPR3 |= 0xF0000000u;                      /* SysTick: priority 15 */
+    SYST_RVR = 168000u - 1u;
+    SYST_CVR = 0u;
+    SYST_CSR = 7u;                                 /* core clock, interrupt, enable */
 }
