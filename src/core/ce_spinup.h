@@ -31,6 +31,9 @@
  *     OnTriggerSynchronizationLost does not reset lastTdcTimer (only onTriggerError does).
  *     The effect is one more movePreSynchTimestamps at the next event 0 instead of the
  *     "had moved" test.
+ *   - after movePreSynchTimestamps cefi resets spin_index to 0 (the pre-sync stamps are
+ *     used once); rusEFI keeps spinningEventIndex, so a later !hadRpmRecently at index 0
+ *     would copy the old stamps again.
  *   - the first CE_IRPM_SPIN events before synchronization are recorded whether or not
  *     faster spin-up is on (rusEFI: only while SPINNING_UP), so the library's instant rpm
  *     is also right in the first cycle for readers that do not use the spin-up.

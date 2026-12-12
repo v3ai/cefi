@@ -125,6 +125,45 @@ static void range_per_cycle(void)
 
 /* ---------------------------------------------------------------- test_rotate_array.cpp */
 
+/* the in-place rotation against a reference one (out[(i + off) mod size] = in[i], with a
+   copy) for every size 1..70 and 560 (a full cycle) and every shift from -size-2 to
+   size+2 (0, 1, size-1, size and beyond), tole and ival, the rest of the array untouched */
+static void rotate_ref(void)
+{
+    static ce_irpm s;
+    static p_u32 want[CE_IRPM_EVENTS];
+    static float wantf[CE_IRPM_EVENTS];
+    int size, off, i, m, bad = 0;
+    p_u32 h = 0u;
+
+    for (m = 1; m <= 71; m++) {
+        size = m <= 70 ? m : CE_IRPM_EVENTS;
+        for (off = -size - 2; off <= size + 2; off++) {
+            int o = off % size;
+
+            if (o < 0)
+                o += size;
+            for (i = 0; i < CE_IRPM_EVENTS; i++) {
+                s.tole[i] = (p_u32)(1000 + i);
+                s.ival[i] = (float)(i + 1);
+                want[i] = s.tole[i];
+                wantf[i] = s.ival[i];
+            }
+            for (i = 0; i < size; i++) {
+                want[(i + o) % size] = s.tole[i];
+                wantf[(i + o) % size] = s.ival[i];
+            }
+            ce_irpm_offset_indices(&s, size, off);
+            for (i = 0; i < CE_IRPM_EVENTS; i++)
+                if (s.tole[i] != want[i] || ce_f2i(s.ival[i]) != ce_f2i(wantf[i]))
+                    bad++;
+            h = h * 31u + s.tole[size - 1] + s.tole[0];
+        }
+    }
+    EQ(bad, 0);
+    t_mix_u32(h);
+}
+
 static void rotate(void)
 {
     static ce_irpm s;
@@ -153,6 +192,7 @@ static void rotate(void)
     EQ(s.tole[0], 42);
     ce_irpm_offset_indices(&s, 0, 1);               /* empty: no crash */
     t_mix_u32(s.tole[0]);
+    rotate_ref();
 }
 
 /* ---------------------------------------------------------------- test_fasterEngineSpinningUp.cpp */
@@ -279,9 +319,21 @@ typedef struct esim {
     unsigned coils_run;          /* ... and after it */
     p_u32 up_on[4];              /* the first on time of each coil while spinning up (0 = none) */
     int up_edges;                /* edges played while spinning up */
+    p_u32 inj_on[4];             /* the open time of each injector's pulse in progress */
+    p_u32 inj_up[4][2];          /* the first two open times of each injector while spinning up */
+    int inj_up_n[4];
+    p_u32 inj_run[4][2];         /* ... and after it */
+    int inj_run_n[4];
+    int inj_bad_pw;              /* pulses while spinning up that are not crank_us + dead_us */
+    int inj_pw_n;                /* pulses checked */
+    int tach_up;                 /* tach pulses started while spinning up */
+    int spark_up;                /* sparks (coil off) while spinning up, one per pair */
+    unsigned spark_seen;         /* coil-on actions without a matching off yet */
 } esim;
 
 static esim X;
+static int eng_crank_rpm;              /* eng_run: the cranking rpm limit, 0 = the default */
+static int eng_tach;                   /* eng_run: tach output on */
 static int eng_no_cam;                 /* eng_run: the 60-2 on the crank (trig_rf_cam = 0) */
 
 static p_u16 adc_counts(p_s32 mv, p_s32 div)
@@ -308,6 +360,9 @@ static void eng_run(esim *s, int fast, int always, int edges)
 
     memset(s, 0, sizeof(*s));
     ce_cfg_defaults(&s->c);
+    s->c.tach_on = (p_u8)eng_tach;
+    if (eng_crank_rpm)
+        s->c.crank_rpm = (p_u16)eng_crank_rpm;
     s->c.trigger_type = CE_TRIG_RUSEFI;
     s->c.trig_rusefi = CE_TT_TOOTHED_WHEEL_60_2;
     s->c.trig_rf_cam = (p_u8)!eng_no_cam;
@@ -346,6 +401,31 @@ static void eng_run(esim *s, int fast, int always, int edges)
         eng_slow(s, te);
         while (ce_q_next(&s->e.q, &tq) && !ce_time_before(te, tq)) {
             ce_q_pop_due(&s->e.q, tq, &a);
+            if (CE_IS_INJ(a.out)) {
+                int ij = a.out;
+
+                if (a.on) {
+                    int *nn = ce_trigrf_spinning_up(&s->e.trig) ? &s->inj_up_n[ij] : &s->inj_run_n[ij];
+
+                    if (*nn < 2)
+                        (ce_trigrf_spinning_up(&s->e.trig) ? s->inj_up[ij] : s->inj_run[ij])[(*nn)++] = tq;
+                    s->inj_on[ij] = tq;
+                } else if (s->inj_on[ij] != 0u) {
+                    if (ce_trigrf_spinning_up(&s->e.trig) && s->inj_up_n[ij] >= 2) {
+                        /* not the very first squirt: it is scheduled at the first synchronized
+                           tooth, before the slow loop has seen a speed (cur.cranking is still
+                           0, the pulse is the running batch one) */
+                        s->inj_pw_n++;
+                        if (tq - s->inj_on[ij] != s->e.cur.crank_us + s->e.cur.dead_us)
+                            s->inj_bad_pw++;
+                    }
+                    s->inj_on[ij] = 0u;
+                }
+            }
+            if (a.out == CE_OUT_TACH && a.on && ce_trigrf_spinning_up(&s->e.trig))
+                s->tach_up++;
+            if (CE_IS_IGN(a.out) && !a.on && ce_trigrf_spinning_up(&s->e.trig))
+                s->spark_up++;
             if (a.on && CE_IS_IGN(a.out)) {
                 if (ce_trigrf_spinning_up(&s->e.trig)) {
                     s->coils_up |= 1u << (a.out - CE_OUT_IGN1);
@@ -403,6 +483,42 @@ static void engine_spin_up(void)
     CHECK(X.up_on[2] != 0u && X.up_on[1] == X.up_on[2]);
     EQ(X.coils_run, 15);
     NEAR((long)ce_trig_rpm(&X.e.trig), 300, 3);
+    /* injection while spinning up (testFasterEngineSpinningUp: simultaneous/batch injection
+       while spinning up, sequential once running): the cranking pulse is crank_us + dead_us,
+       the injectors fire in pairs (here 1+4 and 3+2, 100 ms = 180 degrees apart) once per
+       turn, and while cranking the pulse stays crank_us + dead_us after the spin-up too */
+    CHECK(X.inj_pw_n >= 4);
+    EQ(X.inj_bad_pw, 0);
+    EQ(X.inj_up_n[0], 2);
+    EQ(X.inj_up[0][1], X.inj_up[3][1]);
+    EQ(X.inj_up[1][1], X.inj_up[2][1]);
+    CHECK(X.inj_up[0][1] != X.inj_up[1][1]);
+    EQ(X.inj_run_n[0], 2);
+    NEAR((long)(X.inj_run[0][1] - X.inj_run[0][0]), 200000L, 3000);   /* batch: once per turn */
+    t_mix_u32(X.inj_up[0][1] - X.inj_up[1][1]);
+    t_mix_u32((p_u32)X.inj_pw_n);
+
+    /* running (cranking rpm below 300): the spin-up ends, injection turns sequential, one
+       injector per 180 degrees and each once per cycle */
+    eng_crank_rpm = 200;
+    eng_run(&X, 1, 0, 400);
+    eng_crank_rpm = 0;
+    CHECK(X.inj_run_n[0] == 2 && X.inj_run_n[1] == 2);
+    NEAR((long)(X.inj_run[0][1] - X.inj_run[0][0]), 400000L, 3000);   /* sequential: once per cycle */
+    NEAR((long)(X.inj_run[1][1] - X.inj_run[1][0]), 400000L, 3000);
+    NEAR((long)(X.inj_run[0][0] - X.inj_run[1][0]), 100000L, 3000);   /* firing order 1 3 4 2 */
+    NEAR((long)(X.inj_run[2][0] - X.inj_run[0][0]), 100000L, 3000);
+    NEAR((long)(X.inj_run[3][0] - X.inj_run[2][0]), 100000L, 3000);
+    t_mix_u32(X.inj_run[0][1] - X.inj_run[0][0]);
+
+    /* the tachometer: one pulse per spark (a two-wire pair is one spark) while spinning up */
+    eng_tach = 1;
+    eng_run(&X, 1, 0, 400);
+    eng_tach = 0;
+    CHECK(X.spark_up >= 4);
+    EQ(X.tach_up * 2, X.spark_up);
+    t_mix_u32((p_u32)X.tach_up);
+    eng_run(&X, 1, 0, 400);
     t_mix_u32((p_u32)off_first);
     t_mix_u32((p_u32)on_first);
     t_mix_u32((p_u32)X.up_edges);

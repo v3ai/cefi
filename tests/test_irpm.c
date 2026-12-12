@@ -9,7 +9,9 @@
  * 100 ticks per microsecond. rusEFI also asserts the engine's RPM (750) before the
  * instant RPM: that is its rpm calculator, which cefi does not have in this form, so it
  * is left out. The rest (pre-sync timestamps, rotation of the indices, the speed
- * floor, a 60-2 through the whole decoder) are cefi's own checks of the same code. */
+ * floor, a 60-2 through the whole decoder) are cefi's own checks of the same code.
+ *
+ * (C) rusEFI contributors, GPL v3. */
 #include <string.h>
 #include "t.h"
 #include "ce_irpm.h"

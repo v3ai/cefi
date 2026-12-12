@@ -62,25 +62,31 @@ void ce_irpm_move_presync(ce_irpm *r, int length)
         memcpy(r->tole + dst, r->spin + src, (size_t)n * sizeof(r->tole[0]));
 }
 
-/* rusEFI: rotateArray: element i moves to (i + offset) mod size */
-static void rotate_u32(p_u32 *a, int size, int off)
+/* rusEFI: rotateArray (firmware/util/arrays_util.h): element i moves to (i + offset) mod
+   size, in place with three reversals (no buffer: this runs in the trigger interrupt).
+   Deviation: the offset is normalised by the caller below. */
+static void rev_u32(p_u32 *a, int n)
 {
-    p_u32 tmp[CE_IRPM_EVENTS];
-    int i;
+    int i = 0, j = n - 1;
+    p_u32 t;
 
-    for (i = 0; i < size; i++)
-        tmp[(i + off) % size] = a[i];
-    memcpy(a, tmp, (size_t)size * sizeof(a[0]));
+    while (i < j) {
+        t = a[i];
+        a[i++] = a[j];
+        a[j--] = t;
+    }
 }
 
-static void rotate_f(float *a, int size, int off)
+static void rev_f(float *a, int n)
 {
-    float tmp[CE_IRPM_EVENTS];
-    int i;
+    int i = 0, j = n - 1;
+    float t;
 
-    for (i = 0; i < size; i++)
-        tmp[(i + off) % size] = a[i];
-    memcpy(a, tmp, (size_t)size * sizeof(a[0]));
+    while (i < j) {
+        t = a[i];
+        a[i++] = a[j];
+        a[j--] = t;
+    }
 }
 
 void ce_irpm_offset_indices(ce_irpm *r, int total, int offset)
@@ -90,8 +96,14 @@ void ce_irpm_offset_indices(ce_irpm *r, int total, int offset)
     offset %= total;
     if (offset < 0)
         offset += total;
-    rotate_u32(r->tole, total, offset);
-    rotate_f(r->ival, total, offset);
+    if (offset == 0)
+        return;
+    rev_u32(r->tole, total - offset);
+    rev_u32(r->tole + (total - offset), offset);
+    rev_u32(r->tole, total);
+    rev_f(r->ival, total - offset);
+    rev_f(r->ival + (total - offset), offset);
+    rev_f(r->ival, total);
 }
 
 float ce_irpm_update(ce_irpm *r, const ce_tw *s, const ce_tw_angles *d, float engine_cycle,

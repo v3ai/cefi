@@ -47,9 +47,10 @@
  *   - any loss of sync also forgets the engine phase (rusEFI: on a decoding error and
  *     on a stop); the cam gives it again at its next sync tooth;
  *   - ce_tcam's rpm (for the cam position and maxCamPhaseResolveRpm) is 60e6 / rev_us,
- *     set at each cam edge; rusEFI's cycle-rpm correction after a phase shift
- *     (onEnginePhaseResync, index_offset) has nothing to correct in cefi: rev_us comes
- *     from the travel between events, which a shift of the turn count does not change;
+ *     set at each cam edge; index_offset (onEnginePhaseResync) rotates ce_irpm's
+ *     arrays (offsetIndices). Only rusEFI's cycle-rpm correction after a phase shift
+ *     (consumeCyclePeriodDisturbed) has no counterpart: rev_us comes from the travel
+ *     between events, which a shift of the turn count does not change;
  *   - a crank-speed shape on an odd cylinder count waits for the cam phase (rusEFI
  *     fires wasted spark on the guessed turn; cefi cannot run it on 360 degree sync);
  *   - the next position is the next reported event (index + 1, + 2 with
