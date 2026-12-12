@@ -84,6 +84,7 @@ int main(void)
     test_rfuel();
     test_prot();
     test_fuel2();
+    test_accel();
     test_log();
     test_tslog();
     test_wbf();

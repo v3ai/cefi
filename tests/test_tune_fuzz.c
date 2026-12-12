@@ -642,6 +642,53 @@ static p_u32 fz_f2_run(const ce_cfg *c, p_u32 seed)
     return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
 }
 
+/* the TPS accel detector, the predictive MAP and the cranking fuel (transient) on the tune: the views of a random tune at corner
+   inputs */
+static ce_accel fz_accel;
+static ce_pmap fz_pmap;
+
+static p_u32 fz_accel_run(const ce_cfg *c, p_u32 seed)
+{
+    ce_accel_cfg ac;
+    ce_crank_cfg kc;
+    ce_accel_in ai;
+    ce_crank_out ko;
+    float acc_f = 0.0f;
+    p_u32 acc = 0u, now = 1000u;
+    int i;
+
+    ce_accel_view(&ac, &kc, c);
+    ce_accel_init(&fz_accel);
+    ce_pmap_init(&fz_pmap);
+    (void)ce_accel_configure(&fz_accel, &ac);
+    memset(&ai, 0, sizeof(ai));
+    ai.running = 1;
+    for (i = 0; i < 60; i++) {
+        p_u32 r = fz_next(&seed);
+        float tps = (float)((r >> 3) & 127u);
+
+        now += 50000u;
+        ai.now_us = now;
+        ai.rpm = (float)((r >> 8) & 8191u);
+        ai.flex_sensor = (p_bool)(r & 1u);
+        ai.eth_ok = (p_bool)((r >> 1) & 1u);
+        ai.ethanol = (float)((r >> 10) & 127u);
+        ai.clt_ok = (p_bool)((r >> 2) & 1u);
+        ai.clt = (float)((r >> 12) & 255u) - 40.0f;
+        ce_accel_on_new_value(&fz_accel, &ac, tps);
+        acc_f += ce_accel_tps_enrichment(&fz_accel, &ac, &ai);
+        if ((i & 3) == 0)
+            ce_accel_on_engine_cycle(&fz_accel, &ac);
+        acc_f += ce_accel_lua_enrichment(&fz_accel, &ac, &ai);
+        acc_f += ce_flex_transient_mult(&ac.flex, ac.flex_ae_mult, ai.flex_sensor, ai.clt_ok, ai.clt, ai.eth_ok, ai.ethanol);
+        acc_f += ce_pmap_get_map(&fz_pmap, &fz_accel, &ac, now, ai.rpm, tps, (p_bool)((r >> 20) & 1u), 40.0f + tps, 50.0f, 1);
+        acc_f += ce_crank_fuel3(&kc, &ko, 10.0f, (p_u32)i, ai.clt_ok, ai.clt, ai.flex_sensor, ai.eth_ok, ai.ethanol, 1, tps);
+    }
+    memset(&fz_fo, 0, sizeof(fz_fo));
+    ce_fuelout_publish_accel(&fz_fo, &fz_accel, &fz_pmap);
+    return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
+}
+
 /* one simulated engine speed per tune: stopped, cranking, idle, running, high */
 static const p_u32 fz_rev[] = { 0u, 400000u, 120000u, 40000u, 15000u, 6000u, 4000u };
 #define FZ_NREV ((int)(sizeof(fz_rev) / sizeof(fz_rev[0])))
@@ -742,7 +789,7 @@ void test_tune_fuzz(void)
             sum += tr;
         }
         {
-            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed);
+            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed);
 
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(dr);

@@ -15,6 +15,7 @@
 #include "ce_stft.h"
 #include "ce_roll.h"
 #include "ce_inj.h"
+#include "ce_accel.h"
 
 P_BEGIN_DECLS
 
@@ -82,7 +83,8 @@ typedef struct ce_fuelout {
     /* tps accel and predictive MAP (transient) */
     float ae_extra_fuel, ae_delta_tps, ae_from, ae_to, ae_value_from_table;
     unsigned ae_flags;
-    float ae_accumulated, ae_max_per_cycle, ae_flex_mult;
+    float ae_accumulated, ae_max_per_cycle, ae_flex_mult, ae_lua_fuel, ae_fractional_fuel;
+    int   ae_cycle_cnt;
     float map_effective, map_fallback;
     int   map_prediction_active;
     unsigned pred_timer_resets;
@@ -96,6 +98,9 @@ void ce_fuelout_publish_prot(ce_fuelout *o, const ce_limp *limp, const ce_launch
 void ce_fuelout_publish_fuel2(ce_fuelout *o, const ce_stft *stft, const ce_lmon *lmon, const ce_roll *roll,
                               const ce_ltft *ltft, const ce_stage *stage, const ce_injev *ev, float stage2_ms,
                               float stage2_duty);
+
+/* the TPS accel detector and the predictive MAP (transient) */
+void ce_fuelout_publish_accel(ce_fuelout *o, const ce_accel *a, const ce_pmap *p);
 
 P_END_DECLS
 

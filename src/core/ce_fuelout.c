@@ -100,3 +100,33 @@ void ce_fuelout_publish_fuel2(ce_fuelout *o, const ce_stft *stft, const ce_lmon 
     if (ev != 0)
         o->injection_offset = ev->cyl_angle;
 }
+
+void ce_fuelout_publish_accel(ce_fuelout *o, const ce_accel *a, const ce_pmap *p)
+{
+    if (a != 0) {
+        o->ae_flags = FL(a->is_above_accel_threshold, 1u) | FL(a->is_below_decel_threshold, 2u) |
+                      FL(a->is_time_to_reset_accumulator, 4u) | FL(a->is_fractional_enrichment, 8u) |
+                      FL(a->below_epsilon, 16u) | FL(a->too_short, 32u);
+        o->ae_from = a->tps_from;
+        o->ae_to = a->tps_to;
+        o->ae_delta_tps = a->delta_tps;
+        o->ae_extra_fuel = a->extra_fuel;
+        o->ae_value_from_table = a->value_from_table;
+        o->ae_accumulated = a->accumulated_value;
+        o->ae_max_per_cycle = a->max_extra_per_cycle;
+        o->ae_flex_mult = a->flex_ae_multiplier;
+        o->ae_cycle_cnt = a->cycle_cnt;
+        o->ae_lua_fuel = a->lua_accel_fuel;
+        o->ae_fractional_fuel = a->fractional_inj_fuel;
+    }
+    if (p != 0) {
+        o->map_prediction_active = p->is_active ? 1 : 0;
+        if (p->is_active)
+            o->ae_flags |= 64u;
+        if (p->event_over != 0u)
+            o->ae_flags |= 128u;
+        o->map_effective = p->effective_map;
+        o->map_fallback = p->fallback_map;
+        o->pred_timer_resets = p->timer_reset_cnt;
+    }
+}

@@ -662,6 +662,26 @@
       yBins = lambdaMaxDeviationLoadBins, load
       zBins = lambdaMaxDeviationTable
       gridHeight = 1.0
+   table = tpsTpsAccelTbl, tpsTpsAccelMap, "TPS-TPS acceleration enrichment", 1
+      xBins = tpsTpsAccelFromRpmBins, tps
+      yBins = tpsTpsAccelToRpmBins, tps
+      zBins = tpsTpsAccelTable
+      gridHeight = 1.0
+   table = flexAeMultTbl, flexAeMultMap, "Flex fuel acceleration enrichment multiplier", 1
+      xBins = flexTransientCltBins, clt
+      yBins = flexTransientEthanolBins, tps
+      zBins = flexAeMult
+      gridHeight = 1.0
+   table = crankingCycleBaseFuelTbl, crankingCycleBaseFuelMap, "Cranking fuel by cycle (mg)", 1
+      xBins = crankingCycleBins, tps
+      yBins = crankingCycleFuelCltBins, clt
+      zBins = crankingCycleBaseFuel
+      gridHeight = 1.0
+   table = crankingFuelFlexTbl, crankingFuelFlexMap, "Cranking fuel flex multiplier", 1
+      xBins = crankingCycleBins, tps
+      yBins = crankingFuelFlexBins, tps
+      zBins = crankingFuelFlexTable
+      gridHeight = 1.0
 [CurveEditor]
    curve = wueCurve, "Warm-up enrichment"
       columnLabel = "Coolant", "Fuel"
@@ -990,6 +1010,30 @@
       yAxis = 0, 1500, 5
       xBins = maximumOilPressureBins, rpm
       yBins = maximumOilPressureValues
+   curve = tpsTspCorrCurve, "Acceleration enrichment: rpm correction"
+      columnLabel = "RPM", "Multiplier"
+      xAxis = 0, 12500, 9
+      yAxis = 0, 5, 5
+      xBins = tpsTspCorrValuesBins, rpm
+      yBins = tpsTspCorrValues
+   curve = predictiveMapBlendCurve, "Predictive MAP: blend duration"
+      columnLabel = "RPM", "Seconds"
+      xAxis = 0, 12500, 9
+      yAxis = 0, 5, 5
+      xBins = predictiveMapBlendDurationBins, rpm
+      yBins = predictiveMapBlendDurationValues
+   curve = crankingFuelCoefCurve, "Cranking fuel vs coolant"
+      columnLabel = "Coolant", "Ratio"
+      xAxis = -40, 120, 9
+      yAxis = 0, 5, 5
+      xBins = crankingFuelBins, clt
+      yBins = crankingFuelCoef
+   curve = crankingTpsCoefCurve, "Cranking fuel vs TPS (rusEFI)"
+      columnLabel = "TPS", "Ratio"
+      xAxis = 0, 100, 9
+      yAxis = 0, 5, 5
+      xBins = crankingTpsBins, tps
+      yBins = crankingTpsCoef
 [Menu]
    menuDialog = main
    menu = "&Settings"
@@ -1013,6 +1057,8 @@
       subMenu = aseCurve,     "After-start enrichment"
       subMenu = aeCurve,      "Acceleration enrichment"
       subMenu = transientFuel, "Transient fueling"
+      subMenu = tpsAccelDialog, "TPS acceleration enrichment (rusEFI)"
+      subMenu = crankingFuelDialog, "Cranking fuel (rusEFI cycle tables)"
       subMenu = wueAfrOffsetCurve, "AFR target vs coolant (warm-up analyze)"
       subMenu = crankCurve,   "Cranking pulse width"
       subMenu = primeCurve,   "Priming pulse"
@@ -1459,6 +1505,28 @@
       field = "Timing retard", rollingLaunchTimingRetard, { rollingLaunchEnabled }
       field = "Fuel added", rollingLaunchFuelAdderPercent, { rollingLaunchEnabled }
       field = "Ramp-out time", rollingLaunchRampOutTime, { rollingLaunchEnabled }
+   ; rusEFI's TPS acceleration enrichment, predictive MAP, flex transient and cranking fuel (transient). The library reads
+   ; these settings from the tune; the engine's own enrichment (the transient fueling dialog) still runs
+   dialog = tpsAccelDialog, "TPS acceleration enrichment"
+      field = "Mode", accelEnrichmentMode
+      field = "Look-back time (0: off)", tpsAccelLookback
+      field = "Enrichment threshold", tpsAccelEnrichmentThreshold
+      field = "Enleanment threshold", tpsDecelEnleanmentThreshold
+      field = "Enleanment multiplier", tpsDecelEnleanmentMultiplier
+      field = "Fraction period", tpsAccelFractionPeriod
+      field = "Fraction divisor", tpsAccelFractionDivisor
+      field = "Flex fuel compensation", flexFuelTransientComp
+      panel = tpsTpsAccelTbl, South
+      panel = tpsTspCorrCurve, South
+      panel = predictiveMapBlendCurve, South
+      panel = flexAeMultTbl, South, { flexFuelTransientComp }
+   dialog = crankingFuelDialog, "Cranking fuel"
+      field = "Use the running fuel math", useRunningMathForCranking
+      field = "Flex fuel correction", flexCranking
+      panel = crankingFuelCoefCurve, South
+      panel = crankingTpsCoefCurve, South
+      panel = crankingCycleBaseFuelTbl, South, { !useRunningMathForCranking }
+      panel = crankingFuelFlexTbl, South, { flexCranking }
    ; the SD card manager and the log options (sdcard, tslog): the card starts at boot with isSdCardEnabled; the log
    ; modes are rusEFI's SDLoggerMode. The manager is a library (the firmware still logs through ce_log and ce_fat)
    dialog = sdCardOptions, "SD card and logging"
