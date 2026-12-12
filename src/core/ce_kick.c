@@ -28,12 +28,26 @@ p_bool ce_kick_suppress_spark(const ce_kick_cfg *c, p_u32 rpm)
     return c->enabled && rpm < c->max_rpm;
 }
 
+/* rusEFI's scheduling_s::isScheduled: the release counts as pending only while it is
+ * really still in the queue (not when the timer already popped it, nor when its time has
+ * merely passed with the timer late). */
+static p_bool kick_release_queued(ce_kick *k, const ce_queue *q)
+{
+    int i;
+
+    if (!k->pending)
+        return P_FALSE;
+    for (i = 0; i < q->n; i++) {
+        if (q->a[i].out == (unsigned char)CE_OUT_IGN(0) && q->a[i].on == 0u && q->a[i].t == k->fire_t)
+            return P_TRUE;
+    }
+    k->pending = P_FALSE;
+    return P_FALSE;
+}
+
 unsigned ce_kick_edge(ce_kick *k, ce_queue *q, int level, p_u32 rpm, p_bool ign_enabled,
                       p_bool spark_allowed, p_u32 dwell_us, p_u32 now)
 {
-    /* strictly after: at now == fire_t the release may still be in the queue */
-    if (k->pending && ce_time_before(k->fire_t, now))
-        k->pending = P_FALSE;             /* the release time has passed */
     if (!k->cfg.enabled || !ign_enabled)
         return 0u;
     if (!level)
@@ -45,7 +59,7 @@ unsigned ce_kick_edge(ce_kick *k, ce_queue *q, int level, p_u32 rpm, p_bool ign_
     if (dwell_us == 0u)
         return 0u;                        /* refuse to charge a coil with no release time */
     /* if the previous release is still pending the scheduler ignores this reschedule */
-    if (!k->pending) {
+    if (!kick_release_queued(k, q)) {
         /* both releases must fit, else the coils would stay charged: do nothing */
         if (q->n + 2 > CE_QLEN)
             return 0u;

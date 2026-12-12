@@ -4,10 +4,10 @@
  * branch of TriggerCentral::handleShaftSignal) at 4185dc5, (C) rusEFI contributors,
  * GPL v3.
  *
- * Instead of trusting single edges, the filter tracks the time the primary signal spends
- * in each level ('accumulated period') and passes an edge only when the level lasted at
- * least 2/3 of the previous normal period of the same level (5/4 is the limit for a
- * period to be remembered as normal). Where the shape expects its sync gap the previous
+ * Instead of trusting single edges, the filter accumulates the period between consecutive
+ * edges of the same direction (rise to rise, fall to fall) and passes an edge only when
+ * that period is at least 2/3 of the previous normal period of the opposite direction
+ * (5/4 is the limit for a period to be remembered as normal). Where the shape expects its sync gap the previous
  * period is stretched by the shape's syncRatioAvg. Both edges of the primary input must
  * reach the filter (rusEFI: useOnlyRisingEdges shapes are filtered only after it).
  *

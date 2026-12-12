@@ -14,6 +14,7 @@
 #include "ce_tt.h"
 #include "ce_tws_init.h"
 #include "ce_kick.h"
+#include "ce_prime.h"
 #include "ce_fmath.h"
 #include "ce_tdec.h"
 
@@ -391,6 +392,7 @@ static void test_kickstart(void)
 {
     kk *x = &KK;
     ce_kick_cfg c;
+    int i;
 
     /* chargesAndFiresBothCoilsOffTriggerMark (ignitionDwellForCrankingMs = 3) */
     kk_start(x, P_TRUE);
@@ -481,6 +483,35 @@ static void test_kickstart(void)
     x->now += 3000u;                  /* not popped yet */
     kk_rise(x, 0u, P_TRUE, P_TRUE, 3000u);
     EQ(x->q.n, 2);
+
+    /* teeth every 1500 us, dwell 3000 us, the timer pops before the edge at the same
+       time (moveTimeForwardAndInvokeEvents order): an edge exactly at the release time
+       finds the release gone and queues a new pair, so the coils always go low one dwell
+       after a charge; rusEFI's scheduler has run by then and accepts the new fire */
+    kk_start(x, P_TRUE);
+    for (i = 0; i < 8; i++) {
+        kk_move(x, 0u);
+        kk_rise(x, 500u, P_TRUE, P_TRUE, 3000u);
+        EQ(x->coil[0], 1);
+        CHECK(x->q.n >= 2);
+        kk_move(x, 1500u);
+    }
+    kk_move(x, 3000u);
+    EQ(x->coil[0], 0);
+    EQ(x->coil[1], 0);
+    EQ(x->q.n, 0);
+
+    /* the opposite race: the edge is after fire_t but the timer has not run yet: the
+       release is still queued (rusEFI isScheduled), so the mark only re-charges and the
+       queued release (due now) ends it, with no second one queued */
+    kk_start(x, P_TRUE);
+    kk_rise(x, 500u, P_TRUE, P_TRUE, 3000u);
+    x->now += 3200u;
+    kk_rise(x, 500u, P_TRUE, P_TRUE, 3000u);
+    EQ(x->q.n, 2);
+    kk_move(x, 0u);
+    EQ(x->coil[0], 0);
+    EQ(x->q.n, 0);
 }
 
 /* ------------------------------------------------ trigger/test_override_gaps.cpp */
@@ -616,7 +647,9 @@ static void test_spinup(void)
     /* rusEFI scheduler.dwellIssue796: TT_HALF_MOON, rise and fall 600 ms apart, four
        pairs: oneDegreeUs * 180 == 300000 +-1; in
        cefi terms rev_us (one revolution) = 600000, identical to rusEFI's 300000 * 2;
-       rpm 100 exactly. */
+       rpm 100 exactly. Not translated: rusEFI's final ASSERT_EQ(CRANKING, getState()),
+       because this test drives only ce_trig; cefi's cranking state (rpm below crank_rpm)
+       is computed by ce_engine_slow, not by the decoder. */
     ce_trig_init(&ST, CE_TRIG_RUSEFI, 0, 0, 0, 0);
     CHECK(ce_trig_rusefi(&ST, CE_TT_HALF_MOON, 1, 0, 0) == 0);
     for (i = 0; i < 4; i++) {
@@ -974,8 +1007,125 @@ static void test_kick_full(void)
     CHECK(!x.k.pending);
 }
 
+/* ------------------------------------------------ ignition_injection/test_startOfCrankingPrimingPulse.cpp */
+
+typedef struct pr {
+    ce_cfg c;
+    ce_engine e;
+    p_u16 adc[CE_NAN];
+    p_u32 ms;
+    int published;
+} pr;
+
+static pr PR;
+
+/* configurePrimeForGateReproduction: prime 10 (here 10 ms) at every coolant point, CLT
+   20 C (here 80 C from the rig: every point is the same), throttle closed */
+static void pr_start(pr *x)
+{
+    int i;
+
+    memset(x, 0, sizeof(*x));
+    ce_cfg_defaults(&x->c);
+    for (i = 0; i < 8; i++)
+        x->c.prime[i] = 10000;
+    ce_engine_init(&x->e, &x->c);
+    x->adc[CE_AN_VBAT] = vcounts(14000, 5853);
+    x->adc[CE_AN_VIGN] = vcounts(14000, 5853);
+    x->adc[CE_AN_MAP] = vcounts(457, 1560);
+    x->adc[CE_AN_CLT] = vcounts(523, 1560);
+    x->adc[CE_AN_IAT] = vcounts(2198, 1560);
+    x->adc[CE_AN_TPS] = vcounts(500, 1560);
+}
+
+/* eth.moveTimeForwardAndInvokeEventsUs in 10 ms steps; rpm fakes a running engine */
+static void pr_run(pr *x, p_u32 rpm, p_u32 ms)
+{
+    p_u32 end = x->ms + ms;
+
+    while (ce_time_before(x->ms, end)) {
+        x->e.trig.rev_us = rpm ? ce_udiv_round((p_u64)60000000UL, (p_u64)rpm) : 0u;
+        x->e.trig.sync = rpm ? CE_SYNC_FULL : CE_SYNC_NONE;
+        if (rpm)
+            x->e.trig.teeth++;
+        ce_engine_slow(&x->e, x->ms, x->ms * 1000u + 7u, x->adc);
+        if (x->e.bench.pending)
+            x->published++;                 /* the prime pulse is handed to the interrupt side */
+        (void)ce_engine_publish(&x->e, x->ms * 1000u + 7u);
+        x->e.q.n = 0;
+        x->ms += 10u;
+    }
+}
+
+static void test_priming(void)
+{
+    pr *x = &PR;
+    ce_prime_cfg pc;
+    p_s16 bins[8], vals[8];
+    int i;
+
+    /* priming.startScheduling / delay: primingDelay 0.5 s + 100 ms after key-on */
+    ce_prime_defaults(&pc);
+    EQ((int)ce_prime_delay_ms(&pc), 600);
+    pr_start(x);
+    pr_run(x, 0u, 590u);
+    EQ(x->published, 0);
+    EQ(x->e.primed, 0);
+    pr_run(x, 0u, 30u);
+    EQ(x->published, 1);                    /* the prime is scheduled and fired once */
+    pr_run(x, 0u, 2000u);
+    EQ(x->published, 1);
+
+    /* priming.duration: primeBins i * 10 C, the point at 50 C is 75; with a coolant reading
+       it is the curve value, without one no prime (rusEFI: 75 mg through the injector
+       model, here the pulse width stored in the curve) */
+    for (i = 0; i < 8; i++) {
+        bins[i] = (p_s16)(i * 100);
+        vals[i] = 0;
+    }
+    vals[5] = 7500;
+    EQ((int)ce_prime_duration(P_TRUE, 500, bins, vals, 8), 7500);
+    EQ((int)ce_prime_duration(P_FALSE, 500, bins, vals, 8), 0);
+    t_mix_u32(ce_prime_duration(P_TRUE, 500, bins, vals, 8));
+
+    /* no coolant reading through the engine: no prime and the one-shot is used up */
+    pr_start(x);
+    x->adc[CE_AN_CLT] = 0;
+    pr_run(x, 0u, 1000u);
+    CHECK(x->e.status & CE_ST_CLT_FAIL);
+    EQ(x->published, 0);
+
+    /* PrimeRespectsDisabledInjection: the gate */
+    CHECK(ce_prime_skip(P_FALSE, P_FALSE, P_FALSE, P_TRUE));
+    CHECK(ce_prime_skip(P_FALSE, P_FALSE, P_TRUE, P_FALSE));
+    CHECK(!ce_prime_skip(P_FALSE, P_FALSE, P_TRUE, P_TRUE));
+
+    /* DelayedPrimeSkipsAfterEngineStarts: running at 100 ms, no pulse at 600 ms */
+    pr_start(x);
+    pr_run(x, 0u, 100u);
+    pr_run(x, 1000u, 600u);
+    EQ(x->published, 0);
+    pr_run(x, 1000u, 500u);
+    EQ(x->published, 0);
+
+    /* DelayedPrimeRespectsFloodClear: throttle wide open before the delay is over */
+    pr_start(x);
+    pr_run(x, 0u, 100u);
+    x->adc[CE_AN_TPS] = vcounts(4500, 1560);
+    pr_run(x, 0u, 600u);
+    CHECK(x->e.tps10 >= (p_s32)x->c.flood_tps);
+    EQ(x->published, 0);
+
+    /* AllowedPrimeStillInjects: the prime fires once after the delay */
+    pr_start(x);
+    pr_run(x, 0u, 700u);
+    EQ(x->published, 1);
+    t_mix_u32((p_u32)x->published);
+}
+
 void test_engtest(void)
 {
+    test_priming();
     test_optispark();
     test_spinup();
     test_override_gaps();

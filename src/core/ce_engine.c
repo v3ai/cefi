@@ -45,6 +45,7 @@ void ce_engine_init(ce_engine *e, const ce_cfg *cfg)
     e->baro10 = 1013;
     e->bench.out = -1;
     e->key_on = 1;
+    ce_prime_defaults(&e->prime_cfg);
     ce_fx_init(&e->fx);
     /* inputs start at their idle (inactive) levels until the platform reads them */
     e->din = (cfg->ac_sw_pol ? CE_DIN_AC : 0u) | (cfg->clutch_pol ? CE_DIN_CLUTCH : 0u) |

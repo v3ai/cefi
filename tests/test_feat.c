@@ -331,8 +331,8 @@ static void test_bench(void)
 
     rig_init(r);
     rig_start(r);
-    rig_run(r, 0u, 400u);
-    EQ(r->published, 1);                           /* the key-on priming pulse */
+    rig_run(r, 0u, 700u);
+    EQ(r->published, 1);                           /* the key-on priming pulse, rusEFI delay 0.5 s + 100 ms */
     CHECK(r->e.primed);
     CHECK(ce_engine_bench(&r->e, CE_OUT_INJ2, 3, 5u, 100u));
     CHECK(!ce_engine_bench(&r->e, 99, 1, 5u, 100u));

@@ -22,6 +22,7 @@
 #include "ce_sched.h"
 #include "ce_ctl.h"
 #include "ce_fuel.h"
+#include "ce_prime.h"
 
 P_BEGIN_DECLS
 
@@ -282,6 +283,9 @@ typedef struct ce_engine {
     ce_bench bench;
     p_u32 bench_aux_until;     /* ms: aux bench pulse end */
     int primed;
+    ce_prime_cfg prime_cfg;    /* rusEFI primingDelay (defaults; no tune field yet) */
+    int prime_armed;           /* key-on seen, prime_t0 valid */
+    p_u32 prime_t0;            /* ms of the key-on the delay counts from */
     unsigned char log_status, bench_status;
 
     /* interrupt-side state */

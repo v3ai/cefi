@@ -80,7 +80,8 @@ int ce_trig_rusefi(ce_trig *t, int type, int on_cam, int total, int skipped);
 
 /* Trigger gap override (rusEFI applyTriggerGapOverride; troubleshooting a new shape in the
    field). Settings: overrideTriggerGaps (bit, default off), gapTrackingLengthOverride
-   (U08, default 0), triggerGapOverrideFrom / To (float[CE_TW_GAPS], default 0); none is
+   (int8_t, range 1..18, default 0), triggerGapOverrideFrom / To (float[18], ratio 0..20,
+   3 decimals, default 0); none is
    in the tune yet. ce_trig_rusefi_gaps is ce_trig_rusefi with the override applied to the
    shape before its sync point is searched; ce_trigrf_check does not know the override. */
 typedef struct ce_trigrf_gaps {
