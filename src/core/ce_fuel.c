@@ -201,16 +201,19 @@ float ce_fx_tcharge(const ce_cfg *c, int clt_ok, float clt, int iat_ok, float ia
     return t;
 }
 
+static p_s32 fx_cyc(const ce_engine *e);
+
 /* the engine's air flow from the air per cylinder, as getTChargeCoefficient:
    airMassForEngine * 3600 / getEngineCycleDuration(rpm), kg/h */
-static float airflow_kgh(p_u32 air_ug, int ncyl, p_u32 rpm)
+static float airflow_kgh(p_u32 air_ug, int ncyl, p_u32 rpm, p_s32 cyc)
 {
     float g, cycle_ms;
 
     if (rpm == 0u)
         return 0.0f;
     g = (float)air_ug / 1000000.0f * (float)ncyl;
-    cycle_ms = 360.0f * (1000.0f * 60.0f / 360.0f / (float)rpm) * 2.0f;
+    /* getEngineCycleDuration: one turn on a two-stroke, two on a four-stroke */
+    cycle_ms = 360.0f * (1000.0f * 60.0f / 360.0f / (float)rpm) * (cyc == CE_CYCLE ? 2.0f : 1.0f);
     return g * 3600.0f / cycle_ms;
 }
 
@@ -234,7 +237,7 @@ void ce_fx_tcharge_update(ce_engine *e, p_u32 dt_ms)
     first_clt = !f->tchg_clt_seen && clt_ok;
     first_iat = !f->tchg_iat_seen && iat_ok;
     t = ce_fx_tcharge(c, clt_ok, (float)e->clt10 / 10.0f, iat_ok, (float)e->iat10 / 10.0f, (float)e->rpm,
-                      (float)e->tps10 / 10.0f, airflow_kgh(e->air_ug, c->cylinders ? c->cylinders : 4, e->rpm),
+                      (float)e->tps10 / 10.0f, airflow_kgh(e->air_ug, c->cylinders ? c->cylinders : 4, e->rpm, fx_cyc(e)),
                       &f->tchg_coef);
     if (!ce_fisnan(t)) {
         /* the first value, and each sensor's first valid reading, bypass the limiter */
@@ -490,9 +493,9 @@ p_s32 ce_fx_wall(ce_engine *e, p_s32 fuel_us)
     float fl = flow_gs(c), desired, cmd;
 
     /* WallFuelController::onFastCallback */
-    /* two-stroke: the engine cycle is one turn, so the wall wetting time constant is
-       against 60 / rpm (rusEFI getEngineCycleDuration): the same formula at twice the rpm */
-    f->ww_on = ce_fx_wall_params(c, e->next.cranking, (float)e->rpm * (float)(CE_CYCLE / fx_cyc(e)), !(e->status & CE_ST_CLT_FAIL),
+    /* rusEFI wall_fuel.cpp hardcodes -120 / (rpm * tau) and the rpm < 100 gate for every
+       operation mode, two-stroke included: kept, the real rpm is passed unchanged */
+    f->ww_on = ce_fx_wall_params(c, e->next.cranking, (float)e->rpm, !(e->status & CE_ST_CLT_FAIL),
                                  (float)e->clt10 / 10.0f, !(e->status & CE_ST_MAP_FAIL),
                                  (float)e->map10 / 10.0f, &f->ww_alpha, &f->ww_beta);
     desired = (float)fuel_us * fl / 1000000.0f;          /* us at the reference flow -> g */

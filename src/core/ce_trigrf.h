@@ -56,10 +56,13 @@
  *   - two-stroke (ce_tsk_cfg.two_stroke, rusEFI twoStroke): the engine cycle is one crank
  *     turn (360 degrees, getEngineCycle), positions are in [0, 36000) and the sync level
  *     is full at once (the shape's cycle is the engine cycle, getCrankDivider 1). The
- *     shape and the setting must agree: the shapes that may sit on either shaft
- *     (TT_TOOTHED_WHEEL, HALF_MOON, 3_1_CAM, 36_2_2_2, 60_2, 36_1) take TWO_STROKE from
- *     the setting, Arctic Cat is a two-stroke shape; rusEFI would run any other shape
- *     with the setting on its own operation mode, cefi refuses it. No cam inputs;
+ *     shape and the setting must agree: the shapes whose builder takes the operation mode
+ *     (TOOTHED_WHEEL, 60_2, 36_1, 36_2, 32_2, NARROW_SINGLE_TOOTH, HALF_MOON,
+ *     VVT_TOYOTA_4_1, CUSTOM_1/2) accept it, 3_1_CAM and 36_2_2_2 are refused with it
+ *     (they need a shape that runs on one crank turn), as is any four-stroke shape.
+ *     Arctic Cat is a two-stroke shape: rusEFI runs it as a two-stroke even with
+ *     twoStroke=false (the shape implies the mode), cefi DEVIATES and requires
+ *     two_stroke=1. No cam inputs;
  *   - refused by ce_trigrf_check unless ce_tsk_cfg.allow_no_sync is set, though rusEFI
  *     runs them: shapes with no single sync edge (isSynchronizationNeeded off with
  *     several edges per cycle: shapeWithoutTdc shapes such as Mazda SOHC 4, Toyota 3

@@ -1040,6 +1040,8 @@ static void map_engine(void)
     int fo[16], nfo = 0, ncyl = 4, i;
     int have_fo = 0;
 
+    if (get_str("twoStroke", s, sizeof(s)) && (!strcmp(s, "true") || !strcmp(s, "1") || !strcmp(s, "Two-stroke")))
+        rpt(&r_skipped, "twoStroke is on, but cefi's tune has no two-stroke field yet; the tune is converted as a four-stroke (check the trigger, ignition and injection modes)");
     if (get_str("firingOrder", s, sizeof(s))) {
         nfo = parse_firing(s, fo, 16);
         have_fo = nfo > 0;

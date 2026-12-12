@@ -154,7 +154,8 @@ void ce_can_bcast(const ce_engine *e, int k, ce_can_frame *f)
         w16(d, (p_s32)(e->rpm > 65535u ? 65535u : e->rpm), 0);
         w16(d + 2, ce_muldiv(e->cur.adv, 50L, 100L), 1);
         /* duty: pulse per cycle (sequential) over the cycle time, x2 */
-        cyc = 2u * rev;
+        /* the engine cycle: one turn on a two-stroke (getEngineCycleDuration) */
+        cyc = (e->trig.type == CE_TRIG_RUSEFI && e->trig.rf.ok && e->trig.rf.cyc != CE_CYCLE ? 1u : 2u) * rev;
         d[4] = cyc ? u8c((p_s32)ce_udiv_round((p_u64)e->squirt_us * (e->cur.inj_mode == CE_INJ_SEQ ? 200u : 400u),
                                                (p_u64)cyc)) : 0u;
         d[5] = cyc ? u8c((p_s32)ce_udiv_round((p_u64)e->cur.dwell_us * 400u, (p_u64)cyc)) : 0u;

@@ -597,8 +597,46 @@ static void temu_two_stroke(void)
     NEAR((long)M.ch[0].period_us, 40000L, 2L);
 }
 
+/* getTChargeCoefficient: airflow = airMassForEngine * 3600 / getEngineCycleDuration; the
+   two-stroke cycle is one turn, so the same air and rpm give twice the airflow */
+static void tcharge_airflow(void)
+{
+    sim *s = &S;
+    ce_tsk_cfg k;
+    float c4, c2;
+
+    ce_tsk_defaults(&k);
+    sim_init(s, CE_TT_TOOTHED_WHEEL_36_1, 0, 0L, 2, "12");
+    s->c.tchg_mode = CE_TCHG_AIR;
+    s->c.tchg_coef_min = 0;
+    s->c.tchg_coef_max = 1000;           /* 1.0 */
+    s->c.tchg_flow_max = 1000;           /* 100 kg/h: the coefficient is airflow / 100 */
+    if (!sim_start(s, &k, 0, 3000u))
+        return;
+    s->e.rpm = 3000u;
+    s->e.air_ug = 100000UL;              /* 0.1 g per cylinder, 2 cylinders */
+    ce_fx_tcharge_update(&s->e, 100u);
+    c4 = s->e.fx.tchg_coef;
+    /* 0.2 g * 3600 / 40 ms = 18 kg/h */
+    NEAR(c4 * 100000.0f, 18000.0f, 20);
+    k.two_stroke = 1;
+    sim_init(s, CE_TT_TOOTHED_WHEEL_36_1, 0, 0L, 2, "12");
+    s->c.tchg_mode = CE_TCHG_AIR;
+    s->c.tchg_coef_min = 0;
+    s->c.tchg_coef_max = 1000;
+    s->c.tchg_flow_max = 1000;
+    if (!sim_start(s, &k, 0, 3000u))
+        return;
+    s->e.rpm = 3000u;
+    s->e.air_ug = 100000UL;
+    ce_fx_tcharge_update(&s->e, 100u);
+    c2 = s->e.fx.tchg_coef;
+    NEAR(c2 * 100000.0f, 36000.0f, 40);
+}
+
 void test_twostroke(void)
 {
+    tcharge_airflow();
     rpm_multiplier();
     two_stroke_rpm();
     symmetrical();
