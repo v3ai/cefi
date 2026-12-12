@@ -19,7 +19,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_CANDASH_OFF      11008
 #define CE_P2_CANDASH_SIZE     512
-#define CE_P2_CANDASH_BUDGET   384   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_CANDASH_BUDGET   16   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_CANDASH_OCH_OFF  672
 #define CE_P2_CANDASH_OCH_SIZE 64
 

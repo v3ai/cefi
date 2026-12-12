@@ -18,7 +18,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_FUEL2_OFF      5376
 #define CE_P2_FUEL2_SIZE     1536
-#define CE_P2_FUEL2_BUDGET   1152   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_FUEL2_BUDGET   1072   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_FUEL2_OCH_OFF  408   /* was 384 + 64: sens2 took the first 24 bytes (step 4b) */
 #define CE_P2_FUEL2_OCH_SIZE 40
 

@@ -18,7 +18,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_IDLE_OFF      2304
 #define CE_P2_IDLE_SIZE     1024
-#define CE_P2_IDLE_BUDGET   640   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_IDLE_BUDGET   448   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_IDLE_OCH_OFF  224
 #define CE_P2_IDLE_OCH_SIZE 48
 

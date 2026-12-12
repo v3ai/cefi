@@ -19,7 +19,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_IGN2_OFF      16896
 #define CE_P2_IGN2_SIZE     1024
-#define CE_P2_IGN2_BUDGET   512   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_IGN2_BUDGET   328   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_IGN2_OCH_OFF  0
 #define CE_P2_IGN2_OCH_SIZE 0
 

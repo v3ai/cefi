@@ -19,7 +19,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_LUA_OFF      12288
 #define CE_P2_LUA_SIZE     2304
-#define CE_P2_LUA_BUDGET   1408   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_LUA_BUDGET   1664   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_LUA_OCH_OFF  800
 #define CE_P2_LUA_OCH_SIZE 64
 

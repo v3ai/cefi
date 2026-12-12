@@ -19,7 +19,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_BOARDS_OFF      14592
 #define CE_P2_BOARDS_SIZE     512
-#define CE_P2_BOARDS_BUDGET   384   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_BOARDS_BUDGET   64   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_BOARDS_OCH_OFF  864
 #define CE_P2_BOARDS_OCH_SIZE 16
 

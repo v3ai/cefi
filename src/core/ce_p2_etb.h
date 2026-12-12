@@ -19,7 +19,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_ETB_OFF      8192
 #define CE_P2_ETB_SIZE     2048
-#define CE_P2_ETB_BUDGET   1408   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_ETB_BUDGET   400   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_ETB_OCH_OFF  512
 #define CE_P2_ETB_OCH_SIZE 96
 

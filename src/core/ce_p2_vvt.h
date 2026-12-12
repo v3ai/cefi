@@ -19,7 +19,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_VVT_OFF      15872
 #define CE_P2_VVT_SIZE     1024
-#define CE_P2_VVT_BUDGET   640   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_VVT_BUDGET   784   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_VVT_OCH_OFF  928
 #define CE_P2_VVT_OCH_SIZE 64
 

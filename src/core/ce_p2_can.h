@@ -19,7 +19,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_CAN_OFF      10240
 #define CE_P2_CAN_SIZE     768
-#define CE_P2_CAN_BUDGET   512   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_CAN_BUDGET   56   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_CAN_OCH_OFF  608
 #define CE_P2_CAN_OCH_SIZE 64
 

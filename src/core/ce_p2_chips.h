@@ -19,7 +19,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_CHIPS_OFF      11520
 #define CE_P2_CHIPS_SIZE     768
-#define CE_P2_CHIPS_BUDGET   640   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_CHIPS_BUDGET   40   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_CHIPS_OCH_OFF  736
 #define CE_P2_CHIPS_OCH_SIZE 64
 

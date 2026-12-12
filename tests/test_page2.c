@@ -12,6 +12,19 @@
 #include "ce_tune.h"
 #include "p_util.h"
 
+/* The tests of a page-2 scalar, a list and a table used the demo_* fields (deleted at tune revision 1);
+   they use the first ignition blend now (a rusEFI blend_table_s at page-2 byte 20480): DG is a scaled
+   number (blendBins[3], 0.1 steps, limits +-3200, default 42.9), DM a list (blendParameter, 35 options,
+   default Zero), DT a table cell (the 8x8 table, +-100). */
+#define DG(c) ((c).ignBlends1_blendBins[3])
+#define DM(c) ((c).ignBlends1_blendParameter)
+#define DT(c) ((c).ignBlends1_table[27])
+#define DG_DEF 429
+#define DG_OFF (20480 + 162 + 6)                    /* the byte offset of DG on the page */
+#define DG_MAX 32000
+#define DM_BAD 35
+#define DT_BAD 1001
+
 /* ---------------------------------------------------------------- layout */
 
 /* every page-2 field lies in one area's byte range; with the area table in page order,
@@ -80,7 +93,10 @@ static void test_layout(void)
             { "lua", 12288, 2304, 800, 64 },     { "boards", 14592, 512, 864, 16 },
             { "gdi", 15104, 768, 880, 48 },      { "vvt", 15872, 1024, 928, 64 },
             { "ign2", 16896, 1024, 0, 0 },       { "idle2", 17920, 512, 0, 0 },
-            { "boost2", 18432, 1024, 0, 0 },     { "spare", 19456, 1024, 0, 0 }
+            { "boost2", 18432, 1024, 0, 0 },     { "spare", 19456, 1024, 0, 0 },
+            { "blend", 20480, 2816, 0, 0 },      { "accel", 23296, 1024, 0, 0 },
+            { "act", 24320, 1024, 0, 0 },        { "tcu", 25344, 768, 0, 0 },
+            { "trigio", 26112, 256, 0, 0 },      { "spare2", 26368, 256, 0, 0 }
         };
         EQ(CE_P2_NAREAS, (int)(sizeof(want) / sizeof(want[0])));
         for (a = 0; a < CE_P2_NAREAS; a++) {
@@ -90,7 +106,8 @@ static void test_layout(void)
             EQ(ce_p2_areas[a].och_off, want[a].och_off);
             EQ(ce_p2_areas[a].och_size, want[a].och_size);
         }
-        EQ(CE_PAGE2_SIZE, 20480);
+        EQ(CE_PAGE2_SIZE, 26624);
+        EQ(CE_P2_NAREAS, 28);
         EQ(CE_PAGE3_SIZE, 8192);
         EQ(CE_NPAGES, 3);
         CHECK(sizeof(ce_cfg) <= CE_CFG_RAM_MAX);        /* the one copy must fit the CCM budget */
@@ -141,24 +158,29 @@ static void test_defaults(void)
     ce_cfg_defaults(&c);
     CHECK(ce_cfg_check(&c) == 0);
     EQ(c.tune2_layout, CE_CFG2_LAYOUT);
-    EQ(c.demo_gain, 1000);
-    EQ(c.demo_bins[3], 800);
-    EQ(c.demo_tab[15], 75);
+    EQ(DG(c), DG_DEF);
+    EQ(c.ignBlends1_blendBins[7], 1000);
+    EQ(c.ignBlends1_blendValues[7], 200);
+    EQ(c.ignBlends1_loadBins[2], 30);
+    EQ(c.veBlends4_rpmBins[5], 5000);
+    EQ(c.targetAfrBlends2_blendValues[3], 86);
+    EQ(c.boostOpenLoopBlends1_rpmBins[5], 0);       /* the boost blends are zero, as rusEFI's */
 
     /* the codec: little-endian at the declared offsets, every byte of a field written */
     memset(b, 0xA5, sizeof(b));
     ce_cfg2_encode(&c, b);
-    EQ(b[8064], 1000 & 0xFF);
-    EQ(b[8065], 1000 >> 8);
+    EQ(b[DG_OFF], DG_DEF & 0xFF);
+    EQ(b[DG_OFF + 1], DG_DEF >> 8);
     EQ(b[8190], CE_CFG2_LAYOUT);
     EQ(b[8191], 0);
-    EQ(b[8076 + 15], 75);
-    EQ(b[8100], 0xA5);                              /* outside any field: left alone */
+    EQ(b[8188], CE_TUNE_REV);
+    EQ(b[20480 + 186], 0xA5);                       /* rusEFI's alignment fill: outside any field, left alone */
+    EQ(b[8100], 0xA5);
     ce_cfg2_decode(&d, b);
-    EQ(d.demo_gain, 1000);
-    CHECK(memcmp(d.demo_tab, c.demo_tab, sizeof(c.demo_tab)) == 0);
-    CHECK(memcmp(d.demo_bins, c.demo_bins, sizeof(c.demo_bins)) == 0);
-    t_mix(b + 8064, 128);
+    EQ(DG(d), DG_DEF);
+    CHECK(memcmp(d.ignBlends1_blendValues, c.ignBlends1_blendValues, sizeof(c.ignBlends1_blendValues)) == 0);
+    CHECK(memcmp(d.targetAfrBlends2_rpmBins, c.targetAfrBlends2_rpmBins, sizeof(c.targetAfrBlends2_rpmBins)) == 0);
+    t_mix(b + 20480, 188);
 
     /* page 1 and page 2 do not disturb each other */
     memset(pg1, 0, sizeof(pg1));
@@ -168,22 +190,20 @@ static void test_defaults(void)
     ce_cfg2_encode(&c, b);
     EQ(b[8190], CE_CFG2_LAYOUT);
 
-    /* the check: a field's limits (lo 0, hi 200 %), a list, ascending bins */
+    /* the check: a field's limits (+-3200), a list (35 options), a table cell (+-100) */
     d = c;
-    d.demo_gain = 2001;
+    DG(d) = (p_s16)(DG_MAX + 1);
     CHECK(ce_cfg_check(&d) != 0);
-    d.demo_gain = -1;
+    DG(d) = (p_s16)(-DG_MAX - 1);
     CHECK(ce_cfg_check(&d) != 0);
-    d.demo_gain = 2000;
+    DG(d) = DG_MAX;
     CHECK(ce_cfg_check(&d) == 0);
-    d.demo_mode = 2;
+    DM(d) = DM_BAD;
     CHECK(ce_cfg_check(&d) != 0);
-    d.demo_mode = 1;
+    DM(d) = DM_BAD - 1;
     CHECK(ce_cfg_check(&d) == 0);
-    d.demo_bins[2] = d.demo_bins[1];
-    CHECK(ce_cfg_check(&d) != 0);
     d = c;
-    d.demo_tab[3] = 101;
+    DT(d) = DT_BAD;
     CHECK(ce_cfg_check(&d) != 0);
 }
 
@@ -197,7 +217,7 @@ static void board_adj(ce_cfg *c)
 static void board_adj2(ce_cfg *c)
 {
     c->vref = 3310;
-    c->demo_gain = 777;               /* a board's page-2 default */
+    DG(*c) = 777;                     /* a board's page-2 default */
 }
 
 
@@ -209,8 +229,8 @@ static void test_load(void)
     /* both pages stored and good: both used as they are */
     ce_cfg_defaults(&r);
     r.rev_limit = 6900;
-    r.demo_gain = 1234;
-    r.demo_mode = 1;
+    DG(r) = 1234;
+    DM(r) = 1;
     memset(pg1, 0, sizeof(pg1));
     memset(pg2, 0, sizeof(pg2));
     ce_cfg_encode(&r, pg1);
@@ -218,8 +238,8 @@ static void test_load(void)
     fl = t_load(&c, pg1, pg2, T_HAVE_P1 | T_HAVE_P2, board_adj);
     EQ(fl, 0);
     EQ(c.rev_limit, 6900);
-    EQ(c.demo_gain, 1234);
-    EQ(c.demo_mode, 1);
+    EQ(DG(c), 1234);
+    EQ(DM(c), 1);
     EQ(c.tune2_layout, CE_CFG2_LAYOUT);
 
     /* an old tune, page 1 alone: it loads; page 2 is the factory page 2, reported */
@@ -227,14 +247,14 @@ static void test_load(void)
     fl = t_load(&c, pg1, pg2, T_HAVE_P1, board_adj);
     EQ(fl, CE_LOAD_P2_DEFAULTS);
     EQ(c.rev_limit, 6900);
-    EQ(c.demo_gain, 1000);
-    EQ(pg2[8064], 1000 & 0xFF);                     /* the buffer holds what runs */
+    EQ(DG(c), DG_DEF);
+    EQ(pg2[DG_OFF], DG_DEF & 0xFF);                 /* the buffer holds what runs */
     EQ(pg2[8100], 0);
 
     /* a corrupt page 2 (its layout number, then a value out of range) must not lose page 1 */
     ce_cfg_defaults(&r);
     r.rev_limit = 6900;
-    r.demo_gain = 1234;
+    DG(r) = 1234;
     memset(pg1, 0, sizeof(pg1));
     ce_cfg_encode(&r, pg1);
     memset(pg2, 0, sizeof(pg2));
@@ -243,15 +263,15 @@ static void test_load(void)
     fl = t_load(&c, pg1, pg2, T_HAVE_P1 | T_HAVE_P2, board_adj);
     EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
     EQ(c.rev_limit, 6900);
-    EQ(c.demo_gain, 1000);
+    EQ(DG(c), DG_DEF);
     memset(pg2, 0, sizeof(pg2));
     ce_cfg2_encode(&r, pg2);
-    pg2[8064] = 0xFF;                               /* demo_gain 0x04FF = 1279: fine... */
-    pg2[8065] = 0x7F;                               /* ... 0x7FFF = 32767: out of range */
+    pg2[DG_OFF] = 0xFF;                             /* DG 0x04FF = 1279: fine... */
+    pg2[DG_OFF + 1] = 0x7F;                         /* ... 0x7FFF = 32767: out of range */
     fl = t_load(&c, pg1, pg2, T_HAVE_P1 | T_HAVE_P2, board_adj);
     EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
     EQ(c.rev_limit, 6900);
-    EQ(c.demo_gain, 1000);
+    EQ(DG(c), DG_DEF);
     memset(pg2, 0, sizeof(pg2));                    /* an all-zero page: layout 0 */
     fl = t_load(&c, pg1, pg2, T_HAVE_P1 | T_HAVE_P2, board_adj);
     EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
@@ -267,7 +287,7 @@ static void test_load(void)
     fl = t_load(&c, pg1, pg2, T_HAVE_P1 | T_HAVE_P2, board_adj);
     EQ(fl, CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_PRESET);
     EQ(c.trigger_type, CE_TRIG_NB);
-    EQ(c.demo_gain, 1234);
+    EQ(DG(c), 1234);
     EQ(c.vref, 3310);
 
     /* a refused page 1 and a corrupt page 2: page 2 is the factory page 2 as the board
@@ -278,10 +298,10 @@ static void test_load(void)
     pg2[8190] = 9;
     fl = t_load(&c, pg1, pg2, T_HAVE_P1 | T_HAVE_P2, board_adj2);
     EQ(fl, CE_LOAD_DEFAULTS | CE_LOAD_BAD | CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
-    EQ(c.demo_gain, 777);
-    EQ(pg2[8064], 777 & 0xFF);
+    EQ(DG(c), 777);
+    EQ(pg2[DG_OFF], 777 & 0xFF);
     fl = t_load(&c, pg1, pg2, 0, board_adj2);
-    EQ(c.demo_gain, 777);
+    EQ(DG(c), 777);
     /* a good page 1 and a corrupt page 2: the factory page 2 as the board makes it */
     ce_cfg_defaults(&r);
     memset(pg1, 0, sizeof(pg1));
@@ -289,12 +309,12 @@ static void test_load(void)
     pg2[8190] = 9;
     fl = t_load(&c, pg1, pg2, T_HAVE_P1 | T_HAVE_P2, board_adj2);
     EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
-    EQ(c.demo_gain, 777);
+    EQ(DG(c), 777);
     /* a good page 1 and no page 2 (a tune from before page 2): the board reaches page 2 */
     fl = t_load(&c, pg1, pg2, T_HAVE_P1, board_adj2);
     EQ(fl, CE_LOAD_P2_DEFAULTS);
-    EQ(c.demo_gain, 777);
-    EQ(pg2[8064], 777 & 0xFF);
+    EQ(DG(c), 777);
+    EQ(pg2[DG_OFF], 777 & 0xFF);
     /* the year preset page 1 names is built into the factory page 2 too (the scratch tune
        is the NB preset) while page 1 stays the stored one */
     r.year_preset = CE_PRESET_NB1;
@@ -303,25 +323,25 @@ static void test_load(void)
     fl = t_load(&c, pg1, pg2, T_HAVE_P1, board_adj2);
     EQ(fl, CE_LOAD_P2_DEFAULTS);
     EQ(c.trigger_type, r.trigger_type);
-    EQ(c.demo_gain, 777);
+    EQ(DG(c), 777);
     ce_cfg_defaults(&r);
 
     /* the year button: both pages are encoded from the preset */
-    c.demo_gain = 55;
+    DG(c) = 55;
     CHECK(ce_cfg_preset(&c, CE_PRESET_NB1));
     EQ(c.trigger_type, CE_TRIG_NB);
     memset(pg2, 0, sizeof(pg2));
     ce_cfg2_encode(&c, pg2);
-    EQ(pg2[8064], 1000 & 0xFF);                     /* the preset's page 2, not the stale value */
+    EQ(pg2[DG_OFF], DG_DEF & 0xFF);                 /* the preset's page 2, not the stale value */
     EQ(pg2[CE_PAGE2_SIZE - 3], 0);
     CHECK(!ce_cfg_preset(&c, 99));
 
     /* nothing stored */
     fl = t_load(&c, pg1, pg2, 0, board_adj);
     EQ(fl, CE_LOAD_DEFAULTS | CE_LOAD_P2_DEFAULTS);
-    EQ(c.demo_gain, 1000);
+    EQ(DG(c), DG_DEF);
     EQ(c.vref, 3310);
-    t_mix(pg2 + 8064, 128);
+    t_mix(pg2 + 20480, 188);
 }
 
 /* the signature names the layout TunerStudio matches the .ini against: it must carry

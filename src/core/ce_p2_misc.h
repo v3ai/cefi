@@ -18,7 +18,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_MISC_OFF      7808
 #define CE_P2_MISC_SIZE     256
-#define CE_P2_MISC_BUDGET   256   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_MISC_BUDGET   224   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_MISC_OCH_OFF  496
 #define CE_P2_MISC_OCH_SIZE 16
 

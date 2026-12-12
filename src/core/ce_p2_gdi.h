@@ -19,7 +19,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_GDI_OFF      15104
 #define CE_P2_GDI_SIZE     768
-#define CE_P2_GDI_BUDGET   512   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_GDI_BUDGET   624   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_GDI_OCH_OFF  880
 #define CE_P2_GDI_OCH_SIZE 48
 

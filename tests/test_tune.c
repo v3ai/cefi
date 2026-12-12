@@ -635,7 +635,7 @@ static void test_tune_load(void)
     ce_cfg_defaults(&r);
     board_p(&r);
     r.rev_limit = 6900;
-    r.demo_gain = 1234;
+    r.ignBlends1_blendBins[3] = 1234;
     memset(p1, 0, sizeof(p1));
     memset(p2, 0, sizeof(p2));
     ce_cfg_encode(&r, p1);
@@ -646,7 +646,7 @@ static void test_tune_load(void)
     fl = t_tune_load(&c, p1, sizeof(p1), p2, n2, board_p);
     EQ(fl, 0);
     EQ(c.rev_limit, 6900);
-    EQ(c.demo_gain, 1234);
+    EQ(c.ignBlends1_blendBins[3], 1234);
     fl = t_tune_load(&d, p1, sizeof(p1), p2, sizeof(p2), board_p);
     EQ(fl, 0);
     CHECK(same_cfg(&c, &d));
@@ -662,7 +662,7 @@ static void test_tune_load(void)
     p1[ce_cfg_fields[ce_tune_find("rev_limit")].offset + 1] = 0xFF;
     fl = t_tune_load(&d, p1, sizeof(p1), p2, n2, board_p);
     EQ(fl, CE_LOAD_DEFAULTS | CE_LOAD_BAD);            /* page 2 is judged on its own: kept */
-    EQ(d.demo_gain, 1234);
+    EQ(d.ignBlends1_blendBins[3], 1234);
     EQ(d.rev_limit, 7200);
     CHECK(ce_cfg_check(&d) == 0);
 }
@@ -719,7 +719,7 @@ static void test_stream_store(void)
     ce_tune_init(&ta, &a);
     ce_cfg_defaults(&b);
     b.rev_limit = 6100;
-    b.demo_gain = 99;
+    b.ignBlends1_blendBins[3] = 99;
     ce_tune_init(&tb, &b);
     memset(p3, 0, sizeof(p3));
     memcpy(p3, "print('hi')", 12);

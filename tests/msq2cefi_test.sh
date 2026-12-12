@@ -340,18 +340,19 @@ eq "bad flow status" "$rc" 0
 eq flow_kept "$(val $T/flow.out inj_flow)" 212
 report_has flow "$T/flow.rep" 'is not a flow'
 
-# three pages: the .msq has page 0 (4096), page 1 (20480) and page 2 (8192, the Lua script) with
+# three pages: the .msq has page 0 (4096), page 1 (26624) and page 2 (8192, the Lua script) with
 # the constants of the .ini's page = 1, page = 2 and page = 3 sections
 eq "msq nPages" "$(sed -n 's/.*nPages="\([0-9]*\)".*/\1/p' $M)" 3
-eq "msq page sizes" "$(sed -n 's/.*<page number="\([0-9]*\)" size="\([0-9]*\)".*/\1:\2/p' $M | tr '\n' ' ')" "0:4096 1:20480 2:8192 "
+eq "msq page sizes" "$(sed -n 's/.*<page number="\([0-9]*\)" size="\([0-9]*\)".*/\1:\2/p' $M | tr '\n' ' ')" "0:4096 1:26624 2:8192 "
 eq "ini nPages" "$(sed -n 's/^   nPages *= *//p' ini/cefi.ini)" 3
-eq "ini pageSize" "$(sed -n 's/^   pageSize *= *//p' ini/cefi.ini)" "4096, 20480, 8192"
+eq "ini pageSize" "$(sed -n 's/^   pageSize *= *//p' ini/cefi.ini)" "4096, 26624, 8192"
 sed -n '/^page = 2/,/^page = 3/p' ini/cefi.ini | sed -n 's/^   \([A-Za-z0-9_]*\) *= *\(scalar\|array\|bits\).*/\1/p' | sort > $T/ini2.names
 sed -n '/<page number="1"/,/<\/page>/p' $M | sed -n 's/.*<constant [^>]*name="\([^"]*\)".*/\1/p' | sort > $T/out2.names
 [ -s $T/ini2.names ] && ok || bad "no page 2 constants in ini/cefi.ini"
 if cmp -s $T/ini2.names $T/out2.names; then ok; else bad "the .msq page 1 constants differ from the ini's page = 2"; fi
-eq "default demo_gain" "$(val $M demo_gain)" 100.0
-eq "default demo_mode" "$(val $M demo_mode)" off
+eq "default blend parameter" "$(val $M ignBlends1_blendParameter)" Zero
+eq "default blend bin" "$(elem $M ignBlends1_blendBins 3)" 42.9
+eq "default blend rpm" "$(elem $M veBlends4_rpmBins 5)" 5000
 
 # the .ini's multi-page declarations, as TunerStudio reads them: an identifier, a read, write,
 # burn and CRC command per page, the page sizes, and the output channel block size
@@ -371,11 +372,11 @@ eq "ini crc32CheckCommand" "$(sed -n 's/^   crc32CheckCommand *= *//p' ini/cefi.
 eq "ini pages" "$(grep -c '^page = ' ini/cefi.ini)" 3
 eq "ini page 3 is the Lua script" "$(sed -n '/^page = 3/,/^\[/p' ini/cefi.ini | grep -c '^   luaScript  *= string, ASCII, 0, 8191')" 1
 eq "ini ochBlockSize" "$(sed -n 's/^   ochBlockSize *= *//p' ini/cefi.ini)" 1024
-eq "ini page 2 field" "$(sed -n '/^page = 2/,/^\[/p' ini/cefi.ini | grep -c '^   demo_gain  *= scalar, S16, 8064,')" 1
-eq "ini page 2 dialog" "$(grep -c '^   dialog = setP2sys' ini/cefi.ini)" 1
-eq "ini page 2 menu" "$(grep -c 'subMenu = setP2sys' ini/cefi.ini)" 1
+eq "ini page 2 field" "$(sed -n '/^page = 2/,/^\[/p' ini/cefi.ini | grep -c '^   ignBlends1_blendBins  *= array, S16, 20642,')" 1
+eq "ini page 2 dialog" "$(grep -c '^   dialog = setP2blend' ini/cefi.ini)" 1
+eq "ini page 2 menu" "$(grep -c 'subMenu = setP2blend' ini/cefi.ini)" 1
 # no page-2 field is declared in the page = 1 section or the other way round
-eq "ini page 1 has no page-2 field" "$(sed -n '/^page = 1/,/^page = 2/p' ini/cefi.ini | grep -c '^   demo_')" 0
+eq "ini page 1 has no page-2 field" "$(sed -n '/^page = 1/,/^page = 2/p' ini/cefi.ini | grep -c '^   ignBlends')" 0
 # the .ini is what ./build.sh ini writes
 if ${CC:-cc} -std=c89 -Isrc/core tools/mkini.c $CORE -o $T/mkini 2>/dev/null; then
     $T/mkini tools/cefi.ini.in | cmp -s - ini/cefi.ini && ok || bad "ini/cefi.ini is not current (./build.sh ini)"
@@ -383,32 +384,39 @@ else
     bad "tools/mkini.c did not build"
 fi
 
-# a page-2 field in the input is carried over, with the field's limits (demo_gain is 0..200)
+# a page-2 field in the input is carried over, with the field's limits (the blend bins are +-3200,
+# the blend table +-100)
 cat > $T/p2.msq <<'EOF'
-<msq><page><constant name="demo_gain">150.5</constant>
-<constant name="demo_mode">"on"</constant>
-<constant name="demo_bins" rows="4" cols="1">
+<msq><page><constant name="ignBlends1_blendParameter">"TPS"</constant>
+<constant name="ignBlends1_blendBins" rows="8" cols="1">
  -10.0
  0.0
  30.0
  500.0
+ 600.0
+ 700.0
+ 3000.0
+ 5000.0
 </constant>
-<constant name="demo_tab" rows="4" cols="4">
- 1 2 3 4
- 5 6 7 8
- 9 10 11 12
- 13 14 15 250
+<constant name="ignBlends1_table" rows="8" cols="8">
+ 1 2 3 4 5 6 7 8
+ 9 10 11 12 13 14 15 16
+ 1 2 3 4 5 6 7 8
+ 1 2 3 4 5 6 7 8
+ 1 2 3 4 5 6 7 8
+ 1 2 3 4 5 6 7 8
+ 1 2 3 4 5 6 7 8
+ 1 2 3 4 5 6 7 250
 </constant></page></msq>
 EOF
 run $T/p2.msq $T/p2.out $T/p2.rep
 eq "page 2 status" "$rc" 0
-eq p2_gain "$(val $T/p2.out demo_gain)" 150.5
-eq p2_mode "$(val $T/p2.out demo_mode)" on
-eq p2_bins "$(arr $T/p2.out demo_bins)" "-10.0 0.0 30.0 150.0"
-eq p2_tab_last "$(elem $T/p2.out demo_tab 15)" 100
-eq p2_tab_mid "$(elem $T/p2.out demo_tab 5)" 6
-report_has p2 "$T/p2.rep" 'demo_gain'
-report_has p2 "$T/p2.rep" 'demo_tab'
+eq p2_param "$(val $T/p2.out ignBlends1_blendParameter)" TPS
+eq p2_bins "$(arr $T/p2.out ignBlends1_blendBins)" "-10.0 0.0 30.0 500.0 600.0 700.0 3000.0 3200.0"
+eq p2_tab_last "$(elem $T/p2.out ignBlends1_table 63)" 100.0
+eq p2_tab_mid "$(elem $T/p2.out ignBlends1_table 9)" 10.0
+report_has p2 "$T/p2.rep" 'ignBlends1_blendBins'
+report_has p2 "$T/p2.rep" 'ignBlends1_table'
 # page 1 is untouched by it
 eq p2_p1 "$(val $T/p2.out displacement_cc)" 1597
 

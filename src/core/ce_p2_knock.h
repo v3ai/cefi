@@ -18,7 +18,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_KNOCK_OFF      0
 #define CE_P2_KNOCK_SIZE     1024
-#define CE_P2_KNOCK_BUDGET   640   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_KNOCK_BUDGET   568   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_KNOCK_OCH_OFF  128
 #define CE_P2_KNOCK_OCH_SIZE 48
 

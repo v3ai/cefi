@@ -18,7 +18,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_LOG_OFF      7680
 #define CE_P2_LOG_SIZE     128
-#define CE_P2_LOG_BUDGET   128   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_LOG_BUDGET   48   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_LOG_OCH_OFF  480
 #define CE_P2_LOG_OCH_SIZE 16
 

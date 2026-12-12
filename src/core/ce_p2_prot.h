@@ -18,7 +18,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_PROT_OFF      3328
 #define CE_P2_PROT_SIZE     1024
-#define CE_P2_PROT_BUDGET   768   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_PROT_BUDGET   640   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_PROT_OCH_OFF  272
 #define CE_P2_PROT_OCH_SIZE 64
 

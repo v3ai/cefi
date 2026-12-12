@@ -35,7 +35,13 @@
 #define CE_FS20 (CE_FS19 + CE_NS(IDLE2))
 #define CE_FS21 (CE_FS20 + CE_NS(BOOST2))
 #define CE_FS22 (CE_FS21 + CE_NS(SPARE))
-#define CE_FA0 CE_FS22
+#define CE_FS23 (CE_FS22 + CE_NS(BLEND))
+#define CE_FS24 (CE_FS23 + CE_NS(ACCEL))
+#define CE_FS25 (CE_FS24 + CE_NS(ACT))
+#define CE_FS26 (CE_FS25 + CE_NS(TCU))
+#define CE_FS27 (CE_FS26 + CE_NS(TRIGIO))
+#define CE_FS28 (CE_FS27 + CE_NS(SPARE2))
+#define CE_FA0 CE_FS28
 #define CE_FA1 (CE_FA0 + CE_NA(KNOCK))
 #define CE_FA2 (CE_FA1 + CE_NA(IGN))
 #define CE_FA3 (CE_FA2 + CE_NA(IDLE))
@@ -58,7 +64,13 @@
 #define CE_FA20 (CE_FA19 + CE_NA(IDLE2))
 #define CE_FA21 (CE_FA20 + CE_NA(BOOST2))
 #define CE_FA22 (CE_FA21 + CE_NA(SPARE))
-#define CE_FB0 CE_FA22
+#define CE_FA23 (CE_FA22 + CE_NA(BLEND))
+#define CE_FA24 (CE_FA23 + CE_NA(ACCEL))
+#define CE_FA25 (CE_FA24 + CE_NA(ACT))
+#define CE_FA26 (CE_FA25 + CE_NA(TCU))
+#define CE_FA27 (CE_FA26 + CE_NA(TRIGIO))
+#define CE_FA28 (CE_FA27 + CE_NA(SPARE2))
+#define CE_FB0 CE_FA28
 #define CE_FB1 (CE_FB0 + CE_NB(KNOCK))
 #define CE_FB2 (CE_FB1 + CE_NB(IGN))
 #define CE_FB3 (CE_FB2 + CE_NB(IDLE))
@@ -81,6 +93,12 @@
 #define CE_FB20 (CE_FB19 + CE_NB(IDLE2))
 #define CE_FB21 (CE_FB20 + CE_NB(BOOST2))
 #define CE_FB22 (CE_FB21 + CE_NB(SPARE))
+#define CE_FB23 (CE_FB22 + CE_NB(BLEND))
+#define CE_FB24 (CE_FB23 + CE_NB(ACCEL))
+#define CE_FB25 (CE_FB24 + CE_NB(ACT))
+#define CE_FB26 (CE_FB25 + CE_NB(TCU))
+#define CE_FB27 (CE_FB26 + CE_NB(TRIGIO))
+#define CE_FB28 (CE_FB27 + CE_NB(SPARE2))
 #define CE_FSN0 CE_FS1
 #define CE_FSN1 CE_FS2
 #define CE_FSN2 CE_FS3
@@ -103,6 +121,12 @@
 #define CE_FSN19 CE_FS20
 #define CE_FSN20 CE_FS21
 #define CE_FSN21 CE_FS22
+#define CE_FSN22 CE_FS23
+#define CE_FSN23 CE_FS24
+#define CE_FSN24 CE_FS25
+#define CE_FSN25 CE_FS26
+#define CE_FSN26 CE_FS27
+#define CE_FSN27 CE_FS28
 #define CE_FAN0 CE_FA1
 #define CE_FAN1 CE_FA2
 #define CE_FAN2 CE_FA3
@@ -125,6 +149,12 @@
 #define CE_FAN19 CE_FA20
 #define CE_FAN20 CE_FA21
 #define CE_FAN21 CE_FA22
+#define CE_FAN22 CE_FA23
+#define CE_FAN23 CE_FA24
+#define CE_FAN24 CE_FA25
+#define CE_FAN25 CE_FA26
+#define CE_FAN26 CE_FA27
+#define CE_FAN27 CE_FA28
 #define CE_FBN0 CE_FB1
 #define CE_FBN1 CE_FB2
 #define CE_FBN2 CE_FB3
@@ -147,6 +177,12 @@
 #define CE_FBN19 CE_FB20
 #define CE_FBN20 CE_FB21
 #define CE_FBN21 CE_FB22
+#define CE_FBN22 CE_FB23
+#define CE_FBN23 CE_FB24
+#define CE_FBN24 CE_FB25
+#define CE_FBN25 CE_FB26
+#define CE_FBN26 CE_FB27
+#define CE_FBN27 CE_FB28
 
 #define AREA(k, id, title, N) \
     { id, title, CE_P2_##N##_OFF, CE_P2_##N##_SIZE, CE_P2_##N##_OCH_OFF, CE_P2_##N##_OCH_SIZE, \
@@ -162,7 +198,7 @@ const ce_p2_area ce_p2_areas[CE_P2_NAREAS] = {
     AREA(6, "boost", "Boost (page 2)", BOOST),
     AREA(7, "log", "Tooth and composite logger (page 2)", LOG),
     AREA(8, "misc", "Instant rpm and miscellaneous (page 2)", MISC),
-    AREA(9, "sys", "Page 2 system and demonstration", SYS),
+    AREA(9, "sys", "Page 2 system", SYS),
     AREA(10, "etb", "Electronic throttle (page 2)", ETB),
     AREA(11, "can", "CAN core (page 2)", CAN),
     AREA(12, "candash", "CAN dashes and devices (page 2)", CANDASH),
@@ -174,7 +210,13 @@ const ce_p2_area ce_p2_areas[CE_P2_NAREAS] = {
     AREA(18, "ign2", "More ignition tables (page 2)", IGN2),
     AREA(19, "idle2", "More idle tables (page 2)", IDLE2),
     AREA(20, "boost2", "More boost tables (page 2)", BOOST2),
-    AREA(21, "spare", "Page 2 headroom", SPARE)
+    AREA(21, "spare", "Page 2 headroom", SPARE),
+    AREA(22, "blend", "Blend tables (page 2)", BLEND),
+    AREA(23, "accel", "Transient fuel (page 2)", ACCEL),
+    AREA(24, "act", "Actuators (page 2)", ACT),
+    AREA(25, "tcu", "Transmission control (page 2)", TCU),
+    AREA(26, "trigio", "Trigger I/O (page 2)", TRIGIO),
+    AREA(27, "spare2", "Page 2 reserve", SPARE2)
 };
 /* RANGES-END */
 
@@ -204,6 +246,12 @@ void ce_cfg2_defaults(ce_cfg *c)
     ce_p2_idle2_defaults(c);
     ce_p2_boost2_defaults(c);
     ce_p2_spare_defaults(c);
+    ce_p2_blend_defaults(c);
+    ce_p2_accel_defaults(c);
+    ce_p2_act_defaults(c);
+    ce_p2_tcu_defaults(c);
+    ce_p2_trigio_defaults(c);
+    ce_p2_spare2_defaults(c);
 /* DEFAULTS-END */
 }
 
@@ -237,6 +285,12 @@ const char *ce_cfg2_check(const ce_cfg *c)
     CHECK_AREA(ce_p2_idle2_check);
     CHECK_AREA(ce_p2_boost2_check);
     CHECK_AREA(ce_p2_spare_check);
+    CHECK_AREA(ce_p2_blend_check);
+    CHECK_AREA(ce_p2_accel_check);
+    CHECK_AREA(ce_p2_act_check);
+    CHECK_AREA(ce_p2_tcu_check);
+    CHECK_AREA(ce_p2_trigio_check);
+    CHECK_AREA(ce_p2_spare2_check);
 /* CHECK-END */
 #undef CHECK_AREA
     return 0;
@@ -268,5 +322,11 @@ void ce_cfg2_och(const ce_engine *e, unsigned char *b)
     ce_p2_idle2_och(e, b);
     ce_p2_boost2_och(e, b);
     ce_p2_spare_och(e, b);
+    ce_p2_blend_och(e, b);
+    ce_p2_accel_och(e, b);
+    ce_p2_act_och(e, b);
+    ce_p2_tcu_och(e, b);
+    ce_p2_trigio_och(e, b);
+    ce_p2_spare2_och(e, b);
 /* OCH-END */
 }

@@ -18,7 +18,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_BOOST_OFF      6912
 #define CE_P2_BOOST_SIZE     768
-#define CE_P2_BOOST_BUDGET   640   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_BOOST_BUDGET   376   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_BOOST_OCH_OFF  448
 #define CE_P2_BOOST_OCH_SIZE 32
 
