@@ -1210,6 +1210,8 @@ static void map_engine(void)
             m = CE_IGN_COP;
         else if (!strcmp(s, "wasted spark"))
             m = CE_IGN_WASTED;
+        else if (!strcmp(s, "two distributors"))
+            m = CE_IGN_TWO;                 /* IM_TWO_COILS: rusEFI's order is single, individual, wasted, two */
         if (m >= 0) {
             store("ign_mode", 0, (double)m);
             mapped("ignitionMode", "ign_mode", "");
@@ -1227,6 +1229,8 @@ static void map_engine(void)
             m = CE_INJ_SEQ;
         else if (!strcmp(s, "batch"))
             m = CE_INJ_BATCH;
+        else if (!strcmp(s, "single point"))
+            m = CE_INJ_POINT;
         if (m >= 0) {
             store("inj_mode", 0, (double)m);
             mapped("injectionMode", "inj_mode", "");

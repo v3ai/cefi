@@ -930,10 +930,10 @@ const char *ce_cfg_check_tsk(const ce_cfg *c, const ce_tsk_cfg *tsk)
             if (k < n)
                 seen |= 1u << f;
         }
-        if (c->ign_mode > CE_IGN_SINGLE || c->inj_mode > CE_INJ_SIMUL)
+        if (c->ign_mode > CE_IGN_TWO || c->inj_mode > CE_INJ_POINT)
             return "invalid ignition or injection mode";
-        if (c->ign_mode == CE_IGN_WASTED && (n & 1))
-            return "wasted spark needs an even number of cylinders";
+        if ((c->ign_mode == CE_IGN_WASTED || c->ign_mode == CE_IGN_TWO) && (n & 1))
+            return "wasted spark and two coils need an even number of cylinders";   /* ce_cyl.c can run an odd count on wasted spark: the tune keeps refusing it */
         if (c->ign_mode == CE_IGN_SINGLE && (72000L % (long)n) != 0)
             return "one coil needs 720 degrees to divide evenly by the cylinder count";
     }

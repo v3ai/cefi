@@ -42,6 +42,12 @@
    ; rusEFI's page 2: the scattered output read ('9') takes the offsets of the output channels to read from here
    highSpeedOffsets  = array, U16, 0, [128], "", 1, 0, 0, 65535, 0, noMsqSave
 
+@PAGE:4@
+   ; rusEFI's TS_PAGE_LTFT_TRIMS: the long-term trims, F32 percent, 16x16 per bank (the load axis is the VE table's); the firmware
+   ; stores them itself when the engine stops, TunerStudio does not burn them and the .msq has no copy
+   ltft_table_bank1 = array, F32, 0,    [16x16], "%", 100.0, 0.0, -35.0, 35.0, 1, noMsqSave,controllerPriority
+   ltft_table_bank2 = array, F32, 1024, [16x16], "%", 100.0, 0.0, -35.0, 35.0, 1, noMsqSave,controllerPriority
+
 @PAGE:3@
 @CONSTANTS4@
 
@@ -682,6 +688,66 @@
       yBins = crankingFuelFlexBins, tps
       zBins = crankingFuelFlexTable
       gridHeight = 1.0
+   table = fuelTrims1Tbl, fuelTrims1Map, "Fuel trim, cylinder 1 (%)", 1
+      xBins = fuelTrimRpmBins, rpm
+      yBins = fuelTrimLoadBins, load
+      zBins = fuelTrims1_table
+      gridHeight = 1.0
+   table = fuelTrims2Tbl, fuelTrims2Map, "Fuel trim, cylinder 2 (%)", 1
+      xBins = fuelTrimRpmBins, rpm
+      yBins = fuelTrimLoadBins, load
+      zBins = fuelTrims2_table
+      gridHeight = 1.0
+   table = fuelTrims3Tbl, fuelTrims3Map, "Fuel trim, cylinder 3 (%)", 1
+      xBins = fuelTrimRpmBins, rpm
+      yBins = fuelTrimLoadBins, load
+      zBins = fuelTrims3_table
+      gridHeight = 1.0
+   table = fuelTrims4Tbl, fuelTrims4Map, "Fuel trim, cylinder 4 (%)", 1
+      xBins = fuelTrimRpmBins, rpm
+      yBins = fuelTrimLoadBins, load
+      zBins = fuelTrims4_table
+      gridHeight = 1.0
+   table = fuelTrims5Tbl, fuelTrims5Map, "Fuel trim, cylinder 5 (%)", 1
+      xBins = fuelTrimRpmBins, rpm
+      yBins = fuelTrimLoadBins, load
+      zBins = fuelTrims5_table
+      gridHeight = 1.0
+   table = fuelTrims6Tbl, fuelTrims6Map, "Fuel trim, cylinder 6 (%)", 1
+      xBins = fuelTrimRpmBins, rpm
+      yBins = fuelTrimLoadBins, load
+      zBins = fuelTrims6_table
+      gridHeight = 1.0
+   table = fuelTrims7Tbl, fuelTrims7Map, "Fuel trim, cylinder 7 (%)", 1
+      xBins = fuelTrimRpmBins, rpm
+      yBins = fuelTrimLoadBins, load
+      zBins = fuelTrims7_table
+      gridHeight = 1.0
+   table = fuelTrims8Tbl, fuelTrims8Map, "Fuel trim, cylinder 8 (%)", 1
+      xBins = fuelTrimRpmBins, rpm
+      yBins = fuelTrimLoadBins, load
+      zBins = fuelTrims8_table
+      gridHeight = 1.0
+   table = fuelTrims9Tbl, fuelTrims9Map, "Fuel trim, cylinder 9 (%)", 1
+      xBins = fuelTrimRpmBins, rpm
+      yBins = fuelTrimLoadBins, load
+      zBins = fuelTrims9_table
+      gridHeight = 1.0
+   table = fuelTrims10Tbl, fuelTrims10Map, "Fuel trim, cylinder 10 (%)", 1
+      xBins = fuelTrimRpmBins, rpm
+      yBins = fuelTrimLoadBins, load
+      zBins = fuelTrims10_table
+      gridHeight = 1.0
+   table = fuelTrims11Tbl, fuelTrims11Map, "Fuel trim, cylinder 11 (%)", 1
+      xBins = fuelTrimRpmBins, rpm
+      yBins = fuelTrimLoadBins, load
+      zBins = fuelTrims11_table
+      gridHeight = 1.0
+   table = fuelTrims12Tbl, fuelTrims12Map, "Fuel trim, cylinder 12 (%)", 1
+      xBins = fuelTrimRpmBins, rpm
+      yBins = fuelTrimLoadBins, load
+      zBins = fuelTrims12_table
+      gridHeight = 1.0
 [CurveEditor]
    curve = wueCurve, "Warm-up enrichment"
       columnLabel = "Coolant", "Fuel"
@@ -1064,6 +1130,7 @@
       subMenu = primeCurve,   "Priming pulse"
       subMenu = deadCurve,    "Injector dead time"
       subMenu = cylFuelCurve, "Fuel trim per cylinder"
+      subMenu = cylinderFuelTrims, "Fuel trim tables per cylinder (rusEFI)"
       subMenu = flexCrankCurve, "Flex fuel cranking"
       subMenu = mafCurve,     "MAF transfer"
       subMenu = mestTbl,      "MAP fallback estimate"
@@ -1086,6 +1153,7 @@
       subMenu = cltAdvCurve,  "Timing vs coolant"
       subMenu = flexAdvCurve, "Flex fuel timing"
       subMenu = cylAdvCurve,  "Timing trim per cylinder"
+      subMenu = oddFireOffsets, "Odd fire: cylinder timing offsets"
       subMenu = knockCurve,   "Knock threshold"
       subMenu = knockControl, "Software knock: controller and sensor"
       subMenu = knockNoiseCurve, "Software knock: noise level"
@@ -1527,6 +1595,35 @@
       panel = crankingTpsCoefCurve, South
       panel = crankingCycleBaseFuelTbl, South, { !useRunningMathForCranking }
       panel = crankingFuelFlexTbl, South, { flexCranking }
+   ; rusEFI's per-cylinder fuel trim tables, odd fire offsets and per-injection wall wetting (cylfuel). The trims multiply cefi's
+   ; own per-cylinder percent (cyl_fuel); the offsets are degrees added to the even spacing of the firing order
+   dialog = cylinderFuelTrims, "Fuel trim tables per cylinder"
+      field = "Wall wetting", wallWettingPerEvent
+      panel = fuelTrims1Tbl, South
+      panel = fuelTrims2Tbl, South
+      panel = fuelTrims3Tbl, South
+      panel = fuelTrims4Tbl, South
+      panel = fuelTrims5Tbl, South
+      panel = fuelTrims6Tbl, South
+      panel = fuelTrims7Tbl, South
+      panel = fuelTrims8Tbl, South
+      panel = fuelTrims9Tbl, South
+      panel = fuelTrims10Tbl, South
+      panel = fuelTrims11Tbl, South
+      panel = fuelTrims12Tbl, South
+   dialog = oddFireOffsets, "Odd fire: cylinder timing offsets (deg)"
+      field = "Cylinder 1", timing_offset_cylinder1
+      field = "Cylinder 2", timing_offset_cylinder2
+      field = "Cylinder 3", timing_offset_cylinder3
+      field = "Cylinder 4", timing_offset_cylinder4
+      field = "Cylinder 5", timing_offset_cylinder5
+      field = "Cylinder 6", timing_offset_cylinder6
+      field = "Cylinder 7", timing_offset_cylinder7
+      field = "Cylinder 8", timing_offset_cylinder8
+      field = "Cylinder 9", timing_offset_cylinder9
+      field = "Cylinder 10", timing_offset_cylinder10
+      field = "Cylinder 11", timing_offset_cylinder11
+      field = "Cylinder 12", timing_offset_cylinder12
    ; the SD card manager and the log options (sdcard, tslog): the card starts at boot with isSdCardEnabled; the log
    ; modes are rusEFI's SDLoggerMode. The manager is a library (the firmware still logs through ce_log and ce_fat)
    dialog = sdCardOptions, "SD card and logging"

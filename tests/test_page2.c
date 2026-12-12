@@ -399,13 +399,13 @@ static void test_signature(void)
             first = 0;
         }
     CHECK(strstr(CE_SIGNATURE, want) != 0);
-    EQ(ce_page_count(), 5);
+    EQ(ce_page_count(), 6);
     EQ(ce_page_ordinal(CE_PG_SET1), 0);
     EQ(ce_page_ordinal(CE_PG_SCATTER), 1);
-    EQ(ce_page_ordinal(CE_PG_SECOND), 2);
-    EQ(ce_page_ordinal(CE_PG_LUA), 3);
-    EQ(ce_page_ordinal(CE_PG_SET2), 4);
-    EQ(ce_page_ordinal(CE_PG_LTFT), -1);
+    EQ(ce_page_ordinal(CE_PG_LTFT), 2);
+    EQ(ce_page_ordinal(CE_PG_SECOND), 3);
+    EQ(ce_page_ordinal(CE_PG_LUA), 4);
+    EQ(ce_page_ordinal(CE_PG_SET2), 5);
     for (w = 0; w < CE_TS_NPAGES; w++) {                 /* rusEFI's identifiers, and the permutation of ce_ts.h */
         EQ(ce_page_table[w].wire, (unsigned)(w << 8));
         EQ(ce_ts_pg_of_id[ce_page_table[w].pg], w);

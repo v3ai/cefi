@@ -12,6 +12,7 @@
 
 #include "ce_prot.h"
 #include "ce_cfg.h"
+#include "ce_store.h"
 
 P_BEGIN_DECLS
 
@@ -40,6 +41,24 @@ typedef struct ce_ltft_state {
     float trims[CE_LTFT_BANKS][CE_LTFT_LOAD][CE_LTFT_RPM];
 } ce_ltft_state;
 
+/* TunerStudio's page 0x0200 (rusEFI TS_PAGE_LTFT_TRIMS): ltft_table_bank1 then ltft_table_bank2, F32 little-endian 16x16 each (the
+   state's trims, percent), 2048 bytes. The firmware stores it as the record CEF5 (internal page CE_PG_LTFT) when it is changed and the
+   engine stops; TunerStudio does not burn it. */
+#define CE_LTFT_PAGE_SIZE (CE_LTFT_BANKS * CE_LTFT_LOAD * CE_LTFT_RPM * 4)
+/* the page bytes [off, off + n) of the trims (n and off within the page) */
+void ce_ltft_page_read(const ce_ltft_state *s, size_t off, unsigned char *out, size_t n);
+/* a write into the page: whole and partial elements; a value that is not finite or is outside the page's limits (-0.35 .. 0.35, the .ini shows percent)
+   is not taken (the element keeps its value). Returns 1 when any element changed. */
+int ce_ltft_page_write(ce_ltft_state *s, size_t off, const unsigned char *in, size_t n);
+/* the stored record (CEF5: the page's bytes, trailing zero words trimmed) into the state; a record that is too long or has a bad
+   element is refused (0), the state is then reset */
+int ce_ltft_load_record(ce_ltft_state *s, const unsigned char *p, size_t n);
+/* the streaming source of the record for ce_store_save */
+typedef struct ce_ltft_src {
+    ce_store_src src;
+    const ce_ltft_state *s;
+} ce_ltft_src;
+void ce_ltft_src_init(ce_ltft_src *x, const ce_ltft_state *s);
 typedef struct ce_ltft {
     p_bool learning;            /* ltftLearning */
     p_bool correcting;          /* ltftCorrecting */

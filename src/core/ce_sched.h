@@ -59,6 +59,8 @@ p_bool ce_q_next(const ce_queue *q, p_u32 *t);
 p_bool ce_q_pop_due(ce_queue *q, p_u32 now, ce_act *out);
 /* remove pending actions for `out` with level `on` scheduled after `t` */
 int    ce_q_cancel_after(ce_queue *q, int out, int on, p_u32 t);
+/* remove one pending action for `out` with level `on` at exactly time `t`; 1 if found */
+int    ce_q_cancel_at(ce_queue *q, int out, int on, p_u32 t);
 /* remove everything for `out` */
 void   ce_q_cancel_out(ce_queue *q, int out);
 

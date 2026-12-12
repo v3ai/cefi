@@ -28,6 +28,7 @@
 #include "ce_swknock.h"
 #include "ce_misfire.h"
 #include "ce_dtc.h"
+#include "ce_cyl.h"
 
 P_BEGIN_DECLS
 
@@ -206,6 +207,13 @@ typedef struct ce_targets {
     int inj_mode;        /* CE_INJ_* */
     int tach;            /* tach pulse with every spark */
     int knock;           /* schedule knock windows */
+    int ev_ign;          /* ignition per firing event (ce_cyl: two coils, odd fire) */
+    int ev_odd;          /* odd fire or an odd cylinder count (rusEFI useOddFireWastedSpark) */
+    p_s32 pt_gap[2];     /* single point: smallest angle between two events (cdeg) over a cycle / a turn; 0 unknown */
+    p_s32 coil_gap;      /* per-event ignition: smallest angle between two events on one coil over a cycle (cdeg); 0 unknown */
+    int pc_on;           /* pc_seq / pc_batch hold per-cylinder pulses (wall wetting per event) */
+    p_u32 pc_seq[CE_NCYL_MAX];   /* per cylinder: sequential squirt, us, without dead time */
+    p_u32 pc_batch[CE_NCYL_MAX]; /* per cylinder: batch / simultaneous squirt */
 } ce_targets;
 
 /* bench test / priming: pulses the main loop asks the interrupt side to queue */
@@ -332,6 +340,12 @@ typedef struct ce_engine {
     p_u32 map_last[CE_NCYL_MAX];   /* MAP averaging windows (ce_p2_sens.c): last start per cylinder */
     p_u32 map_seen;
     p_u32 squirt_us;     /* last scheduled pulse incl. dead time (for display) */
+
+    /* ce_cyl.h: NULL keeps the stock behaviour */
+    const ce_cyl_cfg *cyl;
+    ce_cylst cs;
+    p_u32 inj_cnt[CE_NCYL_MAX];  /* squirts scheduled per injection slot (interrupt side) */
+    int inj_spc;                 /* squirts per cycle and slot at the last scheduling (1 or 2) */
 } ce_engine;
 
 void  ce_engine_init(ce_engine *e, const ce_cfg *cfg);
@@ -404,6 +418,11 @@ p_s32 ce_fx_wall(ce_engine *e, p_s32 fuel_us);           /* the pulse with wall 
 p_s32 ce_fx_crank_tps(ce_engine *e, p_s32 crank_us);
 p_u32 ce_fx_pulse(ce_engine *e, p_u32 base_us);          /* injector small-pulse correction */
 void  ce_fx_cycle(ce_engine *e, p_u32 dt_ms, int fuel_cut, int dfco);
+/* the per-cylinder layer of ce_engine_slow() (ce_cyl.c, ce_engine.c) */
+p_u32 ce_fuel_rail(ce_engine *e, p_s32 fuel_us);         /* rail pressure compensation, clamp */
+void  ce_cyl_slow(ce_engine *e);
+void  ce_cyl_dfco(ce_engine *e);                         /* decel cut: films evaporate, per cycle */
+float ce_fx_flow(const ce_cfg *c);                       /* the reference injector flow, g/s */
 
 /* exposed for tests */
 p_u32 ce_fuel_us(const ce_cfg *c, p_s32 ve10, p_s32 map10, p_s32 iat10, p_s32 lam1000);

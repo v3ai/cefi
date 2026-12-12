@@ -101,7 +101,19 @@ P_BEGIN_DECLS
  X(rotationalIdleController_accumulators2_acc_offset, 9) \
  X(rotationalIdleController_accumulators3_acc_adder, 9) \
  X(rotationalIdleController_accumulators3_acc_max, 9) \
- X(rotationalIdleController_accumulators3_acc_offset, 9)
+ X(rotationalIdleController_accumulators3_acc_offset, 9) \
+ X(timing_offset_cylinder1, 13) \
+ X(timing_offset_cylinder2, 13) \
+ X(timing_offset_cylinder3, 13) \
+ X(timing_offset_cylinder4, 13) \
+ X(timing_offset_cylinder5, 13) \
+ X(timing_offset_cylinder6, 13) \
+ X(timing_offset_cylinder7, 13) \
+ X(timing_offset_cylinder8, 13) \
+ X(timing_offset_cylinder9, 13) \
+ X(timing_offset_cylinder10, 13) \
+ X(timing_offset_cylinder11, 13) \
+ X(timing_offset_cylinder12, 13)
 #define CE_P2_IGN_SCALARS(X) \
  X(launchTimingRetard, F32, 1028, "deg", "1", "-180", "180", 2, "") \
  X(nitrousIgnitionRetard, F32, 1032, "deg", "1", "-180", "180", 2, "") \
@@ -126,7 +138,19 @@ P_BEGIN_DECLS
  X(rotationalIdleController_accumulators2_acc_offset, U08, 1744, "", "1", "0", "100", 0, "") \
  X(rotationalIdleController_accumulators3_acc_adder, U08, 1745, "", "1", "0", "100", 0, "") \
  X(rotationalIdleController_accumulators3_acc_max, U08, 1746, "", "1", "0", "255", 0, "") \
- X(rotationalIdleController_accumulators3_acc_offset, U08, 1747, "", "1", "0", "100", 0, "")
+ X(rotationalIdleController_accumulators3_acc_offset, U08, 1747, "", "1", "0", "100", 0, "") \
+ X(timing_offset_cylinder1, F32, 1748, "deg", "1", "-720", "720", 1, "") \
+ X(timing_offset_cylinder2, F32, 1752, "deg", "1", "-720", "720", 1, "") \
+ X(timing_offset_cylinder3, F32, 1756, "deg", "1", "-720", "720", 1, "") \
+ X(timing_offset_cylinder4, F32, 1760, "deg", "1", "-720", "720", 1, "") \
+ X(timing_offset_cylinder5, F32, 1764, "deg", "1", "-720", "720", 1, "") \
+ X(timing_offset_cylinder6, F32, 1768, "deg", "1", "-720", "720", 1, "") \
+ X(timing_offset_cylinder7, F32, 1772, "deg", "1", "-720", "720", 1, "") \
+ X(timing_offset_cylinder8, F32, 1776, "deg", "1", "-720", "720", 1, "") \
+ X(timing_offset_cylinder9, F32, 1780, "deg", "1", "-720", "720", 1, "") \
+ X(timing_offset_cylinder10, F32, 1784, "deg", "1", "-720", "720", 1, "") \
+ X(timing_offset_cylinder11, F32, 1788, "deg", "1", "-720", "720", 1, "") \
+ X(timing_offset_cylinder12, F32, 1792, "deg", "1", "-720", "720", 1, "")
 #define CE_P2_IGN_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_IGN_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
  X(multisparkSparkDuration, (1.0f / 1000.0f)) \

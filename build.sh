@@ -313,7 +313,7 @@ firmware() {
 unsigned char sa_cfg_growth[CE_CFG_RAM_MAX - sizeof(ce_cfg)] __attribute__((section(".ccm"), aligned(4)));
 /* SRAM, one per unmerged branch */
 unsigned char sa_ignidle[2160];
-unsigned char sa_fuel2[2636];               /* with the LTFT trims (wire page 0x0200, CEF5) */
+unsigned char sa_fuel2[524];                /* the protection, launch, trim, fuel and accel states (588 less what is real): the LTFT trims (2048, wire page 0x0200, CEF5) and ce_ltft are the platform's since step 8 */
 unsigned char sa_etb[1428];
 unsigned char sa_can[4556];
 unsigned char sa_candash[528];

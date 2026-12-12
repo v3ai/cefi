@@ -155,6 +155,21 @@ p_u32 ce_isqrt64(p_u64 v)
     return (p_u32)r;
 }
 
+/* returnless rail: the injector sees rail + baro - MAP; flow goes with its square root.
+   The pulse then limited to 0..100 ms. */
+p_u32 ce_fuel_rail(ce_engine *e, p_s32 fuel)
+{
+    const ce_cfg *c = e->cfg;
+
+    if (c->fps_comp) {
+        p_s32 dp = (p_s32)c->fps_rail + e->baro10 - e->map10;
+        dp = ce_clamp(dp, 500L, 10000L);
+        fuel = (p_s32)ce_udiv_round((p_u64)fuel * ce_isqrt64((p_u64)c->fps_ref * 1000000u / (p_u64)dp),
+                                    (p_u64)1000u);
+    }
+    return (p_u32)ce_clamp(fuel, 0L, 100000L);
+}
+
 static p_s32 pin_mv(p_u16 counts, p_s32 vref, p_s32 div)
 {
     /* counts * vref * div / (4095 * 1000): < 4096 * 3600 * 20000 */
@@ -465,14 +480,7 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
         fuel = ce_muldiv(fuel, 1000L + (p_s32)c->n2o_fuel, 1000L);
     /* wall wetting acts on the fuel mass, before the rail pressure compensation */
     fuel = ce_fx_wall(e, fuel);
-    /* returnless rail: the injector sees rail + baro - MAP; flow goes with its square root */
-    if (c->fps_comp) {
-        p_s32 dp = (p_s32)c->fps_rail + e->baro10 - e->map10;
-        dp = ce_clamp(dp, 500L, 10000L);
-        fuel = (p_s32)ce_udiv_round((p_u64)fuel * ce_isqrt64((p_u64)c->fps_ref * 1000000u / (p_u64)dp),
-                                    (p_u64)1000u);
-    }
-    g->fuel_us = (p_u32)ce_clamp(fuel, 0L, 100000L);
+    g->fuel_us = ce_fuel_rail(e, fuel);
     /* each squirt through the injector's small-pulse correction */
     g->seq_us = ce_fx_pulse(e, g->fuel_us);
     g->batch_us = ce_fx_pulse(e, (g->fuel_us + 1u) / 2u);
@@ -547,6 +555,7 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
                                       (p_s32)c->max_dwell);
     g->ign_mode = c->ign_mode;
     g->inj_mode = c->inj_mode;
+    ce_cyl_slow(e);                       /* per-cylinder layer: trims, odd fire, modes (ce_cyl.h) */
     g->tach = c->tach_on != 0;
     g->knock = c->knock_on != 0 && rpm > 0u;
     g->knock_start = (p_s32)c->knock_start * 10L;
@@ -710,11 +719,11 @@ static p_s32 wrapq(p_s32 a, p_s32 period)
    `fire` is the spark angle ahead of the engine (tdc - adv - a), `dwa` the dwell as an
    angle at this tooth's speed, limited to 40 % of the period (the same for every coil of
    a mode, so it is converted once per tooth). */
-static void schedule_coil(ce_engine *e, int out, p_s32 tdc, p_s32 adv, p_s32 evp, p_s32 a,
+static void schedule_coil(ce_engine *e, int out, int slot, p_s32 tdc, p_s32 adv, p_s32 evp, p_s32 a,
                           p_s32 win, p_u32 t0, const tscale *sc, p_s32 dwa)
 {
     const ce_targets *g = &e->cur;
-    int k = out - CE_OUT_IGN1;
+    int k = slot;
     p_u32 bit = (p_u32)1 << k;
     p_s32 fire = tdc - adv - a;
     p_s32 dw = dwa, d;
@@ -751,7 +760,8 @@ static void schedule_coil(ce_engine *e, int out, p_s32 tdc, p_s32 adv, p_s32 evp
             if (ce_time_before(e->coil_on[k] + g->max_dwell_us, tf))
                 tf = e->coil_on[k] + g->max_dwell_us;
             if (tf != e->coil_fire[k]) {
-                ce_q_cancel_after(&e->q, out, 0, t0 - 1u);
+                /* only this event's own pending off (a coil can serve several events) */
+                (void)ce_q_cancel_at(&e->q, out, 0, e->coil_fire[k]);
                 ce_q_add(&e->q, tf, out, 0);
                 e->coil_fire[k] = tf;
             }
@@ -761,11 +771,11 @@ static void schedule_coil(ce_engine *e, int out, p_s32 tdc, p_s32 adv, p_s32 evp
 
 /* One injector: the squirt ends inj_end before TDC and lasts pw (pwa as an angle; evp_us
    is the event period as a time; both converted once per tooth). */
-static void schedule_inj(ce_engine *e, int out, p_s32 tdc, p_s32 evp, p_s32 a, p_s32 win,
+static void schedule_inj(ce_engine *e, int out, int slot, p_s32 tdc, p_s32 evp, p_s32 a, p_s32 win,
                          p_u32 t0, const tscale *sc, p_u32 pw, p_s32 pwa, p_u32 evp_us)
 {
     const ce_targets *g = &e->cur;
-    int k = out - CE_OUT_INJ1;
+    int k = slot;
     p_s32 d = wrapq(tdc - g->inj_end - pwa - a, evp);
     p_u32 ton;
 
@@ -777,6 +787,9 @@ static void schedule_inj(ce_engine *e, int out, p_s32 tdc, p_s32 evp, p_s32 a, p
         return;
     e->inj_seen |= (p_u32)1 << k;
     e->inj_last[k] = ton;
+    e->inj_cnt[k]++;                  /* for the per-cylinder wall film (ce_cyl_slow) */
+    if (pw == 0u)
+        return;                       /* an event with no fuel still counts (the film evaporates) */
     ce_q_add(&e->q, ton, out, 1);
     ce_q_add(&e->q, ton + pw, out, 0);
 }
@@ -870,6 +883,46 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
         mode = CE_IGN_COP;
     if (mode == CE_IGN_COP && !full)
         mode = CE_IGN_WASTED;             /* until the cam has been seen */
+    if (mode == CE_IGN_WASTED && g->ev_odd && n >= 1) {
+        /* rusEFI useOddFireWastedSpark (odd fire or an odd count): every cylinder has its own
+           coil (as individual coils) and fires every 360 degrees, at its own angle and +360,
+           so it needs no cam. Wasted spark is also what COP is before the cam is seen. */
+        a = ce_wrap(t->angle, CE_REV);
+        dwm = smin(dwa, CE_REV * 4 / 10);
+        for (c = 0; c < n; c++)
+            schedule_coil(e, CE_OUT_IGN(c), c, g->tdc[c], g->adv + g->cyl_adv[c], CE_REV, a, win, t0,
+                          sc, dwm);
+        return;
+    }
+    if (!full && g->ev_odd && g->ev_ign)
+        return;                           /* one or two coils, odd fire: the cylinder is not known yet */
+    if (mode == CE_IGN_TWO && !full) {
+        /* two coils need the cam; before it only pairs 360 degrees apart on one coil can
+           be fired (4, 8, 12 cylinders), as wasted spark */
+        if ((n & 1) || ((n / 2) & 1))
+            return;
+    }
+    if (g->ev_ign && full && n >= 1) {
+        /* ce_cyl.h: one event per cylinder at its own TDC (odd fire, two coils), on the coil
+           rusEFI's getIgnitionPinForIndex gives its firing position. The state of an event
+           is kept per cylinder (the slot), as a coil can serve several events. Per event
+           trim: the firing cylinder's own (rusEFI looks it up by coil). */
+        a = ce_wrap(t->angle, CE_CYCLE);
+        dwm = smin(dwa, CE_CYCLE * (mode == CE_IGN_SINGLE ? 1 : 2) / n * 4 / 10);
+        if (g->coil_gap > 0)              /* odd fire: the closest two events of one coil */
+            dwm = smin(dwm, g->coil_gap * 4 / 10);
+        for (i = 0; i < n; i++) {
+            int pos = ce_cyl_coil_index(mode, n, i);
+            int out = mode == CE_IGN_SINGLE ? 0 : g->fire[pos];
+
+            c = g->fire[i];
+            schedule_coil(e, CE_OUT_IGN(out), c, g->tdc[c], g->adv + g->cyl_adv[c], CE_CYCLE, a, win,
+                          t0, sc, dwm);
+        }
+        return;
+    }
+    if (mode == CE_IGN_TWO)
+        mode = CE_IGN_WASTED;             /* the pairs, with coils i % 2 (below) */
     if (mode == CE_IGN_SINGLE) {
         if (!full && (n & 1))
             return;
@@ -878,18 +931,21 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
         trim = g->cyl_adv[0];
         for (i = 1; i < n; i++)
             trim = smin(trim, g->cyl_adv[i]);
-        schedule_coil(e, CE_OUT_IGN(0), 0, g->adv + trim, evp, ce_wrap(t->angle, evp), win, t0, sc, dwm);
+        schedule_coil(e, CE_OUT_IGN(0), 0, 0, g->adv + trim, evp, ce_wrap(t->angle, evp), win, t0, sc, dwm);
     } else if (mode == CE_IGN_COP) {
         a = ce_wrap(t->angle, cyc);
         dwm = smin(dwa, cyc * 4 / 10);
         for (c = 0; c < n; c++)
-            schedule_coil(e, CE_OUT_IGN(c), g->tdc[c], g->adv + g->cyl_adv[c], cyc, a, win, t0, sc, dwm);
+            schedule_coil(e, CE_OUT_IGN(c), c, g->tdc[c], g->adv + g->cyl_adv[c], cyc, a, win, t0, sc, dwm);
     } else if (!(n & 1)) {
         a = ce_wrap(t->angle, CE_REV);
-        dwm = smin(dwa, CE_REV * 4 / 10);
+        /* two coils before the cam: each coil fires every 2 CE_CYCLE / n (180 degrees for 8
+           cylinders), so the dwell cap follows that spacing, as in the per-event path */
+        dwm = smin(dwa, (g->ign_mode == CE_IGN_TWO ? CE_CYCLE * 2 / n : CE_REV) * 4 / 10);
         for (i = 0; i < n / 2; i++) {
             c = g->fire[i];
-            schedule_coil(e, CE_OUT_IGN(c), g->tdc[c],
+            schedule_coil(e, g->ign_mode == CE_IGN_TWO ? CE_OUT_IGN(g->fire[i % 2]) : CE_OUT_IGN(c), c,
+                          g->tdc[c],
                           g->adv + smin(g->cyl_adv[c], g->cyl_adv[g->fire[i + n / 2]]), CE_REV, a, win,
                           t0, sc, dwm);
         }
@@ -905,7 +961,7 @@ static void schedule(ce_engine *e)
     const tscale *sc = &scale;
     p_s32 win = t->next - t->angle, evp, a, pwa = 0;
     p_u32 last_pw = 0xFFFFFFFFUL;
-    int full = t->sync == CE_SYNC_FULL, c, n = g->ncyl;
+    int full = t->sync == CE_SYNC_FULL, c, n = g->ncyl, seq;
     p_s32 cyc = ecyc(e);
 
     if (rev == 0u || win <= 0 || n < 1)
@@ -937,30 +993,75 @@ static void schedule(ce_engine *e)
            the half of it a four-stroke batch squirt carries) */
         evp = cyc;
         base = g->cranking ? g->crank_us : g->seq_us;
-    } else if (g->inj_mode == CE_INJ_SEQ && full && !g->cranking) {
+        seq = 0;
+    } else if ((g->inj_mode == CE_INJ_SEQ || g->inj_mode == CE_INJ_POINT) && full && !g->cranking) {
         evp = CE_CYCLE;
         base = g->seq_us;
+        seq = 1;
     } else {
         evp = CE_REV;
         base = g->cranking ? g->crank_us : g->batch_us;
+        seq = 0;
+        if (g->inj_mode == CE_INJ_POINT && !(n & 1)) {
+            /* single point without the cam: the cylinders 360 degrees apart share a phase,
+               so one injection of a pair a turn, each a whole cycle's fuel of one cylinder */
+            base = g->cranking ? 2u * g->crank_us : g->seq_us;
+            seq = !g->cranking;
+        }
     }
+    e->inj_spc = evp == CE_REV ? 2 : 1;
     evp_us = ang_us(evp, sc);
     cap = evp_us * 9u / 10u;             /* 90 % duty at most */
+    if (g->inj_mode == CE_INJ_POINT) {
+        /* all the events share one injector: no pulse may reach the next event, so the cap
+           is the smallest angle between two events (odd fire makes them uneven), as a share
+           of the period; without it (0) each event gets an even share */
+        p_s32 gap = g->pt_gap[evp == CE_REV ? 1 : 0];
+
+        if (gap > 0)
+            cap = ang_us(gap, sc) * 9u / 10u;
+        else
+            cap /= evp == CE_CYCLE || (n & 1) ? (p_u32)n : (p_u32)(n / 2);
+    }
     if (base + g->dead_us > cap)
         base = cap > g->dead_us ? cap - g->dead_us : 0u;
-    if (base == 0u)
+    if (base == 0u && !(g->pc_on && !g->cranking))   /* the per-cylinder films do not depend on base */
         return;
-    e->squirt_us = base + g->dead_us;
+    e->squirt_us = g->pc_on && !g->cranking ? 0u : base + g->dead_us;
     a = ce_wrap(t->angle, evp);
     for (c = 0; c < n; c++) {
         p_s32 tdc = g->inj_mode == CE_INJ_SIMUL && evp == CE_REV ? 0 : g->tdc[c];
-        p_u32 pw = trim_pw(base, g->cyl_fuel[c], g->dead_us, cap);
+        p_u32 b = base, pw;
+        int out = c;
 
-        if (pw != last_pw) {            /* cylinders without a trim share one pulse */
-            last_pw = pw;
-            pwa = us_ang(pw, sc);
+        if (g->inj_mode == CE_INJ_POINT) {
+            /* one injector for every cylinder's event (rusEFI: injector 0, mask 1) */
+            out = 0;
+            if (evp == CE_REV && !(n & 1) && ce_cyl_firing_pos(g->fire, n, c) >= n / 2)
+                continue;
         }
-        schedule_inj(e, CE_OUT_INJ(c), tdc, evp, a, win, t0, sc, pw, pwa, evp_us);
+        if (g->pc_on && !g->cranking) {
+            /* the film of this cylinder's own injections (ce_cyl_slow) */
+            b = seq ? g->pc_seq[c] : g->pc_batch[c];
+            if (b + g->dead_us > cap)
+                b = cap > g->dead_us ? cap - g->dead_us : 0u;
+        }
+        if (g->pc_on && !g->cranking && b == 0u) {
+            /* the film holds more than the engine wants: no squirt, but the event still
+               happens, so the film keeps evaporating (rusEFI adjusts it at every event) */
+            pw = 0u;
+            pwa = 0;
+            last_pw = 0xFFFFFFFFUL;
+        } else {
+            pw = trim_pw(b, g->cyl_fuel[c], g->dead_us, cap);
+            if (pw != last_pw) {        /* cylinders without a trim share one pulse */
+                last_pw = pw;
+                pwa = us_ang(pw, sc);
+            }
+        }
+        if (g->pc_on && !g->cranking && pw > e->squirt_us)
+            e->squirt_us = pw;          /* the display shows the longest per-cylinder pulse */
+        schedule_inj(e, CE_OUT_INJ(out), c, tdc, evp, a, win, t0, sc, pw, pwa, evp_us);
     }
 }
 
@@ -1055,6 +1156,7 @@ static p_s32 sat16u(p_u32 v)
 void ce_engine_och(const ce_engine *e, unsigned char *b)
 {
     int i;
+    const ce_wall *wall = e->cyl && e->cyl->wall_per_event ? &e->cs.wall[0] : &e->fx.wall;  /* rusEFI: cylinder 1 */
 
     for (i = 0; i < CE_OCH_SIZE; i++)
         b[i] = 0;
@@ -1109,8 +1211,8 @@ void ce_engine_och(const ce_engine *e, unsigned char *b)
     b[99] = e->bench_status;
     put16(b, 100, e->fx.tchg10);
     put16(b, 102, e->fx.iat_corr10);
-    put16(b, 104, ce_f2i_round(e->fx.wall.film * 1000000.0f));
-    put16(b, 106, ce_f2i_round(e->fx.wall.corr * 1000000.0f));
+    put16(b, 104, ce_f2i_round(wall->film * 1000000.0f));
+    put16(b, 106, ce_f2i_round(wall->corr * 1000000.0f));
     put16(b, 108, ce_f2i_round(e->fx.wot_afr * 100.0f));
     put16(b, 110, ce_f2i_round(e->fx.trip.rate * 100.0f));
     p_store_u32le(b + 112, e->fx.trip.grams);

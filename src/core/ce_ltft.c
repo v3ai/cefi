@@ -11,6 +11,7 @@
  *  - fillRandom (development only) is not carried. */
 #include "ce_ltft.h"
 #include "ce_fmath.h"
+#include <string.h>
 
 #define PERCENT_DIV 0.01f
 
@@ -228,4 +229,116 @@ p_bool ce_ltft_ve_updated(ce_ltft *l)
         return 1;
     }
     return 0;
+}
+
+/* ---- TunerStudio's page 0x0200 and the CEF5 record */
+#define LTFT_LIMIT 0.35f        /* the .ini's limits of ltft_table_bank1/2: -35 .. 35 percent, the trims are fractions */
+
+static p_u32 f2bits(float v)
+{
+    return ce_f32_to_bits(v);
+}
+
+void ce_ltft_page_read(const ce_ltft_state *s, size_t off, unsigned char *out, size_t n)
+{
+    const float *t = &s->trims[0][0][0];
+    size_t i;
+
+    for (i = 0; i < n; i++) {
+        size_t at = off + i;
+
+        if (at >= (size_t)CE_LTFT_PAGE_SIZE) {
+            out[i] = 0;
+        } else {
+            p_u32 b = f2bits(t[at / 4u]);
+
+            out[i] = (unsigned char)((b >> (8u * (unsigned)(at % 4u))) & 0xFFu);
+        }
+    }
+}
+
+int ce_ltft_page_write(ce_ltft_state *s, size_t off, const unsigned char *in, size_t n)
+{
+    float *t = &s->trims[0][0][0];
+    size_t first, last, e;
+    int changed = 0;
+
+    if (off >= (size_t)CE_LTFT_PAGE_SIZE || n == 0u)
+        return 0;
+    if (n > (size_t)CE_LTFT_PAGE_SIZE - off)
+        n = (size_t)CE_LTFT_PAGE_SIZE - off;
+    first = off / 4u;
+    last = (off + n - 1u) / 4u;
+    for (e = first; e <= last; e++) {
+        unsigned char b[4];
+        size_t k;
+        int ok = 0;
+        float v;
+        p_u32 u;
+
+        ce_ltft_page_read(s, e * 4u, b, 4u);                 /* the element's bytes, then the written ones over them */
+        for (k = 0; k < 4u; k++) {
+            size_t at = e * 4u + k;
+
+            if (at >= off && at < off + n)
+                b[k] = in[at - off];
+        }
+        u = (p_u32)b[0] | ((p_u32)b[1] << 8) | ((p_u32)b[2] << 16) | ((p_u32)b[3] << 24);
+        v = ce_f32_from_bits(u, &ok);
+        if (!ok || v < -LTFT_LIMIT || v > LTFT_LIMIT)
+            continue;
+        if (t[e] < v || t[e] > v) {
+            t[e] = v;
+            changed = 1;
+        }
+    }
+    return changed;
+}
+
+int ce_ltft_load_record(ce_ltft_state *s, const unsigned char *p, size_t n)
+{
+    ce_ltft_state tmp;
+    size_t i;
+
+    ce_ltft_state_reset(&tmp);
+    if (p != 0 && n > (size_t)CE_LTFT_PAGE_SIZE) {
+        ce_ltft_state_reset(s);
+        return 0;
+    }
+    for (i = 0; p != 0 && i < n / 4u; i++) {
+        int ok = 0;
+        p_u32 u = (p_u32)p[4u * i] | ((p_u32)p[4u * i + 1u] << 8) | ((p_u32)p[4u * i + 2u] << 16) | ((p_u32)p[4u * i + 3u] << 24);
+        float v = ce_f32_from_bits(u, &ok);
+
+        if (!ok || v < -LTFT_LIMIT || v > LTFT_LIMIT) {
+            ce_ltft_state_reset(s);
+            return 0;
+        }
+        (&tmp.trims[0][0][0])[i] = v;
+    }
+    memcpy(s, &tmp, sizeof(*s));
+    return 1;
+}
+
+static size_t src_len(void *ctx, int id)
+{
+    (void)ctx;
+    (void)id;
+    return (size_t)CE_LTFT_PAGE_SIZE;
+}
+
+static void src_read(void *ctx, int id, size_t off, unsigned char *buf, size_t n)
+{
+    const ce_ltft_src *x = (const ce_ltft_src *)ctx;
+
+    (void)id;
+    ce_ltft_page_read(x->s, off, buf, n);
+}
+
+void ce_ltft_src_init(ce_ltft_src *x, const ce_ltft_state *s)
+{
+    x->s = s;
+    x->src.ctx = x;
+    x->src.len = src_len;
+    x->src.read = src_read;
 }

@@ -119,6 +119,24 @@ void ce_p2_fuel2_defaults(ce_cfg *c)
         for (i = 0; i < 16; i++)
             c->injectorSecondary_battLagCorrTable[i] = d[i];
     }
+    {
+        static const ce_t_U16 d[4] = {
+            20, 50, 80, 100
+        };
+        int i;
+
+        for (i = 0; i < 4; i++)
+            c->fuelTrimLoadBins[i] = d[i];
+    }
+    {
+        static const ce_t_U16 d[4] = {
+            1000, 3000, 5000, 7000
+        };
+        int i;
+
+        for (i = 0; i < 4; i++)
+            c->fuelTrimRpmBins[i] = d[i];
+    }
 }
 
 const char *ce_p2_fuel2_check(const ce_cfg *c)

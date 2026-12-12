@@ -6,6 +6,7 @@
 #include "board_ram.h"
 #include "hw.h"
 #include "usb.h"
+#include "ce_ltft.h"
 #include "ce_engine.h"
 #include "ce_can.h"
 #include "ce_mlg.h"
@@ -36,6 +37,11 @@ ce_engine eng CE_RAM_CPU;           /* shared with the interrupt handlers in hw.
 static ce_cfg cfg CE_RAM_CPU;                    /* the tune the engine runs on */
 static ce_tune tune CE_RAM_CPU;                  /* its edit state: versions, the hold overlay */
 static ce_p3 p3;                                 /* page 3: its record index and the edit in the big buffer (ce_page3.h) */
+static ce_ltft_state ltft_st;                    /* the long-term trims: TunerStudio's page 0x0200, the record CEF5 (ce_ltft.h) */
+static ce_ltft ltft_rt;                          /* the long-term trim library's state (not run by the engine yet) */
+static unsigned char ltft_dirty;                 /* the trims changed since they were stored */
+static uint32_t ltft_dirty_ms;
+static ce_cyl_cfg cyl_view CE_RAM_CPU;          /* the per-cylinder trims, odd fire, two coils, single point: a view of the tune (ce_cyl_view, 188 bytes) */
 static ce_sensrt sens_rt CE_RAM_CPU;             /* the rusEFI sensor layer (sens_en): about 8 KB, no DMA */
 static ce_ts ts;
 static ce_can can;
@@ -216,6 +222,8 @@ static void ts_page_read(void *ctx, int pg, size_t off, unsigned char *out, size
     (void)ctx;
     if (pg == CE_PG_LUA)
         ce_p3_read(&p3, off, out, n);      /* the record index: no walk of the store per chunk */
+    else if (pg == CE_PG_LTFT)
+        ce_ltft_page_read(&ltft_st, off, out, n);
     else
         ce_tune_read(&tune, pg, off, out, n);
 }
@@ -225,6 +233,13 @@ static int ts_page_write(void *ctx, int pg, size_t off, const unsigned char *in,
     (void)ctx;
     if (pg == CE_PG_LUA)
         return ce_p3_write(&p3, off, in, n);
+    if (pg == CE_PG_LTFT) {
+        if (ce_ltft_page_write(&ltft_st, off, in, n)) {
+            ltft_dirty = 1;                /* stored by the firmware when the engine has stopped (no burn command) */
+            ltft_dirty_ms = ms_now;
+        }
+        return CE_TS_OK;
+    }
     return ce_tune_write(&tune, pg, off, in, n, ms_now);
 }
 
@@ -290,6 +305,8 @@ static void restart_engine(void)
     hw_map_outputs(&cfg);
     ce_engine_reload(&eng, &cfg);     /* keeps the trigger emulator's self-stimulation across a tune change */
     eng.sr = &sens_rt;
+    ce_cyl_view(&cyl_view, &cfg);
+    eng.cyl = &cyl_view;
     eng.lua = &lua.stat;                   /* the platform pointers: ce_engine_init cleared them */
     eng.ext_status = ext;
     ce_trig_level(&eng.trig, 0, hw_in(0));
@@ -357,6 +374,22 @@ static void tune_live(void)
    sees the new structure with the old engine), and what follows from a change. */
 static void tune_service(uint32_t ms)
 {
+    /* the long-term trims: stored (record CEF5) once the engine has stopped, when they changed (learning asks for it too) */
+    if (ltft_rt.save_requested) {
+        ltft_rt.save_requested = 0;
+        ltft_dirty = 1;
+        ltft_dirty_ms = ms;
+    }
+    if (ltft_dirty && engine_stopped() && ms - ltft_dirty_ms >= 2000u) {
+        ce_ltft_src lsrc;
+
+        ce_ltft_src_init(&lsrc, &ltft_st);
+        ltft_dirty = 0;
+        if (tune_save(0, CE_PG_LTFT, &lsrc.src))
+            ce_ltft_stored(&ltft_rt);
+        else
+            ltft_dirty = 1;
+    }
     if (ce_tune_tick(&tune, ms, engine_stopped()) == CE_TUNE_RESTART)
         restart_engine();
     if (tune.live_ver != live_seen) {
@@ -366,6 +399,7 @@ static void tune_service(uint32_t ms)
     if (tune.ok_ver != ok_seen) {          /* the whole tune passed the checks after a change */
         ok_seen = tune.ok_ver;
         eng.tune_ok = 1;
+        ce_cyl_view(&cyl_view, &cfg);               /* the view of the checked tune (it points into it: the trim tables, the axes) */
         ce_logopt_configure(&logopt, &cfg);       /* the SD log options: a cache of the tune's log fields */
         ce_log_options(&logger, &logopt);
         ce_p2_sens_configure(&eng, hw_us(), 0);   /* rebuilt from a checked tune; the library restarts only if what it uses changed
@@ -648,6 +682,9 @@ int main(void)
         rec[sp].p = hw_tune_map(sp, &rec[sp].n);
     }
     load = ce_tune_load(&cfg, rec, board_defaults);
+    ce_ltft_init(&ltft_rt, &ltft_st);
+    ce_ltft_load_begin(&ltft_rt);
+    ce_ltft_loaded(&ltft_rt, &ltft_st, ce_ltft_load_record(&ltft_st, rec[CE_PG_LTFT].p, rec[CE_PG_LTFT].n));   /* none or refused: zero trims */
     ce_tune_init(&tune, &cfg);
     if (load & CE_LOAD_DEFAULTS)
         ext |= CE_ST_DEFAULTS;

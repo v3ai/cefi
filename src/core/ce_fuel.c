@@ -486,6 +486,11 @@ static p_s32 fx_cyc(const ce_engine *e)
     return e->trig.type == CE_TRIG_RUSEFI && e->trig.rf.ok ? e->trig.rf.cyc : CE_CYCLE;
 }
 
+float ce_fx_flow(const ce_cfg *c)
+{
+    return flow_gs(c);
+}
+
 p_s32 ce_fx_wall(ce_engine *e, p_s32 fuel_us)
 {
     const ce_cfg *c = e->cfg;
@@ -687,9 +692,12 @@ void ce_fx_cycle(ce_engine *e, p_u32 dt_ms, int fuel_cut, int dfco)
     for (; n > 0; n--) {
         if (fuel_cut && !dfco)
             continue;                    /* limp cuts: no injection event at all */
-        if (!e->next.cranking)
+        if (!e->next.cranking) {
             (void)ce_fx_wall_adjust(&f->wall, f->ww_on, f->ww_alpha, f->ww_beta,
                                     dfco ? 0.0f : f->ww_desired_g);
+            if (dfco)
+                ce_cyl_dfco(e);          /* the films of ce_cyl.h (injections are cut) */
+        }
         ce_fx_trip_fuel(&f->trip, f->cycle_g);
     }
 }

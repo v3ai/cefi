@@ -51,6 +51,8 @@ P_BEGIN_DECLS
 #define CE_INJ_SEQ     1
 #define CE_IGN_SINGLE  2     /* one coil through a distributor */
 #define CE_INJ_SIMUL   2     /* all injectors together, once per turn */
+#define CE_IGN_TWO     3     /* rusEFI IM_TWO_COILS (two coils, each firing every other cylinder): ce_cyl.h */
+#define CE_INJ_POINT   3     /* rusEFI IM_SINGLE_POINT (one injector for every cylinder): ce_cyl.h */
 #define CE_MAXCYL     12
 /* load_mode */
 #define CE_LOAD_SD     0
@@ -132,8 +134,8 @@ P_BEGIN_DECLS
  X(pin_ls7,         U08, 3593, "",      "1",     "0",    "32",    0, "") \
  X(pin_tach,        U08, 3594, "",      "1",     "0",    "32",    0, "") \
  X(trigger_invert,  U08,   6, "",      "",      "",     "",      0, "\"normal\", \"invert crank\", \"invert cam\", \"invert both\"") \
- X(ign_mode,        U08,   7, "",      "",      "",     "",      0, "\"wasted spark\", \"coil on plug\", \"one coil (distributor)\"") \
- X(inj_mode,        U08,   8, "",      "",      "",     "",      0, "\"batch\", \"sequential\", \"simultaneous\"") \
+ X(ign_mode,        U08,   7, "",      "",      "",     "",      0, "\"wasted spark\", \"coil on plug\", \"one coil (distributor)\", \"two coils (distributors)\"") \
+ X(inj_mode,        U08,   8, "",      "",      "",     "",      0, "\"batch\", \"sequential\", \"simultaneous\", \"single point\"") \
  X(cam_sync_angle,  S16,  10, "deg",   "0.1",   "-180", "720",   1, "") \
  X(inj_flow,        U16,  12, "cc/min","1",     "50",   "3000",  0, "") \
  X(fuel_density,    U16,  14, "g/L",   "1",     "500",  "1000",  0, "") \
@@ -708,7 +710,7 @@ const char *ce_cfg_check_tsk(const ce_cfg *c, const struct ce_tsk_cfg *tsk);
    area never loads as zero. Every page record carries the revision it was written with in a
    read-only field (tune1_rev, tune2_rev, tune4_rev): TunerStudio cannot write them, the .ini does not
    list them, and every burn stamps CE_TUNE_REV. */
-#define CE_TUNE_REV 12
+#define CE_TUNE_REV 13
 #define CE_TUNE1_REV_OFF 4088     /* tune1_rev in page 1 */
 #define CE_TUNE2_REV_OFF 8188     /* tune2_rev in page 2 */
 

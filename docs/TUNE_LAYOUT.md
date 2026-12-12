@@ -34,13 +34,12 @@ that has no size is not in the `.ini` (rusEFI's TSProjectConsumer rule).
 |---:|---:|---:|---|---:|---|---|
 | 0x0000 | 1 | `CE_PG_SET1` 0 | settings page 1 (offsets frozen) | 4096 | `CEFI` 4108 | yes |
 | 0x0100 | 2 | `CE_PG_SCATTER` 5 | tooth log scatter offsets (`highSpeedOffsets` U16[128], noMsqSave) | 256 | none | no: held by `ce_ts` (step 6) |
-| 0x0200 | (6) | `CE_PG_LTFT` 4 | LTFT trims | 2048 | `CEF5` | no (fuel2 port) |
-| 0x0300 | 3 | `CE_PG_SECOND` 3 | the second tables, rusEFI `page4_s` byte for byte | 1268 | `CEF4` 1284 | yes, 1272 |
-| 0x0400 | 4 | `CE_PG_LUA` 2 | the Lua script text | 8192 | `CEF3` | no |
-| 0x0500 | 5 | `CE_PG_SET2` 1 | settings page 2 (28 areas) | 26624 | `CEF2` up to 26636 | yes |
+| 0x0200 | 3 | `CE_PG_LTFT` 4 | the long-term trims `ltft_table_bank1/2` (F32 16x16 each, noMsqSave, no burn command) | 2048 | `CEF5` 2060, stored by the firmware when the engine stops | no: the platform's `ce_ltft_state` (step 8) |
+| 0x0300 | 4 | `CE_PG_SECOND` 3 | the second tables, rusEFI `page4_s` byte for byte | 1268 | `CEF4` 1284 | yes, 1272 |
+| 0x0400 | 5 | `CE_PG_LUA` 2 | the Lua script text | 8192 | `CEF3` | no |
+| 0x0500 | 6 | `CE_PG_SET2` 1 | settings page 2 (28 areas) | 26624 | `CEF2` up to 26636 | yes |
 
-Page 0x0200 is in the table with size 0: its port (fuel2 / protfuel) sets the size and the `.ini` and
-`.msq` then list it (the `.msq` page numbers become 0, 1, 3, 4, 5). Page 0x0100, the scatter offsets of the tslog
+Page 0x0200 has its size since step 8 (the LTFT trims; the signature is `p4096+256+2048+1268+8192+26624`): the `.msq` page numbers are 0 (settings 1), 1 (scatter), 2 (LTFT), 3 (second tables), 4 (Lua), 5 (settings 2). Page 0x0100, the scatter offsets of the tslog
 port (step 6), has its size: the `.msq` page numbers are 0 (settings 1), 1 (scatter, no constants), 2 (second
 tables), 3 (Lua), 4 (settings 2). The internal
 index is what the hooks (`page_read`, `page_write`, `burn`), `ce_tune`, `ce_tune_hold` and the store
@@ -442,6 +441,47 @@ curves about 2 KB, the Lua script 8000 bytes.
   TunerStudio command drops sync; replies up to 2048 bytes; the MLG log number space is shared with the tooth logs; the SD log
   rate default is rusEFI's 50 Hz (cefi ran 20); a tune that selects the MAP cam, two-stroke, a no-sync shape or kick-start
   now runs it.
+
+  **Step 8 (protfuel, fuel2, transient, cylfuel)**: tune revisions 10 - 13 (`tests/tune_fields_rev10.txt` .. `rev13.txt`), 229 page-2
+  fields in rusEFI's names, storage types, scales and limits, read in place (the float copies of the libraries, about 12 KB, are gone).
+  **protfuel** (rev 10, 101 fields): **prot** area (91; the area is 471 bytes of its 640): `isInjectionEnabled`, `isIgnitionEnabled`,
+  `rpmHardLimit` and its hysteresis, the soft limit, `useCltBasedRpmLimit` with `cltRevLimitRpmBins/Rpm`, `boostCutPressure`, the oil pressure
+  protection (`minimumOilPressure*`, `maximumOilPressure*`), the injector duty limits, `launchActivationMode`, the launch speed, TPS, rpm
+  threshold and cuts, the shift torque reduction (`torqueReduction*`: modes, three gear x X tables, three axis selectors), nitrous
+  (`nitrous*`), antilag (`antiLag*`, `ALS*`, the fuel table), `tractionControlEtbDrop`, DFCO (`coastingFuelCut*`, `dfco*`); `mc33_t_hold_tot`
+  in gdi; the LTFT settings in fuel2 (`ltft_enabled`, `ltft_correctionEnabled`, `ltft_deadband`, `ltft_maxAdd/Remove`,
+  `ltft_timeConstant1..4`). What the ignition library declared first is read where it is: `launchControlEnabled`, `enableLaunchRetard`,
+  `launchSmoothRetard`, `launchTimingRetard`, `launchRpm` (factory 3000) and its window (500), `launchCorrectionsEndRpm`,
+  `torqueReductionEnabled`, `nitrousControlEnabled`, `nitrousIgnitionRetard`, the traction control and antilag ignition tables, `kickStartCranking`.
+  Limits widened to the storage where rusEFI's own default is outside its `.ini` limit and the ported tests use it: `torqueReductionTimeTable`
+  0.., `nitrousMaximumAfr` 0.., `launchTpsThreshold` 0.., `dfcoRetardRampInTime` ..25.5. Enum fields keep rusEFI's INVALID labels. The pins
+  (`launchActivatePin`, `clutchDownPin` is already lua's bit, ...) stay the hardware layer's: the libraries take switch states as inputs.
+  **fuel2** (rev 11, 72 fields): fuel2 area (753 of 1072 declared bytes with LTFT): `enableStagedInjection`, `injectorStaging*`,
+  `injectionTimingMode`, `injectionPhase` 16x16 (factory -400), `injPhase*Bins`, the short-term trim settings (`fuelClosedLoopCorrectionEnabled`,
+  `stftIgnoreErrorMagnitude`, `useEngineStateMachine`, `stateBasedStft`, `noFuelTrimAfter*`, `stft_*`, `stft_cellCfgs1..4_*`,
+  `cylinderBankSelect1..12`, 1-based as rusEFI), `injectorSecondary_*`, `injectorFlowAsMassFlow`, `secondaryInjectorCompensationMode` and
+  reference pressure; prot area (19): `lambdaProtection*`, `lambdaMaxDeviation*`, `rollingLaunch*`. The second VE table is page 4's, the
+  blends the blend area's (`ce_blend` is ignidle's; fuel2 adds `ce_second_ve`, `ce_ve_blends`, `ce_target_lambda_blends`). The injector model keeps a
+  160-byte view of one injector (`ce_inj_configure_secondary`; the primary's rusEFI fields arrive with gdi).
+  **transient** (rev 12, 29 fields): accel area (784 of 784): `accelEnrichmentMode`, the TPS accel settings and tables, the rpm correction, the
+  predictive MAP blend, the flex transient (`flexAeMult`), the cranking fuel (`cranking*`: cycle tables, CLT and TPS curves, flex table). `ce_accel_view`
+  builds the library's pointers into the tune (no table is copied); `cranking.rpm` is page 1's `crank_rpm`.
+  **cylfuel** (rev 13, 27 fields): `timing_offset_cylinder1..12` (ign), `fuelTrims1..12_table`, `fuelTrimLoadBins/RpmBins` (fuel2) and cefi's
+  own `wallWettingPerEvent`. `ce_cyl_view` builds the engine's `ce_cyl_cfg` (12 offsets copied, the trims pointed at); the platform sets `eng.cyl`
+  from it, so the per-cylinder trims, odd fire offsets, two coils (ign mode 3), single point (inj mode 3) and the per-injection film run in the
+  engine. The tune still refuses an odd count on wasted spark. msq2cefi maps rusEFI's "Two Distributors" and "Single Point".
+  **LTFT page 0x0200**: `ce_ltft_page_read/write`, the record CEF5 (`ce_ltft_load_record`, `ce_ltft_src`); the platform holds `ce_ltft_state`
+  (2048 bytes, SRAM) and `ce_ltft`, loads the record at boot (none or refused: zero), answers the page hooks and stores the record two seconds after
+  the engine has stopped when TunerStudio or the learning changed it; there is no burn. The signature is `p4096+256+2048+1268+8192+26624`.
+  **Channels**: prot 272 - 299 (limp, launch, torque reduction, nitrous, antilag, DFCO), fuel2 408 - 445 (LTFT, lambda monitor, rolling launch,
+  STFT, staging, injection offset), accel 1424 - 1453 (`accelFlags` and the rusEFI `tps_accel_state_s`, the predictive MAP): published by
+  `ce_fuelout_publish_*` into a `ce_fuelout` the platform points `ce_engine.fo` at (none: zero; the free bytes of the block are 1488 - 1535).
+  **Not wired**: nothing runs `ce_limp`, `ce_launch`, `ce_dfco`, `ce_ltft` (learning), `ce_stft`, `ce_lmon`, `ce_roll`, `ce_inj` staging, `ce_accel`,
+  `ce_pmap` or `ce_crank_fuel3` in the engine yet (cefi's own limiter, DFCO, launch, trim and enrichment keep running); `sa_fuel2` stays in the
+  budget link (524 bytes: the libraries' states). **Tests**: `tests/fx_prot.c` and `tests/fx_f2.c` (the old float structs, their defaults, the write into
+  the tune and the wrappers: `test_prot`, `test_fuel2` keep their numbers; the differences are the storage's, listed in the merge commits);
+  `test_fxdef_prot` / `test_fxdef_f2` compare the tune's defaults with the old ones; the libraries are in the tune fuzz. Firmware (miata-ecus)
+  after step 8: text 409104, data 12, bss 84992; Lua heap SRAM 54296 + CCM 2584 = 56880, +1584 over `CE_LUA_HEAP_MIN`.
 
   - **The big buffer** (`ce_bigbuf.h`): one 8192-byte block lent to one user at a time, as rusEFI's
     `BigBuffer`. `ce_cfg_check` borrows it (`CE_BB_TRIGCHECK`) for the milliseconds the trigger

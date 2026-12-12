@@ -102,5 +102,6 @@ void tf_eq(float got, float want, const char *what, const char *file, int line);
 void tf_near(float got, float want, float tol, const char *what, const char *file, int line);
 #define FLT_EQ(got, want)        tf_eq((got), (want), #got, __FILE__, __LINE__)
 #define FLT_NEAR(got, want, tol) tf_near((got), (want), (tol), #got, __FILE__, __LINE__)
+void test_cyl(void);
 
 #endif

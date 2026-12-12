@@ -2541,8 +2541,68 @@ static void ltft_ref_tests(void)
     FEQ(r.banks[0], 1.0f);                      /* a failed load resets them */
 }
 
+
+/* TunerStudio's page 0x0200 and the record CEF5 (step 8): the trims as F32 on the wire, whole and partial writes, refusals, the
+   record round trip and the streaming source */
+static void ltft_page_tests(void)
+{
+    static ce_ltft_state a, b;
+    unsigned char buf[CE_LTFT_PAGE_SIZE], w[4];
+    ce_ltft_src src;
+    size_t i;
+    p_u32 u;
+
+    EQ(CE_LTFT_PAGE_SIZE, 2048);
+    ce_ltft_state_reset(&a);
+    ce_ltft_page_read(&a, 0, buf, sizeof(buf));
+    for (i = 0; i < sizeof(buf); i++)
+        EQ(buf[i], 0);
+    /* a whole element: bank 2, load 3, rpm 5 = element 256 + 3 * 16 + 5 = 309, 0.125 = 0x3E000000 */
+    u = 0x3E000000UL;
+    w[0] = (unsigned char)(u & 0xFFu); w[1] = (unsigned char)((u >> 8) & 0xFFu);
+    w[2] = (unsigned char)((u >> 16) & 0xFFu); w[3] = (unsigned char)(u >> 24);
+    EQ(ce_ltft_page_write(&a, 309u * 4u, w, 4), 1);
+    FEQ(a.trims[1][3][5], 0.125f);
+    EQ(ce_ltft_page_write(&a, 309u * 4u, w, 4), 0);              /* the same value: no change */
+    /* the same element in two halves, the low half first: 0.125 -> 0.0625 = 0x3D800000 */
+    u = 0x3D800000UL;
+    w[0] = (unsigned char)(u & 0xFFu); w[1] = (unsigned char)((u >> 8) & 0xFFu);
+    w[2] = (unsigned char)((u >> 16) & 0xFFu); w[3] = (unsigned char)(u >> 24);
+    (void)ce_ltft_page_write(&a, 309u * 4u + 2u, w + 2, 2);        /* 0x3D80 0000: the high half only: 0.0625 with the low bytes 0 */
+    FEQ(a.trims[1][3][5], 0.0625f);
+    (void)ce_ltft_page_write(&a, 309u * 4u, w, 2);
+    FEQ(a.trims[1][3][5], 0.0625f);
+    /* a value outside 35 percent, a NaN and an infinity are not taken */
+    u = 0x3F000000UL;                                              /* 0.5 */
+    w[0] = (unsigned char)(u & 0xFFu); w[1] = (unsigned char)((u >> 8) & 0xFFu);
+    w[2] = (unsigned char)((u >> 16) & 0xFFu); w[3] = (unsigned char)(u >> 24);
+    EQ(ce_ltft_page_write(&a, 0, w, 4), 0);
+    FEQ(a.trims[0][0][0], 0.0f);
+    w[0] = 0; w[1] = 0; w[2] = 0xC0; w[3] = 0x7F;                  /* NaN */
+    EQ(ce_ltft_page_write(&a, 4, w, 4), 0);
+    w[0] = 0; w[1] = 0; w[2] = 0x80; w[3] = 0x7F;                  /* +Inf */
+    EQ(ce_ltft_page_write(&a, 8, w, 4), 0);
+    FEQ(a.trims[0][0][1], 0.0f);
+    /* past the page: ignored */
+    EQ(ce_ltft_page_write(&a, (size_t)CE_LTFT_PAGE_SIZE, w, 4), 0);
+    /* the record and its source */
+    ce_ltft_src_init(&src, &a);
+    EQ(src.src.len(src.src.ctx, CE_PG_LTFT), CE_LTFT_PAGE_SIZE);
+    src.src.read(src.src.ctx, CE_PG_LTFT, 0, buf, sizeof(buf));
+    EQ(ce_ltft_load_record(&b, buf, sizeof(buf)), 1);
+    FEQ(b.trims[1][3][5], 0.0625f);
+    EQ(ce_ltft_load_record(&b, buf, 4), 1);                         /* a trimmed record: the rest is zero */
+    FEQ(b.trims[1][3][5], 0.0f);
+    EQ(ce_ltft_load_record(&b, (const unsigned char *)0, 0), 1);
+    buf[3] = 0x7F; buf[2] = 0x80; buf[1] = 0; buf[0] = 0;          /* an infinity in the record: refused, trims reset */
+    EQ(ce_ltft_load_record(&b, buf, sizeof(buf)), 0);
+    FEQ(b.trims[0][0][0], 0.0f);
+    EQ(ce_ltft_load_record(&b, buf, sizeof(buf) + 4u), 0);          /* too long */
+}
+
 void test_prot(void)
 {
+    ltft_page_tests();
     limp_basic();
     limp_boost();
     limp_oil();

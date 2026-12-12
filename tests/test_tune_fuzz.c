@@ -689,6 +689,35 @@ static p_u32 fz_accel_run(const ce_cfg *c, p_u32 seed)
     return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
 }
 
+/* the per-cylinder trims, odd fire and the injection / ignition mode helpers (cylfuel) on the tune: the view of a random tune */
+static p_u32 fz_cyl_run(const ce_cfg *c, p_u32 seed)
+{
+    ce_cyl_cfg v;
+    float acc_f = 0.0f;
+    p_u32 acc = 0u;
+    int i, n, m;
+
+    ce_cyl_view(&v, c);
+    for (i = 0; i < CE_NCYL_MAX; i++) {
+        p_u32 r = fz_next(&seed);
+
+        acc_f += ce_cyl_fuel_trim(&v, i, (float)(r & 16383u), (float)((r >> 14) & 255u) - 20.0f);
+        acc += (p_u32)ce_cyl_fuel_trim10(&v, i, 3000.0f, 80.0f);
+    }
+    for (n = 1; n <= CE_NCYL_MAX; n++) {
+        for (i = 0; i < n; i++) {
+            acc += (p_u32)ce_cyl_tdc_cdeg(&v, n, i, i);
+            acc_f += ce_cyl_angle_offset(&v, n, i, i, 720.0f);
+        }
+        acc += (p_u32)ce_cyl_is_odd_fire(&v, n);
+        for (m = 0; m < 4; m++) {
+            acc += (p_u32)(ce_cyl_injections(m, n) + ce_cyl_sparks(m, n) + ce_cyl_coil_index(m, n, n - 1));
+            acc_f += ce_cyl_inj_multiplier(m, n);
+        }
+    }
+    return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
+}
+
 /* one simulated engine speed per tune: stopped, cranking, idle, running, high */
 static const p_u32 fz_rev[] = { 0u, 400000u, 120000u, 40000u, 15000u, 6000u, 4000u };
 #define FZ_NREV ((int)(sizeof(fz_rev) / sizeof(fz_rev[0])))
@@ -789,7 +818,7 @@ void test_tune_fuzz(void)
             sum += tr;
         }
         {
-            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed);
+            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed);
 
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(dr);

@@ -32,7 +32,8 @@ P_BEGIN_DECLS
  X(stftIgnoreErrorMagnitude, 5388, 2, "no", "yes", 11) \
  X(useEngineStateMachine, 5388, 3, "disabled", "enabled", 11) \
  X(stateBasedStft, 5388, 4, "disabled", "enabled", 11) \
- X(injectorFlowAsMassFlow, 5388, 5, "cc/min", "grams per second", 11)
+ X(injectorFlowAsMassFlow, 5388, 5, "cc/min", "grams per second", 11) \
+ X(wallWettingPerEvent, 6348, 0, "per cycle", "per injection event", 13)
 #define CE_P2_FUEL2_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
 #define CE_P2_FUEL2_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
  X(ltft_deadband, 10) \
@@ -88,7 +89,21 @@ P_BEGIN_DECLS
  X(injectorSecondary_battLagCorrPressBins, 11) \
  X(injectorSecondary_battLagCorrTable, 11) \
  X(secondaryInjectorCompensationMode, 11) \
- X(secondaryInjectorFuelReferencePressure, 11)
+ X(secondaryInjectorFuelReferencePressure, 11) \
+ X(fuelTrims1_table, 13) \
+ X(fuelTrims2_table, 13) \
+ X(fuelTrims3_table, 13) \
+ X(fuelTrims4_table, 13) \
+ X(fuelTrims5_table, 13) \
+ X(fuelTrims6_table, 13) \
+ X(fuelTrims7_table, 13) \
+ X(fuelTrims8_table, 13) \
+ X(fuelTrims9_table, 13) \
+ X(fuelTrims10_table, 13) \
+ X(fuelTrims11_table, 13) \
+ X(fuelTrims12_table, 13) \
+ X(fuelTrimLoadBins, 13) \
+ X(fuelTrimRpmBins, 13)
 #define CE_P2_FUEL2_SCALARS(X) \
  X(ltft_deadband, U08, 5377, "%", "0.1", "0", "3", 1, "") \
  X(ltft_maxAdd, U08, 5378, "%", "0.1", "0", "25", 1, "") \
@@ -171,7 +186,21 @@ P_BEGIN_DECLS
  X(injPhaseRpmBins, U16, 5996, 16, 1, "RPM", "1", "0", "18000", 0) \
  X(injectorSecondary_battLagCorrBattBins, S16, 6076, 8, 1, "volts", "0.01", "0", "22", 2) \
  X(injectorSecondary_battLagCorrPressBins, U32, 6092, 2, 1, "kPa", "0.1", "0", "30000", 2) \
- X(injectorSecondary_battLagCorrTable, S16, 6100, 2, 8, "ms", "0.01", "0", "50", 2)
+ X(injectorSecondary_battLagCorrTable, S16, 6100, 2, 8, "ms", "0.01", "0", "50", 2) \
+ X(fuelTrims1_table, S08, 6140, 4, 4, "", "0.2", "-25", "25", 1) \
+ X(fuelTrims2_table, S08, 6156, 4, 4, "", "0.2", "-25", "25", 1) \
+ X(fuelTrims3_table, S08, 6172, 4, 4, "", "0.2", "-25", "25", 1) \
+ X(fuelTrims4_table, S08, 6188, 4, 4, "", "0.2", "-25", "25", 1) \
+ X(fuelTrims5_table, S08, 6204, 4, 4, "", "0.2", "-25", "25", 1) \
+ X(fuelTrims6_table, S08, 6220, 4, 4, "", "0.2", "-25", "25", 1) \
+ X(fuelTrims7_table, S08, 6236, 4, 4, "", "0.2", "-25", "25", 1) \
+ X(fuelTrims8_table, S08, 6252, 4, 4, "", "0.2", "-25", "25", 1) \
+ X(fuelTrims9_table, S08, 6268, 4, 4, "", "0.2", "-25", "25", 1) \
+ X(fuelTrims10_table, S08, 6284, 4, 4, "", "0.2", "-25", "25", 1) \
+ X(fuelTrims11_table, S08, 6300, 4, 4, "", "0.2", "-25", "25", 1) \
+ X(fuelTrims12_table, S08, 6316, 4, 4, "", "0.2", "-25", "25", 1) \
+ X(fuelTrimLoadBins, U16, 6332, 4, 1, "load", "1", "0", "650", 0) \
+ X(fuelTrimRpmBins, U16, 6340, 4, 1, "rpm", "1", "0", "20000", 0)
 #define CE_P2_FUEL2_OCH(X) \
  X(ltftFlags, U08, 408, "", "1", 0) \
  X(lambdaMonitorFlags, U08, 409, "", "1", 0) \
@@ -231,6 +260,31 @@ P_BEGIN_DECLS
 #define CE_F_stft_cellCfgs4_maxAdd(c) ((float)(c)->stft_cellCfgs4_maxAdd * (1.0f / 10.0f))
 #define CE_F_stft_cellCfgs4_maxRemove(c) ((float)(c)->stft_cellCfgs4_maxRemove * (1.0f / 10.0f))
 #define CE_F_stft_cellCfgs4_timeConstant(c) ((float)(c)->stft_cellCfgs4_timeConstant * (1.0f / 10.0f))
+
+#define CE_S_fuelTrims1_table (1.0f / 5.0f)
+#define CE_BM_fuelTrims1_table 5.0f
+#define CE_S_fuelTrims2_table (1.0f / 5.0f)
+#define CE_BM_fuelTrims2_table 5.0f
+#define CE_S_fuelTrims3_table (1.0f / 5.0f)
+#define CE_BM_fuelTrims3_table 5.0f
+#define CE_S_fuelTrims4_table (1.0f / 5.0f)
+#define CE_BM_fuelTrims4_table 5.0f
+#define CE_S_fuelTrims5_table (1.0f / 5.0f)
+#define CE_BM_fuelTrims5_table 5.0f
+#define CE_S_fuelTrims6_table (1.0f / 5.0f)
+#define CE_BM_fuelTrims6_table 5.0f
+#define CE_S_fuelTrims7_table (1.0f / 5.0f)
+#define CE_BM_fuelTrims7_table 5.0f
+#define CE_S_fuelTrims8_table (1.0f / 5.0f)
+#define CE_BM_fuelTrims8_table 5.0f
+#define CE_S_fuelTrims9_table (1.0f / 5.0f)
+#define CE_BM_fuelTrims9_table 5.0f
+#define CE_S_fuelTrims10_table (1.0f / 5.0f)
+#define CE_BM_fuelTrims10_table 5.0f
+#define CE_S_fuelTrims11_table (1.0f / 5.0f)
+#define CE_BM_fuelTrims11_table 5.0f
+#define CE_S_fuelTrims12_table (1.0f / 5.0f)
+#define CE_BM_fuelTrims12_table 5.0f
 
 struct ce_cfg;
 struct ce_engine;
