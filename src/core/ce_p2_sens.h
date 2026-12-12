@@ -24,6 +24,8 @@ P_BEGIN_DECLS
 #define CE_P2_SENS_BUDGET   856   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_SENS_OCH_OFF  336
 #define CE_P2_SENS_OCH_SIZE 72
+#define CE_P2_SENS_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
+#define CE_P2_SENS_OCH2_SIZE 0
 
 /* BIT fields: X(name, byte, bit, "off", "on", since), see ce_cfg.h */
 #define CE_P2_SENS_BITS(X) \

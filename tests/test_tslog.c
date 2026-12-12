@@ -1061,7 +1061,7 @@ static void test_console(void)
 
 /* ---------------------------------------------------------------- SD logging options */
 
-#define NSEC 260u
+#define NSEC 1200u            /* the log record has every output channel (about 1.4 KB): 250 of them need room */
 #define PART 8u
 static unsigned char disk[NSEC][512];
 
@@ -1106,14 +1106,14 @@ static void mkfs(void)
     b[16] = 2;
     b[21] = 0xF8;
     p_store_u32le(b + 32, tot);
-    p_store_u32le(b + 36, 4u);
+    p_store_u32le(b + 36, 8u);
     p_store_u32le(b + 44, 2u);
     b[510] = 0x55;
     b[511] = 0xAA;
     p_store_u32le(disk[fat0] + 0, 0x0FFFFFF8UL);
     p_store_u32le(disk[fat0] + 4, 0x0FFFFFFFUL);
     p_store_u32le(disk[fat0] + 8, 0x0FFFFFFFUL);
-    memcpy(disk[fat0 + 4u], disk[fat0], 512);
+    memcpy(disk[fat0 + 8u], disk[fat0], 512);
 }
 
 static p_u32 fat_next(p_u32 c)
@@ -1131,7 +1131,7 @@ static p_u32 file_read(const unsigned char *ent, unsigned char *out, p_u32 max)
         k = size - n < 512u ? size - n : 512u;
         if (n + k > max)
             return 0;
-        memcpy(out + n, disk[PART + 40u + (c - 2u)], k);
+        memcpy(out + n, disk[PART + 48u + (c - 2u)], k);
         n += k;
         c = fat_next(c);
     }
@@ -1225,7 +1225,7 @@ static p_u32 count_records(ce_log *l, ce_engine *e, const ce_logopt *o, p_u32 po
     for (ms = 1; ms <= polls; ms++)
         ce_log_poll(l, e, ms, ms * 1000u);
     ce_log_stop(l, e);
-    size = p_load_u32le(disk[PART + 40u] + 28);      /* the file's size, from its directory entry */
+    size = p_load_u32le(disk[PART + 48u] + 28);      /* the file's size, from its directory entry */
     hdr = (p_u32)(24 + 89 * ce_och_nfields);
     return (size - hdr) / (p_u32)(ce_mlg_rec_len() + 5);
 }
@@ -1307,8 +1307,8 @@ static void test_sdlog_tooth(void)
         ce_log_poll(&l, &eng, ms, ms * 1000u);
     ce_log_stop(&l, &eng);
     CHECK(!ce_tlog_is_enabled(&t2));
-    CHECK(memcmp(disk[PART + 40u], "LOG00001TTB", 11) == 0);
-    size = file_read(disk[PART + 40u], out, sizeof(out));
+    CHECK(memcmp(disk[PART + 48u], "LOG00001TTB", 11) == 0);
+    size = file_read(disk[PART + 48u], out, sizeof(out));
     EQ(size, CE_TL_ENTRIES * CE_TL_PACKET);
     EQ(out[3], 0);
     EQ(out[CE_TL_PACKET + 3], 1);
@@ -1330,7 +1330,7 @@ static void test_sdlog_tooth(void)
     for (ms = 1; ms <= 2999u; ms++)
         ce_log_poll(&l, &eng, ms, ms * 1000u);
     ce_log_stop(&l, &eng);
-    size = file_read(disk[PART + 40u], out, sizeof(out));
+    size = file_read(disk[PART + 48u], out, sizeof(out));
     EQ(size, ce_tlog_csv_header(want, sizeof(want)));   /* only the header: still inside the 3 s */
     ce_log_options(&l, &o);
     CHECK(ce_log_start(&l, &eng, d_rd, d_wr, 0));
@@ -1340,9 +1340,9 @@ static void test_sdlog_tooth(void)
     for (ms = 1; ms <= 3100u; ms++)
         ce_log_poll(&l, &eng, ms, ms * 1000u);
     ce_log_stop(&l, &eng);
-    CHECK(memcmp(disk[PART + 40u + 0u], "LOG00001TTH", 11) == 0);
-    CHECK(memcmp(disk[PART + 40u] + 32, "LOG00002TTH", 11) == 0);
-    size = file_read(disk[PART + 40u] + 32, out, sizeof(out));
+    CHECK(memcmp(disk[PART + 48u + 0u], "LOG00001TTH", 11) == 0);
+    CHECK(memcmp(disk[PART + 48u] + 32, "LOG00002TTH", 11) == 0);
+    size = file_read(disk[PART + 48u] + 32, out, sizeof(out));
     n = ce_tlog_csv_header(want, sizeof(want));
     b = ce_tlog_flush(&t2);
     CHECK(b == 0);                                     /* the logger took it */

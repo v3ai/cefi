@@ -75,7 +75,23 @@ static void random_tune(ce_cfg *c)
         f = &ce_cfg_fields[i];
         raw_span(f, &lo, &hi);
         for (k = 0; k < ce_field_count(f); k++) {
-            ce_field_raw_bytes(f, lo + (p_s32)(rnd() % ((p_u32)(hi - lo) + 1u)), e);
+            if (f->ty == CE_T_F32 && ce_field_restart(i)) {
+                /* the restart floats (the trigger gap override) stay at their default 0: the 64 hold ranges are the
+                   capacity test_hold_full pins, and an F32 per element would need more than the whole-tune transfer has */
+                p_store_u32le(e, 0u);
+            } else if (f->ty == CE_T_F32) {
+                /* a float within its limits (a limit above 0, like misfireK's 0.5, excludes 0) */
+                ce_range fr;
+                float u = (float)(rnd() & 0xFFFFu) / 65535.0f, v;
+
+                ce_field_range(f, &fr);
+                v = fr.on ? fr.flo * (1.0f - u) + fr.fhi * u : (float)(lo + (p_s32)(rnd() % 1000u));
+                if (fr.on && (v < fr.flo || v > fr.fhi))
+                    v = fr.flo;
+                p_store_u32le(e, ce_f32_to_bits(v));
+            } else {
+                ce_field_raw_bytes(f, lo + (p_s32)(rnd() % ((p_u32)(hi - lo) + 1u)), e);
+            }
             ce_field_dec(c, f, k, e);
         }
     }

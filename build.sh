@@ -311,10 +311,7 @@ firmware() {
 #define CCM __attribute__((section(".ccm"), aligned(8)))
 /* the one tune (cfg, in the CCM) grown to CE_CFG_RAM_MAX (the worst case a tune may declare) */
 unsigned char sa_cfg_growth[CE_CFG_RAM_MAX - sizeof(ce_cfg)] __attribute__((section(".ccm"), aligned(4)));
-/* CCM, one per unmerged branch */
-unsigned char sa_diag_trig[5000] CCM;       /* diag: the instant-rpm buffer grows ce_trig (inside eng) */
 /* SRAM, one per unmerged branch */
-unsigned char sa_diag[2500];                /* knockc 392, dtc 1000, misfire 408, burst 360, swknock 160, mil 176 */
 unsigned char sa_ignidle[2160];
 unsigned char sa_fuel2[2636];               /* with the LTFT trims (wire page 0x0200, CEF5) */
 unsigned char sa_etb[1428];
@@ -332,7 +329,7 @@ unsigned char sa_och[152];                  /* the output channels grown to rusE
                                                  transmit buffers (1100 to 2048 each), which are real since the tslog merge */
 unsigned char sa_caches[3000];              /* the libraries' derived caches */
 EOF
-    KEEP=sa_cfg_growth,sa_diag_trig,sa_diag,sa_ignidle,sa_fuel2,sa_etb,sa_can,sa_candash
+    KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_etb,sa_can,sa_candash
     KEEP=$KEEP,sa_chips,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_blt,sa_console,sa_conn,sa_och,sa_caches
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"

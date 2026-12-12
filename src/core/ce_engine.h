@@ -24,6 +24,10 @@
 #include "ce_fuel.h"
 #include "ce_prime.h"
 #include "ce_kick.h"
+#include "ce_knockc.h"
+#include "ce_swknock.h"
+#include "ce_misfire.h"
+#include "ce_dtc.h"
 
 P_BEGIN_DECLS
 
@@ -158,9 +162,10 @@ P_BEGIN_DECLS
  X(ignOnTime,   U32, 124, "s",   "1",     0) \
  CE_P2_OCH(X)
 
-/* Output channel block: bytes 0-127 are the list above; 128-1023 are reserved for the
-   page-2 areas (ce_cfg2.h: each ce_p2_<area>.h owns a range, docs/TUNE_LAYOUT.md). */
-#define CE_OCH_SIZE 1024
+/* Output channel block: bytes 0-127 are the list above; 128-1535 are reserved for the
+   page-2 areas (ce_cfg2.h: each ce_p2_<area>.h owns a range, and from step 7 an extension range past 1024,
+   docs/TUNE_LAYOUT.md). */
+#define CE_OCH_SIZE 1536
 
 typedef struct ce_och_field {
     const char *name, *type;
@@ -292,6 +297,19 @@ typedef struct ce_engine {
     p_u32 bench_aux_until;     /* ms: aux bench pulse end */
     int primed;
     ce_kick kick;              /* kick-start cranking (kickStartCranking): the interrupt side's copy of the tune's bit */
+    /* diagnostics (diag): the knock controller and its burst knock, the software knock's filter and spectrum, misfire
+       detection, the warning store and the check engine lamp's blink state. The libraries read the tune in place;
+       what the platform feeds them (the knock windows, the DTC producers) is not wired yet. */
+    ce_knockc knockc;
+    ce_burst burst;
+    ce_swknock swk;
+    ce_misfire misfire;
+    ce_dtc dtc;
+    ce_mil mil;
+    p_u16 dtc_recent[8];       /* ce_dtc_channels, every slow tick */
+    p_u16 dtc_last;
+    int dtc_count;
+    p_u32 knock_fast_ms;       /* the 200 Hz knock controller callback */
     int prime_armed;           /* key-on seen, prime_t0 valid */
     p_u32 prime_t0;            /* ms of the key-on the delay counts from */
     unsigned char log_status, bench_status;

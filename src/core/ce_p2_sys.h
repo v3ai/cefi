@@ -21,6 +21,8 @@ P_BEGIN_DECLS
 #define CE_P2_SYS_BUDGET   80   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_SYS_OCH_OFF  0
 #define CE_P2_SYS_OCH_SIZE 0
+#define CE_P2_SYS_OCH2_OFF  1136   /* the channel block's extension (CE_OCH_SIZE 1536, docs/TUNE_LAYOUT.md) */
+#define CE_P2_SYS_OCH2_SIZE 24
 
 /* tune2_layout (offset 8190) never moves; bump CE_CFG2_LAYOUT (ce_cfg2.h) when a page-2
    field moves or changes meaning. tune2_rev (8188) is the revision stamp (read-only, ce_cfg.h).
@@ -36,14 +38,22 @@ P_BEGIN_DECLS
 #define CE_P2_SYS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
  X(twoStroke) X(allow_no_sync)
 #define CE_P2_SYS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
- X(tune2_rev, 1)
+ X(tune2_rev, 1) X(warningPeriod, 7)
 #define CE_P2_SYS_SCALARS(X) \
+ X(warningPeriod, S16, 8094, "seconds", "1", "0", "60", 0, "") \
  X(tune2_rev,       U16, 8188, "",      "1",     "0",    "65535", 0, "") \
  X(tune2_layout,    U16, 8190, "",      "1",     "0",    "65535", 0, "")
 #define CE_P2_SYS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_SYS_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_SYS_ARRAYS(X)
-#define CE_P2_SYS_OCH(X)
+/* the warning store (rusEFI warningCounter, lastErrorCode and recentErrorCode[8], ce_dtc): the channel block's extension */
+#define CE_P2_SYS_OCH(X) \
+ X(warningCounter, U16, 1136, "count", "1", 0) \
+ X(lastErrorCode, U16, 1138, "error", "1", 0) \
+ X(recentErrorCode1, U16, 1140, "error", "1", 0) X(recentErrorCode2, U16, 1142, "error", "1", 0) \
+ X(recentErrorCode3, U16, 1144, "error", "1", 0) X(recentErrorCode4, U16, 1146, "error", "1", 0) \
+ X(recentErrorCode5, U16, 1148, "error", "1", 0) X(recentErrorCode6, U16, 1150, "error", "1", 0) \
+ X(recentErrorCode7, U16, 1152, "error", "1", 0) X(recentErrorCode8, U16, 1154, "error", "1", 0)
 
 struct ce_cfg;
 struct ce_engine;

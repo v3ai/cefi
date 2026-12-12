@@ -27,6 +27,8 @@ P_BEGIN_DECLS
 #define CE_P2_BLEND_BUDGET   2608   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_BLEND_OCH_OFF  0
 #define CE_P2_BLEND_OCH_SIZE 0
+#define CE_P2_BLEND_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
+#define CE_P2_BLEND_OCH2_SIZE 0
 
 /* rusEFI gppwm_channel_e names (the blend parameter and the y axis override, also page 4: C89 caps a string at 509 characters, so "Gear (detected)" is "Gear") */
 #define CE_GPPWM_OPTS "\"Zero\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"Fuel Load\", \"Ignition Load\", \"Aux Temp 1\", \"Aux Temp 2\", \"Accel Pedal\", \"Battery Voltage\", \"VVT 1 In Actual\", \"VVT 1 Ex Actual\", \"VVT 2 In Actual\", \"VVT 2 Ex Actual\", \"Ethanol (Flex) %\", \"Aux Linear 1\", \"Aux Linear 2\", \"GPPWM Output 1\", \"GPPWM Output 2\", \"GPPWM Output 3\", \"GPPWM Output 4\", \"Lua Gauge 1\", \"Lua Gauge 2\", \"RPM\", \"Gear\", \"Baro pressure\", \"EGT 1\", \"EGT 2\", \"Aux Linear 3\", \"Aux Linear 4\", \"Vehicle speed\", \"Oil pressure\", \"Oil temp\", \"Fuel Pressure\""

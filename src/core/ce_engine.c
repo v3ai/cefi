@@ -82,6 +82,19 @@ void ce_engine_init_tsk(ce_engine *e, const ce_cfg *cfg, const ce_tsk_cfg *tsk)
     e->bench.out = -1;
     e->key_on = 1;
     ce_fx_init(&e->fx);
+    {
+        ce_swknock_hw hw;
+
+        ce_swknock_hw_defaults(&hw);
+        ce_swknock_init(&e->swk, &hw, 0, 0);          /* no spectrogram buffers: the platform gives them */
+        (void)ce_swknock_configure(&e->swk, cfg);
+    }
+    ce_knockc_init(&e->knockc);
+    ce_burst_init(&e->burst);
+    ce_dtc_init(&e->dtc, 0);
+    ce_dtc_configure(&e->dtc, cfg);
+    ce_misfire_init(&e->misfire, &e->dtc);
+    ce_mil_init(&e->mil, 0);
     /* inputs start at their idle (inactive) levels until the platform reads them */
     e->din = (cfg->ac_sw_pol ? CE_DIN_AC : 0u) | (cfg->clutch_pol ? CE_DIN_CLUTCH : 0u) |
              (cfg->n2o_pol ? CE_DIN_N2O : 0u);
@@ -317,6 +330,30 @@ static void stft(ce_engine *e, p_u32 dt_ms, int active)
 
 /* ---------------------------------------------------------------- the slow loop */
 
+/* the diagnostics' slow tick: the warning store's refresh and its channels, the lamp's blink state, and, with
+   software knock on, the knock controller's 200 Hz callback (the thresholds, the gains, the reapply of the retard) */
+static void diag_slow(ce_engine *e, p_u32 ms, p_u32 now_us)
+{
+    const ce_cfg *c = e->cfg;
+    p_u64 t = (p_u64)ms * 1000u;
+    p_s32 load = c->load_mode == CE_LOAD_ALPHAN ? e->tps10 : e->map10;
+
+    P_UNUSED(now_us);
+    ce_dtc_configure(&e->dtc, c);
+    e->dtc_count = ce_dtc_channels(&e->dtc, t, e->dtc_recent, 8, &e->dtc_last);
+    ce_mil_slow(&e->mil, &e->dtc, t, e->rpm == 0u, -1);
+    if (CE_B(c, enableSoftwareKnock) && ce_time_since(ms, e->knock_fast_ms) >= 5u) {
+        ce_knockc_in in;
+
+        e->knock_fast_ms = ms;
+        in.rpm = (float)e->rpm;
+        in.load = (float)load * 0.1f;
+        in.tps = (float)e->tps10 * 0.1f;
+        in.now_us = t;
+        ce_knockc_fast(&e->knockc, c, &in);
+    }
+}
+
 void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
 {
     const ce_cfg *c = e->cfg;
@@ -547,6 +584,7 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     e->drivers = e->tune_ok && ms >= (p_u32)c->drv_delay * 10u;
     ce_aux_slow(e, dt);
     ce_knock_slow(e, dt);
+    diag_slow(e, ms, now_us);
     if (g->cranking)
         e->status |= CE_ST_CRANKING;
     else if (rpm > 0u)

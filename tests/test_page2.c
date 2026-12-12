@@ -44,6 +44,17 @@ static void test_layout(void)
             CHECK(p->och_off >= och_end);
             och_end = p->och_off + p->och_size;
         }
+        /* the extension past 1024 (CE_OCH_SIZE 1536): ranges of their own, none inside another */
+        if (p->och2_size > 0) {
+            int b;
+
+            CHECK(p->och2_off >= 1024);
+            CHECK(p->och2_off + p->och2_size <= CE_OCH_SIZE);
+            for (b = 0; b < CE_P2_NAREAS; b++)
+                if (b != a && ce_p2_areas[b].och2_size > 0)
+                    CHECK(p->och2_off + p->och2_size <= ce_p2_areas[b].och2_off ||
+                          ce_p2_areas[b].och2_off + ce_p2_areas[b].och2_size <= p->och2_off);
+        }
     }
     EQ(expect, CE_PAGE2_SIZE);                      /* the areas are all of page 2 */
     CHECK(och_end <= CE_OCH_SIZE);
@@ -72,13 +83,15 @@ static void test_layout(void)
         } else {
             found = 0;
             for (a = 0; a < CE_P2_NAREAS; a++)
-                if (f->offset >= ce_p2_areas[a].och_off &&
-                    f->offset + sz <= ce_p2_areas[a].och_off + ce_p2_areas[a].och_size)
+                if ((f->offset >= ce_p2_areas[a].och_off &&
+                     f->offset + sz <= ce_p2_areas[a].och_off + ce_p2_areas[a].och_size) ||
+                    (ce_p2_areas[a].och2_size > 0 && f->offset >= ce_p2_areas[a].och2_off &&
+                     f->offset + sz <= ce_p2_areas[a].och2_off + ce_p2_areas[a].och2_size))
                     found++;
             EQ(found, 1);
         }
     }
-    EQ(CE_OCH_SIZE, 1024);
+    EQ(CE_OCH_SIZE, 1536);
 
     /* the ranges as docs/TUNE_LAYOUT.md fixes them: the first ten never move (ports are
        written against them), the rest are the areas added for the ports */
@@ -927,7 +940,7 @@ static void test_ts_pages(void)
 {
     static ce_ts s;
     ce_ts_hooks h;
-    unsigned char cmd[300], out[1100];
+    unsigned char cmd[300], out[CE_OCH_SIZE + 100];
     size_t n, outn = 0;
     int i;
 

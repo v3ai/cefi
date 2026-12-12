@@ -531,6 +531,78 @@
       zBins = scriptTable4
       gridHeight = 2.0
 
+   ; the software knock controller (diag, rusEFI knockGains[12], maxKnockRetardTable, burstKnockRetardTable)
+   table = maxKnockRetardTbl, maxKnockRetardMap, "Maximum knock retard", 1
+      xBins = maxKnockRetardRpmBins, rpm
+      yBins = maxKnockRetardLoadBins, load
+      zBins = maxKnockRetardTable
+      gridHeight = 2.0
+   table = burstKnockRetardTbl, burstKnockRetardMap, "Burst knock retard", 1
+      xBins = burstKnockRpmBins, rpm
+      yBins = burstKnockTpsRateBins, burstKnockTpsRate
+      zBins = burstKnockRetardTable
+      gridHeight = 2.0
+   table = knockGains1Tbl, knockGains1Map, "Knock gain, cylinder 1", 1
+      xBins = knockGainRpmBins, rpm
+      yBins = knockGainLoadBins, load
+      zBins = knockGains1_table
+      gridHeight = 2.0
+   table = knockGains2Tbl, knockGains2Map, "Knock gain, cylinder 2", 1
+      xBins = knockGainRpmBins, rpm
+      yBins = knockGainLoadBins, load
+      zBins = knockGains2_table
+      gridHeight = 2.0
+   table = knockGains3Tbl, knockGains3Map, "Knock gain, cylinder 3", 1
+      xBins = knockGainRpmBins, rpm
+      yBins = knockGainLoadBins, load
+      zBins = knockGains3_table
+      gridHeight = 2.0
+   table = knockGains4Tbl, knockGains4Map, "Knock gain, cylinder 4", 1
+      xBins = knockGainRpmBins, rpm
+      yBins = knockGainLoadBins, load
+      zBins = knockGains4_table
+      gridHeight = 2.0
+   table = knockGains5Tbl, knockGains5Map, "Knock gain, cylinder 5", 1
+      xBins = knockGainRpmBins, rpm
+      yBins = knockGainLoadBins, load
+      zBins = knockGains5_table
+      gridHeight = 2.0
+   table = knockGains6Tbl, knockGains6Map, "Knock gain, cylinder 6", 1
+      xBins = knockGainRpmBins, rpm
+      yBins = knockGainLoadBins, load
+      zBins = knockGains6_table
+      gridHeight = 2.0
+   table = knockGains7Tbl, knockGains7Map, "Knock gain, cylinder 7", 1
+      xBins = knockGainRpmBins, rpm
+      yBins = knockGainLoadBins, load
+      zBins = knockGains7_table
+      gridHeight = 2.0
+   table = knockGains8Tbl, knockGains8Map, "Knock gain, cylinder 8", 1
+      xBins = knockGainRpmBins, rpm
+      yBins = knockGainLoadBins, load
+      zBins = knockGains8_table
+      gridHeight = 2.0
+   table = knockGains9Tbl, knockGains9Map, "Knock gain, cylinder 9", 1
+      xBins = knockGainRpmBins, rpm
+      yBins = knockGainLoadBins, load
+      zBins = knockGains9_table
+      gridHeight = 2.0
+   table = knockGains10Tbl, knockGains10Map, "Knock gain, cylinder 10", 1
+      xBins = knockGainRpmBins, rpm
+      yBins = knockGainLoadBins, load
+      zBins = knockGains10_table
+      gridHeight = 2.0
+   table = knockGains11Tbl, knockGains11Map, "Knock gain, cylinder 11", 1
+      xBins = knockGainRpmBins, rpm
+      yBins = knockGainLoadBins, load
+      zBins = knockGains11_table
+      gridHeight = 2.0
+   table = knockGains12Tbl, knockGains12Map, "Knock gain, cylinder 12", 1
+      xBins = knockGainRpmBins, rpm
+      yBins = knockGainLoadBins, load
+      zBins = knockGains12_table
+      gridHeight = 2.0
+
 [CurveEditor]
    curve = wueCurve, "Warm-up enrichment"
       columnLabel = "Coolant", "Fuel"
@@ -757,6 +829,13 @@
       yAxis = 0, 100, 6
       xBins = fuelLevelBins
       yBins = fuelLevelValues
+   ; rusEFI's knock threshold (knockBaseNoise against knockNoiseRpmBins)
+   curve = knockNoiseCurve, "Knock noise level (software knock)"
+      columnLabel = "RPM", "dB"
+      xAxis = 0, 8000, 9
+      yAxis = -64, 10, 6
+      xBins = knockNoiseRpmBins, rpm
+      yBins = knockBaseNoise
    ; rusEFI's VR threshold curves (tunerstudio.template.ini): the conditioner's threshold voltage against rpm
    curve = vrThresholdCurve1, "VR 1 Threshold"
       columnLabel = "RPM", "Voltage"
@@ -879,6 +958,12 @@
       subMenu = flexAdvCurve, "Flex fuel timing"
       subMenu = cylAdvCurve,  "Timing trim per cylinder"
       subMenu = knockCurve,   "Knock threshold"
+      subMenu = knockControl, "Software knock: controller and sensor"
+      subMenu = knockNoiseCurve, "Software knock: noise level"
+      subMenu = maxKnockRetardTbl, "Software knock: maximum retard"
+      subMenu = knockGainsDialog, "Software knock: gain per cylinder"
+      subMenu = burstKnock,   "Burst knock"
+      subMenu = misfireDetection, "Misfire detection"
    menu = "&Air"
       subMenu = idleOpenCurve,  "Idle valve position"
       subMenu = idleCrankCurve, "Idle valve while cranking"
@@ -1036,6 +1121,72 @@
       field = "Gap #17 to", triggerGapOverrideTo17, { overrideTriggerGaps }
       field = "Gap #18 from", triggerGapOverrideFrom18, { overrideTriggerGaps }
       field = "Gap #18 to", triggerGapOverrideTo18, { overrideTriggerGaps }
+   ; software knock (diag): the controller's retard and fuel trim, the sensor (rusEFI's software knock: a band-pass
+   ; around the knock frequency, from the bore or set) and the per cylinder gains. The knock sensor's ADC and the
+   ; cylinder windows are the platform's; the controller runs when software knock is enabled
+   dialog = knockControl, "Software knock"
+      field = "Enable software knock", enableSoftwareKnock
+      field = "Retard aggression", knockRetardAggression
+      field = "Retard reapply rate", knockRetardReapplyRate
+      field = "Fuel trim aggression", knockFuelTrimAggression
+      field = "Fuel trim reapply rate", knockFuelTrimReapplyRate
+      field = "Maximum fuel trim", knockFuelTrim
+      field = "No knock control below TPS", knockSuppressMinTps
+      field = "Sampling window", knockSamplingDuration
+      field = "Window start after the spark", knockDetectionWindowStart
+      field = "Knock frequency (0: from the bore)", knockFrequency
+      field = "Cylinder bore", cylinderBore
+      field = "Second harmonic", knockDetectionUseDoubleFrequency
+      field = "Spectrogram", enableKnockSpectrogram
+      field = "Spectrogram filter", enableKnockSpectrogramFilter
+      field = "Spectrogram sensitivity", knockSpectrumSensitivity
+   dialog = knockBanks, "Knock sensor channel per cylinder"
+      field = "Cylinder 1", knockBankCyl1
+      field = "Cylinder 2", knockBankCyl2
+      field = "Cylinder 3", knockBankCyl3
+      field = "Cylinder 4", knockBankCyl4
+      field = "Cylinder 5", knockBankCyl5
+      field = "Cylinder 6", knockBankCyl6
+      field = "Cylinder 7", knockBankCyl7
+      field = "Cylinder 8", knockBankCyl8
+      field = "Cylinder 9", knockBankCyl9
+      field = "Cylinder 10", knockBankCyl10
+      field = "Cylinder 11", knockBankCyl11
+      field = "Cylinder 12", knockBankCyl12
+   dialog = knockGainsDialog, "Knock gain per cylinder"
+      panel = knockBanks
+      panel = knockGains1Tbl
+      panel = knockGains2Tbl
+      panel = knockGains3Tbl
+      panel = knockGains4Tbl
+      panel = knockGains5Tbl
+      panel = knockGains6Tbl
+      panel = knockGains7Tbl
+      panel = knockGains8Tbl
+      panel = knockGains9Tbl
+      panel = knockGains10Tbl
+      panel = knockGains11Tbl
+      panel = knockGains12Tbl
+   dialog = burstKnock, "Burst knock"
+      field = "Enable burst knock", burstKnockEnabled
+      field = "Decay time", burstKnockDecayTime, { burstKnockEnabled }
+      panel = burstKnockRetardTbl, South, { burstKnockEnabled }
+   ; misfire detection (diag): the crank's time through a window in each cylinder's expansion stroke against an adaptive
+   ; threshold, at idle; P0300 and the check engine lamp when the count is reached
+   dialog = misfireDetection, "Misfire detection"
+      field = "Enable misfire detection", misfireDetectionEnabled
+      field = "Flagged firings to count a misfire", misfireConsecutiveCount, { misfireDetectionEnabled }
+      field = "Window (firings of all cylinders)", misfireWindowFirings, { misfireDetectionEnabled }
+      field = "Count before the lamp latches (0: only monitor)", misfireCountThreshold, { misfireDetectionEnabled }
+      field = "Settle time after entering idle", misfireSettleCycles, { misfireDetectionEnabled }
+      field = "Threshold multiplier", misfireK, { misfireDetectionEnabled }
+      field = "Window start (deg after TDC)", misfireWindowStart, { misfireDetectionEnabled }
+      field = "Window end (deg after TDC)", misfireWindowEnd, { misfireDetectionEnabled }
+      field = "Baseline alpha when slowing", misfireEmaAlphaDecel, { misfireDetectionEnabled }
+      field = "Baseline alpha when recovering", misfireEmaAlphaAccel, { misfireDetectionEnabled }
+      field = "Wobble alpha when rising", misfireWobbleAlphaRise, { misfireDetectionEnabled }
+      field = "Wobble alpha when falling", misfireWobbleAlphaFall, { misfireDetectionEnabled }
+      field = "Warning period", warningPeriod
    dialog = trigioEmulator, "Trigger emulator"
       field = "Emulator RPM", triggerSimulatorRpm
       field = "Trigger output #1", triggerSimulatorPins1
@@ -1305,6 +1456,18 @@
    transientWallCorrectionGauge = wallFuelCorr, "Last wall correction", "mg", -20, 20, -20, -20, 20, 20, 2, 2
    transientMixtureGauge = lambdaMeas, "Measured mixture 1", "lambda", 0.65, 1.2, 0.7, 0.75, 1.1, 1.15, 3, 2
    transientEthanolGauge = ethanol, "Ethanol content", "%", 0, 100, 0, 0, 100, 100, 1, 1
+   gaugeCategory = "Knock and diagnostics"
+   ; rusEFI gauge_declarations.ini (knock, misfire, warning)
+   knockLevelGauge = m_knockLevel, "Knock level", "dB", -60, 10, -60, -60, 10, 10, 1, 1
+   knockRetardGauge = m_knockRetard, "Knock retard", "deg", 0, 20, 0, 0, 20, 20, 1, 1
+   knockThresholdGauge = m_knockThreshold, "Knock threshold", "dB", -60, 100, -60, -60, 100, 100, 1, 1
+   knockCountSwGauge = m_knockCount, "Knock count", "count", 0, 1000, 0, 0, 1000, 1000, 0, 0
+   burstKnockRetardGauge = burstKnockRetard, "Burst knock retard", "deg", 0, 30, 0, 0, 30, 30, 1, 1
+   instantRpmGauge = instantRpm, "Instant RPM", "RPM", 0, 8000, 0, 0, 8000, 8000, 0, 0
+   instantRpmRangeGauge = instantRpmRange, "Instant RPM range", "RPM", 0, 2000, 0, 0, 500, 1000, 0, 0
+   misfireCountGauge = misfireTotalCount, "Misfire count", "events", 0, 100, 0, 0, 100, 100, 0, 0
+   warningCounterGauge = warningCounter, "Warning: counter", "", 0, 100, 0, 0, 100, 100, 0, 0
+   lastErrorCodeGauge = lastErrorCode, "Warning: last", "", 0, 18000, 0, 0, 18000, 18000, 0, 0
 
 [FrontPage]
    gauge1 = rpmGauge

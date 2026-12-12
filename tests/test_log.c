@@ -332,7 +332,7 @@ static void test_slow_logger(void)
     static ce_cfg c;
     static ce_engine e;
     static ce_log l;
-    static unsigned char out[40000];
+    static unsigned char out[120000];
     p_u32 ms, size, recs, hdr, k;
     int started;
     const unsigned char *ent;

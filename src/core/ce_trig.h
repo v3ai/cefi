@@ -17,6 +17,7 @@
 #include "ce_tdec.h"
 #include "ce_tcam.h"
 #include "ce_trignf.h"
+#include "ce_irpm.h"
 
 P_BEGIN_DECLS
 
@@ -46,6 +47,7 @@ typedef struct ce_trigrf {
                                       TDC 1 (eventAngles - tdcPosition), before the offset */
     p_s32 nx[2 * CE_TW_MAX_PHASE]; /* cdeg from that event to the next reported one */
     ce_tcam cam;                   /* rusEFI TriggerCentral's cam side and engine phase */
+    ce_irpm irpm;                  /* rusEFI InstantRpmCalculator: the speed at each tooth */
     int ok;                        /* the shape is usable */
     p_s32 cyc;                     /* engine cycle, cdeg: CE_CYCLE, or CE_REV on a two-stroke
                                       (rusEFI getEngineCycle(operation mode)) */

@@ -24,6 +24,8 @@ P_BEGIN_DECLS
 #define CE_P2_ACT_BUDGET   760   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_ACT_OCH_OFF  0
 #define CE_P2_ACT_OCH_SIZE 0
+#define CE_P2_ACT_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
+#define CE_P2_ACT_OCH2_SIZE 0
 
 #define CE_P2_ACT_SCALARS(X)
 #define CE_P2_ACT_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */

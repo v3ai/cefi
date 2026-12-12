@@ -1,6 +1,7 @@
 /* ce_p2_misc.c - tune page 2, area "instant rpm and miscellaneous": defaults, checks, output channels. */
 #include "ce_cfg.h"
 #include "ce_engine.h"
+#include "ce_fmath.h"
 
 void ce_p2_misc_defaults(ce_cfg *c)
 {
@@ -13,8 +14,16 @@ const char *ce_p2_misc_check(const ce_cfg *c)
     return 0;
 }
 
+/* rusEFI: instantRpm, instantRpmRange (U16); 0 until the decoder has a speed */
 void ce_p2_misc_och(const ce_engine *e, unsigned char *b)
 {
-    P_UNUSED(e);
-    P_UNUSED(b);
+    p_s32 v = e->trig.rf.ok ? ce_f2i_round(e->trig.rf.irpm.rpm) : 0;
+    p_s32 r = e->trig.rf.ok ? ce_f2i_round(ce_irpm_range(&e->trig.rf.irpm)) : 0;
+
+    v = ce_clamp(v, 0L, 65535L);
+    r = ce_clamp(r, 0L, 65535L);
+    b[496] = (unsigned char)((p_u32)v & 0xFFu);
+    b[497] = (unsigned char)(((p_u32)v >> 8) & 0xFFu);
+    b[498] = (unsigned char)((p_u32)r & 0xFFu);
+    b[499] = (unsigned char)(((p_u32)r >> 8) & 0xFFu);
 }

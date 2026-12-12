@@ -23,6 +23,10 @@
 #include "ce_fmath.h"
 #include "ce_p2_sens.h"
 #include "ce_trigio.h"
+#include "ce_knockc.h"
+#include "ce_swknock.h"
+#include "ce_misfire.h"
+#include "ce_dtc.h"
 #ifdef CE_LUA
 #include "ce_lua.h"
 #include "ce_lua_eng.h"
@@ -164,6 +168,79 @@ static p_u32 fz_trigio_run(const ce_cfg *c, p_u32 seed)
     return acc + (p_u32)fz_temu.rpm + (p_u32)fz_wchart.size;
 }
 
+/* the diagnostics on the tune (diag): the knock controller's tables and rates at a few loads and speeds, a knock
+   on every cylinder, the burst knock's table, the software knock's band-pass from the bore or the set frequency,
+   misfire detection over two engine cycles of teeth with a random window, and the warning period */
+static ce_knockc fz_knock;
+static ce_burst fz_burst;
+static ce_swknock fz_swk;
+static ce_misfire fz_mis;
+static ce_dtc fz_dtc;
+static p_u16 fz_samp[400];
+
+static p_u32 fz_diag_run(const ce_cfg *c, p_u32 seed)
+{
+    static const float rpm[] = { 0.0f, 650.0f, 1500.0f, 3000.0f, 7000.0f, 30000.0f };
+    static const float load[] = { -10.0f, 0.0f, 35.0f, 100.0f, 400.0f };
+    ce_knockc_in in;
+    ce_burst_in bi;
+    ce_swknock_hw hw;
+    ce_misfire_eng me;
+    float tdc[12], ph, acc_f = 0.0f;
+    p_u16 recent[8], last;
+    p_u32 acc = 0u;
+    int i, j, k;
+
+    ce_swknock_hw_defaults(&hw);
+    ce_knockc_init(&fz_knock);
+    for (i = 0; i < 6; i++)
+        for (j = 0; j < 5; j++) {
+            in.rpm = rpm[i];
+            in.load = load[j];
+            in.tps = (float)((seed >> (i + j)) & 127u);
+            in.now_us = (p_u64)(i * 5 + j) * 5000u;
+            ce_knockc_fast(&fz_knock, c, &in);
+            for (k = 0; k < 12; k++)
+                (void)ce_knockc_sensed(&fz_knock, c, k, (float)((int)((seed >> k) & 63u) - 30), in.now_us, 10.0f);
+            acc_f += ce_knockc_retard(&fz_knock) + ce_knockc_fuel_mult(&fz_knock);
+        }
+    ce_burst_init(&fz_burst);
+    for (i = 0; i < 6; i++) {
+        bi.delta_tps = (float)((seed >> i) & 255u);
+        bi.above_threshold = (i & 1) ? P_FALSE : P_TRUE;
+        bi.lookback = (float)((seed >> 3) & 3u) * 0.1f;
+        bi.rpm = rpm[i];
+        bi.now_us = (p_u64)i * 400000u;
+        ce_burst_slow(&fz_burst, c, &bi);
+        acc_f += ce_burst_retard(&fz_burst);
+    }
+    ce_swknock_init(&fz_swk, &hw, 0, 0);
+    acc += (p_u32)(ce_swknock_configure(&fz_swk, c) + 2);
+    for (i = 0; i < 400; i++)
+        fz_samp[i] = (p_u16)(2048u + ((seed >> (i & 15)) & 255u) * (p_u32)((unsigned)i & 3u));
+    if (fz_swk.ok)
+        acc_f += ce_swknock_process(&fz_swk, fz_samp, 400u, 12);
+    ce_dtc_init(&fz_dtc, 0);
+    ce_dtc_configure(&fz_dtc, c);
+    ce_misfire_init(&fz_mis, &fz_dtc);
+    for (i = 0; i < 12; i++)
+        tdc[i] = (float)(60 * i);
+    me.cylinders = (int)c->cylinders;
+    me.tdc = tdc;
+    me.cycle = 720.0f;
+    me.trigger_events = 116;
+    me.idle = P_TRUE;
+    for (i = 0; i < 2 * 120; i++) {
+        ph = (float)(6 * (i % 120));
+        ce_misfire_phase(&fz_mis, c, &me, 900.0f, (p_u64)(i + 1) * 1000u + ((seed >> (i & 7)) & 63u) * (p_u64)(i % 7 == 3 ? 1 : 0), ph, ph + 6.0f);
+    }
+    ce_misfire_slow(&fz_mis, 3000000u);
+    (void)ce_dtc_warning(&fz_dtc, CE_OBD_OBD_Random_Misfire, "fuzz", P_FALSE, 1000u, 0u);
+    acc += (p_u32)ce_dtc_channels(&fz_dtc, 2000000u, recent, 8, &last) + (p_u32)last + (p_u32)recent[0];
+    acc += fz_mis.total_count;
+    return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
+}
+
 /* one simulated engine speed per tune: stopped, cranking, idle, running, high */
 static const p_u32 fz_rev[] = { 0u, 400000u, 120000u, 40000u, 15000u, 6000u, 4000u };
 #define FZ_NREV ((int)(sizeof(fz_rev) / sizeof(fz_rev[0])))
@@ -262,6 +339,13 @@ void test_tune_fuzz(void)
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(tr);
             sum += tr;
+        }
+        {
+            p_u32 dr = fz_diag_run(&fz_cfg, seed);
+
+            if (t < FUZZ_DIGEST_TUNES)
+                t_mix_u32(dr);
+            sum += dr;
         }
         ce_engine_och(&fz_eng, fz_och);
         if (t < FUZZ_DIGEST_TUNES)

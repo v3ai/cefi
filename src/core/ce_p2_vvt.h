@@ -22,6 +22,8 @@ P_BEGIN_DECLS
 #define CE_P2_VVT_BUDGET   784   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_VVT_OCH_OFF  928
 #define CE_P2_VVT_OCH_SIZE 64
+#define CE_P2_VVT_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
+#define CE_P2_VVT_OCH2_SIZE 0
 
 #define CE_P2_VVT_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
 #define CE_P2_VVT_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */

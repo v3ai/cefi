@@ -159,6 +159,8 @@ int ce_trig_rusefi_gaps(ce_trig *t, int type, int on_cam, int total, int skipped
 
     r->ok = 0;
     r->k = *k;
+    /* rusEFI: InstantRpmCalculator, its times in cefi's microsecond ticks */
+    ce_irpm_init(&r->irpm, 1);
     if (build(&r->s, &r->d, type, on_cam, total, skipped, k, gc) != RF_OK)
         return -1;
     /* rusEFI: getEngineCycle(operation mode) */
@@ -276,6 +278,7 @@ void ce_trigrf_reset(ce_trig *t)
        constructor and on a trigger configuration change. cefi also resets the filter
        here so periods learned at a different speed before a stall are dropped. */
     ce_trignf_reset(&t->nf);
+    ce_irpm_reset(&r->irpm);              /* rusEFI: resetInstantRpm */
 }
 
 /* Channel 1 when the crank shape does not use it: rusEFI's cam input 1
@@ -418,6 +421,8 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
         if (r->expect)
             t->errors++;
         r->expect = 0;
+        /* rusEFI: setLastEventTimeForInstantRpm, a tooth before synchronization */
+        ce_irpm_spin_event(&r->irpm, now, r->s.only_rising);
         t->sync = CE_SYNC_NONE;
         t->mt_nr = 0;
         r->map_tdc = 0;                   /* the rpm is unknown again until the 2nd TDC mark */
@@ -426,6 +431,19 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
     k = (int)idx;
     if (k < 0 || k >= r->len)
         return CE_TRIG_NOTHING;           /* not reached: ce_tcam keeps idx < length */
+    /* rusEFI: instantRpm. The cam moved the engine phase (syncEnginePhaseAndReport):
+       offsetIndices. The first event of a synchronized run is index 0: the teeth seen
+       before it are placed (movePreSynchTimestamps), as rpmShaftPositionCallback does
+       when the engine was not yet spinning. Then the speed at this tooth. */
+    if (r->cam.index_offset != 0) {
+        ce_irpm_offset_indices(&r->irpm, r->len, r->cam.index_offset);
+        r->cam.index_offset = 0;
+    }
+    if (!r->expect && k == 0) {
+        ce_irpm_move_presync(&r->irpm, r->len);
+        r->irpm.spin_index = 0;
+    }
+    (void)ce_irpm_update(&r->irpm, &r->s, &r->fa, ce_tw_engine_cycle(r->s.mode), (p_u32)k, now);
     /* cefi: speed from the decoded events (see ce_trigrf.h) */
     ce_trig_ring(t, now, r->expect ? r->last_nx : 0);
     r->last_nx = r->nx[k];

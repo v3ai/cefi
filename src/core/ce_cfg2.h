@@ -144,6 +144,7 @@ typedef struct ce_p2_area {
     const char *title;     /* dialog title */
     int off, size;         /* its bytes of page 2 */
     int och_off, och_size; /* its output channel bytes (0, 0: none) */
+    int och2_off, och2_size; /* and its extension past 1024 (0, 0: none) */
     /* its fields in ce_cfg_fields: the scalars f_first..f_end-1 and the arrays a_first..a_end-1
        (the table lists every area's scalars, then every area's arrays, then its bits, in area order) */
     int f_first, f_end, a_first, a_end;

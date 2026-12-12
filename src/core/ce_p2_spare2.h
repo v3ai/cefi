@@ -24,6 +24,8 @@ P_BEGIN_DECLS
 #define CE_P2_SPARE2_BUDGET   0   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_SPARE2_OCH_OFF  0
 #define CE_P2_SPARE2_OCH_SIZE 0
+#define CE_P2_SPARE2_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
+#define CE_P2_SPARE2_OCH2_SIZE 0
 
 #define CE_P2_SPARE2_SCALARS(X)
 #define CE_P2_SPARE2_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */

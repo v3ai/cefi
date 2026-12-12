@@ -21,6 +21,8 @@ P_BEGIN_DECLS
 #define CE_P2_MISC_BUDGET   224   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_MISC_OCH_OFF  496
 #define CE_P2_MISC_OCH_SIZE 16
+#define CE_P2_MISC_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
+#define CE_P2_MISC_OCH2_SIZE 0
 
 /* The engine tests' settings (enginetests, tune revision 6): rusEFI's names, types and limits
    (rusefi_config.txt at 4185dc5). kickStartCranking, useNoiselessTriggerDecoder and overrideTriggerGaps
@@ -50,7 +52,10 @@ P_BEGIN_DECLS
  X(vinNumber, U08, 7808, 1, 17, "ASCII", "1", "0", "255", 0) \
  X(triggerGapOverrideFrom, F32, 7832, 18, 1, "ratio", "1", "0", "20", 3) \
  X(triggerGapOverrideTo, F32, 7904, 18, 1, "ratio", "1", "0", "20", 3)
-#define CE_P2_MISC_OCH(X)
+/* the instant rpm (rusEFI's instantRpm and instantRpmRange, U16): ce_irpm, run by the trigger decoder */
+#define CE_P2_MISC_OCH(X) \
+ X(instantRpm, U16, 496, "rpm", "1", 0) \
+ X(instantRpmRange, U16, 498, "rpm", "1", 0)
 
 struct ce_cfg;
 struct ce_engine;

@@ -22,6 +22,8 @@ P_BEGIN_DECLS
 #define CE_P2_CAN_BUDGET   56   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_CAN_OCH_OFF  608
 #define CE_P2_CAN_OCH_SIZE 64
+#define CE_P2_CAN_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
+#define CE_P2_CAN_OCH2_SIZE 0
 
 /* the two Lua CAN settings, at the end of the area (the CAN port places its own fields from the start) */
 #define CE_P2_CAN_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \

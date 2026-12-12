@@ -21,6 +21,8 @@ P_BEGIN_DECLS
 #define CE_P2_LOG_BUDGET   48   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_LOG_OCH_OFF  480
 #define CE_P2_LOG_OCH_SIZE 16
+#define CE_P2_LOG_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
+#define CE_P2_LOG_OCH2_SIZE 0
 
 /* The SD log and the tooth logger (tslog, revision 3): rusEFI's names, types and limits
    (rusefi_config.txt at 4185dc5); read in place by ce_mlg (ce_logopt_configure) and ce_tlog_slow. The

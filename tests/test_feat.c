@@ -354,15 +354,22 @@ static void test_bench(void)
 static void test_och(void)
 {
     unsigned char b[CE_OCH_SIZE];
-    int i, end = 0, sz;
+    static unsigned char used[CE_OCH_SIZE];
+    int i, k, end = 0, sz;
     rig *r = &R;
 
     CHECK(ce_och_nfields > 40);
+    memset(used, 0, sizeof(used));
     for (i = 0; i < ce_och_nfields; i++) {
         const ce_och_field *f = &ce_och_fields[i];
         sz = f->type[1] == '0' ? 1 : (f->type[1] == '1' ? 2 : 4);
-        CHECK(f->offset >= end);                   /* ascending, no overlap */
-        end = f->offset + sz;
+        CHECK(f->offset >= 0 && f->offset + sz <= CE_OCH_SIZE);
+        if (f->offset + sz > end)
+            end = f->offset + sz;
+        for (k = f->offset; k < f->offset + sz && k < CE_OCH_SIZE; k++) {
+            CHECK(!used[k]);                       /* no overlap (the areas' extension ranges come after the other areas' own) */
+            used[k] = 1;
+        }
     }
     CHECK(end <= CE_OCH_SIZE);
     rig_init(r);

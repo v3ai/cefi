@@ -24,6 +24,8 @@ P_BEGIN_DECLS
 #define CE_P2_TRIGIO_BUDGET   40   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_TRIGIO_OCH_OFF  992    /* the 32 bytes the plan left unassigned (docs/TUNE_LAYOUT.md, "Output channels") */
 #define CE_P2_TRIGIO_OCH_SIZE 32
+#define CE_P2_TRIGIO_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
+#define CE_P2_TRIGIO_OCH2_SIZE 0
 
 /* The trigger emulator, the comparator and the VR threshold PWM (tune revision 4, trigio): rusEFI's names,
    types and limits (rusefi_config.txt at 4185dc5). The libraries (ce_temu, ce_tcomp, ce_vrpwm, ce_wchart,

@@ -22,6 +22,8 @@ P_BEGIN_DECLS
 #define CE_P2_ETB_BUDGET   400   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_ETB_OCH_OFF  512
 #define CE_P2_ETB_OCH_SIZE 96
+#define CE_P2_ETB_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
+#define CE_P2_ETB_OCH2_SIZE 0
 
 #define CE_P2_ETB_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
 #define CE_P2_ETB_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */

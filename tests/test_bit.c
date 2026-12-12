@@ -10,13 +10,28 @@ static ce_cfg c, d;
 static ce_tune t;
 static unsigned char pg[CE_PAGE2_SIZE], win[16];
 
-/* the first BIT field of the table */
+/* 1 if field i is a BIT that has its byte to itself (the converted U08 booleans: bit 0 of a byte no other BIT shares) */
+static int alone(int i)
+{
+    int k;
+
+    if (ce_cfg_fields[i].ty != CE_T_BIT || ce_cfg_fields[i].bit != 0)
+        return 0;
+    for (k = 0; k < ce_cfg_nfields; k++)
+        if (k != i && ce_cfg_fields[k].ty == CE_T_BIT && ce_cfg_fields[k].page == ce_cfg_fields[i].page &&
+            ce_cfg_fields[k].offset == ce_cfg_fields[i].offset)
+            return 0;
+    return 1;
+}
+
+/* the first BIT field of the table that has its byte to itself (the knock controller's twelve bank bits
+   share two bytes, as rusEFI's knockBankCyl1..12 do) */
 static int first_bit(void)
 {
     int i;
 
     for (i = 0; i < ce_cfg_nfields; i++)
-        if (ce_cfg_fields[i].ty == CE_T_BIT)
+        if (alone(i))
             return i;
     return -1;
 }
@@ -154,7 +169,7 @@ static void old_record(void)
     ce_cfg2_encode(&c, r2);
     for (i = 0; i < ce_cfg_nfields; i++) {
         f = &ce_cfg_fields[i];
-        if (f->ty == CE_T_BIT && !ce_field_restart(i)) {    /* (a restart bit decides what a tune may be: twoStroke) */
+        if (alone(i) && !ce_field_restart(i)) {    /* (a restart bit decides what a tune may be: twoStroke) */
             r2[f->offset] = (unsigned char)((n++ & 1) ? 1 : 0);      /* alternate 1, 0 as a U08 would */
         }
     }
@@ -162,7 +177,7 @@ static void old_record(void)
     n = 0;
     for (i = 0; i < ce_cfg_nfields; i++) {
         f = &ce_cfg_fields[i];
-        if (f->ty == CE_T_BIT && !ce_field_restart(i) && ce_field_get(&a, f, 0) != ((n++ & 1) ? 1 : 0))
+        if (alone(i) && !ce_field_restart(i) && ce_field_get(&a, f, 0) != ((n++ & 1) ? 1 : 0))
             bad++;
     }
     EQ(bad, 0);

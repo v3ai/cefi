@@ -6,6 +6,7 @@ void ce_p2_sys_defaults(ce_cfg *c)
 {
     c->tune2_layout = CE_CFG2_LAYOUT;
     c->tune2_rev = CE_TUNE_REV;
+    c->warningPeriod = 10;                 /* rusEFI: default_base_engine.cpp */
 }
 
 const char *ce_p2_sys_check(const ce_cfg *c)
@@ -14,8 +15,19 @@ const char *ce_p2_sys_check(const ce_cfg *c)
     return 0;
 }
 
+static void put16(unsigned char *b, int off, p_u32 v)
+{
+    b[off] = (unsigned char)(v & 0xFFu);
+    b[off + 1] = (unsigned char)((v >> 8) & 0xFFu);
+}
+
+/* the warning store: the engine's slow tick fills e->dtc_* (ce_dtc_channels) */
 void ce_p2_sys_och(const ce_engine *e, unsigned char *b)
 {
-    P_UNUSED(e);
-    P_UNUSED(b);
+    int i;
+
+    put16(b, 1136, (p_u32)(e->dtc_count > 65535 ? 65535 : e->dtc_count));
+    put16(b, 1138, e->dtc_last);
+    for (i = 0; i < 8; i++)
+        put16(b, 1140 + 2 * i, e->dtc_recent[i]);
 }

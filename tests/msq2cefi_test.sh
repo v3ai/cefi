@@ -412,7 +412,7 @@ eq "ini burnCommand" "$(sed -n 's/^   burnCommand *= *//p' ini/cefi.ini)" '"B%2i
 eq "ini crc32CheckCommand" "$(sed -n 's/^   crc32CheckCommand *= *//p' ini/cefi.ini)" '"k%2i%2o%2c", "k%2i%2o%2c", "k%2i%2o%2c", "k%2i%2o%2c", "k%2i%2o%2c"'
 eq "ini pages" "$(grep -c '^page = ' ini/cefi.ini)" 5
 eq "ini page 4 is the Lua script" "$(sed -n '/^page = 4/,/^\[/p' ini/cefi.ini | grep -c '^   luaScript  *= string, ASCII, 0, 8191')" 1
-eq "ini ochBlockSize" "$(sed -n 's/^   ochBlockSize *= *//p' ini/cefi.ini)" 1024
+eq "ini ochBlockSize" "$(sed -n 's/^   ochBlockSize *= *//p' ini/cefi.ini)" 1536
 eq "ini page 2 field" "$(sed -n '/^page = 5/,/^\[/p' ini/cefi.ini | grep -c '^   ignBlends1_blendBins  *= array, S16, 20642,')" 1
 eq "ini page 2 dialog" "$(grep -c '^   dialog = setP2blend' ini/cefi.ini)" 1
 eq "ini page 2 menu" "$(grep -c 'subMenu = setP2blend' ini/cefi.ini)" 1

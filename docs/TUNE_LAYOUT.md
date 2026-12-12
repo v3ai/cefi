@@ -197,7 +197,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   |---|---:|---|
   | `cfg`, the one tune (cap `CE_CFG_RAM_MAX`, 19456 since step 4d; `sizeof(ce_cfg)` 8512 today) | 19456 | cap |
   | `tune` (`ce_tune`: the 768-byte hold (step 4d; 1024 before), **64 ranges** (plan: 32), counters) | 1316 | measured (see below) |
-  | `eng` (`ce_engine` 21188 (+52 for the MAP window dedupe at step 4b); **moved here at step 3**) + diag's 5000 inside `ce_trig` | 26188 | measured |
+  | `eng` (`ce_engine`, **moved here at step 3**; 28360 since step 7: diag's instant-rpm arrays 4960 inside `ce_trig`, `ce_knockc` 400, `ce_dtc` 1000, `ce_misfire`, `ce_burst`, `ce_swknock`, `ce_mil`) | 28360 | measured, step 7 |
   | `sens_rt` (`ce_sensors` 7304 + `ce_scfg` 808 + 20 with the 4-byte settings hash, + 444 for the step 4b state: `ce_mapavg` 232, `ce_gear` 108, the Rpm and VehicleSpeed stand-ins, flags) | 8576 | measured |
   | Lua runtime (`ce_lua_eng`, step 5: the settings are tune fields; 4816 before the review fix shrank the message ring) | 4672 | measured |
   | Lua heap, region 1 (what is left) | 5320 | measured, step 5 (5280 at step 4d) |
@@ -208,7 +208,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   |---|---:|---|
   | core and platform statics (today `end` is 20564 with the big buffer; the rest of the row is the branches below) | 12352 | measured |
   | big buffer `bb` (`ce_bigbuf.c`: tooth log 2 x 4024, trigger scope, Lua edit buffer, trigger-check scratch) | 8192 | design |
-  | diag 2500, ignidle 2160, fuel2 + LTFT trims 2636, etb 1428, can 4556, candash 528 (tslog is real since step 6: `con` 2080, `logger`, `tlog` 136, the transmit buffers) | 13808 | measured |
+  | ignidle 2160, fuel2 + LTFT trims 2636, etb 1428, can 4556, candash 528 (diag is real since step 7, in `eng`; tslog is real since step 6: `con` 2080, `logger`, `tlog` 136, the transmit buffers) | 11308 | measured |
   | smart chips (worst board; miata-ecus 0) 1600, drv-io 3492, drv-sens 1208, gdi 450 | 6750 | measured |
   | trigio 592 + engine sniffer 5076 (rusEFI `WAVE_LOGGING_SIZE` 5000) | 5668 | measured |
   | blt 1232, console 6664 (`CE_LOG_LINES` 32; rusEFI 64), conn 2064 | 9960 | measured |
@@ -289,7 +289,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   496 of step 4b and the 28 of page tables, plus the 256 of `CE_HOLD_BYTES` and the 256 of the margin).
   Against a full F405 Lua page (the page holds at most an 8191-byte script, whose estimated need is
   54899) the headroom is +741. CCM: `sens_rt` 8576, `eng` 21188,
-  `sa_diag_trig` 5000, `cfg` + growth 19456, `tune` 1316, `sa_lua_ccm` 4716. The retirement ratchet (cap back to
+  `cfg` + growth 19456, `tune` 1316, `sa_lua_ccm` 4716. The retirement ratchet (cap back to
   18432 after batches R7 - R9, a separate commit) is worth +1024; the next levers are the plan's (L2 - L6).
   **For step 5 (the Lua port)**: the real region sizes are region 0 (SRAM, `__lua_ram_base` to
   `__lua_ram_end`) 50360 bytes and region 1 (CCM leftover) 5280 bytes at this tree; the armtest probe and
@@ -362,6 +362,32 @@ curves about 2 KB, the Lua script 8000 bytes.
   341184, data 12, bss 69588) **SRAM 52312 + CCM 5176 = 57488, +2192**, above the amendment's +332: the 2048 bytes of the USB
   buffer are back in the heap, and the och / caches estimates of steps 7 - 11 (152 + 3000) come out of that. `sa_tslog` is deleted; `sa_trigio` (592 + 5076) stays until the
   emulator, the scope, the analyzer and the sniffer are linked by the platform.
+  **Step 7 (diag)**: tune revision 7 (`tests/tune_fields_rev7.txt`), 64 new page-2 fields in rusEFI's names, types, scales
+  and limits, read in place by the libraries (the `ce_knock_tune`, `ce_knockc_cfg`, `ce_burst_cfg`, `ce_misfire_cfg` and
+  `ce_swknock_cfg` copies, 3.5 KB of floats, are gone): **knock** area 556 declared bytes (`knockRetardAggression`,
+  `knockRetardReapplyRate`, `knockFuelTrimAggression`, `knockFuelTrimReapplyRate`, `knockFuelTrim`, `knockSuppressMinTps`,
+  `knockBankCyl1..12` bits, `knockNoiseRpmBins` U16[16], `knockBaseNoise` S08[16] x0.5, `knockGainLoadBins` x10,
+  `knockGainRpmBins` x100, `knockGains1..12_table` S08 6x6, `maxKnockRetardTable` x0.25 with its bins, `knockDetectionWindowStart`,
+  `knockFrequency`, `knockSpectrumSensitivity`, `cylinderBore` (a field the software knock needs: its band-pass comes from the bore),
+  `knockSamplingDuration`, and the four software knock bits); **ign2** 321 (burst knock: `burstKnockEnabled`, `burstKnockDecayTime`,
+  `burstKnockRpmBins`, `burstKnockTpsRateBins`, `burstKnockRetardTable` F32 8x8); **prot** 34 (the misfire detection's 12 fields: the
+  zeros of rusEFI's defaults, which the library read as "the built-in value", are those values in the factory tune, because the limits begin
+  above 0); **sys** `warningPeriod`. The libraries take `const ce_cfg *`; `ce_swknock` keeps only what the board decides (`ce_swknock_hw`:
+  the ADC supply and the sample rate) and a derived cache (`ce_swknock_configure`), `ce_dtc_configure` copies `warningPeriod`.
+  `ce_dsp` is the FFT, the windows and sin/cos/log10 only: its biquad is the shared `ce_biquad` (the sensors' file; `ce_biquad_lowpass`
+  has rusEFI's default Q, `ce_biquad_lowpass_q` takes one, `ce_biquad_cook_steady_state`) and `ce_dsp_tanf_taylor` is `ce_tanf_taylor`.
+  `ce_irpm` is port-instantrpm's (0dd7795: the arrays rotate in place, no 2.2 KB stack frame in the crank interrupt), run by
+  `ce_trigrf_edge` with the engine cycle of the trigger shape (`ce_tw_engine_cycle`: 360 on a two-stroke).
+  **Output channels: the block is 1536 bytes now (`CE_OCH_SIZE`; signature `och1536`)**: an area may own a second range past 1024
+  (`CE_P2_<AREA>_OCH2_OFF` / `_SIZE`): knock 1024 - 1087 (the 16 spectrum words), ign2 1088 - 1103 (burst knock), prot 1104 - 1135
+  (misfire), sys 1136 - 1159 (warningCounter, lastErrorCode, recentErrorCode1..8); the knock controller's own channels (`m_knockLevel`,
+  `m_knockCyl1..12`, `m_knockRetard`, ..., rusEFI's names) are in its 128 - 175, `instantRpm` and `instantRpmRange` in misc 496 - 499.
+  1160 - 1535 are for steps 7 - 11 (ignidle takes part of them). `test_page2` checks the ranges never overlap. The log record has every
+  channel, so it is about 1.4 KB: the log tests' cards are bigger. Firmware: the engine carries the diagnostics (`ce_engine` 28360); the
+  warning store, its lamp state and the 200 Hz knock controller run in the slow tick (the controller only with `enableSoftwareKnock`);
+  what is not wired: the knock sensor's ADC window and the knock input of the controller, retard and fuel trim into the ignition and
+  injection, the misfire detector's tooth callback, the DTC producers and the lamp pin (the page-1 knock and the CEL logic are as
+  before). `sa_diag` and `sa_diag_trig` are deleted from the budget link: **Lua heap SRAM 54296 + CCM 3152 = 57448, +2152**.
   Behaviour changes: the key-on prime follows rusEFI (due `primingDelay` 0.5 s + 100 ms after key-on, none without a coolant
   reading, in flood clear, under a fuel cut or while the engine turns; it was drv_delay + 50 ms and ignored those); an unknown
   TunerStudio command drops sync; replies up to 2048 bytes; the MLG log number space is shared with the tooth logs; the SD log
@@ -604,7 +630,7 @@ their DMA RAM a non-cacheable SRAM (MPU), as in rusEFI.
   After running this firmware, erase the tune sector (or re-burn the tune) before going back to
   older firmware.
 - Signature: `CE_SIGNATURE` (`ce_version.h`) spells out the page sizes and the output channel
-  block (`p4096+1268+8192+26624 och1024`: the sizes of the pages in the `.ini`'s order); change it with
+  block (`p4096+1268+8192+26624 och1536`: the sizes of the pages in the `.ini`'s order); change it with
   them (a test checks), so TunerStudio sees a mismatch instead of reading page ids an old firmware does not know.
 - Page-2 factory values must pass `ce_cfg_check` beside any valid page 1: an accepted page 1 is
   judged together with the factory page 2, so a default that conflicts with a user's page 1 (an
