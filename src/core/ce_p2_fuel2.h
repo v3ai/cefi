@@ -1,6 +1,6 @@
 /* ce_p2_fuel2.h - tune page 2, area "fuel 2: long-term trim, blends, second tables, injection timing": declarations.
  *
- * Page-2 bytes [5376, 5376 + 1536) and output-channel bytes [384, 384 + 64) are reserved for this
+ * Page-2 bytes [5376, 5376 + 1536) and output-channel bytes [408, 408 + 40) are reserved for this
  * area (docs/TUNE_LAYOUT.md). Add fields to the lists below in the same X-macro form as
  * ce_cfg.h (offsets are relative to the start of page 2, and must stay inside the range);
  * add the checks and defaults in ce_p2_fuel2.c.
@@ -19,8 +19,8 @@ P_BEGIN_DECLS
 #define CE_P2_FUEL2_OFF      5376
 #define CE_P2_FUEL2_SIZE     1536
 #define CE_P2_FUEL2_BUDGET   1152   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
-#define CE_P2_FUEL2_OCH_OFF  384
-#define CE_P2_FUEL2_OCH_SIZE 64
+#define CE_P2_FUEL2_OCH_OFF  408   /* was 384 + 64: sens2 took the first 24 bytes (step 4b) */
+#define CE_P2_FUEL2_OCH_SIZE 40
 
 #define CE_P2_FUEL2_SCALARS(X)
 #define CE_P2_FUEL2_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */

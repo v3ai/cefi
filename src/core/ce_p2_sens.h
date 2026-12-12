@@ -1,6 +1,6 @@
 /* ce_p2_sens.h - tune page 2, area "sensors": declarations.
  *
- * Page-2 bytes [4352, 4352 + 1024) and output-channel bytes [336, 336 + 48) are reserved for this
+ * Page-2 bytes [4352, 4352 + 1024) and output-channel bytes [336, 336 + 72) are reserved for this
  * area (docs/TUNE_LAYOUT.md). Add fields to the lists below in the same X-macro form as
  * ce_cfg.h (offsets are relative to the start of page 2, and must stay inside the range);
  * add the checks and defaults in ce_p2_sens.c.
@@ -14,6 +14,8 @@
 
 #include "port.h"
 #include "ce_sensp.h"
+#include "ce_mapavg.h"
+#include "ce_gear.h"
 
 P_BEGIN_DECLS
 
@@ -21,7 +23,7 @@ P_BEGIN_DECLS
 #define CE_P2_SENS_SIZE     1024
 #define CE_P2_SENS_BUDGET   1024   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_SENS_OCH_OFF  336
-#define CE_P2_SENS_OCH_SIZE 48
+#define CE_P2_SENS_OCH_SIZE 72
 
 #define CE_P2_SENS_SCALARS(X) \
  X(sens_en, U08, 4352, "", "1", "0", "1", 0, "\"off\", \"on\"") \
@@ -210,7 +212,19 @@ P_BEGIN_DECLS
  X(vssFilterReciprocal, U08, 4972, "", "1", "0", "200", 0, "") \
  X(driveWheelRevPerKm, F32, 4976, "rev/km", "1", "0", "1000", 1, "") \
  X(vssGearRatio, U16, 4980, "", "0.001", "0", "65", 3, "") \
- X(vssToothCount, U08, 4982, "", "1", "0", "255", 0, "")
+ X(vssToothCount, U08, 4982, "", "1", "0", "255", 0, "") \
+ X(isMapAveragingEnabled, U08, 4992, "", "1", "0", "1", 0, "\"disabled\", \"enabled\"") \
+ X(measureMapOnlyInOneCylinder, U08, 4993, "", "1", "0", "1", 0, "\"no\", \"yes\"") \
+ X(totalGearsCount, U08, 4994, "", "1", "0", "10", 0, "") \
+ X(transmissionSlipMinVss, U08, 4995, "km/h", "1", "0", "100", 0, "") \
+ X(gearDetectionUseOutputShaftSpeed, U08, 4996, "", "1", "0", "1", 0, "\"Main Vehicle Speed\", \"Output Shaft Speed\"") \
+ X(gearDetectionRpmSourceIsInputShaftSpeed, U08, 4997, "", "1", "0", "1", 0, "\"Engine RPM\", \"Input Shaft Speed\"") \
+ X(transmissionSlipDetectionEnabled, U08, 4998, "", "1", "0", "1", 0, "\"disabled\", \"enabled\"") \
+ X(transmissionSlipRpmSourceIsInputShaftSpeed, U08, 4999, "", "1", "0", "1", 0, "\"Engine RPM\", \"Input Shaft Speed\"") \
+ X(mapMinBufferLength, U32, 5000, "count", "1", "0", "24", 0, "") \
+ X(mapExpAverageAlpha, F32, 5004, "", "1", "0", "1", 3, "") \
+ X(finalGearRatio, U16, 5156, "ratio", "0.01", "0", "10", 2, "") \
+ X(clutchDownPin, U08, 5158, "", "1", "0", "1", 0, "\"none\", \"clutch switch\"")
 /* the ADC input of every sensor: which pin a sensor reads is hardware, so a change is applied with
    the engine stopped and the library is reconfigured at the restart (docs/TUNE_LAYOUT.md) */
 #define CE_P2_SENS_RESTART(X) \
@@ -225,11 +239,21 @@ P_BEGIN_DECLS
  X(tps2_1AdcChannel) X(tps2_2AdcChannel) X(throttlePedalPositionAdcChannel) \
  X(throttlePedalPositionSecondAdcChannel) X(wastegatePositionSensor) X(idlePositionChannel) \
  X(auxAnalogInputs)
-#define CE_P2_SENS_F(X)   /* X(name, factor): none; the rusEFI floats are F32, read as c->name */
+#define CE_P2_SENS_F(X)   /* X(name, factor): the rusEFI floats are F32, read as c->name; scaled: */ \
+ X(finalGearRatio, 0.01f)
+/* rusEFI reads its scaled_channel<uint16_t, 100, 1> ratios as raw * (float(1) / 100) = raw * 0.01f,
+   not raw / 100.0f (they differ in the last bit for about a quarter of the values) */
+#define CE_F_finalGearRatio(c)  ((float)(c)->finalGearRatio * 0.01f)
+#define CE_F_gearRatio(c, i)    ((float)(c)->gearRatio[i] * 0.01f)
 #define CE_P2_SENS_ARRAYS(X) \
  X(fuelLevelBins, U16, 4868, 8, 1, "V", "0.001", "0", "5", 3) \
  X(fuelLevelValues, U08, 4884, 8, 1, "%", "1", "0", "100", 0) \
- X(auxAnalogInputs, U08, 4983, 8, 1, "", "1", "0", "10", 0)
+ X(auxAnalogInputs, U08, 4983, 8, 1, "", "1", "0", "10", 0) \
+ X(map_samplingAngleBins, F32, 5008, 8, 1, "RPM", "1", "0", "18000", 2) \
+ X(map_samplingAngle, F32, 5040, 8, 1, "deg", "1", "-720", "720", 2) \
+ X(map_samplingWindowBins, F32, 5072, 8, 1, "RPM", "1", "0", "18000", 2) \
+ X(map_samplingWindow, F32, 5104, 8, 1, "deg", "1", "-720", "720", 2) \
+ X(gearRatio, U16, 5136, 10, 1, "ratio", "0.01", "0", "30", 2)
 #define CE_P2_SENS_OCH(X) \
  X(sens_map,       S16, 336, "kPa",  "0.1",   1) \
  X(sens_baro,      S16, 338, "kPa",  "0.1",   1) \
@@ -254,7 +278,28 @@ P_BEGIN_DECLS
  X(sens_valid,     U16, 376, "",     "1",     0) \
  X(sens_faults,    U08, 378, "",     "1",     0) \
  X(sens_cfg_errors, U08, 379, "",    "1",     0) \
- X(sens_running,   U08, 380, "",     "1",     0)
+ X(sens_running,   U08, 380, "",     "1",     0) \
+ X(isMapAveraging, U08, 381, "",     "1",     0) \
+ X(isMapValid,     U08, 382, "",     "1",     0) \
+ X(instantMAPValue, U16, 383, "kPa", "0.1",   1) \
+ X(mapPerCylinder1, U08, 385, "kPa", "1",     0) \
+ X(mapPerCylinder2, U08, 386, "kPa", "1",     0) \
+ X(mapPerCylinder3, U08, 387, "kPa", "1",     0) \
+ X(mapPerCylinder4, U08, 388, "kPa", "1",     0) \
+ X(mapPerCylinder5, U08, 389, "kPa", "1",     0) \
+ X(mapPerCylinder6, U08, 390, "kPa", "1",     0) \
+ X(mapPerCylinder7, U08, 391, "kPa", "1",     0) \
+ X(mapPerCylinder8, U08, 392, "kPa", "1",     0) \
+ X(mapPerCylinder9, U08, 393, "kPa", "1",     0) \
+ X(mapPerCylinder10, U08, 394, "kPa", "1",    0) \
+ X(mapPerCylinder11, U08, 395, "kPa", "1",    0) \
+ X(mapPerCylinder12, U08, 396, "kPa", "1",    0) \
+ X(detectedGear,   U08, 397, "",     "1",     0) \
+ X(transmissionSlipValid, U08, 398, "", "1",  0) \
+ X(transmissionSlipPercent, S16, 399, "%", "0.1", 1) \
+ X(gearboxRatio,   U16, 401, "",     "0.001", 3) \
+ X(mapWarnInstant, U16, 403, "",     "1",     0) \
+ X(mapWarnNoSamples, U16, 405, "",   "1",     0)
 
 /* Sensor library state of the engine (docs/PARITY.md, Sensors). valid is the bit mask
    reported as sens_valid: 0 map, 1 baro, 2 clt, 3 iat, 4 oil temp, 5 fuel temp, 6 oil pressure,
@@ -271,6 +316,15 @@ typedef struct ce_sensrt {
     volatile p_u8 run;         /* read by the VSS interrupt */
     p_u16 valid;
     p_u8 faults;
+    /* step 4b: the sensor leftovers, on the same registry (all need sens_en) */
+    ce_mapavg mapavg;          /* MAP averaging windows, published into MapFast */
+    ce_gear gear;              /* the gear detector, published as DetectedGear */
+    ce_sens rpm_s;             /* the engine's rpm as the registry's Rpm (rusEFI: RpmCalculator) */
+    ce_sens vss_eng;           /* the engine's own speed reading as VehicleSpeed while the library's VSS is off */
+    p_u8 vss_eng_reg;          /* vss_eng is registered */
+    volatile p_u8 mapon;       /* the MAP window and fast ADC interrupts may use mapavg (clear while it is rebuilt) */
+    p_u8 map_ch;               /* the MAP input of the fast ADC, 1 based like the tune's channels (0: none) */
+    float map_vpc;             /* volts at the MAP sensor per count of that input (the interrupt's scale) */
 } ce_sensrt;
 
 struct ce_cfg;
@@ -287,6 +341,15 @@ void ce_p2_sens_configure(struct ce_engine *e, p_u32 now_us, int force);
 void ce_p2_sens_slow(struct ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc);
 /* a vehicle speed edge (interrupt): feeds the library's VSS sensor */
 void ce_p2_sens_vss_edge(struct ce_engine *e, p_u32 now_us);
+/* with interrupts masked, right after ce_engine_slow (ce_engine_publish calls it): the MAP
+   averaging windows the main loop computed become the ones the interrupts read */
+void ce_p2_sens_publish(struct ce_engine *e);
+/* the fast ADC (interrupt, after each scan): 1 based channel of the MAP input if MAP averaging
+   runs, else 0, and the sample's 12-bit count (rusEFI onFastAdcComplete -> mapAveragingAdcCallback) */
+int  ce_p2_sens_map_ch(const struct ce_engine *e);
+void ce_p2_sens_map_adc(struct ce_engine *e, p_u32 counts);
+/* the output queue (interrupt): the MAP window of cylinder cyl (0 based) opens (on) or closes */
+void ce_p2_sens_mapw(struct ce_engine *e, int cyl, int on, p_u32 now_us);
 /* set this area's fields in a factory tune (called by ce_cfg_defaults) */
 void ce_p2_sens_defaults(struct ce_cfg *c);
 /* NULL if this area's settings are usable, else a short reason (ce_cfg_check) */

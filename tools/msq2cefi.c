@@ -2278,6 +2278,7 @@ static void map_page2(void)
 {
     int i, j;
     char s[128], t[128];
+    double x1;
 
     for (i = ce_cfg_nfields1; i < ce_cfg_nfields; i++) {
         const ce_field *f = &ce_cfg_fields[i];
@@ -2325,6 +2326,20 @@ static void map_page2(void)
             store(f->name, 0, v);
             mapped(f->name, f->name, "page 2");
         }
+    }
+    /* rusEFI's per-gear constants gearRatio1..10 are one array here (ratios, 0.01 steps) */
+    for (j = 1; j <= 10; j++) {
+        sprintf(s, "gearRatio%d", j);
+        if (get_num(s, &x1)) {
+            store("gearRatio", j - 1, x1);
+            mapped(s, "gearRatio", "page 2");
+        }
+    }
+    /* clutchDownPin: the pin is the board's (cefi has the one clutch input); an assigned pin
+       means the clutch switch is wired, which is what the gear detector asks */
+    if (get_str("clutchDownPin", s, sizeof(s)) && strcmp(s, "none") != 0 && s[0] != 0) {
+        store("clutchDownPin", 0, 1.0);
+        mapped("clutchDownPin", "clutchDownPin", "assigned: the board's clutch switch");
     }
 }
 

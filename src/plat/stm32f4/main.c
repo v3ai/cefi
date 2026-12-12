@@ -339,6 +339,16 @@ static void tick_1ms(void)
     eng.din = hw_din((cfg.ac_sw_pol ? CE_DIN_AC : 0u) | (cfg.clutch_pol ? CE_DIN_CLUTCH : 0u) |
                      (cfg.n2o_pol ? CE_DIN_N2O : 0u));
     ce_engine_slow(&eng, ms_now, hw_us(), adc);
+    {
+        /* the MAP averaging fast ADC interrupt runs only while the library has a window to fill */
+        static uint8_t map_adc_on;
+        uint8_t want = (uint8_t)(ce_p2_sens_map_ch(&eng) != 0);
+
+        if (want != map_adc_on) {
+            hw_map_adc(want);
+            map_adc_on = want;
+        }
+    }
     if (wbf_status)
         eng.bench_status = wbf_status;
     irq_disable();

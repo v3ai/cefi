@@ -82,8 +82,8 @@ curves about 2 KB, the Lua script 8000 bytes.
   |---|---:|---|
   | `cfg`, the one tune (cap `CE_CFG_RAM_MAX`; 4364 today) | 18432 | cap |
   | `tune` (`ce_tune`: the 1024-byte hold, **64 ranges** (plan: 32), counters) | 1572 | measured (see below) |
-  | `eng` (`ce_engine` 21136; **moved here at step 3**) + diag's 5000 inside `ce_trig` | 26136 | measured |
-  | `sens_rt` (`ce_sensors` 7304 + `ce_scfg` 808 + 20, with the 4-byte settings hash) | 8132 | measured |
+  | `eng` (`ce_engine` 21188 (+52 for the MAP window dedupe at step 4b); **moved here at step 3**) + diag's 5000 inside `ce_trig` | 26188 | measured |
+  | `sens_rt` (`ce_sensors` 7304 + `ce_scfg` 808 + 20 with the 4-byte settings hash, + 444 for the step 4b state: `ce_mapavg` 232, `ce_gear` 108, the Rpm and VehicleSpeed stand-ins, flags) | 8576 | measured |
   | Lua runtime (`ce_lua_eng` 7328 minus the settings now in the tune) | 4716 | measured |
   | Lua heap, region 1 (what is left) | about 6800 | |
 
@@ -127,6 +127,34 @@ curves about 2 KB, the Lua script 8000 bytes.
   against the least allowed 55296. `ce_p2_sens_configure` restarts the library only when its
   derived settings changed (a hash), or after `restart_engine`, as rusEFI reconfigures sensors on a
   burn, not on an online map edit.
+
+  **Step 4b (sensor leftovers: MAP averaging, gear detector, CDM ion sense)**: the area gets 17
+  fields at 4992 - 5158 (**166 declared bytes**; the area's 1024 stay): `isMapAveragingEnabled`,
+  `measureMapOnlyInOneCylinder`, `mapMinBufferLength` (U32, rusEFI's `int`; 0 allowed so that a page 2
+  stored before has zeros that decode, the library reads it as 1), `mapExpAverageAlpha`, the four
+  `map_sampling*` F32[8] tables, `totalGearsCount`, `gearRatio` U16[10] x 0.01, `finalGearRatio`
+  U16 x 0.01, the four gear/slip source and enable switches, `transmissionSlipMinVss` and
+  `clutchDownPin` (cefi's: 0 none, 1 the board's clutch switch; rusEFI's pin is a board input
+  here, and the gear detector asks only "assigned"). The libraries read all of it in place (R2):
+  `ce_mapavg_update` interpolates the F32 tables with `ce_curve_f32_f32`, `ce_gear` reads
+  `gearRatio` and `finalGearRatio` as `raw * 0.01f`, as rusEFI's `scaled_channel`. The only derived
+  state is what the interrupts need (`ce_mapavg_configure`: enabled, one cylinder, cylinder count,
+  filter alpha, the minimum buffer length; `ce_gear_configure`: the thresholds between gears), rebuilt
+  with `ce_p2_sens_configure` when the tune's `ok_ver` moved; the window starts of `ce_mapavg_update`
+  (every 5 ms) become the interrupts' with `ce_mapavg_publish` inside `ce_engine_publish`. The
+  MAP averaging windows are scheduled from the trigger tooth like the knock windows: output
+  `CE_OUT_MAPW(k)` (not a pin, `CE_NOUT` 37 to 49), the queue's on is the window start and off its end
+  (`ce_p2_sens_mapw`), and the fast ADC is the end of each ADC1 DMA scan (about 13 kHz,
+  `DMA2_Stream0`, same priority as the trigger and timer interrupts, switched on by the main loop only
+  while averaging runs; `ce_p2_sens_map_adc`). Output channels grow to **336 - 407 (72)**
+  (`isMapAveraging`, `isMapValid`, `instantMAPValue`, `mapPerCylinder1..12`, `detectedGear`,
+  `transmissionSlipValid`, `transmissionSlipPercent`, `gearboxRatio`, and two warning counters);
+  the 24 bytes come from the head of Fuel 2's reserve (now 408 - 447), which has no channel yet:
+  **the channel block re-plan of the plan (accel, act, tcu, trigio, and these) still has to land**.
+  `./build.sh fw`: `.ccm` 36080, `end` 20636, `sens_rt` 8576, `cfg` 4740; Lua heap with every branch
+  merged: SRAM 50128 + CCM 6040 = 56168 against the least allowed 55296 (+872; step 4 had +1376).
+  At the planned `CE_CFG_RAM_MAX` 19456 this row's +496 turns the plan's +332 into about -170: a
+  lever (docs of the plan, L0 - L7) is needed before that cap is raised.
 
   - **The big buffer** (`ce_bigbuf.h`): one 8192-byte block lent to one user at a time, as rusEFI's
     `BigBuffer`. `ce_cfg_check` borrows it (`CE_BB_TRIGCHECK`) for the milliseconds the trigger
@@ -266,8 +294,8 @@ test fails otherwise); ask before borrowing from a neighbour.
 | Ignition | `ce_p2_ign` | 1024 - 2303 | 1280 | 176 - 223 | 48 |
 | Idle | `ce_p2_idle` | 2304 - 3327 | 1024 | 224 - 271 | 48 |
 | Protections (limp, oil, launch, DFCO, shift) | `ce_p2_prot` | 3328 - 4351 | 1024 | 272 - 335 | 64 |
-| Sensors | `ce_p2_sens` | 4352 - 5375 | 1024 | 336 - 383 | 48 |
-| Fuel 2 (LTFT, blends, second tables, injection timing) | `ce_p2_fuel2` | 5376 - 6911 | 1536 | 384 - 447 | 64 |
+| Sensors | `ce_p2_sens` | 4352 - 5375 | 1024 | 336 - 407 | 72 |
+| Fuel 2 (LTFT, blends, second tables, injection timing) | `ce_p2_fuel2` | 5376 - 6911 | 1536 | 408 - 447 | 40 |
 | Boost | `ce_p2_boost` | 6912 - 7679 | 768 | 448 - 479 | 32 |
 | Tooth / composite logger | `ce_p2_log` | 7680 - 7807 | 128 | 480 - 495 | 16 |
 | Instant rpm / misc | `ce_p2_misc` | 7808 - 8063 | 256 | 496 - 511 | 16 |
@@ -285,7 +313,7 @@ test fails otherwise); ask before borrowing from a neighbour.
 | More boost tables (extends Boost) | `ce_p2_boost2` | 18432 - 19455 | 1024 | none | 0 |
 | Spare (headroom, unassigned) | `ce_p2_spare` | 19456 - 20479 | 1024 | none | 0 |
 
-The Sensors area uses page-2 bytes 4352 - 4782 (190 fields; the rest of its 1024 is free) and output channels 336 - 380. Its fields carry rusEFI's names (`clt_tempC_1`, `oilPressure_v1`, `tpsMax`, ...), scaled integers where rusEFI has floats; `sens_en` (offset 4352) switches the whole layer on, `sens_use_*` let it replace the engine's own readings.
+The Sensors area uses page-2 bytes 4352 - 5158 (207 fields, 4352 - 4991 the sensor layer and 4992 - 5158 MAP averaging and the gear detector; the rest of its 1024 is free) and output channels 336 - 406. Its fields carry rusEFI's names (`clt_tempC_1`, `oilPressure_v1`, `tpsMax`, ...), scaled integers where rusEFI has floats; `sens_en` (offset 4352) switches the whole layer on, `sens_use_*` let it replace the engine's own readings.
 
 Output channel bytes 992 - 1023 are unassigned. The areas for which the sizes were estimated
 (each from its branch's tune-field report and rusEFI's `rusefi_config.txt`):

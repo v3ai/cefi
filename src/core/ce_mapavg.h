@@ -24,8 +24,12 @@
  * shared state with CE_MAPAVG_LOCK()/CE_MAPAVG_UNLOCK() (empty by default: a platform whose
  * ADC interrupt can preempt the scheduler defines them). Deviations: "cefi:" in ce_mapavg.c.
  *
- * Settings come from ce_mapavg_cfg (pointers into the tune, nothing copied);
- * ce_mapavg_defaults() fills rusEFI's defaults. */
+ * Settings are read from the tune where they are (const ce_cfg *): isMapAveragingEnabled,
+ * measureMapOnlyInOneCylinder, mapMinBufferLength, mapExpAverageAlpha and the four
+ * map_sampling* tables of docs/TUNE_LAYOUT.md (area "sens"); rusEFI's defaults are in
+ * ce_p2_sens_defaults(). Interrupt code never reads the tune: ce_mapavg_configure() (main
+ * loop, when the tune changed) and ce_mapavg_publish() (with interrupts masked, as
+ * ce_engine_publish) hand it what it needs, as the derived members of ce_mapavg. */
 #ifndef CE_MAPAVG_H
 #define CE_MAPAVG_H
 
@@ -38,31 +42,10 @@ P_BEGIN_DECLS
 #define CE_MAPAVG_UNLOCK()
 #endif
 
+struct ce_cfg;
+
 #define CE_MAPAVG_MAX_CYL   12      /* rusEFI MAX_CYLINDER_COUNT */
 #define CE_MAPAVG_TAB       8       /* MAP_ANGLE_SIZE, MAP_WINDOW_SIZE */
-
-typedef struct {
-    p_u8 enabled;                   /* isMapAveragingEnabled */
-    p_u8 one_cylinder;              /* measureMapOnlyInOneCylinder */
-    p_u8 cylinders;                 /* cylindersCount, 1..12 */
-    p_u8 min_buf_len;               /* mapMinBufferLength, 1..24 (limited to the cylinder maximum) */
-    float exp_alpha;                /* mapExpAverageAlpha; 0 or above 1: 1 (rusEFI's default fixup) */
-    const float *angle_bins;        /* map.samplingAngleBins, rpm */
-    const float *angle_vals;        /* map.samplingAngle, degrees */
-    const float *win_bins;          /* map.samplingWindowBins, rpm */
-    const float *win_vals;          /* map.samplingWindow, degrees */
-    p_u8 n_angle, n_win;            /* table sizes (CE_MAPAVG_TAB in rusEFI) */
-} ce_mapavg_cfg;
-
-/* storage for the four tables of rusEFI's defaults, for callers that have no tune tables yet */
-typedef struct {
-    float angle_bins[CE_MAPAVG_TAB], angle_vals[CE_MAPAVG_TAB];
-    float win_bins[CE_MAPAVG_TAB], win_vals[CE_MAPAVG_TAB];
-} ce_mapavg_tabs;
-
-/* rusEFI's defaults: enabled, all cylinders, 4 cylinders, 1 sample, alpha 1, start angle
-   100..130 degrees and window 50 degrees over the default rpm axis */
-void ce_mapavg_defaults(ce_mapavg_cfg *c, ce_mapavg_tabs *t);
 
 typedef struct {
     float angle;                    /* degrees from the current phase to the start of the window */
@@ -70,12 +53,19 @@ typedef struct {
 } ce_mapavg_ev;
 
 typedef struct {
-    const ce_mapavg_cfg *cfg;
     ce_conv *conv;                  /* volts to pressure (MapAverager::setFunction), NULL: not ready */
     ce_sens *out;                   /* the MapFast sensor to publish into, NULL: none */
-    /* engine state (rusEFI engineState) */
+    /* derived from the tune by ce_mapavg_configure (main loop; read by the interrupts) */
+    p_u8 enabled;                   /* isMapAveragingEnabled */
+    p_u8 one_cylinder;              /* measureMapOnlyInOneCylinder */
+    p_u8 cylinders;                 /* cylindersCount, 1..12 */
+    float alpha;                    /* mapExpAverageAlpha after rusEFI's fixup (0 or above 1: 1) */
+    /* engine state (rusEFI engineState): what ce_mapavg_update computes (nx_*) and what the
+       interrupts read (ce_mapavg_publish copies one to the other) */
+    float nx_start[CE_MAPAVG_MAX_CYL];
+    float nx_duration, nx_cycle;
     float start[CE_MAPAVG_MAX_CYL]; /* mapAveragingStart: window start per cylinder, 0..cycle */
-    float duration;                 /* mapAveragingDuration, degrees; 0 until ce_mapavg_update */
+    float duration;                 /* mapAveragingDuration, degrees; 0 until the first publish */
     float cycle;                    /* engineCycle, 720 or 360 degrees */
     /* output channels */
     p_u8 is_averaging;              /* isMapAveraging */
@@ -94,17 +84,23 @@ typedef struct {
     ce_expavg filt;
 } ce_mapavg;
 
-/* init(): cfg stays referenced; conv and out may be set later (they are plain fields) */
-void ce_mapavg_init(ce_mapavg *M, const ce_mapavg_cfg *cfg, ce_conv *conv, ce_sens *out);
-/* onConfigurationChange: the buffer length changed (also done by init) */
-void ce_mapavg_apply_cfg(ce_mapavg *M);
+/* init(): conv and out may be set later (they are plain fields) */
+void ce_mapavg_init(ce_mapavg *M, ce_conv *conv, ce_sens *out);
+/* onConfigurationChange: take what the interrupts need from the tune; the minimum buffer is
+   restarted (applyMapMinBufferLength) only when mapMinBufferLength changed, as in rusEFI.
+   The caller keeps the interrupts that use M off while it runs (docs/TUNE_LAYOUT.md) */
+void ce_mapavg_configure(ce_mapavg *M, const struct ce_cfg *c);
 /* each cylinder's TDC offset in the engine cycle (OneCylinder::getAngleOffset): the position
    in the firing order times cycle / cylinders, plus the per-cylinder adjustment (NULL: 0).
    firing_order[k] is the 0-based cylinder fired k-th. */
 void ce_mapavg_offsets(float *out, int cylinders, const p_u8 *firing_order, float cycle,
                        const float *adjust);
-/* onFastCallback; cyl_offset[i] = TDC offset of cylinder i */
-void ce_mapavg_update(ce_mapavg *M, float rpm, float cycle, const float *cyl_offset);
+/* onFastCallback; cyl_offset[i] = TDC offset of cylinder i. The result is what the next
+   ce_mapavg_publish makes visible to the interrupts. cycle is 360 or 720 (anything else: 720) */
+void ce_mapavg_update(ce_mapavg *M, const struct ce_cfg *c, float rpm, float cycle,
+                      const float *cyl_offset);
+/* make the last update's windows current (interrupts masked or not running) */
+void ce_mapavg_publish(ce_mapavg *M);
 /* onEnginePhase: windows starting in [cur, next); returns how many events were written to ev
    (room for CE_MAPAVG_MAX_CYL); 0 when averaging is disabled */
 int  ce_mapavg_phase(const ce_mapavg *M, float cur_phase, float next_phase, ce_mapavg_ev *ev);

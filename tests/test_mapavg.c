@@ -11,6 +11,7 @@
 #include "t.h"
 #include "ce_fmath.h"
 #include "ce_mapavg.h"
+#include "ce_cfg.h"
 
 #define XEQ(got, want) t_check(!((got) < (want)) && !((got) > (want)), #got, __FILE__, __LINE__)
 #define NF(got, want, tol) t_check(ce_fabs((got) - (want)) <= (tol), #got, __FILE__, __LINE__)
@@ -26,8 +27,7 @@ static void mix_f(float f)
     }
 }
 
-static ce_mapavg_cfg C;
-static ce_mapavg_tabs TB;
+static ce_cfg C;                                   /* the tune: rusEFI's defaults, then each test's changes */
 static ce_mapavg M;
 static ce_sens OUT;
 static ce_cv_lin CONV;
@@ -38,13 +38,19 @@ static const p_u8 FIRING2[2] = {0, 1};
 /* a fresh test engine: 4 cylinders, 1-3-4-2, defaults, the MAP converter of the ADC tests */
 static void setup(void)
 {
-    ce_mapavg_defaults(&C, &TB);
+    ce_cfg_defaults(&C);
+    C.cylinders = 4;
     ce_cv_lin_init(&CONV, 1.0f);
     ce_cv_lin_cfg(&CONV, 4.5f, 0.0f, 0.7f, 100.0f, 5.0f, 410.0f);
     ce_sens_init_stored(&OUT, CE_ST_MapFast, 200000u);
-    ce_mapavg_init(&M, &C, &CONV.base, &OUT);
+    ce_mapavg_init(&M, &CONV.base, &OUT);
+    ce_mapavg_configure(&M, &C);
     ce_mapavg_offsets(OFF, 4, FIRING4, 720.0f, 0);
 }
+
+/* what the platform does every 5 ms and at publish: configure from the tune, then update and publish */
+#define UPD(rpm, cycle) do { ce_mapavg_configure(&M, &C); ce_mapavg_update(&M, &C, (rpm), (cycle), OFF); \
+                             ce_mapavg_publish(&M); } while (0)
 
 /* degrees to microseconds */
 static float deg_us(float deg, float rpm)
@@ -83,7 +89,8 @@ static void t_adc(void)
 
     /* InvalidVoltageAfterInitialization: also with averaging disabled */
     setup();
-    C.enabled = 0;
+    C.isMapAveragingEnabled = 0;
+    ce_mapavg_configure(&M, &C);
     ce_mapavg_adc(&M, 4.5f, 1);
     EQ(M.warn_instant, 1);
     EQ(M.is_valid, 0);
@@ -97,8 +104,8 @@ static void t_modules(void)
 
     /* MapAveragingModule_onEnginePhase: crank speed, one cylinder, 50 degrees late */
     setup();
-    C.one_cylinder = 1;
-    ce_mapavg_update(&M, 200.0f, 720.0f, OFF);
+    C.measureMapOnlyInOneCylinder = 1;
+    UPD(200.0f, 720.0f);
     n = ce_mapavg_phase(&M, 50.0f, 180.0f, ev);
     EQ(n, 1);
     XEQ(ev[0].angle, 50.0f);                       /* start angle 100, called 50 degrees late */
@@ -110,7 +117,7 @@ static void t_modules(void)
 
     /* MapAveragingModule_onFastCallback: the start angles follow the cylinder's phase + 100 */
     setup();
-    ce_mapavg_update(&M, 150.0f, 720.0f, OFF);
+    UPD(150.0f, 720.0f);
     XEQ(M.start[0], 100.0f);
     XEQ(M.start[1], 640.0f);
     XEQ(M.start[2], 280.0f);
@@ -123,9 +130,9 @@ static void t_modules(void)
         int i;
 
         for (i = 0; i < CE_MAPAVG_TAB; i++)
-            TB.angle_vals[i] = 75.0f;
+            C.map_samplingAngle[i] = 75.0f;
     }
-    ce_mapavg_update(&M, 150.0f, 720.0f, OFF);
+    UPD(150.0f, 720.0f);
     XEQ(M.start[0], 75.0f);
     XEQ(M.start[1], 615.0f);
     XEQ(M.start[2], 255.0f);
@@ -139,10 +146,10 @@ static void t_modules(void)
         int i;
 
         for (i = 0; i < CE_MAPAVG_TAB; i++)
-            TB.angle_vals[i] = 75.0f;
+            C.map_samplingAngle[i] = 75.0f;
         C.cylinders = 2;
         ce_mapavg_offsets(OFF, 2, FIRING2, 720.0f, adj);
-        ce_mapavg_update(&M, 150.0f, 720.0f, OFF);
+        UPD(150.0f, 720.0f);
         FEQ(M.start[0], 52.5f);
         FEQ(M.start[1], 457.5f);
         FEQ(M.duration, 50.0f);
@@ -150,22 +157,22 @@ static void t_modules(void)
 
     /* onEnginePhase60_2_one_cylinder: phase 0 + the 100 degrees of the default */
     setup();
-    C.one_cylinder = 1;
-    ce_mapavg_update(&M, 200.0f, 720.0f, OFF);
+    C.measureMapOnlyInOneCylinder = 1;
+    UPD(200.0f, 720.0f);
     n = ce_mapavg_phase(&M, 0.0f, 180.0f, ev);
     EQ(n, 1);
     XEQ(ev[0].angle, 100.0f);
 
     /* ...CustomSampleWindow */
     setup();
-    C.one_cylinder = 1;
+    C.measureMapOnlyInOneCylinder = 1;
     {
         int i;
 
         for (i = 0; i < CE_MAPAVG_TAB; i++)
-            TB.angle_vals[i] = 75.0f;
+            C.map_samplingAngle[i] = 75.0f;
     }
-    ce_mapavg_update(&M, 200.0f, 720.0f, OFF);
+    UPD(200.0f, 720.0f);
     n = ce_mapavg_phase(&M, 0.0f, 180.0f, ev);
     EQ(n, 1);
     XEQ(ev[0].angle, 75.0f);
@@ -177,18 +184,18 @@ static void set_window(float start, float dur)
     int i;
 
     for (i = 0; i < CE_MAPAVG_TAB; i++) {
-        TB.angle_vals[i] = start;
-        TB.win_vals[i] = dur;
+        C.map_samplingAngle[i] = start;
+        C.map_samplingWindow[i] = dur;
     }
-    ce_mapavg_update(&M, 1000.0f, M.cycle, OFF);
+    UPD(1000.0f, M.cycle);
 }
 
 /* the MapSamplingAngle fixture: 1000 rpm, one cylinder, window 100 / 50 */
 static void fixture(void)
 {
     setup();
-    C.one_cylinder = 1;
-    ce_mapavg_update(&M, 1000.0f, 720.0f, OFF);
+    C.measureMapOnlyInOneCylinder = 1;
+    UPD(1000.0f, 720.0f);
     set_window(100.0f, 50.0f);
 }
 
@@ -205,13 +212,13 @@ static void t_angle(void)
 
         fixture();
         for (i = 0; i < CE_MAPAVG_TAB; i++) {
-            TB.angle_bins[i] = 1000.0f + 1000.0f * (float)i;
-            TB.angle_vals[i] = 40.0f + 20.0f * (float)i;
-            TB.win_bins[i] = 1000.0f + 2000.0f * (float)i;
-            TB.win_vals[i] = 20.0f + 10.0f * (float)i;
+            C.map_samplingAngleBins[i] = 1000.0f + 1000.0f * (float)i;
+            C.map_samplingAngle[i] = 40.0f + 20.0f * (float)i;
+            C.map_samplingWindowBins[i] = 1000.0f + 2000.0f * (float)i;
+            C.map_samplingWindow[i] = 20.0f + 10.0f * (float)i;
         }
         for (k = 0; k < 5; k++) {
-            ce_mapavg_update(&M, rpm[k], 720.0f, OFF);
+            UPD(rpm[k], 720.0f);
             FEQ(M.start[0], ang[k]);
             FEQ(M.duration, dur[k]);
         }
@@ -294,15 +301,16 @@ static void t_angle(void)
 
     /* DisabledAveragingDoesNotScheduleAnyCylinder */
     fixture();
-    C.enabled = 0;
-    C.one_cylinder = 0;
+    C.isMapAveragingEnabled = 0;
+    C.measureMapOnlyInOneCylinder = 0;
+    ce_mapavg_configure(&M, &C);
     EQ(ce_mapavg_phase(&M, 0.0f, 700.0f, ev), 0);
     EQ(M.is_averaging, 0);
 
     /* SchedulesAllCylindersInFiringOrder: 100/640/280/460 degrees for cylinders 1..4 */
     fixture();
-    C.one_cylinder = 0;
-    ce_mapavg_update(&M, 1000.0f, 720.0f, OFF);
+    C.measureMapOnlyInOneCylinder = 0;
+    UPD(1000.0f, 720.0f);
     set_window(100.0f, 50.0f);
     n = ce_mapavg_phase(&M, 0.0f, 700.0f, ev);
     EQ(n, 4);
@@ -332,9 +340,9 @@ static void t_angle(void)
 
     /* TriggerEdgesStartAndStopWindowAtConfiguredAngles: 75 degrees, 30 degree window, 150 rpm */
     fixture();
-    ce_mapavg_update(&M, 150.0f, 720.0f, OFF);
+    UPD(150.0f, 720.0f);
     set_window(75.0f, 30.0f);
-    ce_mapavg_update(&M, 150.0f, 720.0f, OFF);
+    UPD(150.0f, 720.0f);
     n = ce_mapavg_phase(&M, 0.0f, 180.0f, ev);
     EQ(n, 1);
     NF(deg_us(ev[0].angle, 150.0f), 83333.333f, 1.0f);
@@ -353,14 +361,17 @@ static void t_filter(void)
     /* average.exp: the first value starts the average, then alpha 0.5 */
     setup();
     f = ce_mapavg_filter(&M, 0.0f); XEQ(f, 0.0f);
-    C.exp_alpha = 0.5f;
+    C.mapExpAverageAlpha = 0.5f;
+    ce_mapavg_configure(&M, &C);
     f = ce_mapavg_filter(&M, 3.0f); XEQ(f, 3.0f);     /* this would start collecting */
     f = ce_mapavg_filter(&M, 1.0f); XEQ(f, 2.0f);
     f = ce_mapavg_filter(&M, 3.0f); XEQ(f, 2.5f);
     /* default fixup: alpha 0 or above 1 is 1 (no filtering) */
-    C.exp_alpha = 0.0f;
+    C.mapExpAverageAlpha = 0.0f;
+    ce_mapavg_configure(&M, &C);
     f = ce_mapavg_filter(&M, 7.0f); XEQ(f, 7.0f);
-    C.exp_alpha = 2.0f;
+    C.mapExpAverageAlpha = 2.0f;
+    ce_mapavg_configure(&M, &C);
     f = ce_mapavg_filter(&M, 9.0f); XEQ(f, 9.0f);
 }
 
@@ -384,7 +395,7 @@ static void t_average(void)
     /* the samples are converted, then averaged; MapFast gets the filtered minimum */
     setup();
     ce_cv_lin_cfg(&CONV, 0.0f, 0.0f, 5.0f, 100.0f, 0.0f, 500.0f);
-    ce_mapavg_update(&M, 1000.0f, 720.0f, OFF);
+    UPD(1000.0f, 720.0f);
     ce_mapavg_adc(&M, 2.0f, 1);                        /* outside a window: shown, not counted */
     EQ(M.counter, 0);
     NF(M.instant, 40.0f, 0.001f);
@@ -405,9 +416,9 @@ static void t_average(void)
     /* mapMinBufferLength 2: the minimum of the last two windows */
     setup();
     ce_cv_lin_cfg(&CONV, 0.0f, 0.0f, 5.0f, 100.0f, 0.0f, 500.0f);
-    C.min_buf_len = 2;
-    ce_mapavg_apply_cfg(&M);
-    ce_mapavg_update(&M, 1000.0f, 720.0f, OFF);
+    C.mapMinBufferLength = 2;
+    ce_mapavg_configure(&M, &C);
+    UPD(1000.0f, 720.0f);
     window(0, w1, 3, 1000u);
     NF(OUT.result.v, 40.0f, 0.001f);                   /* [40, max] */
     window(1, w2, 2, 2000u);
@@ -416,18 +427,19 @@ static void t_average(void)
     NF(OUT.result.v, 60.0f, 0.001f);                   /* [100, 60] */
     EQ(M.per_cyl[2], 60);
     /* more than the cylinder maximum is limited, 0 is 1 */
-    C.min_buf_len = 24;
-    ce_mapavg_apply_cfg(&M);
+    C.mapMinBufferLength = 24;
+    ce_mapavg_configure(&M, &C);
     EQ(M.buf_len, CE_MAPAVG_MAX_CYL);
-    C.min_buf_len = 0;
-    ce_mapavg_apply_cfg(&M);
+    C.mapMinBufferLength = 0;
+    ce_mapavg_configure(&M, &C);
     EQ(M.buf_len, 1);
 
     /* the exponential filter on the MapFast value */
     setup();
     ce_cv_lin_cfg(&CONV, 0.0f, 0.0f, 5.0f, 100.0f, 0.0f, 500.0f);
-    C.exp_alpha = 0.5f;
-    ce_mapavg_update(&M, 1000.0f, 720.0f, OFF);
+    C.mapExpAverageAlpha = 0.5f;
+    ce_mapavg_configure(&M, &C);
+    UPD(1000.0f, 720.0f);
     window(0, w1, 3, 1000u);
     NF(OUT.result.v, 40.0f, 0.001f);
     window(0, w2, 2, 2000u);
@@ -437,7 +449,7 @@ static void t_average(void)
     /* an invalid sample is not counted and shows as invalid */
     setup();
     ce_cv_lin_cfg(&CONV, 0.0f, 0.0f, 5.0f, 100.0f, 0.0f, 500.0f);
-    ce_mapavg_update(&M, 1000.0f, 720.0f, OFF);
+    UPD(1000.0f, 720.0f);
     EQ(ce_mapavg_start(&M, 0), 1);
     ce_mapavg_adc(&M, 1.0f, 1);
     ce_mapavg_adc(&M, -1.0f, 1);                       /* -20 kPa: below the converter's range */
@@ -449,7 +461,7 @@ static void t_average(void)
 
     /* no samples: a warning, MapFast stays invalid */
     setup();
-    ce_mapavg_update(&M, 1000.0f, 720.0f, OFF);
+    UPD(1000.0f, 720.0f);
     EQ(ce_mapavg_start(&M, 0), 1);
     ce_mapavg_end(&M, 5000u);
     EQ(M.warn_no_samples, 1);

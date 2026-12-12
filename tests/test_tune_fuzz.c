@@ -95,7 +95,17 @@ void test_tune_fuzz(void)
                 ce_act act;
 
                 (void)ce_engine_publish(&fz_eng, (p_u32)ms * 1000u);
+                /* the fast ADC interrupt: a few scans per ms, whatever the MAP channel is */
+                for (i = 0; i < 4; i++) {
+                    int ch = ce_p2_sens_map_ch(&fz_eng);
+
+                    seed = (p_u32)(seed * 1664525UL + 1013904223UL);
+                    if (ch > 0 && ch <= CE_NAN)
+                        ce_p2_sens_map_adc(&fz_eng, (p_u32)adc[ch - 1] ^ ((seed >> 24) & 7u));
+                }
                 while (ce_q_pop_due(&fz_eng.q, (p_u32)ms * 1000u + 1000u, &act)) {
+                    if (CE_IS_MAPW(act.out))      /* the MAP window of a cylinder opens or closes */
+                        ce_p2_sens_mapw(&fz_eng, act.out - CE_OUT_MAPW(0), act.on, (p_u32)ms * 1000u);
                 }
                 if (ms > 150 && (t % 3) == 0)
                     (void)ce_engine_stall(&fz_eng, (p_u32)ms * 1000u);

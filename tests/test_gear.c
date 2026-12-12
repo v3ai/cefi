@@ -8,6 +8,7 @@
 #include "t.h"
 #include "ce_fmath.h"
 #include "ce_gear.h"
+#include "ce_cfg.h"
 #include "ce_ion.h"
 
 #define XEQ(got, want) t_check(!((got) < (want)) && !((got) > (want)), #got, __FILE__, __LINE__)
@@ -40,8 +41,7 @@ static float from_bits(p_u32 u)
 }
 
 static ce_sreg R;
-static ce_gear_cfg C;
-static p_u16 RATIO[CE_GEAR_MAX];
+static ce_cfg C;                                 /* the tune: rusEFI's defaults, then each test's changes */
 static ce_gear G;
 static p_u32 NOW;
 
@@ -53,25 +53,24 @@ static void setup(void)
     ce_sreg_init(&R);
     ce_sreg_time(&R, T0);
     NOW = T0;
-    ce_gear_defaults(&C);
+    ce_cfg_defaults(&C);
     for (i = 0; i < CE_GEAR_MAX; i++)
-        RATIO[i] = 0;
-    C.gear_ratio = RATIO;
-    ce_gear_init(&G, &C, &R);
+        C.gearRatio[i] = 0;
+    ce_gear_init(&G, &R);
 }
 
 static void gears(int n, const float *r)
 {
     int i;
 
-    C.total_gears = (p_u8)n;
+    C.totalGearsCount = (p_u8)n;
     for (i = 0; i < n; i++)
-        RATIO[i] = (p_u16)ce_f2i_round(r[i] * 100.0f);
+        C.gearRatio[i] = (p_u16)ce_f2i_round(r[i] * 100.0f);
 }
 
 static void slow(void)
 {
-    ce_gear_update(&G, NOW, 0, 1);
+    ce_gear_update(&G, &C, NOW, -1, -1);     /* a board without clutch switches */
 }
 
 static void mock(int type, float v)
@@ -82,8 +81,8 @@ static void mock(int type, float v)
 static float ratio_for(float rev_per_km, float axle, float kph, float rpm)
 {
     setup();
-    C.rev_per_km = rev_per_km;
-    C.final_ratio = (p_u16)ce_f2i_round(axle * 100.0f);
+    C.driveWheelRevPerKm = rev_per_km;
+    C.finalGearRatio = (p_u16)ce_f2i_round(axle * 100.0f);
     mock(CE_ST_VehicleSpeed, kph);
     mock(CE_ST_Rpm, rpm);
     slow();
@@ -111,29 +110,29 @@ static void t_rpm_in_gear(void)
 
     /* GetRpmInGear */
     setup();
-    C.rev_per_km = 507.0f;
-    C.final_ratio = 410;
+    C.driveWheelRevPerKm = 507.0f;
+    C.finalGearRatio = 410;
     gears(5, g5);
     mock(CE_ST_VehicleSpeed, 29.45f / 0.6214f);
-    NF(ce_gear_rpm_in_gear(&G, 1), 5500.0f, 1.0f);
+    NF(ce_gear_rpm_in_gear(&G, &C, 1), 5500.0f, 1.0f);
     mock(CE_ST_VehicleSpeed, 49.57f / 0.6214f);
-    NF(ce_gear_rpm_in_gear(&G, 2), 5500.0f, 1.0f);
+    NF(ce_gear_rpm_in_gear(&G, &C, 2), 5500.0f, 1.0f);
     mock(CE_ST_VehicleSpeed, 74.18f / 0.6214f);
-    NF(ce_gear_rpm_in_gear(&G, 3), 5500.0f, 1.0f);
+    NF(ce_gear_rpm_in_gear(&G, &C, 3), 5500.0f, 1.0f);
     mock(CE_ST_VehicleSpeed, 98.65f / 0.6214f);
-    NF(ce_gear_rpm_in_gear(&G, 4), 5500.0f, 1.0f);
+    NF(ce_gear_rpm_in_gear(&G, &C, 4), 5500.0f, 1.0f);
     mock(CE_ST_VehicleSpeed, 137.02f / 0.6214f);
-    NF(ce_gear_rpm_in_gear(&G, 5), 5500.0f, 1.0f);
-    mix_f(ce_gear_rpm_in_gear(&G, 5));
+    NF(ce_gear_rpm_in_gear(&G, &C, 5), 5500.0f, 1.0f);
+    mix_f(ce_gear_rpm_in_gear(&G, &C, 5));
     /* invalid cases */
-    XEQ(ce_gear_rpm_in_gear(&G, 0), 0.0f);
-    XEQ(ce_gear_rpm_in_gear(&G, 10), 0.0f);
+    XEQ(ce_gear_rpm_in_gear(&G, &C, 0), 0.0f);
+    XEQ(ce_gear_rpm_in_gear(&G, &C, 10), 0.0f);
     /* zero vehicle speed shouldn't cause a problem */
     mock(CE_ST_VehicleSpeed, 0.0f);
-    XEQ(ce_gear_rpm_in_gear(&G, 0), 0.0f);
-    XEQ(ce_gear_rpm_in_gear(&G, 1), 0.0f);
-    XEQ(ce_gear_rpm_in_gear(&G, 5), 0.0f);
-    XEQ(ce_gear_rpm_in_gear(&G, 10), 0.0f);
+    XEQ(ce_gear_rpm_in_gear(&G, &C, 0), 0.0f);
+    XEQ(ce_gear_rpm_in_gear(&G, &C, 1), 0.0f);
+    XEQ(ce_gear_rpm_in_gear(&G, &C, 5), 0.0f);
+    XEQ(ce_gear_rpm_in_gear(&G, &C, 10), 0.0f);
 }
 
 static void t_determine(void)
@@ -147,68 +146,68 @@ static void t_determine(void)
     /* DetermineGearSingleSpeed */
     setup();
     gears(1, g1);
-    EQ(ce_gear_configure(&G), CE_GEAR_OK);
-    EQ(ce_gear_from_ratio(&G, 100.0f), 0);     /* clutch slip or idling in neutral or something */
-    EQ(ce_gear_from_ratio(&G, 4.0f), 0);
-    EQ(ce_gear_from_ratio(&G, 2.0f), 1);       /* exactly on the gear */
-    EQ(ce_gear_from_ratio(&G, 2.1f), 1);       /* near the gear */
-    EQ(ce_gear_from_ratio(&G, 1.9f), 1);
-    EQ(ce_gear_from_ratio(&G, 1.0f), 0);       /* stopped engine at speed? */
+    EQ(ce_gear_configure(&G, &C), CE_GEAR_OK);
+    EQ(ce_gear_from_ratio(&G, &C, 100.0f), 0);     /* clutch slip or idling in neutral or something */
+    EQ(ce_gear_from_ratio(&G, &C, 4.0f), 0);
+    EQ(ce_gear_from_ratio(&G, &C, 2.0f), 1);       /* exactly on the gear */
+    EQ(ce_gear_from_ratio(&G, &C, 2.1f), 1);       /* near the gear */
+    EQ(ce_gear_from_ratio(&G, &C, 1.9f), 1);
+    EQ(ce_gear_from_ratio(&G, &C, 1.0f), 0);       /* stopped engine at speed? */
 
     /* DetermineGear5Speed */
     setup();
     gears(5, g5);
-    EQ(ce_gear_configure(&G), CE_GEAR_OK);
-    EQ(ce_gear_from_ratio(&G, 100.0f), 0);
-    EQ(ce_gear_from_ratio(&G, 6.0f), 0);
-    EQ(ce_gear_from_ratio(&G, 3.35f), 1);
-    EQ(ce_gear_from_ratio(&G, 1.99f), 2);
-    EQ(ce_gear_from_ratio(&G, 1.33f), 3);
-    EQ(ce_gear_from_ratio(&G, 1.00f), 4);
-    EQ(ce_gear_from_ratio(&G, 0.72f), 5);
-    EQ(ce_gear_from_ratio(&G, 3.45f), 1);
-    EQ(ce_gear_from_ratio(&G, 3.25f), 1);
-    EQ(ce_gear_from_ratio(&G, 2.2f), 2);
-    EQ(ce_gear_from_ratio(&G, 1.8f), 2);
-    EQ(ce_gear_from_ratio(&G, 1.45f), 3);
-    EQ(ce_gear_from_ratio(&G, 1.25f), 3);
-    EQ(ce_gear_from_ratio(&G, 1.1f), 4);
-    EQ(ce_gear_from_ratio(&G, 0.9f), 4);
-    EQ(ce_gear_from_ratio(&G, 0.8f), 5);
-    EQ(ce_gear_from_ratio(&G, 0.6f), 5);
-    EQ(ce_gear_from_ratio(&G, 0.1f), 0);
+    EQ(ce_gear_configure(&G, &C), CE_GEAR_OK);
+    EQ(ce_gear_from_ratio(&G, &C, 100.0f), 0);
+    EQ(ce_gear_from_ratio(&G, &C, 6.0f), 0);
+    EQ(ce_gear_from_ratio(&G, &C, 3.35f), 1);
+    EQ(ce_gear_from_ratio(&G, &C, 1.99f), 2);
+    EQ(ce_gear_from_ratio(&G, &C, 1.33f), 3);
+    EQ(ce_gear_from_ratio(&G, &C, 1.00f), 4);
+    EQ(ce_gear_from_ratio(&G, &C, 0.72f), 5);
+    EQ(ce_gear_from_ratio(&G, &C, 3.45f), 1);
+    EQ(ce_gear_from_ratio(&G, &C, 3.25f), 1);
+    EQ(ce_gear_from_ratio(&G, &C, 2.2f), 2);
+    EQ(ce_gear_from_ratio(&G, &C, 1.8f), 2);
+    EQ(ce_gear_from_ratio(&G, &C, 1.45f), 3);
+    EQ(ce_gear_from_ratio(&G, &C, 1.25f), 3);
+    EQ(ce_gear_from_ratio(&G, &C, 1.1f), 4);
+    EQ(ce_gear_from_ratio(&G, &C, 0.9f), 4);
+    EQ(ce_gear_from_ratio(&G, &C, 0.8f), 5);
+    EQ(ce_gear_from_ratio(&G, &C, 0.6f), 5);
+    EQ(ce_gear_from_ratio(&G, &C, 0.1f), 0);
     for (i = 0; i < 4; i++)
         mix_f(G.thresholds[i]);
 
     /* MiataNb6Speed: gears 7 and 8 are beyond totalGearsCount 6 */
     setup();
     gears(8, g6);
-    C.total_gears = 6;
-    EQ(ce_gear_configure(&G), CE_GEAR_OK);
-    EQ(ce_gear_from_ratio(&G, 5.85f), 0);
-    EQ(ce_gear_from_ratio(&G, 5.51f), 1);
-    EQ(ce_gear_from_ratio(&G, 3.76f), 1);
-    EQ(ce_gear_from_ratio(&G, 2.27f), 2);
-    EQ(ce_gear_from_ratio(&G, 1.65f), 3);
-    EQ(ce_gear_from_ratio(&G, 1.26f), 4);
-    EQ(ce_gear_from_ratio(&G, 1.00f), 5);
-    EQ(ce_gear_from_ratio(&G, 0.84f), 6);
+    C.totalGearsCount = 6;
+    EQ(ce_gear_configure(&G, &C), CE_GEAR_OK);
+    EQ(ce_gear_from_ratio(&G, &C, 5.85f), 0);
+    EQ(ce_gear_from_ratio(&G, &C, 5.51f), 1);
+    EQ(ce_gear_from_ratio(&G, &C, 3.76f), 1);
+    EQ(ce_gear_from_ratio(&G, &C, 2.27f), 2);
+    EQ(ce_gear_from_ratio(&G, &C, 1.65f), 3);
+    EQ(ce_gear_from_ratio(&G, &C, 1.26f), 4);
+    EQ(ce_gear_from_ratio(&G, &C, 1.00f), 5);
+    EQ(ce_gear_from_ratio(&G, &C, 0.84f), 6);
 
     /* DetermineGear8Speed: ZF 8HP 70 */
     setup();
     gears(8, g8);
-    EQ(ce_gear_configure(&G), CE_GEAR_OK);
-    EQ(ce_gear_from_ratio(&G, 100.0f), 0);
-    EQ(ce_gear_from_ratio(&G, 8.0f), 0);
-    EQ(ce_gear_from_ratio(&G, 4.69f), 1);
-    EQ(ce_gear_from_ratio(&G, 3.13f), 2);
-    EQ(ce_gear_from_ratio(&G, 0.84f), 7);
-    EQ(ce_gear_from_ratio(&G, 0.67f), 8);
-    EQ(ce_gear_from_ratio(&G, 4.75f), 1);
-    EQ(ce_gear_from_ratio(&G, 4.3f), 1);
-    EQ(ce_gear_from_ratio(&G, 0.71f), 8);
-    EQ(ce_gear_from_ratio(&G, 0.6f), 8);
-    EQ(ce_gear_from_ratio(&G, 0.1f), 0);
+    EQ(ce_gear_configure(&G, &C), CE_GEAR_OK);
+    EQ(ce_gear_from_ratio(&G, &C, 100.0f), 0);
+    EQ(ce_gear_from_ratio(&G, &C, 8.0f), 0);
+    EQ(ce_gear_from_ratio(&G, &C, 4.69f), 1);
+    EQ(ce_gear_from_ratio(&G, &C, 3.13f), 2);
+    EQ(ce_gear_from_ratio(&G, &C, 0.84f), 7);
+    EQ(ce_gear_from_ratio(&G, &C, 0.67f), 8);
+    EQ(ce_gear_from_ratio(&G, &C, 4.75f), 1);
+    EQ(ce_gear_from_ratio(&G, &C, 4.3f), 1);
+    EQ(ce_gear_from_ratio(&G, &C, 0.71f), 8);
+    EQ(ce_gear_from_ratio(&G, &C, 0.6f), 8);
+    EQ(ce_gear_from_ratio(&G, &C, 0.1f), 0);
     for (i = 0; i < 7; i++)
         mix_f(G.thresholds[i]);
 }
@@ -217,23 +216,32 @@ static void t_validation(void)
 {
     /* ParameterValidation */
     setup();
-    EQ(ce_gear_configure(&G), CE_GEAR_OK);     /* defaults should work */
+    EQ(ce_gear_configure(&G, &C), CE_GEAR_OK);     /* defaults should work */
     EQ(G.errors, 0);
-    C.total_gears = 25;
-    EQ(ce_gear_configure(&G), CE_GEAR_E_COUNT);
-    C.total_gears = 2;
-    RATIO[0] = 300;
-    RATIO[1] = 200;
-    EQ(ce_gear_configure(&G), CE_GEAR_OK);
+    C.totalGearsCount = 25;
+    EQ(ce_gear_configure(&G, &C), CE_GEAR_E_COUNT);
+    C.totalGearsCount = 2;
+    C.gearRatio[0] = 300;
+    C.gearRatio[1] = 200;
+    EQ(ce_gear_configure(&G, &C), CE_GEAR_OK);
     EQ(G.errors, 1);
-    RATIO[1] = 0;                              /* invalid gear ratio */
-    EQ(ce_gear_configure(&G), CE_GEAR_E_RATIO);
-    RATIO[0] = 200;                            /* out of order gear ratios */
-    RATIO[1] = 300;
-    EQ(ce_gear_configure(&G), CE_GEAR_E_ORDER);
-    C.total_gears = 0;                         /* no gears at all is a valid configuration */
-    EQ(ce_gear_configure(&G), CE_GEAR_OK);
+    C.gearRatio[1] = 0;                              /* invalid gear ratio */
+    EQ(ce_gear_configure(&G, &C), CE_GEAR_E_RATIO);
+    C.gearRatio[0] = 200;                            /* out of order gear ratios */
+    C.gearRatio[1] = 300;
+    EQ(ce_gear_configure(&G, &C), CE_GEAR_E_ORDER);
+    C.totalGearsCount = 0;                         /* no gears at all is a valid configuration */
+    EQ(ce_gear_configure(&G, &C), CE_GEAR_OK);
     EQ(G.errors, 3);
+
+    /* rusEFI reads a scaled_channel<uint16_t, 100, 1> as raw * 0.01f, not raw / 100.0f (the two
+       differ in the last bit for 17484 of the 65536 raw values, among them 133 and 72) */
+    C.gearRatio[0] = 133;
+    C.gearRatio[1] = 72;
+    C.finalGearRatio = 410;
+    XEQ(CE_F_gearRatio(&C, 0), 133.0f * 0.01f);
+    XEQ(CE_F_gearRatio(&C, 1), 72.0f * 0.01f);
+    XEQ(CE_F_finalGearRatio(&C), 410.0f * 0.01f);
 }
 
 static void t_clutch(void)
@@ -243,26 +251,22 @@ static void t_clutch(void)
     /* ClutchDisengagementInvalidatesGear */
     setup();
     gears(1, g1);
-    C.rev_per_km = 600.0f;
-    C.final_ratio = 100;
+    C.driveWheelRevPerKm = 600.0f;
+    C.finalGearRatio = 100;
     mock(CE_ST_VehicleSpeed, 60.0f);
     mock(CE_ST_Rpm, 1200.0f);
-    C.clutch_down_pin = 1;
-    C.clutch_up_pin = 0;
-    ce_gear_update(&G, NOW, 0, 0);
+    ce_gear_update(&G, &C, NOW, 0, -1);        /* clutchDownPin assigned, clutchUpPin not */
     EQ(G.gear, 1);
     EQ((int)ce_sensor_or_zero(&R, CE_ST_DetectedGear), 1);
-    ce_gear_update(&G, NOW, 1, 0);
+    ce_gear_update(&G, &C, NOW, 1, -1);
     /* a disconnected clutch invalidates gear inference for either switch */
     EQ(G.gear, 0);
     EQ((int)ce_sensor_or_zero(&R, CE_ST_DetectedGear), 0);
     XEQ(G.ratio, 0.0f);
-    C.clutch_down_pin = 0;
-    C.clutch_up_pin = 1;
-    ce_gear_update(&G, NOW, 0, 0);
+    ce_gear_update(&G, &C, NOW, -1, 0);        /* only clutchUpPin assigned */
     EQ(G.gear, 0);
     XEQ(G.ratio, 0.0f);
-    ce_gear_update(&G, NOW, 0, 1);
+    ce_gear_update(&G, &C, NOW, -1, 1);
     EQ(G.gear, 1);
 }
 
@@ -274,38 +278,38 @@ static void t_sources(void)
     /* DriveshaftRpmUsesOutputShaftSpeedWhenSelected */
     setup();
     gears(1, g1);
-    C.rev_per_km = 1.0f;                       /* implausible VSS-path config: must not be used */
-    C.final_ratio = 100;
+    C.driveWheelRevPerKm = 1.0f;                       /* implausible VSS-path config: must not be used */
+    C.finalGearRatio = 100;
     mock(CE_ST_VehicleSpeed, 0.0f);
-    C.use_oss = 1;
+    C.gearDetectionUseOutputShaftSpeed = 1;
     mock(CE_ST_OutputShaftSpeed, 4200.0f);
-    NF(ce_gear_rpm_in_gear(&G, 1), 4200.0f, 1e-2f);
+    NF(ce_gear_rpm_in_gear(&G, &C, 1), 4200.0f, 1e-2f);
 
     /* DriveshaftRpmUsesMainVehicleSpeedByDefault: the Volvo racecar case */
     setup();
     gears(1, g1b);
-    C.final_ratio = 410;
-    C.rev_per_km = 507.0f;
+    C.finalGearRatio = 410;
+    C.driveWheelRevPerKm = 507.0f;
     mock(CE_ST_VehicleSpeed, 29.45f / 0.6214f);
-    NF(ce_gear_rpm_in_gear(&G, 1), 5500.0f, 1.0f);
+    NF(ce_gear_rpm_in_gear(&G, &C, 1), 5500.0f, 1.0f);
 
     /* RpmSourceOnlyAppliesWithOutputShaftSpeed */
     setup();
     gears(1, g1);
-    C.use_oss = 1;
-    C.rpm_src_iss = 1;
+    C.gearDetectionUseOutputShaftSpeed = 1;
+    C.gearDetectionRpmSourceIsInputShaftSpeed = 1;
     mock(CE_ST_OutputShaftSpeed, 2000.0f);
     mock(CE_ST_Rpm, 9999.0f);
     mock(CE_ST_InputShaftSpeed, 3000.0f);
     slow();
     NM3(G.ratio, 1.5f);                        /* ISS, not the deliberately wrong 9999 rpm */
-    C.rpm_src_iss = 0;
+    C.gearDetectionRpmSourceIsInputShaftSpeed = 0;
     slow();
     NF(G.ratio, 9999.0f / 2000.0f, 0.001f);
     /* the selector does not change legacy VSS's automatic ISS preference */
-    C.use_oss = 0;
-    C.rev_per_km = 600.0f;
-    C.final_ratio = 100;
+    C.gearDetectionUseOutputShaftSpeed = 0;
+    C.driveWheelRevPerKm = 600.0f;
+    C.finalGearRatio = 100;
     mock(CE_ST_VehicleSpeed, 100.0f);
     slow();
     FEQ(G.ratio, 3.0f);
@@ -318,11 +322,11 @@ static void setup_slip(void)
 
     setup();
     gears(1, g1);
-    C.rev_per_km = 600.0f;
-    C.final_ratio = 100;
-    C.use_oss = 1;
-    C.slip_enabled = 1;
-    C.slip_min_vss = 5;
+    C.driveWheelRevPerKm = 600.0f;
+    C.finalGearRatio = 100;
+    C.gearDetectionUseOutputShaftSpeed = 1;
+    C.transmissionSlipDetectionEnabled = 1;
+    C.transmissionSlipMinVss = 5;
     mock(CE_ST_VehicleSpeed, 100.0f);
     mock(CE_ST_OutputShaftSpeed, 1000.0f);
     mock(CE_ST_Rpm, 1100.0f);
@@ -344,27 +348,27 @@ static void t_slip(void)
     slow();
     CHECK(G.slip_valid);
     XEQ(G.slip_percent, 0.0f);
-    C.slip_enabled = 0;
+    C.transmissionSlipDetectionEnabled = 0;
     slow();
     CHECK(!G.slip_valid);
     XEQ(G.slip_percent, 0.0f);
 
     /* SlipRpmSourceIndependentOfGearRpmSource */
     setup_slip();
-    C.rpm_src_iss = 1;
+    C.gearDetectionRpmSourceIsInputShaftSpeed = 1;
     mock(CE_ST_InputShaftSpeed, 1000.0f);
     mock(CE_ST_Rpm, 6000.0f);
     slow();
     FEQ(G.ratio, 1.0f);
     CHECK(G.slip_valid);
     FEQ(G.slip_percent, 500.0f);
-    C.slip_src_iss = 1;
+    C.transmissionSlipRpmSourceIsInputShaftSpeed = 1;
     ce_sensor_mock_invalid(&R, CE_ST_Rpm);
     slow();
     CHECK(G.slip_valid);
     XEQ(G.slip_percent, 0.0f);
     /* gear RPM is valid, but the separately selected slip RPM is unavailable */
-    C.rpm_src_iss = 0;
+    C.gearDetectionRpmSourceIsInputShaftSpeed = 0;
     mock(CE_ST_Rpm, 1000.0f);
     ce_sensor_mock_invalid(&R, CE_ST_InputShaftSpeed);
     slow();
@@ -377,11 +381,11 @@ static void t_slip(void)
     slow();
     CHECK(G.slip_valid);
     /* an otherwise valid gear from legacy VSS cannot establish OSS provenance */
-    C.use_oss = 0;
+    C.gearDetectionUseOutputShaftSpeed = 0;
     slow();
     EQ(G.gear, 1);
     CHECK(!G.slip_valid);
-    C.use_oss = 1;
+    C.gearDetectionUseOutputShaftSpeed = 1;
     mock(CE_ST_VehicleSpeed, 4.99f);
     slow();
     CHECK(!G.slip_valid);
@@ -415,7 +419,7 @@ static void t_slip(void)
     CHECK(!G.slip_valid);
     /* transmissionSlipMinVss 0 is the 5 km/h default */
     mock(CE_ST_Rpm, 1000.0f);
-    C.slip_min_vss = 0;
+    C.transmissionSlipMinVss = 0;
     mock(CE_ST_VehicleSpeed, 4.99f);
     slow();
     CHECK(!G.slip_valid);
@@ -425,24 +429,20 @@ static void t_slip(void)
 
     /* ClutchClearsAndRestoresSlip */
     setup_slip();
-    C.clutch_down_pin = 1;
-    ce_gear_update(&G, NOW, 0, 1);
+    ce_gear_update(&G, &C, NOW, 0, -1);                /* clutchDownPin assigned */
     CHECK(G.slip_valid);
-    ce_gear_update(&G, NOW, 1, 1);
+    ce_gear_update(&G, &C, NOW, 1, -1);
     EQ(G.gear, 0);
     CHECK(!G.slip_valid);
     XEQ(G.slip_percent, 0.0f);
-    ce_gear_update(&G, NOW, 0, 1);
+    ce_gear_update(&G, &C, NOW, 0, -1);
     CHECK(G.slip_valid);
-    C.clutch_up_pin = 1;
-    ce_gear_update(&G, NOW, 0, 0);
+    ce_gear_update(&G, &C, NOW, 0, 0);                 /* clutchUpPin assigned too */
     CHECK(!G.slip_valid);
-    ce_gear_update(&G, NOW, 0, 1);
+    ce_gear_update(&G, &C, NOW, 0, 1);
     CHECK(G.slip_valid);
     /* unconfigured switches must not suppress a vehicle without clutch inputs */
-    C.clutch_down_pin = 0;
-    C.clutch_up_pin = 0;
-    ce_gear_update(&G, NOW, 1, 0);
+    ce_gear_update(&G, &C, NOW, -1, -1);
     CHECK(G.slip_valid);
 }
 
@@ -454,8 +454,8 @@ static void t_shafts(void)
 
     /* MissingSelectedShaftSourceDoesNotFallBack */
     setup_slip();
-    C.rpm_src_iss = 1;
-    C.slip_src_iss = 1;
+    C.gearDetectionRpmSourceIsInputShaftSpeed = 1;
+    C.transmissionSlipRpmSourceIsInputShaftSpeed = 1;
     mock(CE_ST_InputShaftSpeed, 1000.0f);
     slow();
     EQ(G.gear, 1);
@@ -487,8 +487,8 @@ static void t_shafts(void)
 
         setup_slip();
         gears(2, g2);
-        C.rpm_src_iss = 1;
-        ce_gear_configure(&G);
+        C.gearDetectionRpmSourceIsInputShaftSpeed = 1;
+        ce_gear_configure(&G, &C);
         ce_sensor_mock_reset(&R, CE_ST_OutputShaftSpeed);
         ce_sensor_mock_reset(&R, CE_ST_InputShaftSpeed);
         ce_sens_init_stored(&iss, CE_ST_InputShaftSpeed, 500000u);
@@ -500,9 +500,9 @@ static void t_shafts(void)
         slow();
         EQ(G.gear, 2);
         CHECK(G.slip_valid);
-        EQ(ce_gear_from_ratio(&G, nan), 0);
-        EQ(ce_gear_from_ratio(&G, inf), 0);
-        EQ(ce_gear_from_ratio(&G, -inf), 0);
+        EQ(ce_gear_from_ratio(&G, &C, nan), 0);
+        EQ(ce_gear_from_ratio(&G, &C, inf), 0);
+        EQ(ce_gear_from_ratio(&G, &C, -inf), 0);
         for (k = 0; k < 2; k++) {
             ce_sens *s = k ? &oss : &iss;
 
@@ -564,6 +564,15 @@ static void t_ion(void)
     EQ(ce_ion_value(&s, 5), 0);
     EQ(s.total_events, 4);
     t_mix_u32((p_u32)s.total_events);
+
+    /* cefi: the counters saturate instead of overflowing a signed int */
+    ce_ion_init(&s);
+    s.total_events = 2147483647L;
+    s.accumulating_at = 7;
+    s.accumulating_value = 2147483647L;
+    ce_ion_signal(&s, 7);
+    EQ(s.total_events, 2147483647L);
+    EQ(s.accumulating_value, 2147483647L);
 }
 
 void test_gear(void)

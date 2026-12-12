@@ -62,7 +62,8 @@ eq "fixture status" "$rc" 0
 M=$T/small.msq
 
 # every constant of ini/cefi.ini's page, and nothing else, with the ini's signature
-sed -n '/^page = 1/,/^\[/p' ini/cefi.ini | sed -n 's/^   \([a-zA-Z0-9_]*\) *= *\(scalar\|array\|bits\|string\).*/\1/p' | sort > $T/ini.names
+# (gear_num is an alias of the first ten bytes of cyl_num, the x axis of the gear ratio curve: no field of its own)
+sed -n '/^page = 1/,/^\[/p' ini/cefi.ini | sed -n 's/^   \([a-zA-Z0-9_]*\) *= *\(scalar\|array\|bits\|string\).*/\1/p' | grep -v '^gear_num$' | sort > $T/ini.names
 sed -n 's/.*<constant [^>]*name="\([^"]*\)".*/\1/p' $M | sort > $T/out.names
 if cmp -s $T/ini.names $T/out.names; then ok; else bad "the .msq constants differ from ini/cefi.ini"; fi
 [ -s $T/ini.names ] && ok || bad "no constants read from ini/cefi.ini"
@@ -642,6 +643,23 @@ if command -v gcc > /dev/null 2>&1; then
         cat $T/san.log
     fi
 fi
+
+# ---------------------------------------------------------------- MAP averaging and gears (step 4b)
+
+printf '<msq><constant name="isMapAveragingEnabled">"disabled"</constant><constant name="measureMapOnlyInOneCylinder">"yes"</constant><constant name="mapMinBufferLength">4</constant><constant name="mapExpAverageAlpha">0.5</constant><constant cols="1" rows="8" name="map_samplingAngle">90 91 92 93 94 95 96 97</constant><constant name="totalGearsCount">3</constant><constant name="gearRatio1">3.5</constant><constant name="gearRatio2">2</constant><constant name="gearRatio3">1.3</constant><constant name="finalGearRatio">3.9</constant><constant name="gearDetectionUseOutputShaftSpeed">"Output Shaft Speed"</constant><constant name="clutchDownPin">"C13"</constant></msq>' > $T/s4b.msq
+run $T/s4b.msq $T/s4b.out $T/s4b.rep
+eq "step 4b status" "$rc" 0
+eq "isMapAveragingEnabled" "$(val $T/s4b.out isMapAveragingEnabled)" disabled
+eq "measureMapOnlyInOneCylinder" "$(val $T/s4b.out measureMapOnlyInOneCylinder)" yes
+eq "mapMinBufferLength" "$(val $T/s4b.out mapMinBufferLength)" 4
+eq "mapExpAverageAlpha" "$(val $T/s4b.out mapExpAverageAlpha)" 0.500
+eq "map_samplingAngle" "$(elem $T/s4b.out map_samplingAngle 0)" 90.00
+eq "totalGearsCount" "$(val $T/s4b.out totalGearsCount)" 3
+eq "gearRatio (gearRatio1..3)" "$(arr $T/s4b.out gearRatio | cut -d' ' -f1-3)" "3.50 2.00 1.30"
+eq "finalGearRatio" "$(val $T/s4b.out finalGearRatio)" 3.90
+eq "gearDetectionUseOutputShaftSpeed" "$(val $T/s4b.out gearDetectionUseOutputShaftSpeed)" "Output Shaft Speed"
+eq "clutchDownPin (assigned)" "$(val $T/s4b.out clutchDownPin)" "clutch switch"
+report_has "gearRatio mapped" $T/s4b.rep "gearRatio3"
 
 D=$T/damaged
 mkdir -p $D

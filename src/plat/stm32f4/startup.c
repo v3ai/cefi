@@ -55,6 +55,7 @@ void EXTI9_5_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void TIM2_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void EXTI15_10_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void CAN2_RX0_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
+void DMA2_Stream0_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 
 #define D Default_Handler
 /* 16 core vectors + 82 interrupts (RM0090 table 61; the F427/429's extra ones are
@@ -74,8 +75,9 @@ static void (*const vectors[16 + 82])(void) = {
     /* 28 TIM2 */ TIM2_IRQHandler,
     /* 29..39 */ D, D, D, D, D, D, D, D, D, D, D,
     /* 40 EXTI15_10 */ EXTI15_10_IRQHandler,
-    /* 41..63 */
-    D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D,
+    /* 41..55 */ D, D, D, D, D, D, D, D, D, D, D, D, D, D, D,
+    /* 56 DMA2_Stream0 */ DMA2_Stream0_IRQHandler,
+    /* 57..63 */ D, D, D, D, D, D, D,
     /* 64 CAN2_RX0 */ CAN2_RX0_IRQHandler,
     /* 65..81 */
     D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D

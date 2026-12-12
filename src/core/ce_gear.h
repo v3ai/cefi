@@ -10,14 +10,21 @@
  * two gears as the limit). It publishes the gear as the DetectedGear sensor and, with an
  * output shaft speed, the clutch/converter slip in percent.
  *
- * Settings: ce_gear_cfg. The gear ratio table is read in place from the tune in rusEFI's own
- * storage format (uint16, 0.01 steps), nothing is copied. Deviations: "cefi:" in ce_gear.c. */
+ * Settings are read from the tune where they are (const ce_cfg *): totalGearsCount,
+ * gearRatio[] (uint16, 0.01 steps, rusEFI's own storage), finalGearRatio, driveWheelRevPerKm,
+ * the speed and rpm source selectors and the slip settings (area "sens" of
+ * docs/TUNE_LAYOUT.md). The only derived state is the threshold between each two gears,
+ * rebuilt by ce_gear_configure when the tune changed. The clutch switches are not tune fields
+ * here: cefi's clutch input is a board input, the caller passes its state (below).
+ * Deviations: "cefi:" in ce_gear.c. */
 #ifndef CE_GEAR_H
 #define CE_GEAR_H
 
 #include "ce_sens.h"
 
 P_BEGIN_DECLS
+
+struct ce_cfg;
 
 #define CE_GEAR_MAX 10               /* TCU_GEAR_COUNT */
 
@@ -28,24 +35,6 @@ P_BEGIN_DECLS
 #define CE_GEAR_E_ORDER     3        /* "Invalid gear ordering near gear #n" (not fatal) */
 
 typedef struct {
-    p_u8 total_gears;                /* totalGearsCount; 0: no gears (only neutral) */
-    const p_u16 *gear_ratio;         /* gearRatio[], ratio * 100 (uint16 autoscale 0.01) */
-    float rev_per_km;                /* driveWheelRevPerKm */
-    p_u16 final_ratio;               /* finalGearRatio, * 100 */
-    p_u8 use_oss;                    /* gearDetectionUseOutputShaftSpeed */
-    p_u8 rpm_src_iss;                /* gearDetectionRpmSourceIsInputShaftSpeed */
-    p_u8 slip_enabled;               /* transmissionSlipDetectionEnabled */
-    p_u8 slip_src_iss;               /* transmissionSlipRpmSourceIsInputShaftSpeed */
-    p_u8 slip_min_vss;               /* transmissionSlipMinVss, km/h; 0 is 5 (rusEFI's fixup) */
-    p_u8 clutch_down_pin;            /* clutchDownPin is assigned (isBrainPinValid) */
-    p_u8 clutch_up_pin;              /* clutchUpPin is assigned */
-} ce_gear_cfg;
-
-/* rusEFI's defaults: no gears, 1000 revs/km, final drive 1, VSS speed source, slip off, 5 km/h */
-void ce_gear_defaults(ce_gear_cfg *c);
-
-typedef struct {
-    const ce_gear_cfg *cfg;
     ce_sreg *reg;
     ce_sens sens;                    /* the DetectedGear sensor (registered when gears are set) */
     float thresholds[CE_GEAR_MAX];   /* between gear i and i+1 */
@@ -58,15 +47,17 @@ typedef struct {
 } ce_gear;
 
 /* the constructor; reg is where the DetectedGear sensor registers and the inputs are read */
-void ce_gear_init(ce_gear *G, const ce_gear_cfg *cfg, ce_sreg *reg);
+void ce_gear_init(ce_gear *G, ce_sreg *reg);
 /* initGearDetector (also onConfigurationChange): returns CE_GEAR_* */
-int  ce_gear_configure(ce_gear *G);
-/* onSlowCallback. clutch_down: the clutch-down switch is active; clutch_up: the clutch-up
-   switch reads up (engineState.clutchDownState / clutchUpState); now_us for the sensor. */
-void ce_gear_update(ce_gear *G, p_u32 now_us, int clutch_down, int clutch_up);
+int  ce_gear_configure(ce_gear *G, const struct ce_cfg *c);
+/* onSlowCallback. clutch_down / clutch_up are the switch states of rusEFI's engineState
+   (clutchDownState: the pedal is down; clutchUpState: the pedal reads up) when the board has
+   that switch (rusEFI: its pin is assigned), and -1 when it does not; now_us is for the sensor. */
+void ce_gear_update(ce_gear *G, const struct ce_cfg *c, p_u32 now_us, int clutch_down,
+                    int clutch_up);
 /* determineGearFromRatio: 0 neutral, 1 first, ... */
-int   ce_gear_from_ratio(const ce_gear *G, float ratio);
-float ce_gear_rpm_in_gear(const ce_gear *G, int gear);       /* getRpmInGear */
+int   ce_gear_from_ratio(const ce_gear *G, const struct ce_cfg *c, float ratio);
+float ce_gear_rpm_in_gear(const ce_gear *G, const struct ce_cfg *c, int gear);   /* getRpmInGear */
 
 P_END_DECLS
 

@@ -12,6 +12,14 @@
 #include "ce_cfg.h"
 #include "ce_engine.h"
 #include "ce_fmath.h"
+/* the libraries index their tables with compile-time sizes: the tune's must be the same */
+#define NELEM(f) (sizeof(((const ce_cfg *)0)->f) / sizeof(((const ce_cfg *)0)->f[0]))
+P_STATIC_ASSERT(NELEM(map_samplingAngleBins) == CE_MAPAVG_TAB, mapavg_angle_bins);
+P_STATIC_ASSERT(NELEM(map_samplingAngle) == CE_MAPAVG_TAB, mapavg_angle);
+P_STATIC_ASSERT(NELEM(map_samplingWindowBins) == CE_MAPAVG_TAB, mapavg_window_bins);
+P_STATIC_ASSERT(NELEM(map_samplingWindow) == CE_MAPAVG_TAB, mapavg_window);
+P_STATIC_ASSERT(NELEM(gearRatio) == CE_GEAR_MAX, gear_table);
+
 
 /* the tune -> the library's settings (generated list: field names are rusEFI's) */
 void ce_p2_sens_scfg(const ce_cfg *c, ce_scfg *s)
@@ -227,6 +235,40 @@ void ce_p2_sens_scfg(const ce_cfg *c, ce_scfg *s)
         (void)ce_ego_preset(&s->afr, s->afr_type);
 }
 
+/* rusEFI's defaults of the MAP averaging and gear detector fields (engine_configuration.cpp
+   setDefaultEngineConfiguration, default_base_engine.cpp) */
+static void sens2_defaults(ce_cfg *c)
+{
+    /* setRpmTableBin: 650, then 800 + 900 * (i - 1), the last bin 7000 */
+    static const float bins[CE_MAPAVG_TAB] = {650.0f, 800.0f, 1700.0f, 2600.0f, 3500.0f, 4400.0f,
+                                              5300.0f, 7000.0f};
+    /* setLinearCurve(samplingAngle, 100, 130, 1): 100 + 30 * i / 7 rounded to a whole degree */
+    static const float angle[CE_MAPAVG_TAB] = {100.0f, 104.0f, 109.0f, 113.0f, 117.0f, 121.0f,
+                                               126.0f, 130.0f};
+    int i;
+
+    for (i = 0; i < CE_MAPAVG_TAB; i++) {
+        c->map_samplingAngleBins[i] = bins[i];
+        c->map_samplingAngle[i] = angle[i];
+        c->map_samplingWindowBins[i] = bins[i];
+        c->map_samplingWindow[i] = 50.0f;      /* setLinearCurve(samplingWindow, 50, 50, 1) */
+    }
+    c->isMapAveragingEnabled = 1;
+    c->measureMapOnlyInOneCylinder = 0;
+    c->mapMinBufferLength = 1;
+    c->mapExpAverageAlpha = 1.0f;              /* 0 in the structure, 1 after the default fixup */
+    c->totalGearsCount = 0;
+    for (i = 0; i < CE_GEAR_MAX; i++)
+        c->gearRatio[i] = 0;
+    c->finalGearRatio = 100;                   /* finalGearRatio = 1 */
+    c->transmissionSlipMinVss = 5;
+    c->gearDetectionUseOutputShaftSpeed = 0;
+    c->gearDetectionRpmSourceIsInputShaftSpeed = 0;
+    c->transmissionSlipDetectionEnabled = 0;
+    c->transmissionSlipRpmSourceIsInputShaftSpeed = 0;
+    c->clutchDownPin = 0;                      /* no clutch switch (rusEFI: pin unassigned) */
+}
+
 /* factory settings: rusEFI's defaults of every field, taken from the library's own */
 void ce_p2_sens_defaults(ce_cfg *c)
 {
@@ -437,6 +479,7 @@ void ce_p2_sens_defaults(ce_cfg *c)
     c->auxAnalogInputs[5] = (p_u8)d.aux_analog[5];
     c->auxAnalogInputs[6] = (p_u8)d.aux_analog[6];
     c->auxAnalogInputs[7] = (p_u8)d.aux_analog[7];
+    sens2_defaults(c);
 }
 
 const char *ce_p2_sens_check(const ce_cfg *c)
@@ -495,6 +538,23 @@ static p_u32 cfg_hash(const ce_scfg *s)
     return h;
 }
 
+/* step 4b: the MAP averaging and the gear detector follow the checked tune. Their interrupts are
+   off while they change (mapon), and on again if averaging is enabled and the MAP has an input */
+static void sens2_configure(ce_engine *e, ce_sensrt *r)
+{
+    const ce_cfg *c = e->cfg;
+
+    r->mapon = 0;
+    ce_mapavg_configure(&r->mapavg, c);
+    (void)ce_gear_configure(&r->gear, c);
+    r->map_ch = (p_u8)(c->map_sensor_hwChannel > CE_NAN ? 0 : c->map_sensor_hwChannel);
+    r->volts_per_count = (float)c->vref * 0.001f / 4095.0f;
+    /* rusEFI's adcToVoltsDivided: the volts at the sensor, as the slow path's divider gives them */
+    r->map_vpc = r->volts_per_count * r->cfg.adc_divider;
+    if (r->run && c->isMapAveragingEnabled && r->map_ch != 0)
+        r->mapon = 1;
+}
+
 /* Rebuild the library from the tune. The platform calls it when tune.ok_ver changes (an edit
    that passed ce_cfg_check; force 0) and after every restart_engine (force 1). rusEFI
    reconfigures its sensors only after a burn or a configuration version change, not for an
@@ -513,10 +573,15 @@ void ce_p2_sens_configure(ce_engine *e, p_u32 now_us, int force)
 
     if (r == 0)
         return;
+    r->mapon = 0;                            /* first: the MAP interrupts stop using the library */
     if (!c->sens_en) {
         if (r->run) {
             r->run = 0;                      /* first: the interrupt side stops feeding it */
             ce_sensors_stop(&r->S);
+            if (r->vss_eng_reg) {
+                ce_sens_unregister(&r->S.reg, &r->vss_eng);
+                r->vss_eng_reg = 0;
+            }
         }
         r->chash = 0;
         return;
@@ -525,14 +590,24 @@ void ce_p2_sens_configure(ce_engine *e, p_u32 now_us, int force)
     ce_scfg_defaults(&n);
     ce_p2_sens_scfg(c, &n);
     h = cfg_hash(&n);
-    if (r->run && !force && h == r->chash)
-        return;                              /* nothing the library uses has changed */
+    if (r->run && !force && h == r->chash) {
+        sens2_configure(e, r);               /* nothing the library uses has changed */
+        return;
+    }
     if (r->run) {
         r->run = 0;
         ce_sensors_stop(&r->S);
+        if (r->vss_eng_reg) {
+            ce_sens_unregister(&r->S.reg, &r->vss_eng);
+            r->vss_eng_reg = 0;
+        }
     }
     if (!r->init) {
         ce_sensors_init(&r->S);
+        ce_mapavg_init(&r->mapavg, &r->S.map_conv.base, &r->S.map_fast);
+        ce_gear_init(&r->gear, &r->S.reg);
+        ce_sens_init_stored(&r->rpm_s, CE_ST_Rpm, 0u);
+        ce_sens_init_stored(&r->vss_eng, CE_ST_VehicleSpeed, 500000u);
         r->init = 1;
     }
     r->chash = h;
@@ -542,7 +617,13 @@ void ce_p2_sens_configure(ce_engine *e, p_u32 now_us, int force)
     ce_sensors_start(&r->S, &r->cfg);
     ce_sensors_baro_init(&r->S, now_us);
     ce_schk_burn(&r->S.chk, now_us);
+    /* what rusEFI's other modules register: the engine speed, and the vehicle speed while the
+       library's own VSS is not on (cefi: the engine's reading stands in, for the gear detector) */
+    (void)ce_sens_register(&r->S.reg, &r->rpm_s);
+    if (!ce_sensor_has(&r->S.reg, CE_ST_VehicleSpeed) && ce_sens_register(&r->S.reg, &r->vss_eng))
+        r->vss_eng_reg = 1;
     r->run = 1;
+    sens2_configure(e, r);
 }
 
 void ce_p2_sens_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
@@ -557,6 +638,9 @@ void ce_p2_sens_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     r->volts_per_count = (float)c->vref * 0.001f / 4095.0f;
 
     ce_sensors_time(&r->S, now_us);
+    ce_sens_set_valid(&r->rpm_s, (float)e->rpm, now_us);
+    if (r->vss_eng_reg)
+        ce_sens_set_valid(&r->vss_eng, (float)e->speed10 * 0.1f, now_us);
     ce_sensors_adc_update(&r->S, read_volts, r, now_us);
     /* the analog wideband is read by the slow callback in rusEFI (getAfr), here every pass */
     if (r->cfg.afr.ch != 0)
@@ -590,6 +674,23 @@ void ce_p2_sens_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     (void)val(r, CE_ST_VehicleSpeed, 15, &valid);
     r->valid = valid;
 
+    /* step 4b. MAP averaging: window start per cylinder (rusEFI onFastCallback, here every
+       5 ms) with each cylinder's TDC from the engine's own layout (firing order, odd fire and
+       the trigger offset already in), then the gear detector (onSlowCallback, 20 Hz) */
+    if (r->mapavg.enabled && (ms % 5u) == 0u) {
+        float off[CE_MAPAVG_MAX_CYL];
+        int i;
+
+        for (i = 0; i < CE_MAPAVG_MAX_CYL; i++)
+            off[i] = i < e->next.ncyl ? (float)e->next.tdc[i] * 0.01f : 0.0f;
+        ce_mapavg_update(&r->mapavg, c, (float)e->rpm, 720.0f, off);
+    }
+    if ((ms % 50u) == 0u) {
+        int cl = c->clutchDownPin ? (((e->din & CE_DIN_CLUTCH) != 0u) != (c->clutch_pol != 0)) : -1;
+
+        ce_gear_update(&r->gear, c, now_us, cl, -1);
+    }
+
     if (c->sens_use_map && (valid & 1u)) {
         e->map10 = ce_clamp(tenth(val(r, CE_ST_Map, -1, &valid)), 0L, 10000L);
         e->status &= ~(p_u32)CE_ST_MAP_FAIL;
@@ -620,6 +721,38 @@ void ce_p2_sens_vss_edge(ce_engine *e, p_u32 now_us)
 {
     if (e->sr != 0 && e->sr->run)
         ce_sensors_vss_edge(&e->sr->S, now_us);
+}
+
+void ce_p2_sens_publish(ce_engine *e)
+{
+    if (e->sr != 0 && e->sr->run)
+        ce_mapavg_publish(&e->sr->mapavg);
+}
+
+int ce_p2_sens_map_ch(const ce_engine *e)
+{
+    return e->sr != 0 && e->sr->mapon ? (int)e->sr->map_ch : 0;
+}
+
+void ce_p2_sens_map_adc(ce_engine *e, p_u32 counts)
+{
+    ce_sensrt *r = e->sr;
+
+    if (r == 0 || !r->mapon)
+        return;
+    ce_mapavg_adc(&r->mapavg, (float)counts * r->map_vpc, 1);
+}
+
+void ce_p2_sens_mapw(ce_engine *e, int cyl, int on, p_u32 now_us)
+{
+    ce_sensrt *r = e->sr;
+
+    if (r == 0 || !r->mapon)
+        return;
+    if (on)
+        (void)ce_mapavg_start(&r->mapavg, cyl);
+    else if (r->mapavg.active)
+        ce_mapavg_end(&r->mapavg, now_us);
 }
 
 static p_s32 sat(float v, float scale)
@@ -667,6 +800,24 @@ void ce_p2_sens_och(const ce_engine *e, unsigned char *b)
 #undef V
     put16(b, 376, (p_s32)r->valid);
     b[378] = r->faults;
-    b[379] = (unsigned char)(r->S.config_errors > 255 ? 255 : r->S.config_errors);
+    b[379] = (unsigned char)(r->S.config_errors + r->gear.errors > 255 ? 255 : r->S.config_errors + r->gear.errors);
     b[380] = 1;
+    /* step 4b */
+    {
+        const ce_mapavg *M = &r->mapavg;
+        const ce_gear *G = &r->gear;
+        int i;
+
+        b[381] = M->is_averaging;
+        b[382] = M->is_valid;
+        put16(b, 383, ce_clamp(ce_f2i_round(M->instant * 10.0f), 0L, 65535L));
+        for (i = 0; i < CE_MAPAVG_MAX_CYL; i++)
+            b[385 + i] = M->per_cyl[i];
+        b[397] = G->gear;
+        b[398] = G->slip_valid;
+        put16(b, 399, sat(G->slip_percent, 10.0f));
+        put16(b, 401, ce_clamp(ce_f2i_round(G->ratio * 1000.0f), 0L, 65535L));
+        put16(b, 403, (p_s32)(M->warn_instant > 65535u ? 65535u : M->warn_instant));
+        put16(b, 405, (p_s32)(M->warn_no_samples > 65535u ? 65535u : M->warn_no_samples));
+    }
 }

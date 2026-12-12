@@ -28,6 +28,7 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define IRQ_EXTI9_5   23u
 #define IRQ_TIM2      28u
 #define IRQ_EXTI15_10 40u
+#define IRQ_DMA2_S0   56u
 #define IRQ_DMA2_S1   57u
 #define IRQ_CAN2_RX0  64u
 

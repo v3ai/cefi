@@ -7,6 +7,7 @@
 #include "ce_engine.h"
 #include "ce_stim.h"
 #include "ce_trigtab.h"
+#include "ce_p2_sens.h"
 
 /* the patterns are the shared ones in ce_stim.c, which the bench firmware plays too */
 typedef ce_stim_edge pat_edge;
@@ -171,6 +172,8 @@ static void do_action(sim *s, const ce_act *a)
         t_mix_u32((p_u32)o * 2u + a->on);
     }
     s->on[o] = a->on;
+    if (CE_IS_MAPW(o))                  /* what the platform does with a MAP window (not a pin) */
+        ce_p2_sens_mapw(&s->e, o - CE_OUT_MAPW(0), a->on, a->t);
 }
 
 /* give the pattern's next edge to the engine (or lose it, see lose_at) */
@@ -224,6 +227,8 @@ static void run_until(sim *s, p_u32 until, int edges)
             } else if (!ce_time_before(te, s->next_slow)) {
                 s->now = s->next_slow;
                 ce_engine_slow(&s->e, (p_u32)((s->now - 1000000UL) / 1000u), s->now, s->adc);
+                if (ce_p2_sens_map_ch(&s->e) > 0)     /* the fast ADC, a scan per ms */
+                    ce_p2_sens_map_adc(&s->e, s->adc[ce_p2_sens_map_ch(&s->e) - 1]);
                 ce_engine_publish(&s->e, s->now);
                 if (ce_engine_stall(&s->e, s->now))
                     t_mix_u32(0xDEADu);
@@ -1203,6 +1208,102 @@ static void test_duty_cap(void)
                                                    period used to wrap to a few hundred us */
 }
 
+/* MAP averaging in the engine (step 4b, ce_p2_sens.c): a window opens at each cylinder's TDC plus
+   the tune's start angle for the rpm (rusEFI's table: 113 deg at 2600 rpm, 117 at 3500) and
+   lasts the table's 50 degrees; the fast ADC fills it and MapFast comes out of it */
+static ce_sensrt map_rt;
+
+static void test_mapavg_engine(void)
+{
+    sim *s = &S;
+    int mark, i, k, n_on = 0, n_cyl[4] = {0, 0, 0, 0};
+    p_s32 start;
+    ce_sres mf, ms;
+
+    sim_init(s, 0);
+    s->c.sens_en = 1;
+    s->c.map_sensor_hwChannel = (p_u8)(CE_AN_MAP + 1);
+    pat_na(s);
+    sim_start(s);
+    memset(&map_rt, 0, sizeof(map_rt));
+    s->e.sr = &map_rt;
+    ce_p2_sens_configure(&s->e, s->now, 1);
+    EQ(map_rt.mapon, 1);
+    EQ(ce_p2_sens_map_ch(&s->e), CE_AN_MAP + 1);
+    run(s, 250, 3);
+    run(s, 900, 10);
+    run(s, 3000, 10);
+    mark = s->n;
+    run(s, 3000, 20);
+    EQ(s->e.rpm, 3000);
+    /* 3000 rpm: 113 + (117 - 113) * 400 / 900 degrees after each cylinder's TDC */
+    start = 11300 + (p_s32)((400L * 400L + 450L) / 900L);
+    for (i = mark; i < s->n; i++) {
+        p_s32 want, d;
+        int o = s->lo[i];
+
+        if (!CE_IS_MAPW(o))
+            continue;
+        k = o - CE_OUT_MAPW(0);
+        CHECK(k >= 0 && k < 4);
+        want = ce_wrap(want_tdc(&s->c, k) + start, CE_CYCLE);
+        if (s->lon[i]) {
+            d = ce_wrap(s->la[i] - want + CE_CYCLE / 2, CE_CYCLE) - CE_CYCLE / 2;
+            CHECK(d < 150 && d > -150);
+            n_on++;
+            n_cyl[k]++;
+        } else {
+            want = ce_wrap(want + 5000L, CE_CYCLE);        /* the table's 50 degrees */
+            d = ce_wrap(s->la[i] - want + CE_CYCLE / 2, CE_CYCLE) - CE_CYCLE / 2;
+            CHECK(d < 250 && d > -250);
+        }
+    }
+    /* 20 cycles, each cylinder once per cycle (the first and last may be cut) */
+    CHECK(n_on >= 76 && n_on <= 80);
+    for (k = 0; k < 4; k++)
+        CHECK(n_cyl[k] >= 19 && n_cyl[k] <= 20);
+    EQ(s->e.q.dropped, 0);
+    /* the windows were filled and published: MapFast follows the same voltage as MapSlow */
+    mf = ce_sensor_get(&map_rt.S.reg, CE_ST_MapFast);
+    ms = ce_sensor_get(&map_rt.S.reg, CE_ST_MapSlow);
+    CHECK(mf.ok);
+    CHECK(ms.ok);
+    CHECK(mf.v > ms.v - 1.0f && mf.v < ms.v + 1.0f);
+    for (k = 0; k < 4; k++)
+        CHECK(map_rt.mapavg.per_cyl[k] > 0);
+    EQ(map_rt.mapavg.warn_instant, 0);
+    {
+        unsigned char b[CE_OCH_SIZE];
+
+        ce_engine_och(&s->e, b);
+        EQ(b[382], 1);                              /* isMapValid */
+        for (k = 0; k < 4; k++)
+            EQ(b[385 + k], map_rt.mapavg.per_cyl[k]);   /* mapPerCylinder */
+        CHECK(b[383] || b[384]);                    /* instantMAPValue */
+    }
+
+    /* averaging off in the tune: no window is scheduled */
+    s->c.isMapAveragingEnabled = 0;
+    ce_p2_sens_configure(&s->e, s->now, 0);
+    run(s, 3000, 4);
+    mark = s->n;
+    run(s, 3000, 10);
+    n_on = 0;
+    for (i = mark; i < s->n; i++)
+        if (CE_IS_MAPW(s->lo[i]))
+            n_on++;
+    EQ(n_on, 0);
+
+    /* the sensor layer off: the interrupts do nothing at all */
+    s->c.sens_en = 0;
+    ce_p2_sens_configure(&s->e, s->now, 0);
+    EQ(map_rt.mapon, 0);
+    EQ(ce_p2_sens_map_ch(&s->e), 0);
+    s->e.sr = 0;
+    ce_p2_sens_map_adc(&s->e, 100u);
+    ce_p2_sens_mapw(&s->e, 0, 1, s->now);
+}
+
 void test_engine(void)
 {
     sim *s = &S;
@@ -1318,4 +1419,5 @@ void test_engine(void)
     test_layouts();
     test_wheels();
     test_shapes();
+    test_mapavg_engine();
 }

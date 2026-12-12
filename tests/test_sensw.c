@@ -440,6 +440,75 @@ static void t_edit(void)
     EQ(RT.run, 1);
 }
 
+/* step 4b: the MAP averaging and gear detector fields and their wiring */
+static void t_step4b(void)
+{
+    ce_cfg c;
+    int i;
+
+    /* rusEFI's defaults (engine_configuration.cpp, default_base_engine.cpp) */
+    ce_cfg_defaults(&c);
+    EQ(c.isMapAveragingEnabled, 1);
+    EQ(c.measureMapOnlyInOneCylinder, 0);
+    EQ(c.mapMinBufferLength, 1);
+    FEQ(c.mapExpAverageAlpha, 1.0);
+    FEQ(c.map_samplingAngleBins[0], 650.0);
+    FEQ(c.map_samplingAngleBins[1], 800.0);
+    FEQ(c.map_samplingAngleBins[7], 7000.0);
+    FEQ(c.map_samplingAngle[0], 100.0);
+    FEQ(c.map_samplingAngle[3], 113.0);
+    FEQ(c.map_samplingAngle[7], 130.0);
+    FEQ(c.map_samplingWindow[0], 50.0);
+    FEQ(c.map_samplingWindow[7], 50.0);
+    EQ(c.totalGearsCount, 0);
+    EQ(c.finalGearRatio, 100);
+    EQ(c.transmissionSlipMinVss, 5);
+    EQ(c.clutchDownPin, 0);
+    for (i = 0; i < 10; i++)
+        EQ(c.gearRatio[i], 0);
+    CHECK(ce_cfg_check(&c) == 0);
+
+    /* the gear detector through the engine: a mocked speed and rpm, 3 gears, a 600 rev/km wheel */
+    rig_init();
+    R.c.sens_en = 1;
+    R.c.totalGearsCount = 3;
+    R.c.gearRatio[0] = 350;
+    R.c.gearRatio[1] = 200;
+    R.c.gearRatio[2] = 130;
+    R.c.driveWheelRevPerKm = 600.0f;
+    run(60);
+    EQ(RT.run, 1);
+    CHECK(RT.vss_eng_reg);                 /* the engine's own speed stands in for the library's */
+    CHECK(ce_sensor_has(&RT.S.reg, CE_ST_Rpm));
+    ce_sensor_mock(&RT.S.reg, CE_ST_VehicleSpeed, 60.0f, 0);
+    ce_sensor_mock(&RT.S.reg, CE_ST_Rpm, 1200.0f, 0);
+    run(60);
+    get_och();
+    EQ(och_buf[397], 2);                   /* detectedGear: 1200 rpm / (60 km/h * 600 rev/km) = 2.0 */
+    EQ(och_buf[401] | (och_buf[402] << 8), 2000);
+    EQ((int)ce_sensor_or_zero(&RT.S.reg, CE_ST_DetectedGear), 2);
+    /* a clutch switch that is not assigned does nothing; assigned and pressed it clears the gear */
+    R.e.din = R.c.clutch_pol ? 0u : CE_DIN_CLUTCH;       /* the pedal is down, whatever the polarity */
+    run(60);
+    EQ(RT.gear.gear, 2);
+    R.c.clutchDownPin = 1;
+    run(60);
+    EQ(RT.gear.gear, 0);
+    get_och();
+    EQ(och_buf[397], 0);
+    /* taking the gears away again takes the sensor away */
+    R.c.clutchDownPin = 0;
+    R.c.totalGearsCount = 0;
+    run(60);
+    CHECK(!ce_sensor_has(&RT.S.reg, CE_ST_DetectedGear));
+    /* the library's own VSS replaces the stand-in */
+    R.c.sens_vss_en = 1;
+    R.c.vssToothCount = 4;
+    run(60);
+    CHECK(!RT.vss_eng_reg);
+    CHECK(ce_sensor_has(&RT.S.reg, CE_ST_VehicleSpeed));
+}
+
 void test_sensw(void)
 {
     t_zeroed();
@@ -449,4 +518,5 @@ void test_sensw(void)
     t_vss();
     t_tune();
     t_edit();
+    t_step4b();
 }

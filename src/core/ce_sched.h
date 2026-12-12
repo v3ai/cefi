@@ -18,11 +18,13 @@ P_BEGIN_DECLS
 #define CE_OUT_IGN(k)  (CE_NCYL_MAX + (k))
 #define CE_OUT_TACH    (2 * CE_NCYL_MAX)        /* tachometer pulse */
 #define CE_OUT_KNOCK(k) (2 * CE_NCYL_MAX + 1 + (k))   /* knock window, cylinder k (not a pin) */
-#define CE_NOUT        (3 * CE_NCYL_MAX + 1)
+#define CE_OUT_MAPW(k) (3 * CE_NCYL_MAX + 1 + (k))   /* MAP averaging window, cylinder k (not a pin) */
+#define CE_NOUT        (4 * CE_NCYL_MAX + 1)
 #define CE_NPIN        (2 * CE_NCYL_MAX + 1)    /* channels below this drive pins */
 #define CE_IS_INJ(o)   ((o) >= 0 && (o) < CE_NCYL_MAX)
 #define CE_IS_IGN(o)   ((o) >= CE_NCYL_MAX && (o) < 2 * CE_NCYL_MAX)
-#define CE_IS_KNOCK(o) ((o) > CE_OUT_TACH && (o) < CE_NOUT)
+#define CE_IS_KNOCK(o) ((o) > CE_OUT_TACH && (o) < CE_OUT_MAPW(0))
+#define CE_IS_MAPW(o)  ((o) >= CE_OUT_MAPW(0) && (o) < CE_NOUT)
 
 /* the first four, by name */
 #define CE_OUT_INJ1 CE_OUT_INJ(0)

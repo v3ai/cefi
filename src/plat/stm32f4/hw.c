@@ -196,6 +196,33 @@ void hw_aux_write(uint32_t mask)
     }
 }
 
+/* MAP averaging (ce_p2_sens.c): rusEFI's fast ADC callback runs after every scan of the fast
+   ADC; here the ADC1 scan DMA's transfer-complete interrupt does, once per scan of the ten
+   inputs (about 13 kHz: 10 x (144 + 12) cycles at 21 MHz). It is on only while MAP averaging
+   runs (hw_map_adc, from the main loop), and has the priority of the trigger and output timer
+   interrupts, so none preempts another and the core needs no lock (CE_MAPAVG_LOCK stays empty). */
+void hw_map_adc(int on)
+{
+    if (on) {
+        DMA2_LIFCR = 1u << 5;                      /* CTCIF0 */
+        DMA2_S0CR |= 1u << 4;                      /* TCIE */
+        nvic_enable(IRQ_DMA2_S0, 2u);
+    } else {
+        DMA2_S0CR &= ~(1u << 4);
+    }
+}
+
+void DMA2_Stream0_IRQHandler(void);
+void DMA2_Stream0_IRQHandler(void)
+{
+    int ch;
+
+    DMA2_LIFCR = 1u << 5;
+    ch = ce_p2_sens_map_ch(&eng);
+    if (ch > 0 && ch <= CE_NAN)
+        ce_p2_sens_map_adc(&eng, adc_buf[ch - 1]);
+}
+
 void hw_out(int idx, int on)
 {
     if (idx >= 0 && idx < CE_NPIN) {
@@ -204,6 +231,8 @@ void hw_out(int idx, int on)
             pin_write(outs[o - 1u], on);
     } else if (CE_IS_KNOCK(idx)) {
         hw_knock_window(idx - CE_OUT_KNOCK(0), on);   /* not a pin: a sampling window */
+    } else if (CE_IS_MAPW(idx)) {
+        ce_p2_sens_mapw(&eng, idx - CE_OUT_MAPW(0), on, TIM2_CNT);   /* not a pin: a MAP window */
     }
 }
 

@@ -35,6 +35,7 @@ void     hw_pwm_irq(void);
 uint32_t hw_din(uint32_t idle);       /* CE_DIN_* levels; inputs the board lacks read as `idle` */
 void     hw_knock_window(int pos, int on);
 void     hw_knock_poll(void);
+void     hw_map_adc(int on);          /* the MAP averaging fast ADC callback (end of each scan) on or off */
 int      hw_can_init(void);
 int      hw_can_rx(ce_can_frame *f);
 void     hw_can_tx(const ce_can_frame *f);

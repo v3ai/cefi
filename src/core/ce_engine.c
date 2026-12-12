@@ -545,6 +545,7 @@ int ce_engine_publish(ce_engine *e, p_u32 now_us)
     ce_bench *b = &e->bench;
 
     e->cur = e->next;
+    ce_p2_sens_publish(e);
     if (b->pending) {
         p_u32 t = now_us + 100u;
         b->pending = 0;
@@ -722,6 +723,38 @@ static void schedule_knock(ce_engine *e, int cyl, p_s32 a, p_s32 win, p_u32 t0, 
     ce_q_add(&e->q, ton + ang_us(g->knock_len, sc), CE_OUT_KNOCK(cyl), 0);
 }
 
+/* MAP averaging windows (rusEFI MapAveragingModule::onEnginePhase): the windows that start
+   between this tooth and the next are queued as the on and off of CE_OUT_MAPW(cylinder), at this
+   tooth's speed (the platform opens and closes the averager from the queue; ce_p2_sens.c). The
+   phase is in degrees, as rusEFI's. */
+static void schedule_mapw(ce_engine *e, p_s32 a, p_s32 win, p_u32 t0, const tscale *sc)
+{
+    const ce_sensrt *r = e->sr;
+    ce_mapavg_ev ev[CE_MAPAVG_MAX_CYL];
+    float cur, next;
+    int n, i;
+
+    if (r == 0 || !r->mapon)
+        return;
+    cur = (float)a * 0.01f;
+    next = (float)ce_wrap(a + win, CE_CYCLE) * 0.01f;
+    n = ce_mapavg_phase(&r->mapavg, cur, next, ev);
+    for (i = 0; i < n; i++) {
+        int cyl = ev[i].cyl;
+        p_s32 d = ce_f2i_round(ev[i].angle * 100.0f);
+        p_u32 ton = t0 + ang_us(d, sc);
+        p_u32 bit = (p_u32)1 << cyl;
+
+        if ((e->map_seen & bit) && ce_time_since(ton, e->map_last[cyl]) < ang_us(CE_REV, sc))
+            continue;
+        e->map_seen |= bit;
+        e->map_last[cyl] = ton;
+        ce_q_add(&e->q, ton, CE_OUT_MAPW(cyl), 1);
+        ce_q_add(&e->q, ton + ang_us(ce_f2i_round(r->mapavg.duration * 100.0f), sc),
+                 CE_OUT_MAPW(cyl), 0);
+    }
+}
+
 static p_s32 smin(p_s32 a, p_s32 b)
 {
     return a < b ? a : b;
@@ -804,6 +837,10 @@ static void schedule(ce_engine *e)
             schedule_knock(e, c, a, win, t0, sc);
     }
 
+    /* MAP averaging windows (needs the 720-degree position too) */
+    if (full)
+        schedule_mapw(e, ce_wrap(t->angle, CE_CYCLE), win, t0, sc);
+
     /* fuel: sequential once per cycle at each cylinder's own phase; batch once per
        turn at each cylinder's phase; simultaneous all at once per turn. Cranking and
        half sync always batch. */
@@ -856,6 +893,7 @@ int ce_engine_stall(ce_engine *e, p_u32 now_us)
     e->armed = 0;
     e->inj_seen = 0;
     e->knock_seen = 0;
+    e->map_seen = 0;
     return 1;
 }
 

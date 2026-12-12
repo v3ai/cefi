@@ -433,7 +433,7 @@ One row per `engine_type_e` value (controllers/algo/engine_type_e.h, 106 values)
 | 4 | IAT thermistor | `init/sensor/init_thermistors.cpp` (163) | Done | as CLT |
 | 5 | Aux temperature 1/2, oil temperature, fuel temperature thermistors | `init/sensor/init_thermistors.cpp` (163) | Done | aux temperature 1/2, oil, fuel, ambient and compressor-discharge thermistors (`auxTempSensor1_*`, `oilTempSensor_*`, ...): three-point fields, any analog input, logged as `sens_*` channels |
 | 6 | MAP analog with 16 preset sensor types (air_pressure_sensor_type_e) | `init/sensor/init_map.cpp` (151)<br>`controllers/sensors/impl/map.cpp` (137)<br>`controllers/sensors/impl/map.h` (30) | Done | all 16 `map_sensor_type` presets and custom (`map_sensor_*`, `mapLow/HighValueVoltage`), error detection limits; msq2cefi carries the numeric fields (psi converted), not the `*_hwChannel` / `*_adcChannel` pin names (set the channel numbers 1-10 by hand) |
-| 7 | MAP sampling window per cylinder (map averaging), MapFast/MapSlow | `controllers/modules/map_averaging` (351) | Missing | cefi EMA of the 1 kHz reading |
+| 7 | MAP sampling window per cylinder (map averaging), MapFast/MapSlow | `controllers/modules/map_averaging` (351) | Done | `ce_mapavg` (sens_en, isMapAveragingEnabled): start angle and window by rpm from the tune's four `map_sampling*` tables, per-cylinder window at each cylinder's TDC, min buffer and EMA, published as MapFast (MapSlow is the sensor layer's). The engine queues each window from the trigger tooth (`CE_OUT_MAPW`) and the fast ADC is the end of each ADC1 DMA scan (about 13 kHz; rusEFI's is faster). Deviations: the window end is timed at the start tooth's speed (rusEFI schedules it when the window opens); the cylinder TDCs are the engine's own; stored tunes read the switch as off. ISR hooks in `hw.c` are the part not run by any test (no hardware in the loop) |
 | 8 | MAP 2 (second bank) | `init/sensor/init_map.cpp` (151) | Missing |  |
 | 9 | Baro: dedicated analog sensor | `init/sensor/init_baro.cpp` (27) | Partial | `baroSensor_*` dedicated analog barometer is read and logged as `sens_baro`; the engine's baro correction still comes from MAP at standstill (no override yet) |
 | 10 | Baro: LPS25 I2C pressure sensor | `hw_layer/sensors/lps25.cpp` (218)<br>`hw_layer/sensors/lps25.h` (91) | Missing |  |
@@ -455,13 +455,13 @@ One row per `engine_type_e` value (controllers/algo/engine_type_e.h, 106 values)
 | 26 | Aux linear 1-4, aux analog 1-8 | `init/sensor/init_aux.cpp` (62) | Partial | aux linear 1-4 and aux analog 1-8 configured (`auxLinear*`, `auxAnalogInputs`); only aux analog 1-2 are in the channel block |
 | 27 | Input / output shaft speed, turbo speed | `init/sensor/init_input_shaft_speed_sensor.cpp` (29)<br>`init/sensor/init_output_shaft_speed_sensor.cpp` (26)<br>`init/sensor/init_turbocharger_speed_sensor.cpp` (24)<br>`controllers/sensors/converters/input_shaft_speed_converter.h` (9)<br>`controllers/sensors/converters/output_shaft_speed_converter.h` (14)<br>`controllers/sensors/converters/turbocharger_speed_converter.h` (17) | Partial | library translated and tested (ce_sensp); no input pins on the boards, so not wired |
 | 28 | Range inputs 1-6 (gear selector) | `init/sensor/init_range.cpp` (45) | Missing | TCU |
-| 29 | Gear detection from rpm/speed ratio | `controllers/modules/gear_detector` (307) | Missing |  |
+| 29 | Gear detection from rpm/speed ratio | `controllers/modules/gear_detector` (307) | Done | `ce_gear` (sens_en, totalGearsCount > 0): ratio table in place, VSS or output shaft source, input shaft or rpm, slip, clutch (cefi's one clutch input as clutchDownPin; no clutch-up input); DetectedGear sensor, `detectedGear`, `gearboxRatio`, `transmissionSlip*` channels. The engine's rpm and, with the library's VSS off, its own speed reading stand in for the registry's Rpm and VehicleSpeed. rusEFI's criticalError on bad ratios is an error count (`sens_cfg_errors`), not a halt |
 | 30 | CAN-received sensors (CanSensor) | `controllers/sensors/can_sensor.h` (102)<br>`init/sensor/init_can_sensors.cpp` (37) | Missing |  |
 | 31 | Hella oil level sensor | `controllers/sensors/hella_oil_level.cpp` (119)<br>`controllers/sensors/hella_oil_level.h` (25) | Missing |  |
 | 32 | IMU: on-board accelerometer (LIS302DL / LIS2DH12), CAN IMUs (VAG, Bosch MM5.10, MB) | `hw_layer/sensors/accelerometer.cpp` (316)<br>`hw_layer/sensors/accelerometer.h` (10)<br>`controllers/can/can_rx.cpp` (316) | Missing |  |
 | 33 | GPS over UART (NMEA) | `hw_layer/sensors/gps_uart.cpp` (118)<br>`hw_layer/sensors/gps_uart.h` (22)<br>`controllers/algo/nmea.cpp` (313)<br>`controllers/algo/nmea.h` (58) | Missing |  |
 | 34 | Bosch yaw-rate sensor | `hw_layer/sensors/yaw_rate_sensor.cpp` (31)<br>`hw_layer/sensors/yaw_rate_sensor.h` (12) | Missing |  |
-| 35 | Saab CDM ion-sense module | `hw_layer/cdm_ion_sense.cpp` (83)<br>`hw_layer/cdm_ion_sense.h` (39) | Missing |  |
+| 35 | Saab CDM ion-sense module | `hw_layer/cdm_ion_sense.cpp` (83)<br>`hw_layer/cdm_ion_sense.h` (39) | Partial | `ce_ion` counts the pulses per engine cycle (rusEFI's CdmState, tested); no pin ISR: rusEFI marks cdmInputPin unused and to be removed in 2026, so it has no tune field or platform input here |
 | 36 | Switch inputs: clutch up/down, brake, A/C request, launch/antilag/torque buttons, debounce | `hw_layer/debounce.cpp` (156)<br>`hw_layer/debounce.h` (50)<br>`hw_layer/signaldebounce.h` (40) | Partial | cefi A/C, clutch, nitrous switches with polarity |
 | 37 | Sensor info printing / mocks (set_sensor_mock) | `controllers/sensors/sensor_info_printing.cpp` (105) | Missing |  |
 
@@ -756,7 +756,7 @@ rusEFI lines = unique files cited in the area (a file shared by several rows cou
 | Electronic throttle (ETB) | 10 | 0 | 1 | 9 | 0 | 3548 |
 | GDI | 4 | 0 | 0 | 0 | 4 | 1487 |
 | Launch, traction, limits and protections | 18 | 4 | 8 | 5 | 1 | 3652 |
-| Sensors (each type / driver) | 37 | 11 | 9 | 16 | 1 | 9357 |
+| Sensors (each type / driver) | 37 | 13 | 10 | 13 | 1 | 9357 |
 | Actuators and outputs | 18 | 5 | 9 | 4 | 0 | 9365 |
 | Knock | 6 | 0 | 2 | 4 | 0 | 4941 |
 | CAN (controllers/can) | 23 | 1 | 3 | 18 | 1 | 9012 |
@@ -768,7 +768,7 @@ rusEFI lines = unique files cited in the area (a file shared by several rows cou
 | MCU platforms (hw_layer/ports) | 9 | 1 | 3 | 3 | 2 | 40933 |
 | Boards (firmware/config/boards) | 58 | 0 | 2 | 34 | 22 | 58442 |
 | Anything else significant | 8 | 2 | 4 | 0 | 2 | 20993 |
-| **All areas** | 588 | 155 | 95 | 250 | 88 | 291584 (unique files overall) |
+| **All areas** | 588 | 157 | 96 | 247 | 88 | 291584 (unique files overall) |
 
 ## 2. Suggested porting order (with rough size)
 

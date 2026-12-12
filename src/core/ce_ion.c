@@ -30,9 +30,13 @@ p_s32 ce_ion_value(ce_ion *s, p_s32 revolution)
 
 void ce_ion_signal(ce_ion *s, p_s32 revolution)
 {
-    s->total_events++;               /* cefi: the ISR of rusEFI does this before onNewSignal */
+    /* cefi: the ISR of rusEFI does this before onNewSignal. The counters saturate: a signed
+       increment past 2^31 - 1 is undefined in C (rusEFI's int wraps on its target) */
+    if (s->total_events < 2147483647L)
+        s->total_events++;
     if (s->accumulating_at == revolution) {
-        s->accumulating_value++;
+        if (s->accumulating_value < 2147483647L)
+            s->accumulating_value++;
     } else {
         ce_ion_apply(s, revolution);
         /* start a new accumulation */

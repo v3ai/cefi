@@ -295,6 +295,8 @@ typedef struct ce_engine {
     p_u32 inj_seen;
     p_u32 knock_last[CE_NCYL_MAX];
     p_u32 knock_seen;
+    p_u32 map_last[CE_NCYL_MAX];   /* MAP averaging windows (ce_p2_sens.c): last start per cylinder */
+    p_u32 map_seen;
     p_u32 squirt_us;     /* last scheduled pulse incl. dead time (for display) */
 } ce_engine;
 
