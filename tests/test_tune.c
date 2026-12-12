@@ -91,11 +91,14 @@ static int same_cfg(const ce_cfg *a, const ce_cfg *b)
 }
 
 /* the reference whole pages */
-static unsigned char ref_pg[4][CE_PAGE2_SIZE];       /* by internal page index (2, the Lua page, is not here) */
+static unsigned char ref_buf[CE_PAGE_SIZE + CE_PAGE2_SIZE + 2048];
+static unsigned char *const ref_pg[4] = {      /* by internal page index (2, the Lua page, is not here) */
+    ref_buf, ref_buf + CE_PAGE_SIZE, ref_buf, ref_buf + CE_PAGE_SIZE + CE_PAGE2_SIZE
+};
 
 static void ref_pages(const ce_cfg *c)
 {
-    memset(ref_pg, 0, sizeof(ref_pg));
+    memset(ref_buf, 0, sizeof(ref_buf));
     ce_cfg_encode(c, ref_pg[0]);
     ce_cfg2_encode(c, ref_pg[1]);
     ce_cfg4_encode(c, ref_pg[CE_PG_SECOND]);
@@ -726,7 +729,7 @@ static void test_tune_load(void)
 
 /* ---------------------------------------------------------------- streaming flash save */
 
-#define SIM_SIZE 65536u    /* the settings-2 record is up to 30 KB with the trigio area (26150 bytes of fields) */
+#define SIM_SIZE 36864u    /* the settings-2 record is up to 30 KB with the trigio area (26150 bytes of fields) */
 static unsigned char sim[SIM_SIZE];
 static long sim_budget;            /* words that may still be programmed; <0: no limit */
 static int sim_erases;

@@ -337,7 +337,7 @@ static void test_producers(void)
 }
 
 /* ---- CSV, rusEFI test_tooth_logger.cpp */
-static char csv[40000];
+static char csv[24000];
 
 static void put_entry(ce_tl_buf *b, unsigned i, p_u32 ts, unsigned flags, unsigned coil,
                       unsigned inj, unsigned acr)
@@ -1061,7 +1061,7 @@ static void test_console(void)
 
 /* ---------------------------------------------------------------- SD logging options */
 
-#define NSEC 1000u
+#define NSEC 360u
 #define PART 8u
 static unsigned char disk[NSEC][512];
 
@@ -1216,7 +1216,6 @@ static void test_sdlog_trigger(void)
 
 static p_u32 count_records(ce_log *l, ce_engine *e, const ce_logopt *o, p_u32 polls)
 {
-    static unsigned char out[1000 * 512];
     p_u32 ms, size, hdr;
 
     mkfs();
@@ -1226,7 +1225,7 @@ static p_u32 count_records(ce_log *l, ce_engine *e, const ce_logopt *o, p_u32 po
     for (ms = 1; ms <= polls; ms++)
         ce_log_poll(l, e, ms, ms * 1000u);
     ce_log_stop(l, e);
-    size = file_read(disk[PART + 40u], out, sizeof(out));
+    size = p_load_u32le(disk[PART + 40u] + 28);      /* the file's size, from its directory entry */
     hdr = (p_u32)(24 + 89 * ce_och_nfields);
     return (size - hdr) / (p_u32)(ce_mlg_rec_len() + 5);
 }
