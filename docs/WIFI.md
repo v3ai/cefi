@@ -15,8 +15,9 @@ Clockless Registers Access, SPI Level Protocol Example 14.3.1 TX and 14.3.2 RX).
   optional CRC7 on commands and CRC16 on data; response and error-state handling.
 - HIF transport: wake, sleep, send (NMI_STATE_REG header, RCV_CTRL_2 request, DMA address
   register 0x150400, header + control + data blocks, RCV_CTRL_3 done) and receive
-  (RCV_CTRL_0/1, header and payload, RX done). The transcripts of the documentation's
-  examples are reproduced byte for byte (test `t_hif_send`).
+  (RCV_CTRL_0/1, header and payload, RX done). The tests follow the steps of the documentation's
+  examples 14.3.1/14.3.2, with the differences listed in item 8 below (test `t_hif_send`,
+  `t_hif_recv`; the expected strings are the driver's own output, checked by hand).
 - The socket service rusEFI's wifi_console has (AP, bind, listen, accept, recv queue, one send
   at a time) as a polled state machine, and TunerStudio over it (`ce_winc_ts_service`).
 - rusEFI's firmware-updater serial protocol (`ce_winc_upd`), with a flash callback interface.

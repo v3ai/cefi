@@ -1,8 +1,8 @@
 /* test_winc.c - the ATWINC1500 driver (ce_winc) against a simulated module, and the WiFi
  * firmware updater protocol (ce_winc_upd). rusEFI has no unit test for either (they need the
  * module and USB). The simulated module follows Microchip's public Software Design Guide (SPI
- * protocol chapter 14 and HIF chapter 13); the wire transcripts below are the ones of its
- * examples 14.3.1 TX and 14.3.2 RX where the driver does the same steps.
+ * protocol chapter 14 and HIF chapter 13); the wire transcripts below follow the steps of its
+ * examples 14.3.1 TX and 14.3.2 RX, with the differences listed in docs/WIFI.md item 8.
  *
  * The socket messages (group 0x7E, ops below) are the TEST's OWN encoding, not Microchip's:
  * the public pages do not give the real ones (docs/WIFI.md), so the simulator and the
@@ -694,6 +694,10 @@ static void t_hif_send(void)
     EQ(S.regs[1], 1);                                    /* the chip may sleep again */
     EQ(W.n_tx, 1);
     t_mix((const unsigned char *)S.log, strlen(S.log));
+    /* a control length beyond the buffer is refused */
+    r.ctrl_n = CE_WINC_CTRL_MAX + 1u;
+    EQ(ce_winc_hif_send(&W, &r), CE_WINC_ERR_SIZE);
+    r.ctrl_n = 4;
     /* a data buffer that starts beyond the control buffer: header length 8 + 12 + 3 = 23 */
     setup(0, 0, 1024);
     r.data = (const unsigned char *)"xyz";
@@ -860,7 +864,7 @@ static void pr_parse(void *ctx, const ce_winc_msg *m, ce_winc_ev *ev)
         ev->remaining = (unsigned)(m->payload[3] | (m->payload[4] << 8));
         ev->data = m->payload + 5;
         break;
-    case 0x86: ev->kind = CE_WINC_EV_SEND; break;
+    case 0x86: ev->kind = CE_WINC_EV_SEND; ev->sock = sbyte(m->payload[0]); break;
     default: break;
     }
 }
@@ -982,6 +986,8 @@ static void och(void *ctx, unsigned char *buf, size_t off, size_t n)
         buf[i] = (unsigned char)(off + i);
 }
 
+static void recv_event(int sock, const unsigned char *p, size_t n, unsigned remaining);
+
 static void t_service(void)
 {
     static ce_ts ts;
@@ -1079,6 +1085,71 @@ static void t_service(void)
     client_connect(4);
     run(5);
     EQ(ce_winc_connected(&W), 1);
+
+    /* client 4 sends half a frame, then client 5 replaces it (a reconnect without FIN):
+       the half frame is gone, client 5's 'Q' gets the signature */
+    ce_winc_ts_service(&W, &ts, now);
+    recv_event(4, fr, 3, 0);
+    ce_winc_ts_service(&W, &ts, now);
+    EQ(ts.rxn, 3);
+    client_connect(5);
+    run(5);
+    EQ(W.csock, 5);
+    ce_winc_ts_service(&W, &ts, now);
+    EQ(ts.rxn, 0);
+    S.client_n = 0;
+    recv_event(5, fr, fn, 0);
+    for (i = 0; i < 20; i++) {
+        run(1);
+        ce_winc_ts_service(&W, &ts, now);
+    }
+    EQ(S.client_n, 2 + 10 + 4);
+    EQ(ce_rd16be(S.client_got), 10);
+    EQ(S.client_got[2], 0);
+    CHECK(memcmp(S.client_got + 3, "cefi test", 9) == 0);
+    EQ(p_load_u32be(S.client_got + 12), ce_crc32(0, S.client_got + 2, 10));
+
+    /* a response half sent to client 5 is not continued to client 6 */
+    W.cfg.send_max = 8;
+    for (fn = 0; fn < 100; fn++)
+        ts.tx[fn] = (unsigned char)fn;
+    ts.txn = 100;
+    ce_winc_ts_service(&W, &ts, now);
+    EQ(W.sending, 1);
+    client_connect(6);
+    run(5);
+    EQ(W.csock, 6);
+    S.client_n = 0;
+    S.n_sends = 0;
+    for (i = 0; i < 60; i++) {
+        run(1);
+        ce_winc_ts_service(&W, &ts, now);
+    }
+    EQ(S.client_n, 0);
+    EQ(S.n_sends, 0);
+    EQ(ts.txn, 0);
+    EQ(W.ts_off, 0);
+
+    /* a late send-done of the old socket does not release client 7's outstanding send */
+    S.mute |= 4;
+    client_connect(7);
+    run(5);
+    EQ(W.csock, 7);
+    EQ(ce_winc_write(&W, (const unsigned char *)"x", 1), 1);
+    EQ(W.sending, 1);
+    fr[0] = 6; fr[1] = 0; fr[2] = 0;
+    to_host(0x7E, 0x86, fr, 3);
+    present();
+    run(3);
+    EQ(W.sending, 1);
+    EQ(ce_winc_write(&W, (const unsigned char *)"y", 1), 0);
+    fr[0] = 7;
+    to_host(0x7E, 0x86, fr, 3);
+    present();
+    run(3);
+    EQ(W.sending, 0);
+    EQ(W.n_err, 0);
+    S.mute &= ~4;
 }
 
 static void t_service_fail(void)

@@ -403,7 +403,7 @@ static int hif_send_awake(ce_winc *w, const ce_winc_req *r)
     unsigned i;
     int e;
 
-    if (total > 0xFFFFu || r->data_n > 0xFFFFu || r->ctrl_n > 0xFFFFu || doff > 0xFFFFu)
+    if (total > 0xFFFFu || r->data_n > 0xFFFFu || r->ctrl_n > CE_WINC_CTRL_MAX || doff > 0xFFFFu)
         return CE_WINC_ERR_SIZE;
     /* Frame Transmit step 2: the 4-byte header into NMI_STATE_REG (the example writes length
        0x0C, opcode 0x30, group 0x01 as the word 0x000C3001), then the interrupt request */
@@ -631,6 +631,7 @@ static void connected(ce_winc *w, int sock)
     w->csock = sock;
     w->rx_n = 0;
     w->sending = 0;
+    w->conn_gen++;                    /* the TS service drops its half-done frames */
 }
 
 static void event(ce_winc *w, const ce_winc_ev *ev)
@@ -668,9 +669,10 @@ static void event(ce_winc *w, const ce_winc_ev *ev)
         if (ev->sock < 0 || ev->sock == w->csock)
             break;                                 /* nothing accepted: keep waiting */
         if (w->state == CE_WINC_ST_UP)             /* a new client: rusEFI re-arms the channel too */
-            (void)request(w, CE_WINC_RQ_CLOSE, w->csock, 0, NULL, 0);
+            e = request(w, CE_WINC_RQ_CLOSE, w->csock, 0, NULL, 0);
         connected(w, ev->sock);
-        e = request(w, CE_WINC_RQ_RECV, w->csock, 1u, NULL, 0);   /* rusEFI: recv(.., 1, 0) */
+        if (e == CE_WINC_OK)
+            e = request(w, CE_WINC_RQ_RECV, w->csock, 1u, NULL, 0);   /* rusEFI: recv(.., 1, 0) */
         w->state = CE_WINC_ST_UP;
         break;
     case CE_WINC_EV_RECV:
@@ -685,15 +687,19 @@ static void event(ce_winc *w, const ce_winc_ev *ev)
         } else {
             /* closed: rusEFI closes the socket and drops the queue; the listener stays open
                and the next accept event serves the next client */
-            (void)request(w, CE_WINC_RQ_CLOSE, w->csock, 0, NULL, 0);
+            e = request(w, CE_WINC_RQ_CLOSE, w->csock, 0, NULL, 0);   /* a failure fails the link */
             w->csock = -1;
             w->rx_n = 0;
             w->sending = 0;
+            w->conn_gen++;
             w->state = CE_WINC_ST_ACCEPT;
-            e = request(w, CE_WINC_RQ_ACCEPT, w->lsock, 0, NULL, 0);
+            if (e == CE_WINC_OK)
+                e = request(w, CE_WINC_RQ_ACCEPT, w->lsock, 0, NULL, 0);
         }
         break;
     case CE_WINC_EV_SEND:
+        if (w->state != CE_WINC_ST_UP || ev->sock != w->csock)
+            break;                                 /* a late send-done of an old client */
         w->sending = 0;
         break;
     default:
@@ -844,7 +850,14 @@ void ce_winc_ts_service(ce_winc *w, ce_ts *ts, p_u32 ms)
         ts->rxn = 0;                              /* nothing half-received survives a disconnect */
         ts->txn = 0;
         w->ts_off = 0;
+        w->ts_gen = w->conn_gen;
         return;
+    }
+    if (w->ts_gen != w->conn_gen) {               /* another client: its frames start fresh */
+        ts->rxn = 0;
+        ts->txn = 0;
+        w->ts_off = 0;
+        w->ts_gen = w->conn_gen;
     }
     ts_flush(w, ts);
     if (ts->txn)

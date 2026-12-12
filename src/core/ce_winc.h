@@ -160,7 +160,9 @@ typedef struct ce_winc_profile {
     void *ctx;
     int (*build)(void *ctx, int kind, const ce_winc_cfg *cfg, int sock, unsigned arg,
                  ce_winc_req *r);
-    /* decode a received message; EV_NONE if it is not one the service uses */
+    /* decode a received message; EV_NONE if it is not one the service uses. RECV, SEND and
+       ACCEPT events must carry the socket in ev->sock (a send-done of another socket than the
+       current client's is ignored) */
     void (*parse)(void *ctx, const ce_winc_msg *m, ce_winc_ev *ev);
     /* optional, after the firmware had its boot time: 0 = firmware version is acceptable */
     int (*check)(void *ctx, struct ce_winc *w);
@@ -188,6 +190,7 @@ typedef struct ce_winc {
     int sending;                    /* a send is outstanding */
     p_u32 t_ev;                     /* when the event we wait for (bind, listen, send) was asked */
     size_t ts_off;                  /* bytes of ts->tx already sent */
+    unsigned conn_gen, ts_gen;      /* connection counter; the one the TS service last saw */
     int crc_probe;                  /* 0 not probed, 1 answers without CRC, 2 with CRC, -1 neither */
     unsigned char rxq[CE_WINC_RXQ];
     size_t rx_n;
