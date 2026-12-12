@@ -8,15 +8,14 @@ and no `-Wconversion`, because it is not cefi's code. The sources are those of r
 `lua.mk`, less what a controller has no use for: `lbaselib` (rusEFI does not open the base
 library either), `lcorolib`, `lstrlib`, `ltablib`, `lutf8lib`, `ldblib`, `liolib`,
 `loslib`, `loadlib`, `linit`. Only the math library is opened, as in rusEFI. Changes to
-the interpreter sources (each marked `CEFI` in the file): `luaconf.h` formats numbers and
+the interpreter sources (each marked `CEFI` in the file): `luaconf.h` sets `LUAI_MAXCCALLS` to 32 (see Stack) and formats numbers and
 pointers with `ce_lua_fmt.c` (bounded: the C89 `sprintf` ignores the size, and a float of
 1e36 and more overflowed Lua's buffer; also no newlib float printf and so no `malloc` on the
 firmware), `lobject.c` has a 64-byte number buffer (a float of 3e38 prints 48 characters),
 Lua's output hooks go to the runtime, the string-hash seed is a constant (`luai_makeseed`),
 `lauxlib.c` leaves out the file and process functions and `luaL_newstate` (`CEFI_NO_OS`),
 `lmathlib.c` seeds with a constant, and `ldo.c` calls `ce_lua_abort` instead of `abort`.
-`./build.sh fw` with `LUA_FW=1` checks that the ELF links no `malloc`, `_sbrk`, `_write` or
-stdio. The maths library uses the C library's double functions (`LUA_USE_C89` has no float
+`./build.sh fw` checks that the ELF links no `malloc`, `_sbrk`, `_write` or stdio. The maths library uses the C library's double functions (`LUA_USE_C89` has no float
 variants): a result can differ from rusEFI's float functions in the last bit, and `pow`,
 `sin` and the others are software double on the Cortex-M4, slower than rusEFI's `powf`.
 The rest of the interpreter is unmodified.
@@ -24,14 +23,25 @@ The rest of the interpreter is unmodified.
 `ce_lua*.c`, `ce_lua*.h`: cefi's runtime and the binding surface, translated from
 rusEFI's `firmware/controllers/lua/`. Start with `ce_lua.h` (the library, no engine
 knowledge) and `ce_lua_eng.h` (the connection to `ce_engine`). Tests: `tests/test_lua.c`.
-Build: `./build.sh test` includes it (`LUA=0` leaves it out); the firmware takes it with
-`LUA_FW=1` (see `build.sh`).
+Build: `./build.sh test` includes it (`LUA=0` leaves it out of the host and Cortex-M4 tests); every
+firmware has it. The runtime reads the tune in place (`ce_cfg`: `scriptSetting`, `scriptCurve1..6`,
+`scriptTable1..4`, their names, `vinNumber`, `engineShutDownPeriod`, the CAN workaround bit; the fields
+are `src/core/ce_p2_lua.h`), and only keeps its own options (`ce_lua_opt`: the script, the time limits).
+`getCalibration` / `setCalibration` go through `ce_tune_find` / `ce_tune_get` / `ce_tune_set`.
 
-Stack: Lua runs on the firmware's main stack. Its parser recurses up to LUAI_MAXCCALLS (200)
-levels; a script nested that deep needs tens of KB (about 50-64 KB measured on x86-64, 30-40 KB
-estimated on the M4). `./build.sh` links the Lua firmware with `ce_stack_min = 48 KB`, which
-the linker script asserts (the plain firmware keeps 4 KB). Main RAM is about 53.4 KB of .bss
-plus the stack; the 48 KB Lua heap is in CCM.
+Memory: the heap is what the linker script leaves (`stm32f405vg.ld`): region 0 the SRAM above the data,
+region 1 the CCM above `.ccm`, first fit in region 0, as rusEFI's `lua_heap.cpp` takes the CCM leftover and
+the main heap. The link asserts that both together are at least 55296 bytes (the need of an 8270-byte
+dense script, measured) with the stack reserve and the margin kept. The runtime state is in the CCM. The
+script is tuner page 3 (wire id 0x0400), read from its flash record in place (`ce_lua_start_reader`, zero
+copy) or, with an unburned edit, from the big buffer; a burn of a new script restarts the VM at rpm 0.
+
+Stack: Lua runs on the firmware's main stack. Its parser recurses up to `LUAI_MAXCCALLS` levels, which is
+32 here (rusEFI's own Lua thread has 4096 bytes of stack, about 13 levels); a script nested deeper (about
+20 functions, ifs or tables inside each other) fails to load with an error. The measured worst C stack at
+32 is 8380 bytes; the firmware reserves 12288 (`ce_stack_min`) and an MPU no-access region at the bottom
+of the margin turns an overrun into a fault. The armtest probe (`tests/test_lua.c`, `test_stack`) paints
+the stack and runs a dense script at the nesting limit.
 
 Time: the poll runs last in the 1 ms tick, for `poll_limit_us` (400 us default) at most, so
 a script leaves 60% of the CPU to the engine loop and cannot delay the targets or make ms

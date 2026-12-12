@@ -12,6 +12,7 @@
 
 #ifndef CE_LUA
 
+
 void test_lua(void)
 {
 }
@@ -2021,6 +2022,228 @@ static void test_can_starve(void)
             }
 }
 
+/* ---- the memory plan (docs/TUNE_LAYOUT.md): the F405's two-region heap and its stack ----
+   A dense rusEFI-style script of 8000 bytes or more must start in the heap the firmware is
+   guaranteed (CE_LUA_HEAP_MIN = 55296 bytes, SRAM region first, CCM region second); on the
+   Cortex-M4 (where the object sizes are the firmware's) the check is made, and the stack the
+   start and the nesting limit use is painted and measured: at most 10240 bytes (the reserve is
+   12288: the worst measured at LUAI_MAXCCALLS 32 is 8380, the main loop and the interrupts the
+   rest). On the host the objects are larger (64-bit pointers), so only "no crash, a clean error"
+   is checked. The probe script follows tools in the RAM plan (judge/ls/stack.c). */
+#define PROBE_HEAP_MIN 55296u
+#define PROBE_R0 49152u
+static union { double d; unsigned char b[PROBE_HEAP_MIN]; } probe_mem;
+static char probe_buf[12 * 1024];
+
+static const char *probe_dense(size_t target)
+{
+    size_t n = 0;
+    int i = 0;
+
+    n += (size_t)sprintf(probe_buf + n, "local t = Timer.new()\nlocal data = {0,0,0,0,0,0,0,0}\nsetTickRate(100)\n");
+    while (n < target - 260u) {
+        n += (size_t)sprintf(probe_buf + n,
+            "local tab%d = {10, 20, 30, 40, 50, 60, 70, 80}\n"
+            "function handler%d(bus, id, dlc, d)\n"
+            "  local v = getBitRange(d, 8, 16) * 0.1 + tab%d[1]\n"
+            "  if v > 100 then data[1] = v else data[2] = v - 1 end\n"
+            "  return v\nend\n", i, i, i);
+        i++;
+    }
+    n += (size_t)sprintf(probe_buf + n, "function onTick()\n  local x = getSensor('CLT') or 0\n  data[3] = x\nend\n");
+    return probe_buf;
+}
+
+static const char *probe_nested_fn(int d)
+{
+    int i;
+    size_t n = 0;
+
+    n += (size_t)sprintf(probe_buf + n, "local x = 1\n");
+    for (i = 0; i < d; i++)
+        n += (size_t)sprintf(probe_buf + n, "local function f%d() ", i);
+    n += (size_t)sprintf(probe_buf + n, "x = 2 ");
+    for (i = 0; i < d; i++)
+        n += (size_t)sprintf(probe_buf + n, "end ");
+    n += (size_t)sprintf(probe_buf + n, "\nfunction onTick() end\n");
+    return probe_buf;
+}
+
+#define PROBE_PAINT 0xA5A5A5A5UL
+#define PROBE_SPAN (24u * 1024u)
+
+static unsigned long probe_sp(void)
+{
+    volatile unsigned long x = 0;
+
+    return (unsigned long)&x;
+}
+
+/* the lowest word below `top` that is no longer the paint: the bytes of stack used */
+static unsigned long probe_used(unsigned long top)
+{
+    volatile unsigned long *p = (volatile unsigned long *)((top - 600u - PROBE_SPAN) & ~3ul);
+    unsigned i;
+
+    for (i = 0; i < PROBE_SPAN / 4u; i++)
+        if (p[i] != PROBE_PAINT)
+            break;
+    return top - (unsigned long)&p[i];
+}
+
+/* start `script` on the two-region heap; the stack used (0 on the host); *ok is the start's result */
+static unsigned long probe_run(const char *script, int *ok)
+{
+    static ce_lua r;
+    ce_lua_region reg[2];
+    ce_lua_host h;
+    unsigned long top = probe_sp();
+    unsigned long used = 0;
+
+    memset(&h, 0, sizeof h);
+    h.ctx = &M;
+    h.now_us = k_now;
+    h.print = k_print;
+    h.warning = k_warn;
+    reg[0].p = probe_mem.b;
+    reg[0].n = PROBE_R0;
+    reg[1].p = probe_mem.b + PROBE_R0;
+    reg[1].n = sizeof probe_mem.b - PROBE_R0;
+    ce_cfg_defaults(&TCFG);
+    ce_lua_init(&r, reg, 2, &h, &TCFG);
+#if defined(__arm__)
+    {
+        volatile unsigned long *p = (volatile unsigned long *)((top - 600u - PROBE_SPAN) & ~3ul);
+        unsigned i;
+
+        for (i = 0; i < PROBE_SPAN / 4u; i++)
+            p[i] = PROBE_PAINT;
+    }
+#endif
+    *ok = ce_lua_start(&r, script);
+    ce_lua_poll(&r, 0);
+    ce_lua_poll(&r, 20000);
+#if defined(__arm__)
+    used = probe_used(top);
+#else
+    (void)probe_used;
+    (void)top;
+#endif
+    ce_lua_stop(&r);
+    return used;
+}
+
+static void test_memory_plan(void)
+{
+    int ok = 0, d;
+    unsigned long used;
+    size_t len;
+
+    setup();
+    /* the reference dense script: 8000 bytes and over, up to the page's 8191 */
+    len = strlen(probe_dense(8100u));
+    CHECK(len >= 8000u && len <= 8191u);
+    used = probe_run(probe_buf, &ok);
+#if defined(__arm__)
+    CHECK(sizeof(void *) == 4u);
+    CHECK(ok);                                 /* starts in CE_LUA_HEAP_MIN, SRAM region then CCM region */
+    CHECK(used <= 10240u);
+#else
+    (void)used;
+    (void)ok;
+#endif
+    /* the nesting limit: a script nested a few levels loads; one nested far past LUAI_MAXCCALLS (32)
+       gives a clean error, on the same stack */
+    used = probe_run(probe_nested_fn(8), &ok);
+    CHECK(ok);
+#if defined(__arm__)
+    CHECK(used <= 10240u);
+#endif
+    for (d = 48; d <= 120; d += 72) {
+        used = probe_run(probe_nested_fn(d), &ok);
+        CHECK(!ok);                            /* "too many C levels", not a crash */
+#if defined(__arm__)
+        CHECK(used <= 10240u);
+#endif
+    }
+    /* first fit goes to region 0, and a block too big for either region is refused, not split */
+    {
+        ce_lua_heap hp;
+        ce_lua_region reg[2];
+        void *a, *b;
+
+        reg[0].p = probe_mem.b;
+        reg[0].n = 4096u;
+        reg[1].p = probe_mem.b + 4096u;
+        reg[1].n = 2048u;
+        ce_lua_heap_init_regions(&hp, reg, 2);
+        EQ((long)ce_lua_heap_size(&hp), 6144L);
+        a = ce_lua_heap_alloc(&hp, NULL, 0, 3000u);
+        b = ce_lua_heap_alloc(&hp, NULL, 0, 1500u);      /* does not fit what is left of region 0 */
+        CHECK(a != NULL && b != NULL);
+        CHECK((unsigned char *)a >= probe_mem.b && (unsigned char *)a < probe_mem.b + 4096u);
+        CHECK((unsigned char *)b >= probe_mem.b + 4096u && (unsigned char *)b < probe_mem.b + 6144u);
+        CHECK(ce_lua_heap_alloc(&hp, NULL, 0, 4500u) == NULL);   /* larger than either region */
+        EQ((long)hp.denied, 1L);
+        (void)ce_lua_heap_alloc(&hp, a, 3000u, 0u);
+        (void)ce_lua_heap_alloc(&hp, b, 1500u, 0u);
+        EQ((long)ce_lua_heap_used(&hp), 0L);
+        /* after both are freed a block of nearly a whole region fits again */
+        a = ce_lua_heap_alloc(&hp, NULL, 0, 4000u);
+        CHECK(a != NULL && (unsigned char *)a < probe_mem.b + 4096u);
+        (void)ce_lua_heap_alloc(&hp, a, 4000u, 0u);
+    }
+}
+
+/* the script from a reader (the flash record, zero copy): rewound at each start, the same chunk */
+static const char *rd_text;
+static int rd_pos, rd_rewinds;
+
+static const char *rd_piece(void *ud, size_t *n)
+{
+    size_t len = strlen(rd_text);
+
+    (void)ud;
+    if (n == NULL) {                           /* rewind */
+        rd_pos = 0;
+        rd_rewinds++;
+        return NULL;
+    }
+    if ((size_t)rd_pos >= len) {
+        *n = 0;
+        return NULL;
+    }
+    *n = len - (size_t)rd_pos > 7u ? 7u : len - (size_t)rd_pos;      /* pieces of 7 bytes */
+    rd_pos += (int)*n;
+    return rd_text + rd_pos - (int)*n;
+}
+
+static void test_reader(void)
+{
+    float v = 0.0f;
+
+    setup();
+    rd_text = "function onTick() end\nfunction testFunc() return 41 + 1 end\n";
+    rd_rewinds = 0;
+    CHECK(ce_lua_start_reader(&RT, rd_piece, NULL) == 1);
+    EQ(rd_rewinds, 1);
+    CHECK(ce_lua_start_reader(&RT, rd_piece, NULL) == 1);        /* a second start reads it again */
+    EQ(rd_rewinds, 2);
+    ce_lua_stop(&RT);
+    /* a syntax error in a later piece is a failed start */
+    rd_text = "function onTick() end\nfunction ( bad\n";
+    CHECK(ce_lua_start_reader(&RT, rd_piece, NULL) == 0);
+    CHECK(RT.failed);
+    /* ce_lua_poll starts the script of the options when none is running */
+    setup();
+    rd_text = "n = 0 function onTick() n = n + 1 end\n";
+    RT.opt.reader = rd_piece;
+    ce_lua_poll(&RT, 1000);
+    EQ(RT.started, 1);
+    (void)v;
+}
+
+
 void test_lua(void)
 {
     test_basic();
@@ -2047,6 +2270,8 @@ void test_lua(void)
     test_rf_classes();
     test_rf_basic();
     test_rf_msb();
+    test_memory_plan();
+    test_reader();
 }
 
 #endif

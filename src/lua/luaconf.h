@@ -546,6 +546,12 @@ void ce_lua_err(const char *fmt, const char *p);
 ** =====================================================================
 */
 
+/* CEFI: the parser and the C calls recurse on the main stack; 32 levels is 8380 bytes of C stack
+   measured on the Cortex-M4 (docs/TUNE_LAYOUT.md, the stack reserve). A script nested deeper than
+   about 20 functions, ifs or tables inside each other fails to load with an error; rusEFI's own
+   Lua thread has 4096 bytes of stack, about 13 levels. */
+#define LUAI_MAXCCALLS		32
+
 /*
 @@ LUAI_MAXSTACK limits the size of the Lua stack.
 ** CHANGE it if you need a different limit. This limit is arbitrary;

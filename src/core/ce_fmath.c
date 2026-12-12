@@ -179,3 +179,19 @@ float ce_fpow(float x, float y)
         return 0.0f;
     return ce_fexp(y * ce_flog(x));
 }
+
+float ce_tanf_taylor(float x)
+{
+    /* This exists because the "normal" tanf pulls in about 6 kB of code and tables. Only specified
+       from [0, pi/2 - 0.01). */
+    float x2 = x * x;
+    float x3 = x2 * x;
+    float x4 = x3 * x;
+    float x5 = x4 * x;
+    float x6 = x5 * x;
+    float x8 = x6 * x2;
+    float sin_val = x - (x3 / 6.0f) + (x5 / 120.0f);                                      /* 3 terms */
+    float cos_val = 1.0f - (x2 / 2.0f) + (x4 / 24.0f) - (x6 / 720.0f) + (x8 / 40320.0f);   /* 5 terms */
+
+    return sin_val / cos_val;
+}

@@ -20,7 +20,11 @@
 #include "t.h"
 #include "ce_cfg.h"
 #include "ce_engine.h"
+#include "ce_fmath.h"
 #include "ce_p2_sens.h"
+#ifdef CE_LUA
+#include "ce_lua.h"
+#endif
 
 #ifndef FUZZ_TUNES
 #define FUZZ_TUNES 2000
@@ -34,6 +38,54 @@ static ce_cfg fz_cfg;
 static ce_engine fz_eng;
 static ce_sensrt fz_sr;
 static unsigned char fz_och[CE_OCH_SIZE];
+
+#ifdef CE_LUA
+/* the Lua library reads the tune in place (scriptSetting, the six curves, the four tables, the
+   names, the VIN, the shutdown period, the CAN workaround bit): a script that reads every kind of
+   object on a tune with unsorted bins, NaN-free but arbitrary floats and arbitrary name bytes,
+   then a start with a CAN frame, a poll and the stop window. */
+static union { double align; unsigned char b[48 * 1024]; } fz_heap;
+static ce_lua fz_lua;
+
+static p_u32 fz_lua_run(const ce_cfg *c)
+{
+    ce_lua_region r;
+    ce_lua_host h;
+    ce_lua_frame f;
+    float v = 0.0f;
+    p_u32 acc = 0;
+    int i;
+
+    r.p = fz_heap.b;
+    r.n = sizeof fz_heap.b;
+    memset(&h, 0, sizeof h);
+    ce_lua_init(&fz_lua, &r, 1, &h, c);
+    acc += (p_u32)ce_lua_run_number(&fz_lua,
+        "function testFunc() local s = 0 "
+        "for i = 1, 6 do s = s + curve(i, 17 * i) + curve(i, -1e9) + curve(i, 1e9) + curve(i, 0 / 0) end "
+        "for i = 1, 4 do s = s + table3d(i, 3000, 70) + table3d(i, -1e9, 1e9) + table3d(i, 1e9, -1e9) end "
+        "for i = 0, 17 do local v = vin(i) if v then s = s + v end end "
+        "return s + findSetting('x', 1) + findCurveIndex('y') + findTableIndex('z') end", &v);
+    if (v < 1e30f && v > -1e30f)
+        acc += (p_u32)ce_f2i(v);
+    f.id = 0x123u;
+    f.ext = 0;
+    f.len = 1;
+    memset(f.d, 0, sizeof f.d);
+    if (ce_lua_start(&fz_lua, "setTickRate(300) canRxAdd(0x123, function(bus, id, dlc, data) end) function onTick() end")) {
+        for (i = 0; i < 3; i++) {
+            ce_lua_can_rx(&fz_lua, 0, &f);
+            ce_lua_poll(&fz_lua, (p_u32)i * 10000u);
+        }
+        acc += 1u;
+    }
+    fz_lua.stop_requested = 1;
+    fz_lua.stop_t_us = 0;
+    acc += (p_u32)ce_lua_stop_window(&fz_lua);
+    ce_lua_stop(&fz_lua);
+    return acc;
+}
+#endif
 
 /* one simulated engine speed per tune: stopped, cranking, idle, running, high */
 static const p_u32 fz_rev[] = { 0u, 400000u, 120000u, 40000u, 15000u, 6000u, 4000u };
@@ -118,6 +170,15 @@ void test_tune_fuzz(void)
         }
         if (rev == 0u || t % 11 == 0)
             (void)ce_engine_stall(&fz_eng, (p_u32)FUZZ_MS * 1000u + 2000000u);
+#ifdef CE_LUA
+        {
+            p_u32 lr = fz_lua_run(&fz_cfg);
+
+            if (t < FUZZ_DIGEST_TUNES)
+                t_mix_u32(lr);
+            sum += lr;
+        }
+#endif
         ce_engine_och(&fz_eng, fz_och);
         if (t < FUZZ_DIGEST_TUNES)
             t_mix(fz_och, CE_OCH_SIZE);  /* the output block of the first tunes is in the digest */

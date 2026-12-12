@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include "lua.h"
 #include "lauxlib.h"
+#include "ce_biquad.h"
 #include "ce_lua.h"
 #include "ce_lua_int.h"
 #include "ce_fmath.h"
@@ -170,34 +171,17 @@ static int sensor_gc(lua_State *L)
     return 0;
 }
 
-/* ---- Biquad (biquad.cpp, lua_biquad.h) ---- */
+/* ---- Biquad (biquad.cpp, lua_biquad.h): the core's filter, plus the first-sample flag ---- */
 typedef struct bq_obj {
-    float a0, a1, a2, b1, b2, z1, z2;
+    ce_biquad q;
     int first;
 } bq_obj;
-
-/* tanf_taylor(): "only specified from [0, pi/2 - 0.01)" */
-static float tan_taylor(float x)
-{
-    float x2 = x * x;
-    float x3 = x2 * x;
-    float x4 = x3 * x;
-    float x5 = x4 * x;
-    float x6 = x5 * x;
-    float x8 = x6 * x2;
-    float s = x - (x3 / 6.0f) + (x5 / 120.0f);
-    float c = 1.0f - (x2 / 2.0f) + (x4 / 24.0f) - (x6 / 720.0f) + (x8 / 40320.0f);
-
-    return s / c;
-}
 
 static int bq_new(lua_State *L)
 {
     bq_obj *q = (bq_obj *)lua_newuserdatauv(L, sizeof *q, 0);
 
-    q->a0 = 1.0f;                       /* "Default to passthru" */
-    q->a1 = q->a2 = q->b1 = q->b2 = 0.0f;
-    q->z1 = q->z2 = 0.0f;
+    ce_biquad_init(&q->q);              /* "Default to passthru" */
     q->first = 1;
     luaL_setmetatable(L, "Biquad");
     return 1;
@@ -207,21 +191,19 @@ static int bq_filter(lua_State *L)
 {
     bq_obj *q = (bq_obj *)luaL_checkudata(L, 1, "Biquad");
     float in = luaL_checknumber(L, 2);
-    float r;
 
     if (q->first) {                     /* cookSteadyState(input) */
-        float den = 1.0f + q->b1 + q->b2;
-        float y = (den > 0.0f || den < 0.0f) ? in * (q->a0 + q->a1 + q->a2) / den : in;
-        float sz2 = in * q->a2 - y * q->b2;
+        float den = 1.0f + q->q.b1 + q->q.b2;
 
-        q->z2 = sz2;
-        q->z1 = sz2 + in * q->a1 - y * q->b1;
+        if (den > 0.0f || den < 0.0f)
+            ce_biquad_cook_steady_state(&q->q, in);
+        else {                          /* rusEFI divides by zero here: the cefi library keeps the input */
+            q->q.z2 = in * q->q.a2 - in * q->q.b2;
+            q->q.z1 = q->q.z2 + in * q->q.a1 - in * q->q.b1;
+        }
         q->first = 0;
     }
-    r = in * q->a0 + q->z1;
-    q->z1 = in * q->a1 + q->z2 - q->b1 * r;
-    q->z2 = in * q->a2 - q->b2 * r;
-    lua_pushnumber(L, r);
+    lua_pushnumber(L, ce_biquad_filter(&q->q, in));
     return 1;
 }
 
@@ -230,19 +212,10 @@ static int bq_lowpass(lua_State *L)
     bq_obj *q = (bq_obj *)luaL_checkudata(L, 1, "Biquad");
     float fs = luaL_checknumber(L, 2);
     float fc = luaL_checknumber(L, 3);
-    float Q = 0.54f;                    /* "the maximum quality factor without overshoot" */
-    float K, norm;
 
-    if (!(fs >= 2.5f * fc && fs <= 1000.0f * fc))
+    /* Q 0.54, "the maximum quality factor without overshoot" */
+    if (ce_biquad_lowpass(&q->q, fs, fc) != 0)
         return luaL_error(L, "Invalid biquad parameters");
-    K = tan_taylor(3.14159265358979323846f * fc / fs);
-    norm = 1.0f / (1.0f + K / Q + K * K);
-    q->b1 = 2.0f * (K * K - 1.0f) * norm;
-    q->b2 = (1.0f - K / Q + K * K) * norm;
-    /* "Normalize DC gain using the feedback coefficients we actually stored" */
-    q->a0 = (1.0f + q->b1 + q->b2) / 4.0f;
-    q->a1 = 2.0f * q->a0;
-    q->a2 = q->a0;
     q->first = 1;
     return 0;
 }

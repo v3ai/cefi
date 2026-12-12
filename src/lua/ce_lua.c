@@ -35,6 +35,7 @@
 #include "lauxlib.h"
 #include "lualib.h"
 #include "ce_cfg.h"
+#include "ce_tinymt.h"
 #include "ce_lua.h"
 #include "ce_lua_int.h"
 
@@ -275,52 +276,15 @@ float strtof_rusefi(const char *str, char **end)
 
 /* ---- random(): tinymt32 as rusEFI uses it ----
    rusEFI never sets the generator's mat1, mat2 and tmat (a static, so zero); the same
-   here, so random() gives rusEFI's numbers. */
-static void rng_next(p_u32 *s)
-{
-    p_u32 x, y;
-
-    y = s[3];
-    x = (s[0] & 0x7fffffffUL) ^ s[1] ^ s[2];
-    x ^= (x << 1) & 0xFFFFFFFFUL;
-    y ^= (y >> 1) ^ x;
-    s[0] = s[1];
-    s[1] = s[2];
-    s[2] = (x ^ (y << 10)) & 0xFFFFFFFFUL;
-    s[3] = y;
-}
-
+   here (ce_tinymt_init_rusefi), so random() gives rusEFI's numbers. */
 void ce_lua_rng_seed(ce_lua *rt, p_u32 seed)
 {
-    p_u32 *s = rt->rng;
-    p_u32 i;
-
-    s[0] = seed;
-    s[1] = s[2] = s[3] = 0;
-    for (i = 1; i < 8; i++) {
-        p_u32 p = s[(i - 1) & 3u];
-
-        s[i & 3u] ^= (i + 1812433253UL * (p ^ (p >> 30))) & 0xFFFFFFFFUL;
-    }
-    if ((s[0] & 0x7fffffffUL) == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0) {
-        s[0] = 'T';
-        s[1] = 'I';
-        s[2] = 'N';
-        s[3] = 'Y';
-    }
-    for (i = 0; i < 8; i++)
-        rng_next(s);
+    ce_tinymt_init_rusefi(&rt->rng, seed);
 }
 
 float ce_lua_random(ce_lua *rt)
 {
-    p_u32 t0, t1;
-
-    rng_next(rt->rng);
-    t0 = rt->rng[3];
-    t1 = (rt->rng[0] + (rt->rng[2] >> 8)) & 0xFFFFFFFFUL;
-    t0 ^= t1;
-    return (float)(t0 >> 8) * (1.0f / 16777216.0f);
+    return ce_tinymt_float(&rt->rng);
 }
 
 /* ---- the runtime ---- */

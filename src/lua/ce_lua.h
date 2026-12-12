@@ -29,6 +29,7 @@
 
 #include <setjmp.h>
 #include "port.h"
+#include "ce_tinymt.h"
 
 P_BEGIN_DECLS
 
@@ -230,7 +231,7 @@ typedef struct ce_lua {
     ce_lua_frame_rx rx[CE_LUA_NFRAME];      /* ring of received frames not yet given to Lua */
     int rx_head, rx_count;
     unsigned long rx_dropped, rx_total;
-    p_u32 rng[4];                           /* random() state */
+    ce_tinymt rng;                          /* random() state */
     char interactive[100];
     int interactive_pending;
     char last_error[96];

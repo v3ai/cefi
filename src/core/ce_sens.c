@@ -162,62 +162,6 @@ int ce_sens_find_type(const char *name)
 
 /* ================================================================ filters */
 
-/* tanf_taylor (rusEFI libfirmware rusefi_math.cpp): tan on [0, pi/2 - 0.01) */
-static float tan_taylor(float x)
-{
-    float x2 = x * x;
-    float x3 = x2 * x;
-    float x4 = x3 * x;
-    float x5 = x4 * x;
-    float x6 = x5 * x;
-    float x8 = x6 * x2;
-    float sin_val = x - (x3 / 6.0f) + (x5 / 120.0f);
-    float cos_val = 1.0f - (x2 / 2.0f) + (x4 / 24.0f) - (x6 / 720.0f) + (x8 / 40320.0f);
-
-    return sin_val / cos_val;
-}
-
-void ce_biquad_reset(ce_biquad *q)
-{
-    q->z1 = 0.0f;
-    q->z2 = 0.0f;
-}
-
-void ce_biquad_init(ce_biquad *q)
-{
-    q->a0 = 1.0f;
-    q->a1 = q->a2 = q->b1 = q->b2 = 0.0f;
-    ce_biquad_reset(q);
-}
-
-int ce_biquad_lowpass(ce_biquad *q, float sampling_hz, float cutoff_hz)
-{
-    const float Q = 0.54f;           /* rusEFI's default: no overshoot */
-    float K, norm;
-
-    /* checkFrequencies */
-    if (!(sampling_hz >= 2.5f * cutoff_hz && sampling_hz <= 1000.0f * cutoff_hz))
-        return -1;
-    K = tan_taylor(3.14159265358979323846f * cutoff_hz / sampling_hz);
-    norm = 1.0f / (1.0f + K / Q + K * K);
-    q->b1 = 2.0f * (K * K - 1.0f) * norm;
-    q->b2 = (1.0f - K / Q + K * K) * norm;
-    /* normalise the DC gain with the feedback coefficients actually stored */
-    q->a0 = (1.0f + q->b1 + q->b2) / 4.0f;
-    q->a1 = 2.0f * q->a0;
-    q->a2 = q->a0;
-    return 0;
-}
-
-float ce_biquad_filter(ce_biquad *q, float in)
-{
-    float result = in * q->a0 + q->z1;
-
-    q->z1 = in * q->a1 + q->z2 - q->b1 * result;
-    q->z2 = in * q->a2 - q->b2 * result;
-    return result;
-}
-
 void ce_expavg_init(ce_expavg *e)
 {
     e->current = 0.0f;

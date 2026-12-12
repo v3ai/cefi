@@ -33,6 +33,10 @@ p_u32 ce_f2u(float x);                       /* negatives give 0 */
 /* Same, rounded to nearest, halves away from zero. */
 p_s32 ce_f2i_round(float x);
 
+/* rusEFI tanf_taylor (libfirmware rusefi_math.cpp): tan for x in [0, pi/2 - 0.01), error under 0.1%;
+   the biquad filters (ce_biquad.h, the sensors and the Lua Biquad class) use it */
+float ce_tanf_taylor(float x);
+
 /* Square root. x <= 0 or NaN gives 0; +infinity gives +infinity. */
 float ce_fsqrt(float x);
 /* e to the x. x below -87 gives 0, above 88 gives exp(88) (about 1.65e38); NaN gives 0. */

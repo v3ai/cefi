@@ -32,6 +32,7 @@
 #define CE_SENS_H
 
 #include "port.h"
+#include "ce_biquad.h"
 
 P_BEGIN_DECLS
 
@@ -160,18 +161,6 @@ const char *ce_sens_type_name(int type);
 int ce_sens_find_type(const char *name);
 
 /* ---------------------------------------------------------------- filters */
-/* rusEFI Biquad */
-typedef struct {
-    float a0, a1, a2, b1, b2, z1, z2;
-} ce_biquad;
-
-void  ce_biquad_init(ce_biquad *q);                          /* pass-through */
-void  ce_biquad_reset(ce_biquad *q);
-/* configureLowpass with Q = 0.54 (rusEFI's default); 0 on success, -1 when the frequencies
-   are not usable (rusEFI: criticalError; the filter is left unchanged) */
-int   ce_biquad_lowpass(ce_biquad *q, float sampling_hz, float cutoff_hz);
-float ce_biquad_filter(ce_biquad *q, float in);
-
 /* rusEFI ExpAverage */
 typedef struct {
     float current, alpha;

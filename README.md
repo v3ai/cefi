@@ -130,7 +130,7 @@ and undefined-behaviour sanitizers).
 
 ## What it does
 
-Every rusEFI feature this board has hardware for, except Lua and a few tools. The full
+Every rusEFI feature this board has hardware for, except a few tools. The full
 list, with what is missing and why, is in [docs/FEATURES.md](docs/FEATURES.md).
 
 | | |
@@ -142,7 +142,7 @@ list, with what is missing and why, is in [docs/FEATURES.md](docs/FEATURES.md).
 | Air and actuators | Idle valve (open or closed loop, A/C and fan bumps, cranking taper, coasting minimum), NB2 VVT (PID on cam phase), boost (open or closed loop), NB alternator (PID), fans 1 and 2, A/C, fuel pump, main relay with key sense, O2 heater, nitrous, tach, two generic PWM tables (VICS, purge…). Each auxiliary pin takes any function. |
 | Protection | Rev limit (fuel, spark or both) with a coolant curve, overboost cut, lean cut, launch control and no-lift shift, MAP fallback from TPS and rpm, sensor-failure flags on the check-engine lamp, stall detection, watchdog, every output low on any fault. |
 | Communication | TunerStudio over USB with presets for every NA/NB, a bench test and reboot/DFU buttons. CAN: the on-board wideband (lambda in, heater control out), rusEFI-compatible broadcast, OBD-II mode 01. SD-card logs in MLG format. Wideband firmware update over its UART. |
-| Not done | Lua (excluded on purpose), tooth logger, long-term trim, multispark, USB access to the SD card. See [docs/FEATURES.md](docs/FEATURES.md). |
+| Not done | tooth logger, long-term trim, multispark, USB access to the SD card. See [docs/FEATURES.md](docs/FEATURES.md). |
 
 ## Layout
 
