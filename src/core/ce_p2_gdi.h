@@ -27,8 +27,10 @@ P_BEGIN_DECLS
 
 #define CE_P2_GDI_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
 #define CE_P2_GDI_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
-#define CE_P2_GDI_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */
-#define CE_P2_GDI_SCALARS(X)
+#define CE_P2_GDI_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
+ X(mc33_t_hold_tot, 10)
+#define CE_P2_GDI_SCALARS(X) \
+ X(mc33_t_hold_tot, U16, 15104, "us", "1", "0", "10000", 0, "")
 #define CE_P2_GDI_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_GDI_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_GDI_ARRAYS(X)

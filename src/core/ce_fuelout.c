@@ -1,0 +1,58 @@
+/* ce_fuelout.c - the libraries' states for the output channels, see ce_fuelout.h. */
+#include <string.h>
+#include "ce_fuelout.h"
+#include "ce_cfg.h"
+
+#define FL(cond, bit) ((cond) ? (bit) : 0u)
+
+void ce_fuelout_publish_prot(ce_fuelout *o, const ce_limp *limp, const ce_launch *launch, const ce_trq *trq,
+                             const ce_nos *nos, const ce_als *als, const ce_dfco *dfco, const ce_cfg *c, p_u32 now_us)
+{
+    if (limp != 0) {
+        int why = 0;
+
+        (void)ce_limp_allow_injection(limp, &why);
+        o->fuel_cut_reason = why;
+        why = 0;
+        (void)ce_limp_allow_ignition(limp, &why);
+        o->ign_cut_reason = why;
+        o->limp_warn = limp->warn;
+        o->rev_limit = limp->rev_limit;
+        o->timing_retard = c != 0 ? ce_limp_timing_retard(limp, c) : 0.0f;
+        o->fuel_correction = c != 0 ? ce_limp_fuel_correction(limp, c) : 0.0f;
+        o->time_since_cut = ce_limp_time_since_cut(limp, now_us);
+    }
+    if (launch != 0) {
+        o->launch_flags = FL(launch->is_pre_launch, CE_LCF_PRE_LAUNCH) | FL(launch->is_launch, CE_LCF_LAUNCH) |
+                          FL(launch->is_launch_latched, CE_LCF_LATCHED) |
+                          FL(launch->activate_switch_condition, CE_LCF_SWITCH) |
+                          FL(launch->rpm_launch_condition, CE_LCF_RPM) |
+                          FL(launch->rpm_pre_launch_condition, CE_LCF_PRE_RPM) |
+                          FL(launch->speed_condition, CE_LCF_SPEED) | FL(launch->tps_condition, CE_LCF_TPS);
+        o->launch_skip_ratio = launch->spark_skip_ratio;
+        o->retard_threshold_rpm = launch->retard_threshold_rpm;
+    }
+    if (trq != 0) {
+        o->trq_flags = FL(trq->trigger_pin_valid, CE_TQF_PIN_VALID) | FL(trq->trigger_pin_state, CE_TQF_PIN_STATE) |
+                       FL(trq->below_temp, CE_TQF_BELOW_TEMP) | FL(trq->time_cond, CE_TQF_TIME) |
+                       FL(trq->rpm_cond, CE_TQF_RPM) | FL(trq->app_cond, CE_TQF_APP) |
+                       FL(trq->flat_shift, CE_TQF_FLAT_SHIFT);
+    }
+    if (nos != 0) {
+        o->nos_flags = FL(nos->armed, CE_NOF_ARMED) | FL(nos->speed_cond, CE_NOF_SPEED) | FL(nos->tps_cond, CE_NOF_TPS) |
+                       FL(nos->clt_cond, CE_NOF_CLT) | FL(nos->map_cond, CE_NOF_MAP) | FL(nos->afr_cond, CE_NOF_AFR) |
+                       FL(nos->rpm_cond, CE_NOF_RPM) | FL(nos->is_nitrous, CE_NOF_NITROUS);
+    }
+    if (als != 0) {
+        o->als_flags = FL(als->is_antilag, CE_ALF_ANTILAG) | FL(als->min_rpm_cond, CE_ALF_MIN_RPM) |
+                       FL(als->max_rpm_cond, CE_ALF_MAX_RPM) | FL(als->min_clt_cond, CE_ALF_MIN_CLT) |
+                       FL(als->max_clt_cond, CE_ALF_MAX_CLT) | FL(als->max_tps_cond, CE_ALF_MAX_TPS) |
+                       FL(als->switch_cond, CE_ALF_SWITCH) | FL(als->timer_cond, CE_ALF_TIMER);
+        o->als_fuel_correction = als->fuel_correction;
+        o->als_timing_correction = als->timing_correction;
+    }
+    if (dfco != 0) {
+        o->dfco_active = dfco->is_dfco ? 1 : 0;
+        o->dfco_retard = c != 0 ? ce_dfco_timing_retard(dfco, c, now_us) : 0.0f;
+    }
+}

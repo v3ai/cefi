@@ -5,6 +5,14 @@
 void ce_p2_fuel2_defaults(ce_cfg *c)
 {
     P_UNUSED(c);
+    CE_SETB(c, ltft_enabled, 1);
+    c->ltft_deadband = 5;
+    c->ltft_maxAdd = 125;
+    c->ltft_maxRemove = 125;
+    c->ltft_timeConstant1 = 30000;
+    c->ltft_timeConstant2 = 15000;
+    c->ltft_timeConstant3 = 300;
+    c->ltft_timeConstant4 = 3000;
 }
 
 const char *ce_p2_fuel2_check(const ce_cfg *c)

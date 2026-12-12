@@ -32,6 +32,7 @@
 #include "ce_boostx.h"
 #include "ce_vvtx.h"
 #include "ce_ignidle_out.h"
+#include "ce_fuelout.h"
 #ifdef CE_LUA
 #include "ce_lua.h"
 #include "ce_lua_eng.h"
@@ -379,6 +380,175 @@ static p_u32 fz_ignidle_run(const ce_cfg *c, p_u32 seed)
     return acc + (p_u32)(a > 0.0f ? 1 : 0);
 }
 
+/* the protection, launch, torque reduction, nitrous, antilag, DFCO and long-term trim libraries on the tune (protfuel): every
+   table, curve and setting of a random tune at corner inputs, and the channels they publish */
+static ce_limp fz_limp;
+static ce_launch fz_launch;
+static ce_trq fz_trq;
+static ce_nos fz_nos;
+static ce_als fz_als;
+static ce_dfco fz_dfco;
+static ce_ltft fz_ltft;
+static ce_ltft_state fz_ltst;
+static ce_fuelout fz_fo;
+
+static p_u32 fz_next(p_u32 *s)
+{
+    *s = (p_u32)(*s * 1664525UL + 1013904223UL);
+    return *s >> 8;
+}
+
+static p_u32 fz_prot_run(const ce_cfg *c, p_u32 seed)
+{
+    static const float rpm[] = { 0.0f, 650.0f, 2500.0f, 3850.0f, 7000.0f, 30000.0f };
+    static const float load[] = { -10.0f, 0.0f, 35.0f, 100.0f, 400.0f };
+    float lbins[CE_LTFT_LOAD], rbins[CE_LTFT_RPM];
+    ce_limp_in li;
+    ce_launch_in la;
+    ce_trq_in ti;
+    ce_nos_in ni;
+    ce_als_in ai;
+    ce_dfco_in di;
+    ce_cl_result cl, tr;
+    float acc_f = 0.0f;
+    p_u32 acc = 0u, now = 1000u;
+    int i, j, k, gear;
+
+    for (k = 0; k < CE_LTFT_LOAD; k++) {
+        lbins[k] = (float)k * 10.0f;
+        rbins[k] = 500.0f + (float)k * 450.0f;
+    }
+    ce_limp_init(&fz_limp);
+    ce_launch_init(&fz_launch);
+    ce_trq_init(&fz_trq);
+    ce_nos_init(&fz_nos);
+    ce_als_init(&fz_als);
+    ce_dfco_init(&fz_dfco);
+    ce_ltft_state_reset(&fz_ltst);
+    ce_ltft_init(&fz_ltft, &fz_ltst);
+    ce_ltft_loaded(&fz_ltft, &fz_ltst, 1);
+    memset(&li, 0, sizeof(li));
+    memset(&la, 0, sizeof(la));
+    memset(&ti, 0, sizeof(ti));
+    memset(&ni, 0, sizeof(ni));
+    memset(&ai, 0, sizeof(ai));
+    memset(&di, 0, sizeof(di));
+    memset(&cl, 0, sizeof(cl));
+    cl.banks[0] = cl.banks[1] = 1.0f;
+    for (i = 0; i < 6; i++)
+        for (j = 0; j < 5; j++) {
+            p_u32 r = fz_next(&seed);
+
+            now += 200000u;
+            gear = (int)(r & 7u) - 1;
+            li.now_us = now;
+            li.rpm = rpm[i];
+            li.running = (p_bool)((r >> 3) & 1u);
+            li.secs_since_start = (float)((r >> 4) & 15u);
+            li.ignition_on = 1;
+            li.clt_valid = (p_bool)((r >> 8) & 1u);
+            li.clt = (float)((r >> 9) & 255u) - 40.0f;
+            li.map_valid = 1;
+            li.map = load[j] + 100.0f;
+            li.oil_present = 1;
+            li.oil_valid = (p_bool)((r >> 17) & 1u);
+            li.oil = (float)((r >> 5) & 511u);
+            li.intent = load[j] > 0.0f ? load[j] * 0.25f : 0.0f;
+            li.inj_duty = (float)((r >> 11) & 255u);
+            li.inj_duration_ms = (float)((r >> 12) & 63u);
+            li.is_gdi = (p_bool)((r >> 20) & 1u);
+            li.phase_synced = (p_bool)((r >> 21) & 1u);
+            li.phase_sync_required = (p_bool)((r >> 22) & 1u);
+            ce_limp_update(&fz_limp, c, &li);
+            acc_f += ce_limp_timing_retard(&fz_limp, c) + ce_limp_fuel_correction(&fz_limp, c);
+            ce_limp_update_rev_limit(&fz_limp, c, li.clt_valid, li.clt, rpm[i]);
+            /* launch */
+            la.rpm = rpm[i];
+            la.switch_pin = (p_bool)(r & 1u);
+            la.clutch_down = (p_bool)((r >> 1) & 1u);
+            la.brake = (p_bool)((r >> 2) & 1u);
+            la.speed_valid = la.tps_valid = 1;
+            la.speed = (float)((r >> 4) & 127u);
+            la.tps = (float)((r >> 6) & 63u);
+            ce_launch_update(&fz_launch, c, &la);
+            acc_f += ce_launch_fuel_coefficient(&fz_launch, c);
+            acc += (p_u32)ce_launch_spark_retard(&fz_launch, c, rpm[i]) + (p_u32)ce_launch_fuel_retard(&fz_launch, c, rpm[i]);
+            {
+                float adv = 0.0f, out = 0.0f;
+
+                acc += (p_u32)ce_launch_timing(&fz_launch, c, rpm[i], 20.0f, &adv);
+                acc_f += adv;
+                acc += (p_u32)ce_trq_timing(&fz_trq, c, 1, load[j], gear, &out);
+                acc_f += out;
+            }
+            /* shift torque reduction */
+            ti.now_us = now;
+            ti.rpm = rpm[i];
+            ti.clt = li.clt;
+            ti.app_valid = 1;
+            ti.app = li.intent;
+            for (k = 0; k < 4; k++) {
+                ti.pin_valid[k] = (p_bool)((r >> (k + 3)) & 1u);
+                ti.pin_state[k] = (p_bool)((r >> (k + 7)) & 1u);
+                ti.lua_state[k] = (p_bool)((r >> (k + 11)) & 1u);
+            }
+            ce_trq_update(&fz_trq, c, &ti, (p_bool)((r >> 5) & 1u), load[j], gear);
+            acc_f += ce_trq_spark_skip_ratio(&fz_trq, c, 1, load[j], gear) + ce_trq_ignition_retard(c, 1, load[j], gear);
+            /* nitrous */
+            ni.arming_pin = (p_bool)(r & 1u);
+            ni.gauge_valid = ni.speed_valid = ni.tps_valid = ni.clt_valid = ni.map_valid = ni.lambda_valid = ni.rpm_valid = 1;
+            ni.gauge = (float)((r >> 3) & 127u);
+            ni.speed = (float)((r >> 4) & 255u);
+            ni.tps = (float)((r >> 5) & 127u);
+            ni.clt = li.clt;
+            ni.map = li.map;
+            ni.lambda = 0.7f + (float)((r >> 6) & 15u) * 0.03f;
+            ni.rpm = rpm[i];
+            ni.allow_injection = (p_bool)((r >> 14) & 3u);
+            ce_nos_slow(&fz_nos, c, &ni);
+            ce_nos_fast(&fz_nos, c, &ni);
+            acc_f += ce_nos_fuel_coefficient(&fz_nos, c) + ce_nos_ignition_retard(&fz_nos, c);
+            /* antilag */
+            ai.now_us = now;
+            ai.rpm = rpm[i];
+            ai.clt = li.clt;
+            ai.intent_valid = 1;
+            ai.intent = (float)((r >> 3) & 127u);
+            ai.switch_pin = (p_bool)((r >> 4) & 1u);
+            ai.lua = (p_bool)((r >> 5) & 1u);
+            ce_als_update(&fz_als, c, &ai);
+            acc_f += ce_als_fuel_correction(&fz_als, c, ai.intent, rpm[i]) + fz_als.timing_correction;
+            acc_f += ce_tc_etb_drop(c, (float)((r >> 3) & 255u) * 0.01f, (float)((r >> 5) & 255u)) +
+                     ce_tc_timing_drop(c, 0.9f, (float)((r >> 5) & 255u)) + ce_tc_ign_skip(c, 1.3f, 40.0f);
+            /* DFCO */
+            di.now_us = now;
+            di.rpm = rpm[i];
+            di.vss = (float)((r >> 3) & 255u);
+            di.gear = (float)gear;
+            di.tps_valid = di.clt_valid = di.map_valid = di.has_map = di.has_vss = 1;
+            di.tps = (float)((r >> 4) & 31u);
+            di.clt = li.clt;
+            di.map = load[j];
+            di.sm_enabled = (p_bool)((r >> 9) & 1u);
+            di.sm_decelerating = (p_bool)((r >> 10) & 1u);
+            ce_dfco_update(&fz_dfco, c, &di);
+            acc += (p_u32)ce_dfco_cut_fuel(&fz_dfco, c, now);
+            acc_f += ce_dfco_timing_retard(&fz_dfco, c, now);
+            /* long-term trim */
+            cl.region = (int)((r >> 6) & 3u);
+            cl.banks[0] = 0.8f + (float)((r >> 8) & 15u) * 0.03f;
+            cl.banks[1] = 1.2f - (float)((r >> 12) & 15u) * 0.03f;
+            ce_ltft_learn(&fz_ltft, &fz_ltst, c, &cl, rpm[i], load[j], lbins, rbins, 0.005f, 1, (p_bool)((r >> 16) & 1u));
+            tr = ce_ltft_get_trims(&fz_ltft, &fz_ltst, c, rpm[i], load[j], lbins, rbins);
+            acc_f += tr.banks[0] + tr.banks[1];
+        }
+    fz_fo.rev_limit = 0.0f;
+    memset(&fz_fo, 0, sizeof(fz_fo));
+    ce_fuelout_publish_prot(&fz_fo, &fz_limp, &fz_launch, &fz_trq, &fz_nos, &fz_als, &fz_dfco, c, now);
+    acc_f += fz_fo.rev_limit + fz_fo.dfco_retard;
+    return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
+}
+
 /* one simulated engine speed per tune: stopped, cranking, idle, running, high */
 static const p_u32 fz_rev[] = { 0u, 400000u, 120000u, 40000u, 15000u, 6000u, 4000u };
 #define FZ_NREV ((int)(sizeof(fz_rev) / sizeof(fz_rev[0])))
@@ -479,7 +649,7 @@ void test_tune_fuzz(void)
             sum += tr;
         }
         {
-            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed);
+            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed);
 
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(dr);

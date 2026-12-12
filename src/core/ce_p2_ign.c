@@ -11,6 +11,8 @@
 
 void ce_p2_ign_defaults(ce_cfg *c)
 {
+    c->launchRpm = 3000;                /* default_base_engine.cpp: launchRpm 3000, launchRpmWindow 500 (protfuel) */
+    c->launchRpmWindow = 500;
     c->multisparkSparkDuration = 1000;
     c->multisparkDwell = 2000;
     c->dwellDutyPercent = 50;

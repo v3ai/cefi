@@ -126,8 +126,8 @@ void ce_igx_defaults(ce_igx_cfg *c)
     }
     c->launch_enabled = c->launch_retard_enabled = c->launch_smooth_retard = 0;
     c->launch_timing_retard = 0.0f;
-    c->launch_rpm = 0.0f;
-    c->launch_rpm_window = 0.0f;
+    c->launch_rpm = 3000.0f;                     /* default_base_engine.cpp (protfuel: the factory tune has them) */
+    c->launch_rpm_window = 500.0f;
     c->launch_corrections_end_rpm = 0.0f;
     c->torque_reduction_enabled = c->nitrous_enabled = 0;
     c->nitrous_retard = 0.0f;
@@ -386,7 +386,7 @@ static int find(const char *name)
     return ce_tune_find(name);
 }
 
-static void put(ce_cfg *c, const char *name, int k, float v)
+void fx_put(ce_cfg *c, const char *name, int k, float v)
 {
     int fi = find(name);
     const ce_field *f;
@@ -440,8 +440,8 @@ static void put(ce_cfg *c, const char *name, int k, float v)
     ce_field_dec(c, f, k, e);
 }
 
-#define S(name, v) put(c, name, 0, (float)(v))
-#define A(name, arr, n) do { for (k = 0; k < (n); k++) put(c, name, k, (arr)[k]); } while (0)
+#define S(name, v) fx_put(c, name, 0, (float)(v))
+#define A(name, arr, n) do { for (k = 0; k < (n); k++) fx_put(c, name, k, (arr)[k]); } while (0)
 
 /* the channels the adapters give the blends and the second table: the wrappers' callbacks read them back */
 #define CH_T2        1

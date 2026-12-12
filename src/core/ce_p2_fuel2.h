@@ -24,14 +24,45 @@ P_BEGIN_DECLS
 #define CE_P2_FUEL2_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
 #define CE_P2_FUEL2_OCH2_SIZE 0
 
-#define CE_P2_FUEL2_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
+#define CE_P2_FUEL2_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
+ X(ltft_enabled, 5376, 0, "no", "yes", 10) \
+ X(ltft_correctionEnabled, 5376, 1, "no", "yes", 10)
 #define CE_P2_FUEL2_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
-#define CE_P2_FUEL2_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */
-#define CE_P2_FUEL2_SCALARS(X)
+#define CE_P2_FUEL2_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
+ X(ltft_deadband, 10) \
+ X(ltft_maxAdd, 10) \
+ X(ltft_maxRemove, 10) \
+ X(ltft_timeConstant1, 10) \
+ X(ltft_timeConstant2, 10) \
+ X(ltft_timeConstant3, 10) \
+ X(ltft_timeConstant4, 10)
+#define CE_P2_FUEL2_SCALARS(X) \
+ X(ltft_deadband, U08, 5377, "%", "0.1", "0", "3", 1, "") \
+ X(ltft_maxAdd, U08, 5378, "%", "0.1", "0", "25", 1, "") \
+ X(ltft_maxRemove, U08, 5379, "%", "0.1", "0", "25", 1, "") \
+ X(ltft_timeConstant1, U16, 5380, "sec", "0.1", "0.1", "3000", 1, "") \
+ X(ltft_timeConstant2, U16, 5382, "sec", "0.1", "0.1", "3000", 1, "") \
+ X(ltft_timeConstant3, U16, 5384, "sec", "0.1", "0.1", "3000", 1, "") \
+ X(ltft_timeConstant4, U16, 5386, "sec", "0.1", "0.1", "3000", 1, "")
 #define CE_P2_FUEL2_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
-#define CE_P2_FUEL2_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
+#define CE_P2_FUEL2_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
+ X(ltft_deadband, (1.0f / 10.0f)) \
+ X(ltft_maxAdd, (1.0f / 10.0f)) \
+ X(ltft_maxRemove, (1.0f / 10.0f)) \
+ X(ltft_timeConstant1, (1.0f / 10.0f)) \
+ X(ltft_timeConstant2, (1.0f / 10.0f)) \
+ X(ltft_timeConstant3, (1.0f / 10.0f)) \
+ X(ltft_timeConstant4, (1.0f / 10.0f))
 #define CE_P2_FUEL2_ARRAYS(X)
 #define CE_P2_FUEL2_OCH(X)
+
+#define CE_F_ltft_deadband(c) ((float)(c)->ltft_deadband * (1.0f / 10.0f))
+#define CE_F_ltft_maxAdd(c) ((float)(c)->ltft_maxAdd * (1.0f / 10.0f))
+#define CE_F_ltft_maxRemove(c) ((float)(c)->ltft_maxRemove * (1.0f / 10.0f))
+#define CE_F_ltft_timeConstant1(c) ((float)(c)->ltft_timeConstant1 * (1.0f / 10.0f))
+#define CE_F_ltft_timeConstant2(c) ((float)(c)->ltft_timeConstant2 * (1.0f / 10.0f))
+#define CE_F_ltft_timeConstant3(c) ((float)(c)->ltft_timeConstant3 * (1.0f / 10.0f))
+#define CE_F_ltft_timeConstant4(c) ((float)(c)->ltft_timeConstant4 * (1.0f / 10.0f))
 
 struct ce_cfg;
 struct ce_engine;

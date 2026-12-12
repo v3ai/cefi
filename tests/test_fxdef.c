@@ -8,6 +8,7 @@
 #include "ce_cfg2.h"
 #include "ce_tune.h"
 #include "fx_ignidle.h"
+#include "fx_prot.h"
 
 static unsigned char pa[CE_PAGE2_SIZE], pb[CE_PAGE2_SIZE];
 
@@ -61,4 +62,60 @@ void test_fxdef(void)
        multiplier-table axes above the byte's 2550 rpm */
     CHECK(fx_inexact > 0 && fx_inexact < 80);
     t_mix_u32((p_u32)fx_inexact);
+}
+
+/* the protection, launch, torque reduction, nitrous, antilag, DFCO and long-term trim settings of the factory tune are the
+   defaults of the protfuel libraries (port-protfuel's ce_*_cfg_defaults, rusEFI's setDefault* values; tests/fx_prot.c),
+   as the tune stores them: the fields are the libraries' own, in the prot, ign (launch, traction control and antilag
+   fields that the ignition library declared first), gdi and fuel2 areas */
+void test_fxdef_prot(void)
+{
+    static ce_cfg a, b;
+    static ce_limp_cfg lc;
+    static ce_launch_cfg la;
+    static ce_trq_cfg tq;
+    static ce_nos_cfg nc;
+    static ce_als_cfg al;
+    static ce_tc_cfg tc;
+    static ce_dfco_cfg df;
+    static ce_ltft_cfg lt;
+    static const char *const area[4] = { "prot", "ign", "gdi", "fuel2" };
+    int i, j, diff = 0;
+
+    ce_cfg_defaults(&a);
+    ce_cfg_defaults(&b);
+    ce_limp_cfg_defaults(&lc);
+    ce_launch_cfg_defaults(&la);
+    ce_trq_cfg_defaults(&tq);
+    ce_nos_cfg_defaults(&nc);
+    ce_als_cfg_defaults(&al);
+    ce_tc_cfg_defaults(&tc);
+    ce_dfco_cfg_defaults(&df);
+    ce_ltft_cfg_defaults(&lt);
+    la.trq = &tq;
+    fx_ce_limp_cfg_sync(&b, &lc);
+    fx_ce_launch_cfg_sync(&b, &la);
+    fx_ce_nos_cfg_sync(&b, &nc);
+    fx_ce_als_cfg_sync(&b, &al);
+    fx_ce_tc_cfg_sync(&b, &tc);
+    fx_ce_dfco_cfg_sync(&b, &df);
+    fx_ce_ltft_cfg_sync(&b, &lt);
+    memset(pa, 0, sizeof(pa));
+    memset(pb, 0, sizeof(pb));
+    ce_cfg2_encode(&a, pa);
+    ce_cfg2_encode(&b, pb);
+    for (i = 0; i < 4; i++) {
+        for (j = 0; j < CE_P2_NAREAS; j++) {
+            int k;
+
+            if (strcmp(ce_p2_areas[j].id, area[i]) != 0)
+                continue;
+            for (k = ce_p2_areas[j].off; k < ce_p2_areas[j].off + ce_p2_areas[j].size; k++)
+                if (pa[k] != pb[k]) {
+                    diff++;
+                    printf("default differs: area %s byte %d: tune %d, fixture %d\n", area[i], k, pa[k], pb[k]);
+                }
+        }
+    }
+    EQ(diff, 0);
 }

@@ -82,6 +82,7 @@ int main(void)
     test_ts();
     test_feat();
     test_rfuel();
+    test_prot();
     test_log();
     test_tslog();
     test_wbf();
@@ -103,6 +104,7 @@ int main(void)
     test_idlex();
     test_igx();
     test_fxdef();
+    test_fxdef_prot();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);
     return t_fail ? 1 : 0;

@@ -242,6 +242,7 @@ void fx_vl_sync(ce_cfg *c, const ce_vl_cfg *x);
 
 /* the tune the wrappers run on (the factory tune with the structs written over it) */
 ce_cfg *fx_tune(void);
+void fx_put(ce_cfg *c, const char *name, int k, float v);   /* element k of the field, value in user units, rounded to the storage */
 
 /* the library calls with the old signatures: each writes the bound struct into the tune when it changed, converts the
    input (the old inputs had the blend parameters as arrays; the library reads them through a callback) and calls the
