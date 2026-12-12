@@ -1061,7 +1061,7 @@ static void test_console(void)
 
 /* ---------------------------------------------------------------- SD logging options */
 
-#define NSEC 360u
+#define NSEC 260u
 #define PART 8u
 static unsigned char disk[NSEC][512];
 
