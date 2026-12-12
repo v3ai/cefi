@@ -7,6 +7,8 @@
 #include "ce_store.h"
 #include "p_util.h"
 #include "ce_bigbuf.h"
+#include "ce_page3.h"
+#include "ce_ts.h"
 #include "ce_tune.h"
 #include "ce_tt.h"
 
@@ -270,22 +272,48 @@ static void t_wrap(void)
     CHECK(has(0, 1) && has(1, 1) && has(2, 5));
 }
 
+/* sector 1 holds a full log of the one-sector firmware: pages 1-3 (version 1), then page 3
+   again (version 2) until the next save has no room */
+static void legacy_full(void)
+{
+    static const ce_store_io lio = { 0, 0, 0, l_erase, l_word };
+    int id;
+
+    memset(leg, 0xFF, sizeof(leg));
+    for (id = 0; id < NP; id++) {
+        fill(id, 1);
+        EQ(ce_store_save(leg, sizeof(leg), &lio, id, &src), 1);
+    }
+    fill(2, 2);
+    EQ(ce_store_save(leg, sizeof(leg), &lio, 2, &src), 1);
+    memcpy(sec[1], leg, SSZ);
+    EQ(ce_store_free(leg, SSZ) + CE_STORE_OVERHEAD + plen[2] > SSZ, 1);
+}
+
 /* A save with the power cut after every word (and every erase): afterwards the pages not
    being saved are exactly as they were, the saved one is the old or the new, whole; and a
    second save from the cut state works. */
+static void legacy_full(void);
+
 static void t_cut(int fill_first)
 {
     static unsigned char s0[SSZ], s1[SSZ];
     long total, k, cuts = 0;
-    int bad = 0, id;
+    int bad = 0, id, mode2 = 0;
 
     for (id = 0; id < NP; id++) {
         blank();
-        EQ(save(0, 1), 1);
-        EQ(save(1, 1), 1);
-        EQ(save(2, 1), 1);
-        if (fill_first)
-            EQ(save(2, 2), 1);                  /* the next save of page 3 compacts */
+        if (fill_first == 2 || mode2) {
+            legacy_full();                      /* the upgrade: the first compaction of the old log */
+            fill_first = 1;
+            mode2 = 1;
+        } else {
+            EQ(save(0, 1), 1);
+            EQ(save(1, 1), 1);
+            EQ(save(2, 1), 1);
+            if (fill_first)
+                EQ(save(2, 2), 1);              /* the next save of page 3 compacts */
+        }
         memcpy(s0, sec[0], SSZ);
         memcpy(s1, sec[1], SSZ);
         /* how many words and erases a whole save takes */
@@ -402,12 +430,269 @@ static void t_bigbuf(void)
     ce_bigbuf_set_stop(0);
 }
 
+/* the restart hold meets the editor: the big buffer busy must not look like a passed check */
+static void t_restart_busy(void)
+{
+    static ce_cfg c;
+    static ce_tune t;
+    p_u32 ms = 1000, v0, a0;
+    int f = ce_tune_find("trig_rf_teeth"), i, restarts = 0;
+
+    ce_cfg_defaults(&c);
+    c.trigger_type = CE_TRIG_RUSEFI;
+    c.trig_rusefi = CE_TT_TOOTHED_WHEEL;
+    c.trig_rf_cam = 0;
+    c.trig_rf_teeth = 36;
+    c.trig_rf_skip = 1;
+    c.cylinders = 4;
+    EQ(ce_cfg_check(&c) == 0, 1);
+    ce_tune_init(&t, &c);
+    CHECK(ce_bigbuf_take(CE_BB_LUA_EDIT) != 0);
+    EQ(ce_tune_set(&t, f, 0, 40.0f, ms), CE_TUNE_HELD);
+    /* the engine runs: the quiet check passes once, the restart value waits */
+    for (i = 0; i < 6; i++, ms += 2)
+        (void)ce_tune_tick(&t, ms, 0);
+    EQ(t.bad, 0);
+    EQ(c.trig_rf_teeth, 36);
+    /* stopped, the editor open: a second of ticks changes nothing (no ok_ver, no restart) */
+    v0 = t.ok_ver;
+    a0 = t.act_ver;
+    for (i = 0; i < 500; i++, ms += 2)
+        restarts += ce_tune_tick(&t, ms, 1) == CE_TUNE_RESTART;
+    EQ(restarts, 0);
+    CHECK(t.ok_ver == v0);
+    CHECK(t.act_ver == a0);
+    EQ(t.bad, 0);
+    EQ(c.trig_rf_teeth, 36);
+    EQ(ce_bigbuf_owner(), CE_BB_LUA_EDIT);
+    /* the editor lets go: it applies */
+    ce_bigbuf_give(CE_BB_LUA_EDIT);
+    for (i = 0; i < 4 && restarts == 0; i++, ms += 2)
+        restarts += ce_tune_tick(&t, ms, 1) == CE_TUNE_RESTART;
+    EQ(restarts, 1);
+    EQ(c.trig_rf_teeth, 40);
+    CHECK(t.act_ver == a0 + 1);
+    CHECK(t.ok_ver == v0 + 1);
+    EQ(t.bad, 0);
+    EQ(ce_bigbuf_owner(), CE_BB_NONE);
+}
+
+/* the trigger check remembers two argument sets: the running one stays in while another comes
+   and goes, so checking it never needs the buffer */
+static void t_trig_cache(void)
+{
+    static ce_cfg c;
+
+    ce_cfg_defaults(&c);
+    c.trigger_type = CE_TRIG_RUSEFI;
+    c.trig_rusefi = CE_TT_TOOTHED_WHEEL;
+    c.trig_rf_cam = 0;
+    c.trig_rf_skip = 1;
+    c.cylinders = 4;
+    c.trig_rf_teeth = 36;
+    EQ(ce_cfg_check(&c) == 0, 1);
+    c.trig_rf_teeth = 44;
+    EQ(ce_cfg_check(&c) == 0, 1);
+    c.trig_rf_teeth = 36;
+    EQ(ce_cfg_check(&c) == 0, 1);
+    c.trig_rf_teeth = 52;                               /* replaces 44, the older */
+    EQ(ce_cfg_check(&c) == 0, 1);
+    CHECK(ce_bigbuf_take(CE_BB_LUA_EDIT) != 0);
+    c.trig_rf_teeth = 36;
+    EQ(ce_cfg_check(&c) == 0, 1);                       /* running: from memory */
+    c.trig_rf_teeth = 52;
+    EQ(ce_cfg_check(&c) == 0, 1);
+    c.trig_rf_teeth = 44;
+    CHECK(ce_cfg_check(&c) == ce_trigrf_busy);
+    ce_bigbuf_give(CE_BB_LUA_EDIT);
+}
+
+/* the sequence word is not enough: a header half-erased into something that looks newer, and a
+   legacy log whose first record was torn */
+static void t_sector_pick(void)
+{
+    unsigned char *o;
+    size_t i;
+    unsigned last;
+    int a;
+
+    blank();
+    EQ(save(0, 1), 1);
+    EQ(save(1, 1), 1);
+    for (i = 1; ce_store2_generation(&map) < 2; i++)
+        EQ(save(2, (unsigned)i + 1u), 1);
+    last = (unsigned)i;
+    a = ce_store2_active(&map);
+    o = sec[1 - a];
+    EQ(p_load_u32le(o), 0xCE5E0001UL);                  /* the spare holds the previous generation */
+    /* its erase was cut: header bits set (generation 3), body bits set (a superset of the old) */
+    p_store_u32le(o, 0xCE5E0003UL);
+    for (i = 4; i < SSZ; i += 3)
+        o[i] |= 0x24;
+    EQ(ce_store2_active(&map), a);
+    CHECK(has(0, 1) && has(1, 1) && has(2, last));
+    EQ(save(2, 90), 1);
+    CHECK(has(0, 1) && has(1, 1) && has(2, 90));
+    /* all of the body gone, the header newer: the same */
+    blank();
+    EQ(save(0, 1), 1);
+    EQ(save(1, 1), 1);
+    for (i = 1; ce_store2_generation(&map) < 2; i++)
+        EQ(save(2, (unsigned)i + 1u), 1);
+    last = (unsigned)i;
+    a = ce_store2_active(&map);
+    memset(sec[1 - a] + 4, 0xFF, SSZ - 4);
+    p_store_u32le(sec[1 - a], 0xCE5E0007UL);
+    EQ(ce_store2_active(&map), a);
+    CHECK(has(0, 1) && has(1, 1) && has(2, last));
+    /* with no page 1 in either sector the newer generation still wins (nothing to compare) */
+    blank();
+    EQ(save(2, 1), 1);
+    EQ(ce_store2_active(&map), 0);
+    /* a legacy log whose first record is torn (blank magic, valid length) is still that log */
+    blank();
+    memset(leg, 0xFF, sizeof(leg));
+    {
+        static const ce_store_io lio = { 0, 0, 0, l_erase, l_word };
+
+        fill(0, 5);
+        fill(1, 5);
+        fill(2, 5);
+        EQ(ce_store_save(leg, sizeof(leg), &lio, 0, &src), 1);
+        EQ(ce_store_save(leg, sizeof(leg), &lio, 1, &src), 1);
+        EQ(ce_store_save(leg, sizeof(leg), &lio, 2, &src), 1);
+    }
+    p_store_u32le(leg, 0xFFFFFFFFUL);
+    memcpy(sec[1], leg, SSZ);
+    EQ(ce_store2_active(&map), 1);
+    CHECK(has(1, 5) && has(2, 5));
+    EQ(save(2, 6), 1);                                  /* appends to it */
+    CHECK(has(1, 5) && has(2, 6));
+    /* and the other way round: sector 0 holds it, sector 1 a half-written spare (records from
+       offset 4, no sequence word): the spare is not a log */
+    blank();
+    memcpy(sec[0], leg, SSZ);
+    memcpy(sec[1] + 4, leg + 4, SSZ / 2);
+    p_store_u32le(sec[1], 0xFFFFFFFFUL);
+    EQ(ce_store2_active(&map), 0);
+}
+
+/* page 3 for TunerStudio (ce_page3.c): from the index, a copy in the big buffer to edit */
+static ce_p3 p3;
+static int p3_save(void *ctx, int id, const ce_store_src *s)
+{
+    int ok = ce_store2_save(&map, &io, id, s);
+
+    (void)ctx;
+    ce_store2_index_build(&map, &p3.idx);
+    return ok;
+}
+
+static void t_page3(void)
+{
+    static ce_cfg c;
+    static ce_tune t;
+    unsigned char b[256], big[512];
+    static const unsigned char txt[] = "print('hi')";
+    size_t n, i;
+    const unsigned char *r;
+    p_u32 ms = 5000;
+    int f = ce_tune_find("trig_rf_teeth"), k, restarts = 0;
+
+    ce_cfg_defaults(&c);
+    c.trigger_type = CE_TRIG_RUSEFI;
+    c.trig_rusefi = CE_TT_TOOTHED_WHEEL;
+    c.trig_rf_cam = 0;
+    c.trig_rf_teeth = 36;
+    c.trig_rf_skip = 1;
+    c.cylinders = 4;
+    ce_tune_init(&t, &c);
+    blank();
+    ce_p3_init(&p3);
+    ce_store2_index_build(&map, &p3.idx);
+    memset(b, 0x55, sizeof(b));
+    ce_p3_read(&p3, 0, b, sizeof(b));                   /* nothing stored: zeros */
+    for (i = 0; i < sizeof(b); i++)
+        CHECK(b[i] == 0);
+    EQ(ce_p3_burn(&p3, &t, p3_save, 0), 1);             /* nothing edited, nothing stored */
+    EQ(ce_store2_active(&map), -1);
+    /* another user holds the buffer: the first write is busy */
+    CHECK(ce_bigbuf_take(CE_BB_SCOPE) != 0);
+    EQ(ce_p3_write(&p3, 0, txt, sizeof(txt)), CE_TS_BUSY);
+    ce_bigbuf_give(CE_BB_SCOPE);
+    /* the first write takes the buffer; a chunk past the text, the last byte kept zero */
+    memset(big, 0xFF, sizeof(big));
+    EQ(ce_p3_write(&p3, 0, txt, sizeof(txt)), CE_TS_OK);
+    EQ(ce_bigbuf_owner(), CE_BB_LUA_EDIT);
+    EQ(ce_p3_write(&p3, CE_PAGE3_SIZE - 256, big, 256), CE_TS_OK);
+    ce_p3_read(&p3, CE_PAGE3_SIZE - 256, b, 256);
+    CHECK(b[254] == 0xFF && b[255] == 0);
+    memset(big, 0, sizeof(big));
+    EQ(ce_p3_write(&p3, CE_PAGE3_SIZE - 256, big, 256), CE_TS_OK);
+    ce_p3_read(&p3, 0, b, sizeof(b));
+    CHECK(memcmp(b, txt, sizeof(txt)) == 0 && b[sizeof(txt)] == 0);
+    /* a restart edit waits for the editor (the tune is stopped, the buffer is the script's) */
+    EQ(ce_tune_set(&t, f, 0, 60.0f, ms), CE_TUNE_HELD);
+    for (k = 0; k < 20; k++, ms += 2)
+        restarts += ce_tune_tick(&t, ms, 1) == CE_TUNE_RESTART;
+    EQ(restarts, 0);
+    CHECK(ce_tune_burn_check(&t) != 0);
+    /* TunerStudio burns page 1 first: the script goes to flash and the buffer is free, so the
+       tune is checked and the restart value applied */
+    EQ(ce_p3_burn(&p3, &t, p3_save, 0), 1);
+    EQ(ce_bigbuf_owner(), CE_BB_NONE);
+    for (k = 0; k < 4 && restarts == 0; k++, ms += 2)
+        restarts += ce_tune_tick(&t, ms, 1) == CE_TUNE_RESTART;
+    EQ(restarts, 1);
+    EQ(c.trig_rf_teeth, 60);
+    /* a read is a copy from the index: the same with the store's own map gone (the sequence
+       word wiped), where a walk finds nothing */
+    ce_p3_read(&p3, 0, b, sizeof(b));
+    CHECK(memcmp(b, txt, sizeof(txt)) == 0);
+    for (i = sizeof(txt); i < sizeof(b); i++)
+        CHECK(b[i] == 0);
+    n = 0;
+    r = ce_store2_find(&map, 2, &n);
+    CHECK(r != 0 && r == p3.idx.p[2]);
+    p_store_u32le(sec[ce_store2_active(&map)], 0);
+    CHECK(ce_store2_find(&map, 2, &n) == 0);
+    ce_p3_read(&p3, 0, b, sizeof(b));
+    CHECK(memcmp(b, txt, sizeof(txt)) == 0);
+    /* past the stored record: zero; the whole page reads */
+    ce_p3_read(&p3, CE_PAGE3_SIZE - 256, b, 256);
+    for (i = 0; i < 256; i++)
+        CHECK(b[i] == 0);
+    /* an edit of a stored script starts from it */
+    ce_store2_index_build(&map, &p3.idx);
+    blank();
+    EQ(save(2, 3), 1);
+    ce_store2_index_build(&map, &p3.idx);
+    EQ(ce_p3_write(&p3, 8, txt, 1), CE_TS_OK);
+    ce_p3_read(&p3, 0, b, 16);
+    CHECK(memcmp(b, pg[2], 8) == 0 && b[8] == txt[0] && memcmp(b + 9, pg[2] + 9, 7) == 0);
+    EQ(ce_p3_burn(&p3, &t, p3_save, 0), 1);
+    EQ(ce_bigbuf_owner(), CE_BB_NONE);
+    /* a failed save keeps the edit and the buffer */
+    EQ(ce_p3_write(&p3, 0, txt, 1), CE_TS_OK);
+    budget = 0;
+    EQ(ce_p3_burn(&p3, &t, p3_save, 0), 0);
+    budget = -1;
+    EQ(ce_bigbuf_owner(), CE_BB_LUA_EDIT);
+    EQ(ce_p3_burn(&p3, &t, p3_save, 0), 1);
+    EQ(ce_bigbuf_owner(), CE_BB_NONE);
+}
+
 void test_store2(void)
 {
-    t_bigbuf();
+    t_bigbuf();                  /* first: it leaves 36 and 60 in the trigger check's memory */
+    t_restart_busy();
+    t_trig_cache();
+    t_sector_pick();
+    t_page3();
     t_basic();
     t_legacy();
     t_wrap();
     t_cut(0);
     t_cut(1);
+    t_cut(2);
 }

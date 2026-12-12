@@ -62,6 +62,8 @@ void     hw_mpu_guard(void);     /* a no-access MPU region under the stack reser
    from flash, so nothing of the other pages is kept in RAM). */
 const uint8_t *hw_tune_map(int pg, size_t *len);
 struct ce_store_src;
+struct ce_store2_index;
 int      hw_tune_save(int id, const struct ce_store_src *src);
+void     hw_tune_index(struct ce_store2_index *x);   /* the records, for ce_page3.h; rebuild after a save */
 
 #endif

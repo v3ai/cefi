@@ -100,7 +100,9 @@ int ce_store_save(const unsigned char *img, size_t size, const ce_store_io *io, 
  * next time it is needed. A log written by firmware without the sequence word (one sector,
  * records from offset 0) is read as generation 0 in whichever sector holds it, and any
  * sequenced sector is newer than it. (A cut inside the erase of the sector that holds the
- * older generation can leave its first word as it was; being older, it is never chosen.)
+ * older generation can leave its first word as it was, or turn it into something that looks
+ * newer, over partly erased records: the chosen sector must hold a valid page 1, else the other
+ * one, if it does, is the tune. A legacy log whose first record was torn is found by scanning.)
  *
  * The saved page comes from `src` (src->len / src->read for page `id` only; the other pages are
  * not asked for). */
@@ -127,6 +129,17 @@ long ce_store2_generation(const ce_store2_map *m);
    and *len its length, NULL if there is none; and ce_store_load's copy of it */
 const unsigned char *ce_store2_find(const ce_store2_map *m, int id, size_t *len);
 int ce_store2_load(const ce_store2_map *m, int id, unsigned char *page, size_t n);
+
+/* Where every page's newest record is, found once: ce_store2_find walks the store (CRC of every
+   record), which is for boot and after a save, not for each 256-byte chunk TunerStudio reads.
+   The platform keeps one of these, rebuilds it after every ce_store2_save (a compaction moves
+   all records) and reads page 3 from it: that is O(length), no scan. */
+typedef struct ce_store2_index {
+    const unsigned char *p[CE_STORE_NPAGES];    /* the record's bytes in mapped flash, or NULL */
+    size_t len[CE_STORE_NPAGES];
+} ce_store2_index;
+void ce_store2_index_build(const ce_store2_map *m, ce_store2_index *x);
+const unsigned char *ce_store2_index_find(const ce_store2_index *x, int id, size_t *len);
 /* Append page `id` from src; a full sector compacts into the other one as above. Returns 1 when
    the record is stored and reads back valid, 0 on a failed program or erase or when the pages
    cannot all fit (then nothing was erased). */

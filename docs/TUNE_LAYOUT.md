@@ -120,10 +120,16 @@ curves about 2 KB, the Lua script 8000 bytes.
     kept, a few ints); `restart_engine` takes it first and stops a tooth log or scope that holds
     it; the first TunerStudio write to page 3 takes it as `CE_BB_LUA_EDIT` and keeps it until that
     page is burned. While the script editor holds it the trigger shape of a new setting cannot be
-    checked: the quiet check is retried every 2 ms, a burn of pages 1 or 2 and a year preset
-    answer busy, until the script is burned (a reboot discards it). The tooth log and scope answer
+    checked: the last two checked argument sets are remembered (the running one stays in), a quiet
+    check of anything else answers "busy" and is retried every 2 ms without counting as a pass
+    (`ok_ver` moves only for a real change), and a restart edit waits, retried every 2 ms, until
+    the buffer is free. A burn of page 1 or 2 stores the script first, so the buffer is free for
+    its check (TunerStudio burns 1, 2, 3 in that order); a year preset answers busy until the
+    script is burned (a reboot discards it). The tooth log and scope answer
     busy the other way round.
-  - **Page 3 on the F405** is read from its flash record (`hw_tune_map`; zero past its end),
+  - **Page 3 on the F405** (`ce_page3.c`) is read from its flash record (a `ce_store2_index`
+    built at boot and after every save: a chunk read is a copy, not a walk of the store; zero past
+    its end),
     edited in the big buffer, burned from it (`ce_store2_save` with the buffer as the source), and
     the buffer released. The Lua port will read the mapped record in place (`ce_lua_start_reader`).
   - **The Lua heap and the stack** (`stm32f405vg.ld`): region 0 is `__lua_ram_base` (after `end`)
@@ -132,8 +138,10 @@ curves about 2 KB, the Lua script 8000 bytes.
     link sets 55296) and that the stack reserve and the margin fit. The stack reserve is 12288
     (Lua's worst C stack at `LUAI_MAXCCALLS` 32 is 8380 B, the main loop about 1.5 KB, interrupts
     about 1.2 KB, about 1 KB spare). An MPU no-access region of 32 bytes at `__lua_ram_end` (the
-    bottom of the margin, `hw_mpu_guard`) turns a stack overrun into a fault, which resets with the
-    outputs off.
+    bottom of the margin, `hw_mpu_guard`) turns a stack overrun into a fault. It is a lock-up, not a clean
+    reset: MemManage is not enabled, the HardFault entry stacks into the same region, so
+    `Default_Handler` (outputs off) does not run and the watchdog (about 250 ms) resets the chip.
+    A handler stack apart from the main loop's (PSP, MEMFAULTENA) would fix that; not done yet.
   - It is checked at link time: `./build.sh fw` links every firmware a second time with a
     stand-in object (`build/fw/<board>/budget/standin.c`) holding the measured RAM of **each
     unmerged branch** (`sa_<branch>`, one line per branch, the table above) and `cfg` grown to

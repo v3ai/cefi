@@ -277,34 +277,51 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
 
 /* ---------------------------------------------------------------- tune check */
 
-/* the last arguments checked and the answer: the tuner rewrites the page in pieces and
-   every piece is checked, so the shape is built only when its arguments change. Only the
-   answer is kept (a few ints); the shape itself is built in the caller's scratch
-   (ce_trigchk_scratch, the big buffer's CE_BB_TRIGCHECK), which is free again afterwards. */
+/* the last two arguments asked about and their answers: the tuner rewrites the page in pieces
+   and every piece is checked, so the shape is built only when its arguments are new. Two, the
+   least recently asked replaced: the running arguments are asked again by every live edit, so
+   they stay in while a restart edit that does not fit (a second entry) comes and goes, and
+   checking the running trigger never needs scratch. Only the answer is kept (a few ints); the
+   shape itself is built in the caller's scratch (ce_trigchk_scratch, the big buffer's
+   CE_BB_TRIGCHECK), which is free again afterwards. */
 const char ce_trigrf_busy[] = "the trigger shape is checked when the big buffer is free";
-static int chk_have, chk_type, chk_cam, chk_total, chk_skip, chk_st, chk_div, chk_need2;
+typedef struct chk_ent {
+    int have, type, cam, total, skip, st, div, need2;
+    unsigned long age;
+} chk_ent;
+static chk_ent chk_c[2];
+static unsigned long chk_clock;
 
 const char *ce_trigrf_check(int type, int on_cam, int total, int skipped, int cylinders,
                             const ce_tcam_cfg *cams, ce_trigchk_scratch *scr)
 {
     int cam = ce_trigrf_has_cam(cams);
+    int i, hit = -1;
+    chk_ent *e;
+    int chk_st, chk_div, chk_need2;
 
-    if (!chk_have || type != chk_type || on_cam != chk_cam || total != chk_total ||
-        skipped != chk_skip) {
+    for (i = 0; i < 2; i++)
+        if (chk_c[i].have && chk_c[i].type == type && chk_c[i].cam == on_cam &&
+            chk_c[i].total == total && chk_c[i].skip == skipped)
+            hit = i;
+    if (hit < 0) {
         if (scr == 0)
             return ce_trigrf_busy;             /* new arguments and nowhere to build: later */
+        hit = !chk_c[0].have ? 0 : (!chk_c[1].have ? 1 : (chk_c[0].age < chk_c[1].age ? 0 : 1));
+        e = &chk_c[hit];
+        e->st = build(&scr->s, &scr->d, type, on_cam, total, skipped);
+        e->div = e->st == RF_OK ? ce_tw_length(&scr->s) / ce_tw_size(&scr->s) : 0;
+        e->need2 = e->st == RF_OK && scr->s.need_second;
+        e->type = type;
+        e->cam = on_cam;
+        e->total = total;
+        e->skip = skipped;
+        e->have = 1;
     }
-    if (!chk_have || type != chk_type || on_cam != chk_cam || total != chk_total ||
-        skipped != chk_skip) {
-        chk_st = build(&scr->s, &scr->d, type, on_cam, total, skipped);
-        chk_div = chk_st == RF_OK ? ce_tw_length(&scr->s) / ce_tw_size(&scr->s) : 0;
-        chk_need2 = chk_st == RF_OK && scr->s.need_second;
-        chk_type = type;
-        chk_cam = on_cam;
-        chk_total = total;
-        chk_skip = skipped;
-        chk_have = 1;
-    }
+    chk_c[hit].age = ++chk_clock;
+    chk_st = chk_c[hit].st;
+    chk_div = chk_c[hit].div;
+    chk_need2 = chk_c[hit].need2;
     if (chk_st == RF_TYPE)
         return "unknown rusEFI trigger type";
     if (chk_st == RF_SHAPE)

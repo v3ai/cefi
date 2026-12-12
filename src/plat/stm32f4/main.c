@@ -11,6 +11,7 @@
 #include "ce_mlg.h"
 #include "ce_ts.h"
 #include "ce_store.h"
+#include "ce_page3.h"
 #include "ce_bigbuf.h"
 #include "ce_tune.h"
 #include "ce_wbf.h"
@@ -30,7 +31,7 @@ ce_engine eng CE_RAM_CPU;           /* shared with the interrupt handlers in hw.
    record, and edited in the big buffer (ts_page_write). docs/TUNE_LAYOUT.md has the budget. */
 static ce_cfg cfg CE_RAM_CPU;                    /* the tune the engine runs on */
 static ce_tune tune CE_RAM_CPU;                  /* its edit state: versions, the hold overlay */
-static char *p3_edit;                            /* page 3 being edited: the big buffer (CE_BB_LUA_EDIT), or 0 */
+static ce_p3 p3;                                 /* page 3: its record index and the edit in the big buffer (ce_page3.h) */
 static ce_sensrt sens_rt CE_RAM_CPU;             /* the rusEFI sensor layer (sens_en): about 8 KB, no DMA */
 static ce_ts ts;
 static ce_can can;
@@ -64,46 +65,19 @@ static void ts_och(void *ctx, unsigned char *buf, size_t off, size_t n)
    a page 3 write answers BUSY then. */
 static void ts_page_read(void *ctx, int pg, size_t off, unsigned char *out, size_t n)
 {
-    const uint8_t *rec;
-    size_t len = 0, i;
-
     (void)ctx;
-    if (pg < 2) {
+    if (pg < 2)
         ce_tune_read(&tune, pg, off, out, n);
-    } else if (p3_edit != 0) {
-        memcpy(out, p3_edit + off, n);
-    } else {
-        rec = hw_tune_map(2, &len);
-        for (i = 0; i < n; i++)
-            out[i] = (rec != 0 && off + i < len) ? rec[off + i] : 0u;
-    }
+    else
+        ce_p3_read(&p3, off, out, n);      /* the record index: no walk of the store per chunk */
 }
 
 static int ts_page_write(void *ctx, int pg, size_t off, const unsigned char *in, size_t n)
 {
-    ce_bigbuf *bb;
-    const uint8_t *rec;
-    size_t len = 0;
-
     (void)ctx;
     if (pg < 2)
         return ce_tune_write(&tune, pg, off, in, n, ms_now);
-    if (p3_edit == 0) {
-        bb = ce_bigbuf_take(CE_BB_LUA_EDIT);
-        if (bb == 0)
-            return CE_TS_BUSY;
-        memset(bb->lua, 0, sizeof(bb->lua));
-        rec = hw_tune_map(2, &len);
-        if (rec != 0 && len <= (size_t)CE_PAGE3_SIZE)
-            memcpy(bb->lua, rec, len);
-        p3_edit = bb->lua;
-    }
-    memcpy(p3_edit + off, in, n);
-    /* page 3 (the Lua script) is not a ce_cfg page. The .ini string is one byte shorter than
-       the page, but a raw write from another client can reach the last byte: keep the text
-       terminated (the Lua port also reads at most CE_PAGE3_SIZE - 1 bytes) */
-    p3_edit[CE_PAGE3_SIZE - 1] = 0;
-    return CE_TS_OK;
+    return ce_p3_write(&p3, off, in, n);
 }
 
 /* stopped, and no output pulse (a bench test, a priming squirt) still to end */
@@ -117,38 +91,39 @@ static void tune_service(uint32_t ms);
 
 /* Writing flash stalls the CPU (an erase for a second or two), so only with the
    engine stopped. */
+/* hw_tune_save, then the record index again: a save (a compaction above all) moves the records */
+static int tune_save(void *ctx, int id, const ce_store_src *src)
+{
+    int ok = hw_tune_save(id, src);
+
+    (void)ctx;
+    hw_tune_index(&p3.idx);
+    return ok;
+}
+
 static int ts_burn(void *ctx, int pg)
 {
     ce_tune_src src;
-    int ok;
 
     (void)ctx;
     if (!engine_stopped())
         return CE_TS_BUSY;
-    if (pg == 2) {
-        /* the script: nothing edited, nothing to store; else the buffer is the source. The
-           tune's checks are not its business (and with the buffer the script's,
-           ce_tune_burn_check could not borrow it). */
-        if (p3_edit == 0)
-            return CE_TS_BURN_OK;
-        ce_tune_src_init(&src, &tune, (const unsigned char *)p3_edit);
-        ok = hw_tune_save(2, &src.src);
-        if (ok) {
-            p3_edit = 0;
-            ce_bigbuf_give(CE_BB_LUA_EDIT);
-            /* the Lua port starts the new script at rpm 0 (CMD_LUA_RESET); not merged yet */
-        }
-        return ok ? CE_TS_BURN_OK : CE_TS_BUSY;
-    }
+    /* the script being edited is stored first, for page 1 and 2 as well (TunerStudio burns them
+       before page 3): the buffer is then free for the check below, which a restart edit needs.
+       Page 3 itself: nothing edited, nothing to store; the tune's checks are not its business. */
+    if (!ce_p3_burn(&p3, &tune, tune_save, 0))
+        return CE_TS_BUSY;
+    /* the Lua port starts the new script at rpm 0 (CMD_LUA_RESET); not merged yet */
+    if (pg == 2)
+        return CE_TS_BURN_OK;
     /* edits still waiting for the quiet check or for a stopped engine take effect now */
     tune_service(ms_now + 2u);
     /* never store a tune that fails the checks or has a value waiting (the next boot would
-       refuse it). The check borrows the big buffer, which the script editor may hold: then the
-       answer is "busy" until that script is burned. */
+       refuse it) */
     if (ce_tune_burn_check(&tune) != 0)
         return CE_TS_BUSY;
     ce_tune_src_init(&src, &tune, 0);
-    return hw_tune_save(pg, &src.src) ? CE_TS_BURN_OK : CE_TS_BUSY;
+    return tune_save(0, pg, &src.src) ? CE_TS_BURN_OK : CE_TS_BUSY;
 }
 
 /* Re-initialise the engine core with every engine output off first. */
@@ -215,7 +190,7 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
     if (sub == CE_CMD_PRESET) {
         if (!engine_stopped())
             return CE_TS_BUSY;
-        if (p3_edit != 0)
+        if (p3.edit != 0)
             return CE_TS_BUSY;            /* the new tune's trigger is checked in the big buffer,
                                              which holds the script being edited: burn it first */
         if (!ce_cfg_preset(&cfg, (int)idx))
@@ -415,6 +390,8 @@ int main(void)
     /* .ccm is not cleared by the start-up code: what main() does not initialise itself is zeroed */
     memset(&sens_rt, 0, sizeof(sens_rt));
     /* the stored tune, or the factory tune for this board (and the refused tune's car) */
+    ce_p3_init(&p3);
+    hw_tune_index(&p3.idx);
     r1 = hw_tune_map(0, &n1);
     r2 = hw_tune_map(1, &n2);
     load = ce_tune_load(&cfg, r1, n1, r2, n2, board_defaults);

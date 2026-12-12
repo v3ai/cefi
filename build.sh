@@ -179,7 +179,7 @@ firmware() {
     # part (UNIVERSAL_C.md section 11) and are built as C99 for the register
     # access idioms, still with every warning an error.
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -c $CORE
+    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -I$PLAT -DCE_BOARD_RAM -c $CORE
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
         -Isrc/core -I"src/boards/$BOARD" -I$PLAT -c $PLAT/*.c

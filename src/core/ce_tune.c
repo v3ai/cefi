@@ -551,15 +551,14 @@ int ce_tune_tick(ce_tune *t, p_u32 ms, int engine_stopped)
             t->rs_bad = t->rs_try = 0;
     }
     /* never in the middle of an upload (the quiet time above), and only with the engine stopped */
-    if (engine_stopped && t->rs_try && !t->dirty) {
+    if (engine_stopped && t->rs_try && !t->dirty && ce_time_since(ms, t->rs_ms) >= 2u) {
         t->rs_try = 0;
         if (hold_any(&t->hold, CE_HOLD_RESTART)) {
             swap_restart(t);
             why = check(t->c, 1);
             if (why == ce_trigrf_busy) {   /* the script editor holds the big buffer */
-                swap_restart(t);
-                t->dirty = 1;              /* the quiet path asks again */
-                t->dirty_ms = ms;
+                swap_restart(t);           /* nothing changed: no ok_ver, no dirty, just ask again */
+                t->rs_ms = ms;
                 t->rs_try = 1;
             } else if (why == 0) {
                 drop_holds(&t->hold, CE_HOLD_RESTART);

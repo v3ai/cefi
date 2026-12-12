@@ -1,8 +1,11 @@
 /* ce_bigbuf.c - the big buffer, see ce_bigbuf.h (universal C). */
 #include "ce_bigbuf.h"
 
+#ifdef CE_BOARD_RAM             /* the platform's build defines it and has board_ram.h on its path */
+#include "board_ram.h"          /* CE_RAM_DMA: where the scope's DMA may write */
+#endif
 #ifndef CE_RAM_DMA
-#define CE_RAM_DMA              /* board_ram.h of a platform that places it */
+#define CE_RAM_DMA
 #endif
 
 static ce_bigbuf bb CE_RAM_DMA;

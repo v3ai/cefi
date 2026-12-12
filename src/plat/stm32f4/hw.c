@@ -386,6 +386,12 @@ const uint8_t *hw_tune_map(int pg, size_t *len)
     return ce_store2_find(&tune_map, pg, len);
 }
 
+/* where the records are, for ce_page3.h: built at boot and after every hw_tune_save */
+void hw_tune_index(ce_store2_index *x)
+{
+    ce_store2_index_build(&tune_map, x);
+}
+
 /* the ART accelerator may hold stale flash contents after an erase or program */
 static void flush_caches(void)
 {
@@ -464,9 +470,15 @@ int hw_tune_save(int id, const ce_store_src *src)
 
 /* The stack guard: a 32-byte MPU region with no access at __lua_ram_end (stm32f405vg.ld), the
    bottom of the never-allocated margin that lies below the stack reserve. A stack that overruns its
-   reserve (Lua's recursion is the one deep user) and then the margin touches it and faults, which
-   resets the controller with its outputs off (Default_Handler), instead of silently overwriting
-   the Lua heap or the data. The default memory map stays on for privileged code (PRIVDEFENA). */
+   reserve (Lua's recursion is the one deep user) and then the margin touches it, and that is a
+   fault instead of a silent overwrite of the Lua heap or the data. It is a late and blunt one:
+   MemManage is not enabled, so the access escalates to HardFault, whose exception entry stacks
+   into the same no-access region (thread code, interrupts and handlers share one stack), and the
+   core locks up. Default_Handler and hw_outputs_safe never run; the outputs keep their state until
+   the watchdog resets the chip (about 250 ms). A frame larger than 32 bytes could also step over
+   the guard (the 4 KB margin below it is the second line). A separate handler stack (the main
+   loop on PSP, MEMFAULTENA) would make the fault clean; that is for the step that sizes the
+   stacks. The default memory map stays on for privileged code (PRIVDEFENA). */
 extern uint32_t __lua_ram_end;
 
 void hw_mpu_guard(void)

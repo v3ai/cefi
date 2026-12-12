@@ -22,8 +22,10 @@
  * unburned text lives there.
  *
  * The instance is in ce_bigbuf.c (static state in the core, the one exception, as the buffer is
- * one per controller). The platform may place it with CE_RAM_DMA (board_ram.h): the scope's
- * samples are written by DMA on the F405, so it must not be in the CCM. */
+ * one per controller). A platform places it with CE_RAM_DMA from its board_ram.h: build the core
+ * with -DCE_BOARD_RAM and the platform directory on the include path (build.sh does for the F405).
+ * The scope's samples are written by DMA, so on a chip with cached or tightly coupled RAM
+ * (F7, H7) it must be in non-cacheable SRAM, not the CCM / DTCM. */
 #ifndef CE_BIGBUF_H
 #define CE_BIGBUF_H
 

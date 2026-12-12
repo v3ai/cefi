@@ -55,6 +55,7 @@ typedef struct ce_tune {
     p_u32 act_ver;                /* +1 at each restart apply (rusEFI globalConfigurationVersion) */
     p_u32 holds_full;             /* writes answered busy because the hold was full */
     p_u32 dirty_ms;
+    p_u32 rs_ms;                        /* when the restart hold last found the big buffer busy */
     p_u8 dirty, bad, rs_try, rs_bad;   /* rs_try: try the restart hold; rs_bad: its last swap-in failed */
 } ce_tune;
 

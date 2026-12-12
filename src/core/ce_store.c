@@ -226,10 +226,15 @@ int ce_store_save(const unsigned char *img, size_t size, const ce_store_io *io, 
 typedef struct sec_info {
     int ok;               /* a log: a sequence word, or records from offset 0 */
     int seq;              /* it has the sequence word (records from offset 4) */
-    int clean;            /* every byte blank */
     unsigned gen;
     size_t base;          /* where the records start */
 } sec_info;
+
+/* every byte of sector s blank (the save path only: a pass over the whole sector) */
+static int sec_clean(const ce_store2_map *m, int s)
+{
+    return p_load_u32le(m->sec[s]) == BLANK && rest_blank(m->sec[s], 0, m->size);
+}
 
 static void sec_look(const ce_store2_map *m, int s, sec_info *r)
 {
@@ -238,7 +243,6 @@ static void sec_look(const ce_store2_map *m, int s, sec_info *r)
     r->ok = r->seq = 0;
     r->gen = 0;
     r->base = 0;
-    r->clean = w == BLANK && rest_blank(m->sec[s], 0, m->size);
     if ((w & 0xFFFF0000UL) == (p_u32)CE_STORE2_MARK) {
         r->ok = r->seq = 1;
         r->gen = (unsigned)(w & 0xFFFFu);
@@ -248,24 +252,62 @@ static void sec_look(const ce_store2_map *m, int s, sec_info *r)
     }
 }
 
+/* sector s holds a valid record of page 1 (every tune that was stored has one: a compaction
+   copies it) */
+static int sec_has_p1(const ce_store2_map *m, int s, const sec_info *r)
+{
+    size_t n;
+
+    return ce_store_find(m->sec[s] + r->base, m->size - r->base, 0, &n) != 0;
+}
+
 /* the active sector: a sequenced one beats a legacy one; two sequenced: the newer generation
-   (a signed difference of the 16-bit counters); a tie goes to sector 1 (where the legacy log was) */
+   (a signed difference of the 16-bit counters); a tie goes to sector 1 (where the legacy log was).
+   Two things the sequence word alone does not tell:
+   - a legacy log whose first record was torn (blank magic, valid length) has no magic at word 0:
+     when neither sector is sequenced, a sector that starts with a blank magic and a plausible
+     length and in which a scan finds a valid record is one (a half-written spare, whose first
+     word is blank and the second a magic, is not);
+   - power cut while the spare is erased: erasing only sets bits, so a half-erased header can
+     read 0xCE5Exxxx with a generation that looks newer, over records that are partly erased. The
+     chosen sector must hold a valid page 1 unless the other one has one and it has not: then
+     the other one is the tune. */
 static int sec_active(const ce_store2_map *m, sec_info *ia, sec_info *ib)
 {
     unsigned d;
+    int a, o, k;
+    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES];
+    sec_info *i[2];
 
+    i[0] = ia;
+    i[1] = ib;
     sec_look(m, 0, ia);
     sec_look(m, 1, ib);
+    if (!ia->seq && !ib->seq)
+        for (k = 0; k < 2; k++)
+            if (!i[k]->ok && p_load_u32le(m->sec[k]) == BLANK &&
+                p_load_u32le(m->sec[k] + 4) != 0u && p_load_u32le(m->sec[k] + 4) <= m->size &&
+                (p_load_u32le(m->sec[k] + 4) & 3u) == 0u) {   /* the shape of a torn first record */
+                (void)scan(m->sec[k], m->size, last, len);
+                for (o = 0; o < CE_STORE_NPAGES; o++)
+                    if (last[o] < m->size)
+                        i[k]->ok = 1;
+            }
     if (!ia->ok && !ib->ok)
         return -1;
     if (!ia->ok)
-        return 1;
-    if (!ib->ok)
-        return 0;
-    if (ia->seq != ib->seq)
-        return ia->seq ? 0 : 1;
-    d = (ia->gen - ib->gen) & 0xFFFFu;
-    return (d != 0u && d < 0x8000u) ? 0 : 1;
+        a = 1;
+    else if (!ib->ok)
+        a = 0;
+    else if (ia->seq != ib->seq)
+        a = ia->seq ? 0 : 1;
+    else {
+        d = (ia->gen - ib->gen) & 0xFFFFu;
+        a = (d != 0u && d < 0x8000u) ? 0 : 1;
+    }
+    if (i[1 - a]->ok && !sec_has_p1(m, a, i[a]) && sec_has_p1(m, 1 - a, i[1 - a]))
+        a = 1 - a;
+    return a;
 }
 
 int ce_store2_active(const ce_store2_map *m)
@@ -291,6 +333,35 @@ const unsigned char *ce_store2_find(const ce_store2_map *m, int id, size_t *len)
     if (a < 0)
         return 0;
     return ce_store_find(m->sec[a] + i[a].base, m->size - i[a].base, id, len);
+}
+
+void ce_store2_index_build(const ce_store2_map *m, ce_store2_index *x)
+{
+    sec_info i[2];
+    size_t last[CE_STORE_NPAGES], len[CE_STORE_NPAGES], room;
+    int a = sec_active(m, &i[0], &i[1]), o;
+
+    for (o = 0; o < CE_STORE_NPAGES; o++) {
+        x->p[o] = 0;
+        x->len[o] = 0;
+    }
+    if (a < 0)
+        return;
+    room = m->size - i[a].base;
+    (void)scan(m->sec[a] + i[a].base, room, last, len);
+    for (o = 0; o < CE_STORE_NPAGES; o++)
+        if (last[o] < room) {
+            x->p[o] = m->sec[a] + i[a].base + last[o] + CE_STORE_HEAD;
+            x->len[o] = len[o];
+        }
+}
+
+const unsigned char *ce_store2_index_find(const ce_store2_index *x, int id, size_t *len)
+{
+    if (id < 0 || id >= CE_STORE_NPAGES || x->p[id] == 0)
+        return 0;
+    *len = x->len[id];
+    return x->p[id];
 }
 
 int ce_store2_load(const ce_store2_map *m, int id, unsigned char *page, size_t n)
@@ -380,8 +451,7 @@ int ce_store2_save(const ce_store2_map *m, const ce_store2_io *io2, int id, cons
             if (o != id && last[o] < room)
                 need += CE_STORE_OVERHEAD + len[o];
     } else {
-        sec_look(m, 0, &inf[0]);
-        t = (inf[0].clean || !inf[1].clean) ? 0 : 1;
+        t = (sec_clean(m, 0) || !sec_clean(m, 1)) ? 0 : 1;
         need = 4u + CE_STORE_OVERHEAD + sz;
     }
     if (need > m->size) {
@@ -392,7 +462,7 @@ int ce_store2_save(const ce_store2_map *m, const ce_store2_io *io2, int id, cons
     /* compact into the spare t; it is erased unless it already is clean */
     sio.sec = t;
     sio.base = 4;
-    if (!inf[t].clean)
+    if (!sec_clean(m, t))
         ok = io2->erase(io2->ctx, t);
     off = 0;
     for (o = 0; ok && a >= 0 && o < CE_STORE_NPAGES; o++)
