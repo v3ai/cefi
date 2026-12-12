@@ -72,6 +72,7 @@ int main(void)
     test_drv_a();
     test_drv_b();
     test_accel2();
+    test_sflash_wspi();
     test_stim();
     test_board_miata();
     test_board_proteus();

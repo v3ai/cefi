@@ -36,6 +36,7 @@ void test_sent(void);
 void test_drv_a(void);
 void test_drv_b(void);
 void test_accel2(void);
+void test_sflash_wspi(void);
 void test_stim(void);
 void test_board_miata(void);
 void test_board_proteus(void);

@@ -261,7 +261,7 @@ static void test_fs_bus_fail(void)
     ce_accel a;
     ce_accel_cfg cfg;
     int k, f;
-    float s0;
+    float s0, g0, b0;
 
     ce_accel_defaults(&cfg);
     cfg.dev = 3;
@@ -272,15 +272,31 @@ static void test_fs_bus_fail(void)
             EQ(ce_accel_init(&a, &spi, &cfg) != CE_ACCEL_NONE, 1);
             before = e.regs[cr[k]];
             s0 = a.sens[0];
+            g0 = a.fs_g;
+            b0 = a.bias[0];
             e.n = 0;
             e.fail_at = f;
             EQ(ce_accel_set_full_scale(&a, fs[k]), -1);
             e.fail_at = 0;
             CHECK(fbits(a.sens[0]) == fbits(s0));
+            CHECK(fbits(a.bias[0]) == fbits(b0));
+            CHECK(fbits(a.fs_g) == fbits(g0));  /* the driver still matches the chip */
             if (f == 1) {
                 EQ(e.n, 1);                     /* the read failed: nothing written */
                 EQ(e.regs[cr[k]], before);
+            } else {
+                EQ(e.n, 2);                     /* the write frame was sent and failed */
             }
+            /* a retry of the same full scale sends the read and the write again */
+            e.n = 0;
+            EQ(ce_accel_set_full_scale(&a, fs[k]), 0);
+            EQ(e.n, 2);
+            CHECK(fbits(a.fs_g) != fbits(g0));
+            CHECK(fbits(a.sens[0]) != fbits(s0));
+            /* and going back to the configured full scale returns to the old one */
+            EQ(ce_accel_set_full_scale(&a, k == 0 ? cfg.w12_fs : (k == 1 ? cfg.l302_fs : cfg.l3d_fs)), 0);
+            CHECK(fbits(a.fs_g) == fbits(g0));
+            CHECK(a.sens[0] > s0 * 0.999f && a.sens[0] < s0 * 1.001f);
         }
     }
 }
@@ -329,8 +345,12 @@ static void test_spi_setters(void)
     EQ(raw[0], 100);
     bp[0] = 1.0e30f; bp[1] = -1.0e30f; bp[2] = 0.0f;
     EQ(ce_accel_set_bias(&a, bp), 0);                    /* clamped, not undefined */
-    CHECK(fbits(a.bias[0]) == fbits(2.0e9f));
-    CHECK(fbits(a.bias[1]) == fbits(-2.0e9f));
+    CHECK(fbits(a.bias[0]) == fbits(2147483520.0f));
+    CHECK(fbits(a.bias[1]) == fbits(-2147483648.0f));
+    bp[0] = 2.1e9f; bp[1] = -2.1e9f;                     /* inside the defined range: truncated only */
+    EQ(ce_accel_set_bias(&a, bp), 0);
+    CHECK(fbits(a.bias[0]) == fbits((float)(long)2.1e9f));
+    CHECK(fbits(a.bias[1]) == fbits((float)(long)-2.1e9f));
     e.n = 0;
     ce_accel_stop(&a);                                   /* CTRL_REG1 = 0 */
     EQ(e.n, 1); EQ(e.log[0][0], 0x20); EQ(e.log[0][1], 0x00); EQ(e.len[0], 2);

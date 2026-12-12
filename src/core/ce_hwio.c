@@ -22,3 +22,9 @@ int ce_spi_xfer(const ce_spi *b, int dev, const p_u8 *tx, p_u8 *rx, size_t n)
 {
     return b->xfer ? b->xfer(b->ctx, dev, tx, rx, n) : -1;
 }
+
+int ce_wspi_xfer(const ce_wspi *b, int dev, const ce_wspi_cmd *c, const p_u8 *tx, p_u8 *rx,
+                 size_t n)
+{
+    return b->xfer ? b->xfer(b->ctx, dev, c, tx, rx, n) : -1;
+}

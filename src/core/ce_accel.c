@@ -24,8 +24,10 @@
  * unsupported full scale in the cfg (an osalDbgAssert only in rusEFI, which then leaves
  * the sensitivity unset) makes init return CE_ACCEL_NONE before any register is written;
  * a failed bus transfer in ce_accel_set_full_scale of the LIS2DW12 / LIS302DL / LIS3DSH
- * returns -1 (read failed: nothing written; write failed: sensitivity and bias not
- * rescaled; fs_g is updated first as in rusEFI), rusEFI's SPI cannot fail; the compass
+ * returns -1 (read failed: nothing written; write failed: fs_g, sensitivity and bias
+ * unchanged, so a retry sends the frames again), rusEFI's SPI cannot fail; the LSM303AGR
+ * does the same although rusEFI's lsm303agr.c stores the new full scale before the
+ * I2C transfer and is inconsistent after an error; the compass
  * setters (set/reset bias and sensitivity) return -1 in SPI mode, rusEFI returns MSG_OK
  * as they only store values; cfg.comp_bias does not exist in rusEFI (lsm303agrStart
  * never reads config->compbias and keeps the old devp->compbias, zero for a fresh static
@@ -33,8 +35,9 @@
  * lis2dw12AccelerometerSetFullScale / lis302dlAccelerometerSetFullScale call
  * vmt->acc_set_full_scale but those VMTs name it set_full_scale, so they do not compile
  * and the full scale change is reachable only through the VMT; here it is public API;
- * the (int32_t) bias conversions of LIS2DW12 / LIS302DL are clamped to +-2e9 (and NaN
- * is 0) instead of being undefined for huge values; a failed bus transfer of the
+ * the (int32_t) bias conversions of LIS2DW12 / LIS302DL are clamped to the float range
+ * -2^31 .. 2147483520 where (int32_t) is defined (and NaN is 0) instead of being
+ * undefined beyond it; a failed bus transfer of the
  * LSM303AGR WHO_AM_I read counts as not found (rusEFI tests an uninitialised byte).
  * Quirks kept: lis2dw12.c's raw value is (lo | hi << 8) in an int32_t, NOT sign
  * extended (negative acceleration reads as 65536 - |counts|) and its sensitivity
@@ -245,11 +248,14 @@ static p_u8 cfg_fs(const ce_accel *a, int type)
  * for every float */
 static float int_bias(float x)
 {
-    if (x >= 2.0e9f)
-        return 2.0e9f;
-    if (x <= -2.0e9f)
-        return -2.0e9f;
-    if (x < 2.0e9f && x > -2.0e9f)
+    /* 2147483520 is the largest float below 2^31 and -2^31 is exact: the (int32_t)
+     * conversion is defined for every float in between (rusEFI's behaviour), and long
+     * holds 32 bits in C89 */
+    if (x >= 2147483520.0f)
+        return 2147483520.0f;
+    if (x <= -2147483648.0f)
+        return -2147483648.0f;
+    if (x < 2147483520.0f && x > -2147483648.0f)
         return (float)(long)x;
     return 0.0f;                /* NaN */
 }
@@ -587,7 +593,6 @@ int ce_accel_set_full_scale(ce_accel *a, p_u8 fs)
         return 0;               /* the same full scale: nothing to do */
     }
     scale = g / a->fs_g;
-    a->fs_g = g;
     if (a->type == CE_ACCEL_LIS2DW12) {
         if (rd(a, (p_u8)(W12_CTRL6 | W12_RW), &cr, 1) != 0)
             return -1;
@@ -613,6 +618,11 @@ int ce_accel_set_full_scale(ce_accel *a, p_u8 fs)
         if (wr(a, L3D_CTRL5, &cr, 1) != 0)
             return -1;
     }
+    /* Deviation: rusEFI's lsm303agr.c stores the new full scale before the transfer, so
+     * after an I2C error the driver and the chip disagree; the SPI chips cannot fail in
+     * rusEFI. Here fs_g, sens and bias change only once the write succeeded, so a failed
+     * call leaves the driver consistent with the chip and a retry sends the frames. */
+    a->fs_g = g;
     for (i = 0; i < 3; i++) {
         a->sens[i] *= scale;
         a->bias[i] = cal_bias(a, a->bias[i] * scale);
