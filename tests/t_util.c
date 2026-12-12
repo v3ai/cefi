@@ -166,4 +166,6 @@ void t_random_tune(ce_cfg *c, p_u32 *seed)
             }
         }
     }
+    c->tune1_rev = CE_TUNE_REV;          /* the revision stamps are the firmware's, not a tune's */
+    c->tune2_rev = CE_TUNE_REV;
 }

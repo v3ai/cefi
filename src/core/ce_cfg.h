@@ -364,6 +364,7 @@ P_BEGIN_DECLS
  X(wot_tps,         S16, 3934, "%",    "0.1",   "0",    "100",   1, "") \
  X(crank_tps_on,    U08, 4008, "",     "",      "",     "",      0, CE_ONOFF) \
  X(baro_corr_on,    U08, 4042, "",     "",      "",     "",      0, CE_ONOFF) \
+ X(tune1_rev,       U16, 4088, "",     "1",     "0",    "65535", 0, "") \
  X(tune_layout,     U16, 4092, "",     "1",     "0",    "65535", 0, "") \
  X(year_preset,     U08, 4094, "",     "",      "",     "",      0, "\"none\", \"1989-93 NA6\", \"1994-95 NA8\", \"1996-97 NA8\", \"1999-2000 NB1\", \"2001-02 NB2\", \"2003-05 NB2\"")
 
@@ -459,6 +460,9 @@ P_BEGIN_DECLS
  X(baro_corr_kpa,   U08, 4043,   4,  1, "kPa", "1",     "0",    "250",   0) \
  X(baro_corr_rpm,   U08, 4047,   4,  1, "rpm", "50",    "0",    "12750", 0) \
  X(baro_corr,       U16, 4052,   4,  4, "",    "0.001", "0",    "2",     3)
+
+/* The fields of page 1 added after tune revision 0 (X(name, rev)), see CE_TUNE_REV. */
+#define CE_CFG_SINCE(X) X(tune1_rev, 1)
 
 /* The restart fields of page 1 (X(name)): the trigger, cam inputs, cylinder count and the
    output assignment. They change the structure the engine runs on (decoder, scheduler,
@@ -675,6 +679,30 @@ const char *ce_cfg_check(const ce_cfg *c);
    reads 0, taken as layout 1. year_preset records the last year button pressed. */
 #define CE_CFG_LAYOUT 1
 
+/* The tune revision (docs/TUNE_LAYOUT.md, "Revisions"). One counter for every stored page: a merge
+   that adds or changes ce_cfg fields adds 1 and tags the new fields in the SINCE lists
+   (CE_CFG_SINCE, CE_P2_<AREA>_SINCE, CE_P4_SINCE; a BIT carries its revision in its row). Revision 0
+   is exactly the field set of the rusefi-port firmware, which stored no revision: a record without
+   one reads 0. A stored page is decoded only for the fields whose revision is not above the one it
+   was written with; the others keep their factory default (not 0), so a field added to an existing
+   area never loads as zero. Every page record carries the revision it was written with in a
+   read-only field (tune1_rev, tune2_rev, tune4_rev): TunerStudio cannot write them, the .ini does not
+   list them, and every burn stamps CE_TUNE_REV. */
+#define CE_TUNE_REV 1
+#define CE_TUNE1_REV_OFF 4088     /* tune1_rev in page 1 */
+#define CE_TUNE2_REV_OFF 8188     /* tune2_rev in page 2 */
+
+/* the SINCE lists of every page as one table: name, revision (a BIT's revision is in its field) */
+typedef struct ce_since_row {
+    const char *name;
+    p_u8 rev;
+} ce_since_row;
+extern const ce_since_row ce_since_tab[];     /* ends with a row whose name is NULL */
+/* the revision that added field `field` (an index into ce_cfg_fields): 0 for a field of revision 0 */
+int ce_field_since(int field);
+/* 1 if TunerStudio and ce_tune_set may not change the field: the revision stamps */
+int ce_field_readonly(int field);
+
 /* The tune to run at power-up is built by ce_tune_load (ce_tune.h): in place, from the
    stored records, with these flags. */
 #define CE_LOAD_DEFAULTS 1   /* page 1 is not the stored one */
@@ -682,6 +710,8 @@ const char *ce_cfg_check(const ce_cfg *c);
 #define CE_LOAD_PRESET   4   /* the factory tune got the refused tune's year preset */
 #define CE_LOAD_P2_DEFAULTS 8   /* page 2 is not the stored one (none, or refused) */
 #define CE_LOAD_P2_BAD   16  /* a stored page 2 was refused (layout or checks) */
+#define CE_LOAD_P4_DEFAULTS 32  /* page 4 is not the stored one (none, or refused) */
+#define CE_LOAD_P4_BAD   64  /* a stored page 4 was refused (layout or checks) */
 
 /* The board output number (1..32, 0 = none) of each auxiliary slot, in CE_AUX_* order
    (ce_engine.h): pin_iacv .. pin_ls7. */

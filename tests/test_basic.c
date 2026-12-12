@@ -190,8 +190,8 @@ void test_cfg(void)
         }
     }
     CHECK(ok);
-    EQ(ce_cfg_nfields1, 356);
-    EQ(ce_cfg_nfields, 356 + 5 + 190 + 17);        /* + the page-2 demonstration fields (ce_p2_sys.h) + the sensor area (ce_p2_sens.h) + its MAP averaging and gear fields (step 4b) */
+    EQ(ce_cfg_nfields1, 356 + 1);                  /* + tune1_rev */
+    EQ(ce_cfg_nfields, 356 + 1 + 5 + 1 + 190 + 17);   /* + the page-2 demonstration fields (ce_p2_sys.h), tune2_rev + the sensor area (ce_p2_sens.h) + its MAP averaging and gear fields (step 4b) */
     /* 274 + tune_layout, year_preset + 25 cam inputs (ce_tcam) + 51 fuel-model fields + 4 rusEFI trigger (ce_trigrf) */
 
     ce_cfg_defaults(&c);

@@ -30,10 +30,12 @@ P_BEGIN_DECLS
    demos are deleted: reusing them for a real field needs a CE_CFG2_LAYOUT bump. */
 #define CE_P2_SYS_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
 #define CE_P2_SYS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
-#define CE_P2_SYS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */
+#define CE_P2_SYS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
+ X(tune2_rev, 1)
 #define CE_P2_SYS_SCALARS(X) \
  X(demo_gain,       S16, 8064, "%",     "0.1",   "0",    "200",   1, "") \
  X(demo_mode,       U08, 8066, "",      "",      "",     "",      0, "\"off\", \"on\"") \
+ X(tune2_rev,       U16, 8188, "",      "1",     "0",    "65535", 0, "") \
  X(tune2_layout,    U16, 8190, "",      "1",     "0",    "65535", 0, "")
 #define CE_P2_SYS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_SYS_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */

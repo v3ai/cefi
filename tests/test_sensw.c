@@ -340,18 +340,22 @@ static void t_tune(void)
 static void t_zeroed(void)
 {
     ce_cfg c, d;
-    static unsigned char page[CE_PAGE2_SIZE];
+    static unsigned char page[CE_PAGE2_SIZE], page1[CE_PAGE_SIZE];
 
+    /* a page 2 stored before the area existed (zero in the sensor bytes, no revision): it loads with
+       the sensor fields at their factory defaults, not zero (they are tune revision 1, ce_cfg.h) */
     ce_cfg_defaults(&c);
+    ce_cfg_encode(&c, page1);
     ce_cfg2_encode(&c, page);
     memset(page + CE_P2_SENS_OFF, 0, CE_P2_SENS_SIZE);
-    ce_cfg_defaults(&d);
-    ce_cfg2_decode(&d, page);
+    page[CE_TUNE2_REV_OFF] = 0;
+    page[CE_TUNE2_REV_OFF + 1] = 0;
+    EQ(t_tune_load(&d, page1, CE_PAGE_SIZE, page, 8192, 0), 0);
     EQ(CE_B(&d, sens_en), 0);
-    EQ(d.vssFilterReciprocal, 0);
-    EQ(d.tpsMax, 0);
+    EQ(d.vssFilterReciprocal, 3);
+    CHECK(d.tpsMax != 0);
     CHECK(ce_cfg_check(&d) == 0);
-    /* and 0 is the library's default for the filter, whatever else is set */
+    /* the library's default for the filter, whatever else is set */
     CE_SETB(&d, sens_en, 1);
     ce_scfg_defaults(&RT.cfg);
     ce_p2_sens_scfg(&d, &RT.cfg);

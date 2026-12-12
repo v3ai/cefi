@@ -1847,6 +1847,13 @@
 #define CE_HI_baro_corr_on (1)
 #define CE_RESTART_baro_corr_on (0)
 
+#define CE_N_tune1_rev (1)
+#define CE_ROWS_tune1_rev (1)
+#define CE_COLS_tune1_rev (1)
+#define CE_LO_tune1_rev (0)
+#define CE_HI_tune1_rev (65535L)
+#define CE_RESTART_tune1_rev (0)
+
 #define CE_N_tune_layout (1)
 #define CE_ROWS_tune_layout (1)
 #define CE_COLS_tune_layout (1)
@@ -3656,7 +3663,7 @@
 #define CE_N_vssFilterReciprocal (1)
 #define CE_ROWS_vssFilterReciprocal (1)
 #define CE_COLS_vssFilterReciprocal (1)
-#define CE_LO_vssFilterReciprocal (0)
+#define CE_LO_vssFilterReciprocal (3)
 #define CE_HI_vssFilterReciprocal (200)
 #define CE_RESTART_vssFilterReciprocal (0)
 
@@ -3729,6 +3736,13 @@
 #define CE_LO_demo_mode (0)
 #define CE_HI_demo_mode (1)
 #define CE_RESTART_demo_mode (0)
+
+#define CE_N_tune2_rev (1)
+#define CE_ROWS_tune2_rev (1)
+#define CE_COLS_tune2_rev (1)
+#define CE_LO_tune2_rev (0)
+#define CE_HI_tune2_rev (65535L)
+#define CE_RESTART_tune2_rev (0)
 
 #define CE_N_tune2_layout (1)
 #define CE_ROWS_tune2_layout (1)

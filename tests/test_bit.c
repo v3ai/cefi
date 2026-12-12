@@ -158,7 +158,7 @@ static void old_record(void)
             r2[f->offset] = (unsigned char)((n++ & 1) ? 1 : 0);      /* alternate 1, 0 as a U08 would */
         }
     }
-    EQ(ce_tune_load(&a, r1, CE_PAGE_SIZE, r2, CE_PAGE2_SIZE, 0), 0);
+    EQ(t_tune_load(&a, r1, CE_PAGE_SIZE, r2, CE_PAGE2_SIZE, 0), 0);
     n = 0;
     for (i = 0; i < ce_cfg_nfields; i++) {
         f = &ce_cfg_fields[i];

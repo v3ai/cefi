@@ -20,6 +20,9 @@ void t_mix_u32(p_u32 v);
 #define T_HAVE_P1 1
 #define T_HAVE_P2 2
 struct ce_cfg;
+/* ce_tune_load of the two records (page 1, page 2), by length; a NULL record is none */
+int t_tune_load(struct ce_cfg *c, const unsigned char *r1, size_t n1, const unsigned char *r2, size_t n2,
+                void (*board)(struct ce_cfg *));
 int t_load(struct ce_cfg *c, unsigned char *page, unsigned char *page2, int have,
            void (*board)(struct ce_cfg *));
 
@@ -61,6 +64,7 @@ void test_mapavg(void);
 void test_gear(void);
 void test_tune(void);
 void test_bit(void);
+void test_rev(void);
 void test_store2(void);
 void test_f32(void);
 void test_tab(void);

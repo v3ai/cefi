@@ -7,6 +7,7 @@ void ce_p2_sys_defaults(ce_cfg *c)
     int i;
 
     c->tune2_layout = CE_CFG2_LAYOUT;
+    c->tune2_rev = CE_TUNE_REV;
     c->demo_gain = 1000;
     c->demo_mode = 0;
     for (i = 0; i < 4; i++)

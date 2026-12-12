@@ -278,7 +278,7 @@ P_BEGIN_DECLS
  X(tpsExpAverageResetThreshold, F32, 4960, "%", "1", "0", "100", 1, "") \
  X(tpsExpAverageResetTimeMs, F32, 4964, "ms", "1", "0", "1000", 0, "") \
  X(ppsExpAverageAlpha, F32, 4968, "", "1", "0", "1", 4, "") \
- X(vssFilterReciprocal, U08, 4972, "", "1", "0", "200", 0, "") \
+ X(vssFilterReciprocal, U08, 4972, "", "1", "3", "200", 0, "") \
  X(driveWheelRevPerKm, F32, 4976, "rev/km", "1", "0", "1000", 1, "") \
  X(vssGearRatio, U16, 4980, "", "0.001", "0", "65", 3, "") \
  X(vssToothCount, U08, 4982, "", "1", "0", "255", 0, "") \

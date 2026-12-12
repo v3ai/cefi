@@ -393,8 +393,8 @@ int main(void)
     ce_ts_hooks h;
     uint32_t ext = 0;
     int hse, load;
-    const uint8_t *r1, *r2;
-    size_t n1 = 0, n2 = 0;
+    ce_rec rec[CE_STORE_NPAGES];
+    int sp;
 
     memset(&eng, 0, sizeof(eng));       /* in the CCM (above): the start-up code does not clear it */
     hse = hw_clock_init();
@@ -406,9 +406,11 @@ int main(void)
     /* the stored tune, or the factory tune for this board (and the refused tune's car) */
     ce_p3_init(&p3);
     hw_tune_index(&p3.idx);
-    r1 = hw_tune_map(0, &n1);
-    r2 = hw_tune_map(1, &n2);
-    load = ce_tune_load(&cfg, r1, n1, r2, n2, board_defaults);
+    for (sp = 0; sp < CE_STORE_NPAGES; sp++) {
+        rec[sp].n = 0;
+        rec[sp].p = hw_tune_map(sp, &rec[sp].n);
+    }
+    load = ce_tune_load(&cfg, rec, board_defaults);
     ce_tune_init(&tune, &cfg);
     if (load & CE_LOAD_DEFAULTS)
         ext |= CE_ST_DEFAULTS;

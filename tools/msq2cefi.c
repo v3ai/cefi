@@ -2293,7 +2293,7 @@ static void map_page2(void)
         double v, *x = NULL;
         int n, r, c;
 
-        if (!has(f->name))
+        if (ce_field_readonly(i) || !has(f->name))      /* the revision stamps are never imported */
             continue;
         if (f->rows) {
             if (!get_vec(f->name, &x, &n, &r, &c, NULL))
@@ -2409,7 +2409,7 @@ static void write_msq(FILE *o)
         }
         for (i = 0; i < ce_cfg_nfields; i++) {
             const ce_field *f = &ce_cfg_fields[i];
-            if (f->page != pg)
+            if (f->page != pg || ce_field_readonly(i))
                 continue;
             if (f->rows) {
                 fprintf(o, "        <constant cols=\"%d\" digits=\"%d\" name=\"%s\" rows=\"%d\" units=\"", f->cols,

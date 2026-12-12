@@ -99,18 +99,20 @@ const char *ce_tune_burn_check(const ce_tune *t);
    an edit that restarts the engine. */
 void ce_tune_replaced(ce_tune *t);
 
-/* The tune to run at power-up, decoded in place into c from the stored records r1 (page 1,
-   exactly CE_PAGE_SIZE bytes) and r2 (page 2, at most CE_PAGE2_SIZE; a shorter one reads
-   zero-filled), NULL for none. Page 1 is used when its layout is this firmware's and the tune
-   passes ce_cfg_check; otherwise (or with nothing stored) it is the factory tune, adjusted for
-   the board by `board` (may be 0), and for the car by the refused tune's year_preset if it
-   names one. Page 2 is judged on its own: used when its tune2_layout is this firmware's and
-   the whole tune passes; otherwise (or with nothing stored) it is the factory page 2 for this
-   board and year and page 1 is not touched. A tune stored before page 2 existed is a page 1
-   alone. Returns CE_LOAD_* flags. The records stay mapped and are read twice; no copy of the
+/* The tune to run at power-up, decoded in place into c from the stored records rec[0..CE_STORE_NPAGES-1]
+   (by store index: 0 page 1, which must be exactly CE_PAGE_SIZE bytes, 1 page 2 of at most CE_PAGE2_SIZE,
+   a shorter one reads zero-filled; the others are not tune pages here; a record with p == NULL is none).
+   The pages are judged one after the other, each on its own, and a refusal resets that page only:
+     page 1  used when its layout is this firmware's and the tune passes ce_cfg_check; otherwise (or with
+             nothing stored) it is the factory tune, adjusted for the board by `board` (may be 0), and for
+             the car by the refused tune's year_preset if it names one.
+     page 2  used when its tune2_layout is this firmware's and the whole tune passes; otherwise (or with
+             nothing stored) it is the factory page 2 for this board and year.
+   A stored page is decoded only for the fields of the tune revision it was written with (CE_TUNE_REV in
+   ce_cfg.h): a field added later keeps its factory default. A tune stored before page 2 existed is a
+   page 1 alone. Returns CE_LOAD_* flags. The records stay mapped and are read twice; no copy of the
    tune is made. */
-int ce_tune_load(ce_cfg *c, const unsigned char *r1, size_t n1, const unsigned char *r2, size_t n2,
-                 void (*board)(ce_cfg *));
+int ce_tune_load(ce_cfg *c, const ce_rec rec[CE_STORE_NPAGES], void (*board)(ce_cfg *));
 
 /* The flash source for ce_store_save: the tune's two pages as they are now (encoded on the
    way, with the held bytes laid over as ce_tune_read does, so burn only when

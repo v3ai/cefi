@@ -1,0 +1,4 @@
+demo_gain 1
+demo_mode 1
+demo_bins 1
+demo_tab 1

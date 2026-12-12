@@ -327,6 +327,52 @@ void ce_cfg2_encode(const ce_cfg *c, unsigned char *page)
     CE_CFG2_BITS(CE_X_BENC)
 }
 
+/* ---- the tune revision of each field ---- */
+#define CE_X_SINCE(name, rev) { #name, rev },
+const ce_since_row ce_since_tab[] = {
+    CE_CFG_SINCE(CE_X_SINCE)
+    CE_CFG2_SINCE(CE_X_SINCE)
+    CE_P4_SINCE(CE_X_SINCE)
+    { 0, 0 }
+};
+
+int ce_field_since(int field)
+{
+    const ce_field *f;
+    int i;
+
+    if (field < 0 || field >= ce_cfg_nfields)
+        return 0;
+    f = &ce_cfg_fields[field];
+    if (f->ty == CE_T_BIT)
+        return f->since;
+    for (i = 0; ce_since_tab[i].name != 0; i++)
+        if (strcmp(ce_since_tab[i].name, f->name) == 0)
+            return ce_since_tab[i].rev;
+    return 0;
+}
+
+/* the revision stamps (members), written only by the loader and the defaults */
+static const p_u16 readonly_members[] = {
+    (p_u16)offsetof(ce_cfg, tune1_rev),
+    (p_u16)offsetof(ce_cfg, tune2_rev),
+    0xFFFFu
+};
+
+int ce_field_readonly(int field)
+{
+    p_u16 m;
+    int i;
+
+    if (field < 0 || field >= ce_cfg_nfields || ce_cfg_fields[field].ty == CE_T_BIT)
+        return 0;
+    m = ce_cfg_fields[field].member;
+    for (i = 0; readonly_members[i] != 0xFFFFu; i++)
+        if (readonly_members[i] == m)
+            return 1;
+    return 0;
+}
+
 /* every reader/writer is used by some field; keep the unused ones quiet */
 static void ce_cfg_unused(void)
 {

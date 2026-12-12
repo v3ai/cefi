@@ -40,6 +40,36 @@ if [ -s "$T/rpc.want.s" ] && cmp -s "$T/rpc.want.s" "$T/rpc.have"; then :; else
     fail=$((fail + 1))
 fi
 
+# 6. tune revisions: tests/tune_fields_rev<N>.txt is the field set at revision N. Revision 0 is the
+#    rusefi-port firmware's; a field that is not in the snapshot before it must carry its revision
+#    (a SINCE list or a BIT row), and the set at N is the fields with revision <= N plus the fields
+#    retired later (tests/tune_fields_retired.txt, "name revision-of-retirement").
+"$T/mkini" -s > "$T/fields.since" || { echo "FAIL ini: mkini -s failed"; fail=$((fail + 1)); }
+nrev=$(sed -n 's/^#define CE_TUNE_REV \([0-9]*\).*/\1/p' src/core/ce_cfg.h)
+n=0
+while [ "$n" -le "${nrev:-0}" ]; do
+    f=tests/tune_fields_rev$n.txt
+    if [ ! -f "$f" ]; then
+        echo "FAIL ini: $f is missing (the field set at tune revision $n)"
+        fail=$((fail + 1))
+    else
+        {
+            awk -v n="$n" '$2 + 0 <= n + 0 { print $1 }' "$T/fields.since"
+            awk -v n="$n" '$2 + 0 > n + 0 { print $1 }' tests/tune_fields_retired.txt
+        } | sort -u > "$T/rev.want"
+        sort "$f" > "$T/rev.have"
+        if ! cmp -s "$T/rev.want" "$T/rev.have"; then
+            echo "FAIL ini: $f differs from the fields of revision $n:"
+            diff "$T/rev.want" "$T/rev.have" | head
+            fail=$((fail + 1))
+        fi
+    fi
+    n=$((n + 1))
+done
+if awk -v m="${nrev:-0}" '$2 + 0 > m + 0 { print "FAIL ini: " $1 " has a revision above CE_TUNE_REV"; bad = 1 } END { exit bad ? 0 : 1 }' "$T/fields.since"; then
+    fail=$((fail + 1))
+fi
+
 awk '
 function strip(s,    i, c, q, r) {   # drop a ; comment that is outside quotes
     q = 0; r = ""

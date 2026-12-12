@@ -107,10 +107,23 @@ static void test_layout(void)
 
 /* ---------------------------------------------------------------- defaults, check, codec */
 
+int t_tune_load(ce_cfg *c, const unsigned char *r1, size_t n1, const unsigned char *r2, size_t n2,
+                void (*board)(ce_cfg *))
+{
+    ce_rec rec[CE_STORE_NPAGES];
+
+    memset(rec, 0, sizeof(rec));
+    rec[0].p = r1;
+    rec[0].n = n1;
+    rec[1].p = r2;
+    rec[1].n = n2;
+    return ce_tune_load(c, rec, board);
+}
+
 int t_load(ce_cfg *c, unsigned char *page, unsigned char *page2, int have, void (*board)(ce_cfg *))
 {
-    int fl = ce_tune_load(c, (have & T_HAVE_P1) ? page : 0, CE_PAGE_SIZE,
-                          (have & T_HAVE_P2) ? page2 : 0, CE_PAGE2_SIZE, board);
+    int fl = t_tune_load(c, (have & T_HAVE_P1) ? page : 0, CE_PAGE_SIZE,
+                         (have & T_HAVE_P2) ? page2 : 0, CE_PAGE2_SIZE, board);
     memset(page, 0, CE_PAGE_SIZE);
     ce_cfg_encode(c, page);
     memset(page2, 0, CE_PAGE2_SIZE);

@@ -22,6 +22,12 @@
 
 P_BEGIN_DECLS
 
+/* one stored record as the loader takes it: a pointer into mapped flash (NULL: none) and its bytes */
+typedef struct ce_rec {
+    const unsigned char *p;
+    size_t n;
+} ce_rec;
+
 #define CE_STORE_NPAGES  3
 #define CE_STORE_MAGIC1  0x43454649UL   /* page 1 (the magic the first firmware used) */
 #define CE_STORE_MAGIC2  0x43454632UL   /* "CEF2": page 2 */

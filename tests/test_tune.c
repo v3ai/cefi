@@ -79,6 +79,8 @@ static void random_tune(ce_cfg *c)
             ce_field_dec(c, f, k, e);
         }
     }
+    c->tune1_rev = CE_TUNE_REV;          /* the revision stamps are the firmware's, not a tune's */
+    c->tune2_rev = CE_TUNE_REV;
 }
 
 static int same_cfg(const ce_cfg *a, const ce_cfg *b)
@@ -641,24 +643,24 @@ static void test_tune_load(void)
     /* a page-2 record without its trailing zeros reads the same */
     n2 = ce_store_trim(p2, sizeof(p2));
     CHECK(n2 < sizeof(p2));
-    fl = ce_tune_load(&c, p1, sizeof(p1), p2, n2, board_p);
+    fl = t_tune_load(&c, p1, sizeof(p1), p2, n2, board_p);
     EQ(fl, 0);
     EQ(c.rev_limit, 6900);
     EQ(c.demo_gain, 1234);
-    fl = ce_tune_load(&d, p1, sizeof(p1), p2, sizeof(p2), board_p);
+    fl = t_tune_load(&d, p1, sizeof(p1), p2, sizeof(p2), board_p);
     EQ(fl, 0);
     CHECK(same_cfg(&c, &d));
     /* a record of the wrong length for page 1 is no page 1 */
-    fl = ce_tune_load(&d, p1, sizeof(p1) - 4, p2, n2, board_p);
+    fl = t_tune_load(&d, p1, sizeof(p1) - 4, p2, n2, board_p);
     EQ(fl & CE_LOAD_DEFAULTS, CE_LOAD_DEFAULTS);
     EQ(d.rev_limit, 7200);
     /* nothing stored */
-    fl = ce_tune_load(&d, 0, 0, 0, 0, board_p);
+    fl = t_tune_load(&d, 0, 0, 0, 0, board_p);
     EQ(fl, CE_LOAD_DEFAULTS | CE_LOAD_P2_DEFAULTS);
     EQ(d.vref, 3310);
     /* an out-of-range element refuses its page (I1) */
     p1[ce_cfg_fields[ce_tune_find("rev_limit")].offset + 1] = 0xFF;
-    fl = ce_tune_load(&d, p1, sizeof(p1), p2, n2, board_p);
+    fl = t_tune_load(&d, p1, sizeof(p1), p2, n2, board_p);
     EQ(fl, CE_LOAD_DEFAULTS | CE_LOAD_BAD);            /* page 2 is judged on its own: kept */
     EQ(d.demo_gain, 1234);
     EQ(d.rev_limit, 7200);
@@ -757,7 +759,7 @@ static void test_stream_store(void)
         size_t n1, nn2;
         r1 = ce_store_find(sim, sizeof(sim), 0, &n1);
         r2 = ce_store_find(sim, sizeof(sim), 1, &nn2);
-        EQ(ce_tune_load(&l, r1, n1, r2, nn2, 0), 0);
+        EQ(t_tune_load(&l, r1, n1, r2, nn2, 0), 0);
         CHECK(same_cfg(&l, &a));
     }
 

@@ -1,0 +1,179 @@
+/* test_rev.c - tune revisions (CE_TUNE_REV): the SINCE lists, the read-only revision stamps, and
+ * loading a record written by an older (or newer) firmware. A stored page is decoded only for the
+ * fields of the revision it was written with; the later fields keep their factory default. */
+#include <string.h>
+#include "t.h"
+#include "ce_cfg.h"
+#include "ce_tune.h"
+
+static unsigned char r1[CE_PAGE_SIZE], r2[CE_PAGE2_SIZE], ref2[CE_PAGE2_SIZE], got2[CE_PAGE2_SIZE];
+static ce_cfg c, d, def;
+
+/* load page 1 and a page 2 record of n2 bytes */
+static int load2(ce_cfg *out, size_t n2)
+{
+    ce_rec rec[CE_STORE_NPAGES];
+
+    memset(rec, 0, sizeof(rec));
+    rec[0].p = r1;
+    rec[0].n = CE_PAGE_SIZE;
+    rec[1].p = r2;
+    rec[1].n = n2;
+    return ce_tune_load(out, rec, 0);
+}
+
+static void since_lists(void)
+{
+    int i, j, bad = 0, nb = 0, dup = 0, n1 = 0;
+    const ce_field *f;
+
+    for (i = 0; ce_since_tab[i].name != 0; i++) {
+        j = ce_tune_find(ce_since_tab[i].name);
+        if (j < 0 || ce_cfg_fields[j].ty == CE_T_BIT || ce_since_tab[i].rev < 1 ||
+            ce_since_tab[i].rev > CE_TUNE_REV)
+            bad++;
+        for (j = 0; j < i; j++)
+            if (strcmp(ce_since_tab[j].name, ce_since_tab[i].name) == 0)
+                dup++;
+        n1++;
+    }
+    EQ(bad, 0);
+    EQ(dup, 0);
+    CHECK(n1 > 0);
+    for (i = 0; i < ce_cfg_nfields; i++) {
+        f = &ce_cfg_fields[i];
+        if (f->ty == CE_T_BIT) {
+            nb++;
+            CHECK(f->since >= 1 && f->since <= CE_TUNE_REV);
+        }
+        CHECK(ce_field_since(i) <= CE_TUNE_REV);
+    }
+    EQ(ce_field_since(ce_tune_find("rev_limit")), 0);            /* a page-1 field of the rusefi-port set */
+    EQ(ce_field_since(ce_tune_find("tune1_rev")), 1);
+    EQ(ce_field_since(ce_tune_find("tune_layout")), 0);
+    EQ(ce_field_since(ce_tune_find("map_sensor_type")), 1);      /* a sensor field */
+    EQ(ce_field_since(ce_tune_find("sens_en")), 1);              /* a BIT */
+    EQ(ce_field_since(-1), 0);
+    CHECK(nb > 0);
+}
+
+/* the stamps: written by the firmware only */
+static void stamps(void)
+{
+    static ce_tune t;
+    unsigned char b[2];
+    int f1 = ce_tune_find("tune1_rev"), f2 = ce_tune_find("tune2_rev");
+
+    ce_cfg_defaults(&c);
+    EQ(c.tune1_rev, CE_TUNE_REV);
+    EQ(c.tune2_rev, CE_TUNE_REV);
+    CHECK(f1 >= 0 && f2 >= 0);
+    EQ(ce_field_readonly(f1), 1);
+    EQ(ce_field_readonly(f2), 1);
+    EQ(ce_field_readonly(ce_tune_find("tune_layout")), 0);
+    EQ(ce_field_readonly(ce_tune_find("rev_limit")), 0);
+    ce_tune_init(&t, &c);
+    /* TunerStudio reads them (the page CRC covers the bytes) and cannot change them */
+    ce_tune_read(&t, 0, CE_TUNE1_REV_OFF, b, 2);
+    EQ(b[0], CE_TUNE_REV);
+    EQ(b[1], 0);
+    b[0] = 9;
+    b[1] = 9;
+    EQ(ce_tune_write(&t, 0, CE_TUNE1_REV_OFF, b, 2, 10u), CE_TS_OK);
+    EQ(c.tune1_rev, CE_TUNE_REV);
+    EQ(ce_tune_write(&t, 1, CE_TUNE2_REV_OFF, b, 2, 11u), CE_TS_OK);
+    EQ(c.tune2_rev, CE_TUNE_REV);
+    EQ(t.hold.nr, 0);
+    EQ(ce_tune_set(&t, f1, 0, 7.0f, 12u), CE_TUNE_REFUSED);
+    EQ(ce_tune_set(&t, f2, 0, 7.0f, 12u), CE_TUNE_REFUSED);
+    EQ(c.tune1_rev, CE_TUNE_REV);
+    /* a burn writes the current revision, whatever was stored */
+    ce_cfg_encode(&c, r1);
+    EQ(r1[CE_TUNE1_REV_OFF], CE_TUNE_REV);
+    ce_cfg2_encode(&c, r2);
+    EQ(r2[CE_TUNE2_REV_OFF], CE_TUNE_REV);
+}
+
+/* the bytes of page 2 that belong to the sensors area (the sens fields are revision 1) */
+static void sens_garbage(unsigned char *p, int fill)
+{
+    size_t k;
+
+    for (k = (size_t)CE_P2_SENS_OFF; k < (size_t)(CE_P2_SENS_OFF + CE_P2_SENS_SIZE); k++)
+        p[k] = (unsigned char)(fill >= 0 ? fill : (int)((k * 37u + 11u) & 0x7Fu));
+}
+
+static void old_records(void)
+{
+    int fl, fi;
+    size_t n;
+
+    ce_cfg_defaults(&def);
+    ce_cfg_encode(&def, r1);
+    ce_cfg2_encode(&def, ref2);
+
+    /* the rusefi-port record: 8192 bytes (a CEF2 of 8204), no revision, nothing in the sensor bytes
+       but zero: every sensor field loads at its factory default (no zero bias resistor, no zero
+       vssFilterReciprocal) */
+    memcpy(r2, ref2, sizeof(r2));
+    sens_garbage(r2, 0);
+    r2[CE_TUNE2_REV_OFF] = 0;
+    r2[CE_TUNE2_REV_OFF + 1] = 0;
+    memset(r2 + 8192, 0, sizeof(r2) - 8192);
+    fl = load2(&c, 8192);
+    EQ(fl, 0);
+    ce_cfg2_encode(&c, got2);
+    CHECK(memcmp(got2, ref2, sizeof(got2)) == 0);
+    fi = ce_tune_find("vssFilterReciprocal");
+    CHECK(ce_field_get(&c, &ce_cfg_fields[fi], 0) != 0);
+    fi = ce_tune_find("clt_bias_resistor");
+    CHECK(fi >= 0 && ce_field_getf(&c, &ce_cfg_fields[fi], 0) > 1.0f);     /* not 0 ohm */
+    EQ(c.tune2_rev, CE_TUNE_REV);
+
+    /* a step-4 record of this tree before 4d: sensor bytes with values, no revision; they are not
+       read (the format of a development tree, not a release): the defaults */
+    sens_garbage(r2, -1);
+    fl = load2(&c, 8192);
+    EQ(fl, 0);
+    ce_cfg2_encode(&c, got2);
+    CHECK(memcmp(got2, ref2, sizeof(got2)) == 0);
+
+    /* a record at this revision: the sensor bytes are read */
+    memcpy(r2, ref2, sizeof(r2));
+    d = def;
+    CE_SETB(&d, sens_use_map, 1);
+    CE_SETB(&d, sens_use_tps, 1);
+    ce_cfg2_encode(&d, r2);
+    n = sizeof(r2);
+    fl = load2(&c, n);
+    EQ(fl, 0);
+    EQ(CE_B(&c, sens_use_map), 1);
+    EQ(CE_B(&c, sens_use_tps), 1);
+    EQ(CE_B(&c, sens_use_clt), CE_B(&def, sens_use_clt));
+
+    /* a record from a newer firmware: the fields this one knows are decoded as stored */
+    r2[CE_TUNE2_REV_OFF] = 77;
+    fl = load2(&c, n);
+    EQ(fl, 0);
+    EQ(CE_B(&c, sens_use_map), 1);
+    EQ(c.tune2_rev, CE_TUNE_REV);
+
+    /* a refused page 2 resets page 2 only: page 1 stays as stored, whatever else changed */
+    ce_cfg_defaults(&d);
+    d.rev_limit = 6543;
+    ce_cfg_encode(&d, r1);
+    ce_cfg2_encode(&def, r2);
+    r2[8190] = 99;                                     /* tune2_layout of another layout */
+    fl = load2(&c, sizeof(r2));
+    EQ(fl, CE_LOAD_P2_BAD | CE_LOAD_P2_DEFAULTS);
+    EQ(c.rev_limit, 6543);
+    ce_cfg_defaults(&d);
+    ce_cfg_encode(&d, r1);
+}
+
+void test_rev(void)
+{
+    since_lists();
+    stamps();
+    old_records();
+}

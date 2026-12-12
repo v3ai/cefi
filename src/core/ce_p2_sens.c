@@ -218,8 +218,7 @@ void ce_p2_sens_scfg(const ce_cfg *c, ce_scfg *s)
     s->tps_reset_thr = c->tpsExpAverageResetThreshold;
     s->tps_reset_ms = c->tpsExpAverageResetTimeMs;
     s->pps_alpha = c->ppsExpAverageAlpha;
-    if (c->vssFilterReciprocal != 0)            /* 0 (a page stored before the area existed): the default */
-        s->vss_filter_recip = (p_u8)c->vssFilterReciprocal;
+    s->vss_filter_recip = (p_u8)c->vssFilterReciprocal;
     s->rev_per_km = c->driveWheelRevPerKm;
     s->vss_gear_ratio = (float)c->vssGearRatio * 0.001f;
     s->vss_tooth_count = (p_u8)c->vssToothCount;

@@ -62,6 +62,7 @@ int main(void)
     test_page2();
     test_tune();
     test_bit();
+    test_rev();
     test_store2();
     test_f32();
     test_tab();

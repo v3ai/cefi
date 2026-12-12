@@ -344,7 +344,7 @@ static void write_cb(void *st, int fi, const ce_field *f)
     size_t sz = (size_t)ce_ty_size(f->ty), eo, b, p;
     int k, k0, k1, rs;
 
-    if (w->busy || !elems(f, w->off, w->n, &k0, &k1))
+    if (w->busy || ce_field_readonly(fi) || !elems(f, w->off, w->n, &k0, &k1))
         return;
     ce_field_range(f, &r);
     rs = ce_field_restart(fi);
@@ -444,7 +444,7 @@ int ce_tune_set(ce_tune *t, int field, int idx, float v, p_u32 ms)
     if (field < 0 || field >= ce_cfg_nfields)
         return CE_TUNE_REFUSED;
     f = &ce_cfg_fields[field];
-    if (idx < 0 || idx >= ce_field_count(f))
+    if (idx < 0 || idx >= ce_field_count(f) || ce_field_readonly(field))
         return CE_TUNE_REFUSED;
     ce_field_range(f, &r);
     if (f->ty == CE_T_F32) {
@@ -610,16 +610,25 @@ void ce_tune_replaced(ce_tune *t)
 
 /* ---------------------------------------------------------------- load */
 
-/* decode the fields of page pg from a stored record of n bytes (short: the rest is zero) */
-static void decode_record(ce_cfg *c, int pg, const unsigned char *rec, size_t n)
+/* the revision a record carries, in the 16 bits at byte `at` (0 when the record is too short for it) */
+static int rec_rev(const unsigned char *rec, size_t n, size_t at)
 {
-    int i, k, end = pg == 0 ? ce_cfg_nfields1 : ce_cfg_nfields;
+    return rec != 0 && n >= at + 2u ? (int)ce_rd16le(rec + at) : 0;
+}
+
+/* decode the fields of page pg from a stored record of n bytes (short: the rest is zero); the fields
+   a later revision than `rev` added keep what the struct holds (the factory default) */
+static void decode_record(ce_cfg *c, int pg, const unsigned char *rec, size_t n, int rev)
+{
+    int i, k, i0 = pg == 0 ? 0 : ce_cfg_nfields1, i1 = pg == 0 ? ce_cfg_nfields1 : ce_cfg_nfields2;
     unsigned char e[4];
     size_t sz, eo;
     const ce_field *f;
 
-    for (i = pg == 0 ? 0 : ce_cfg_nfields1; i < end; i++) {
+    for (i = i0; i < i1; i++) {
         f = &ce_cfg_fields[i];
+        if (rev < CE_TUNE_REV && ce_field_since(i) > rev)
+            continue;
         sz = (size_t)ce_ty_size(f->ty);
         for (k = 0; k < ce_field_count(f); k++) {
             eo = (size_t)f->offset + (size_t)k * sz;
@@ -638,7 +647,7 @@ static void decode_record(ce_cfg *c, int pg, const unsigned char *rec, size_t n)
 /* the stored page 1 into c (a tune saved before the layout was recorded reads layout 1) */
 static void decode_p1(ce_cfg *c, const unsigned char *r1)
 {
-    decode_record(c, 0, r1, CE_PAGE_SIZE);
+    decode_record(c, 0, r1, CE_PAGE_SIZE, rec_rev(r1, CE_PAGE_SIZE, CE_TUNE1_REV_OFF));
     if (c->tune_layout == 0u)
         c->tune_layout = 1u;
 }
@@ -660,11 +669,12 @@ static int factory(ce_cfg *c, void (*board)(ce_cfg *), int year)
     return 0;
 }
 
-int ce_tune_load(ce_cfg *c, const unsigned char *r1, size_t n1, const unsigned char *r2, size_t n2,
-                 void (*board)(ce_cfg *))
+int ce_tune_load(ce_cfg *c, const ce_rec rec[CE_STORE_NPAGES], void (*board)(ce_cfg *))
 {
     int flags = CE_LOAD_DEFAULTS, year = 0, p2 = 0;
-    int have1 = r1 != 0 && n1 == (size_t)CE_PAGE_SIZE;
+    const unsigned char *r1 = rec[0].p, *r2 = rec[1].p;
+    size_t n2 = rec[1].n;
+    int have1 = r1 != 0 && rec[0].n == (size_t)CE_PAGE_SIZE;
     int have2 = r2 != 0 && n2 > 0u && n2 <= (size_t)CE_PAGE2_SIZE;
 
     if (have1) {
@@ -685,7 +695,7 @@ int ce_tune_load(ce_cfg *c, const unsigned char *r1, size_t n1, const unsigned c
        When it is refused c gets back the page 2 it had (the factory's, with the year
        preset's changes), and page 1 is the stored one again if that was used. */
     if (have2) {
-        decode_record(c, 1, r2, n2);
+        decode_record(c, 1, r2, n2, rec_rev(r2, n2, CE_TUNE2_REV_OFF));
         if (c->tune2_layout == CE_CFG2_LAYOUT && ce_cfg_check(c) == 0) {
             p2 = 1;
         } else {
@@ -697,6 +707,8 @@ int ce_tune_load(ce_cfg *c, const unsigned char *r1, size_t n1, const unsigned c
     }
     if (!p2)
         flags |= CE_LOAD_P2_DEFAULTS;
+    c->tune1_rev = CE_TUNE_REV;           /* what a burn writes: the revision of this firmware */
+    c->tune2_rev = CE_TUNE_REV;
     return flags;
 }
 

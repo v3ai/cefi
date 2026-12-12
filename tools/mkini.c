@@ -51,7 +51,7 @@ static void constants(FILE *o, int page)
 
     for (i = 0; i < ce_cfg_nfields; i++) {
         const ce_field *f = &ce_cfg_fields[i];
-        if (f->page != page)
+        if (f->page != page || ce_field_readonly(i))   /* the revision stamps are the firmware's: not in the .ini, not in a .msq */
             continue;
         if (f->ty == CE_T_BIT) {
             /* one bit of a byte, as rusEFI writes its bit members */
@@ -217,7 +217,7 @@ static int area_has_scalars(int a)
 {
     int i;
     for (i = ce_cfg_nfields1; i < ce_cfg_nfields; i++)
-        if (!ce_cfg_fields[i].rows && area_of(&ce_cfg_fields[i]) == a)
+        if (!ce_cfg_fields[i].rows && !ce_field_readonly(i) && area_of(&ce_cfg_fields[i]) == a)
             return 1;
     return 0;
 }
@@ -228,7 +228,7 @@ static void settings(FILE *o)
     for (g = 0; g < NGROUPS; g++) {
         fprintf(o, "   dialog = %s, \"%s\"\n", groups[g].id, groups[g].title);
         for (i = 0; i < ce_cfg_nfields1; i++)
-            if (!ce_cfg_fields[i].rows && group_of(ce_cfg_fields[i].name) == g)
+            if (!ce_cfg_fields[i].rows && !ce_field_readonly(i) && group_of(ce_cfg_fields[i].name) == g)
                 fprintf(o, "      field = \"%s\", %s%s\n", ce_cfg_fields[i].name,
                         ce_cfg_fields[i].name, read_only(ce_cfg_fields[i].name) ? ", { 0 }" : "");
     }
@@ -238,7 +238,7 @@ static void settings(FILE *o)
             continue;
         fprintf(o, "   dialog = setP2%s, \"%s\"\n", ce_p2_areas[a].id, ce_p2_areas[a].title);
         for (i = ce_cfg_nfields1; i < ce_cfg_nfields; i++)
-            if (!ce_cfg_fields[i].rows && area_of(&ce_cfg_fields[i]) == a)
+            if (!ce_cfg_fields[i].rows && !ce_field_readonly(i) && area_of(&ce_cfg_fields[i]) == a)
                 fprintf(o, "      field = \"%s\", %s%s\n", ce_cfg_fields[i].name,
                         ce_cfg_fields[i].name, read_only(ce_cfg_fields[i].name) ? ", { 0 }" : "");
     }
@@ -349,12 +349,19 @@ int main(int argc, char **argv)
     long lineno = 0;
     int ok = 1;
 
+    if (argc == 2 && strcmp(argv[1], "-s") == 0) {
+        /* every field and the tune revision that added it, for tests/ini_test.sh */
+        int k;
+        for (k = 0; k < ce_cfg_nfields; k++)
+            printf("%s %d\n", ce_cfg_fields[k].name, ce_field_since(k));
+        return fflush(stdout) != 0 || ferror(stdout) ? 1 : 0;
+    }
     if (argc == 2 && strcmp(argv[1], "-h") == 0) {
         gen_header(stdout);
         return fflush(stdout) != 0 || ferror(stdout) ? 1 : 0;
     }
     if (argc != 2) {
-        fputs("usage: mkini template.ini.in > out.ini\n       mkini -h > src/core/ce_cfg_gen.h\n", stderr);
+        fputs("usage: mkini template.ini.in > out.ini\n       mkini -h > src/core/ce_cfg_gen.h\n       mkini -s   (field names and tune revisions)\n", stderr);
         return 2;
     }
     in = fopen(argv[1], "r");
