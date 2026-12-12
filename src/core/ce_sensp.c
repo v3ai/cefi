@@ -1231,7 +1231,8 @@ void ce_sensors_sent_frame(ce_sensors *S, int n, unsigned sig0, unsigned sig1, p
         return;
     /* sentTpsDecode: isDigitalTps1() && EtbSentInput == sentCh; getSentValue() is sig0 */
     if (c->sent_etb_type != CE_SENT_ETB_NONE && c->sent_etb_input == n + 1) {
-        if (c->sent_etb_type == CE_SENT_ETB_CUSTOM && c->sent_tps_min == c->sent_tps_max) {
+        if (c->sent_etb_type != CE_SENT_ETB_GM1 && c->sent_etb_type != CE_SENT_ETB_FORD1 &&
+            c->sent_tps_min == c->sent_tps_max) {
             /* cefi: rusEFI's interpolateMsg warns and gives NaN for two equal limits (the
                unset default 0/0); here the sensor is invalid (CONFIG) instead of a valid 0%,
                so a closed loop never sees a healthy-looking stuck TPS */

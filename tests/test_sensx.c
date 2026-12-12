@@ -637,6 +637,17 @@ static void t_wbo_aem(void)
     /* check not set */
     XEQ(val(CE_ST_Lambda1, -1.0f), -1.0f);
 
+    /* DecodeAemXSeriesValidLambda as rusEFI has it: a fresh smoother, the first sample only */
+    d[0] = 0x2F; d[1] = 0x00; d[2] = 0; d[3] = 0; d[4] = 0; d[5] = 0;
+    d[6] = (unsigned char)(1 << 1 | 1 << 7);
+    d[7] = 0;
+    frame(&f, 0x180, 1, 8, d);
+    rxd(&f, d);
+    FEQ(val(CE_ST_Lambda1, -1.0f), 1.2032f);
+    FEQ(val(CE_ST_SmoothedLambda1, -1.0f), 1.2032f);
+    wb_aem_cfg();
+    RC.wbo[1].type = CE_WBO_DISABLED;
+
     /* 0.8: data valid, LSU 4.9 detected */
     d[0] = 0x1F; d[1] = 0x40; d[2] = 0; d[3] = 0; d[4] = 0; d[5] = 0;
     d[6] = (unsigned char)(1 << 1 | 1 << 7);
@@ -868,6 +879,12 @@ static void t_review(void)
     ce_sensors_sent_frame(&S, 0, 500, 500, now);
     CHECK(!get(CE_ST_Tps1Unfiltered).ok);
 
+    /* an out-of-range type byte takes the custom decode too: equal limits are invalid */
+    sent_cfg_tps(4, 1);
+    ce_sensors_sent_frame(&S, 0, 500, 500, now);
+    CHECK(!get(CE_ST_Tps1Unfiltered).ok);
+    EQ(get(CE_ST_Tps1Unfiltered).code, CE_SC_CONFIG);
+
     /* the silent state latches: more than 2^31 us without a frame in steps, still silent */
     wb_aem_cfg();
     RC.wbo[1].type = CE_WBO_DISABLED;
@@ -932,6 +949,19 @@ static void t_review(void)
     CHECK(!get(CE_ST_Rpm).ok);
     EQ(H.errors, 1);
 
+    /* two-byte RPM with the high byte >= 0x80 (int may be 16 bits): 65535 / 4 */
+    fresh();
+    ce_rcan_obd_init(&ob, CE_OBD_PID_RPM, 2, 0, 4.0f, CE_ST_Rpm);
+    EQ(ce_rcan_register(&H, &ob.l, &ob.s), 1);
+    memset(d, 0, sizeof d);
+    d[2] = CE_OBD_PID_RPM; d[3] = 0xFF; d[4] = 0xFF;
+    frame(&f, 0x7E8, 0, 8, d);
+    rxd(&f, d);
+    XEQ(val(CE_ST_Rpm, -1.0f), 16383.75f);
+    d[3] = 0x80; d[4] = 0;
+    rxd(&f, d);
+    XEQ(val(CE_ST_Rpm, -1.0f), 8192.0f);
+
     /* listeners that request without a delay each get their own frame (no overwrite) */
     fresh();
     la.id = 1; la.accept = 0; la.decode = 0; la.request = req_a; la.delay_ms = 0;
@@ -945,6 +975,17 @@ static void t_review(void)
 
     /* requests only while CAN write is enabled */
     fresh();
+    C.consume_obd = 1;
+    ce_sensors_start(&S, &C);
+    RC.consume_obd = 0;                      /* differs from the sensor config: refused */
+    EQ(ce_rcan_start(&H, &RC), -1);
+    CHECK(H.errors > 0);
+    fresh();
+    ce_sensors_start(&S, &C);                /* C.consume_obd = 0, RC says 1: refused */
+    RC.consume_obd = 1;
+    EQ(ce_rcan_start(&H, &RC), -1);
+    fresh();
+    C.consume_obd = 1;
     ce_sensors_start(&S, &C);
     RC.consume_obd = 1;
     RC.can_write = 0;
