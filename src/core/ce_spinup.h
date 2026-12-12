@@ -36,6 +36,18 @@
  *     is also right in the first cycle for readers that do not use the spin-up.
  *   - the instant rpm drives the engine speed only while the setting is on: switching
  *     faster_spinup off while spinning up ends the spin-up at once.
+ *   - rusEFI's setStopSpinning also zeroes the rpm, so isStopped() is true at once after a
+ *     1 s stop and SPINNING_UP starts at the next tooth. Here "stopped" is rev_us == 0,
+ *     which only ce_trig_timeout (0.5 s) zeroes: a library user must run ce_trig_timeout
+ *     (cefi's ce_engine_stall, every 1 ms) or the spin-up does not restart after a stall.
+ *   - the engine integration (ce_engine.c): the first spin-up tooth shows the speed in
+ *     the ISR but the targets (ce_targets: cranking flag, advance, dwell, sequential
+ *     times) come from the last 1 ms slow loop, run at rpm 0, so the running values apply
+ *     for up to 1 ms (rusEFI calls periodicFastCallback when the rpm goes from 0 to
+ *     nonzero). rusEFI's isCranking() is also true for SPINNING_UP with any rpm; cefi's
+ *     cranking flag uses the cranking rpm threshold only.
+ *   - setRpmValue's MAX_ALLOWED_RPM (30000) is applied: a larger instant rpm gives no
+ *     speed (ce_trigrf.c rev_from_rpm).
  */
 #ifndef CE_SPINUP_H
 #define CE_SPINUP_H

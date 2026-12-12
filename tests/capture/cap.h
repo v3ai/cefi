@@ -35,7 +35,7 @@
 #include <stdio.h>
 #include "ce_tw.h"
 #include "ce_tdec.h"
-#include "ce_irpm.h"
+#include "ce_spinup.h"
 
 /* ObdCode values of the warnings the trigger path raises (obd_error_codes.h) */
 #define CAP_W_UNEXPECTED_SHAFT_EVENT 6144  /* CUSTOM_ERR_UNEXPECTED_SHAFT_EVENT */
@@ -114,7 +114,8 @@ typedef struct cap_engine {
     float one_degree_us;         /* NaN in rusEFI when rpm <= 0: one_degree_set */
     p_bool one_degree_set;
     float min_cranking_rpm;
-    p_bool spinning;             /* isSpinning */
+    ce_spinup sp;                /* isSpinning, SPINNING_UP, lastTdcTimer: the library's (ce_spinup.c) */
+    ce_spinup_cfg ik;            /* isFasterEngineSpinUpEnabled, alwaysInstantRpm */
     cap_timer last_tdc;          /* lastTdcTimer */
     p_u32 revolutions;           /* revolutionCounterSinceStart */
     /* instant rpm */

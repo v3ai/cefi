@@ -256,10 +256,12 @@ int ce_trigrf_spinning_up(const ce_trig *t)
     return t->rf.sp.up ? 1 : 0;
 }
 
-/* cefi's speed (rev_us) from an rpm: the nearest microsecond, 0 when the rpm is unknown */
+/* cefi's speed (rev_us) from an rpm: the nearest microsecond, 0 when the rpm is unknown.
+   rusEFI's setRpmValue sets 0 above MAX_ALLOWED_RPM (30000), so a glitch-sized instant rpm
+   (alwaysInstantRpm, spinning up) is "no speed" rather than a tiny period */
 static p_u32 rev_from_rpm(float rpm)
 {
-    if (!(rpm > 0.0f))
+    if (!(rpm > 0.0f) || rpm > 30000.0f)
         return 0u;
     return ce_f2u(60000000.0f / rpm + 0.5f);
 }

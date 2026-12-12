@@ -229,6 +229,9 @@ void cap_engine_init(cap_engine *e, const cap_cfg *c)
     timer_init(&e->prev_event);
     timer_init(&e->last_tdc);
     e->state = CAP_STOPPED;
+    ce_spinup_defaults(&e->ik);
+    e->ik.faster_spinup = (p_u8)(c->fast_spin_up != 0);
+    e->ik.always_instant = (p_u8)(c->instant_rpm != 0);
     inst_reset(e);
 }
 
@@ -274,25 +277,22 @@ static p_bool is_stopped(const cap_engine *e)
 /* rusEFI: RpmCalculator::setStopSpinning (engine->onEngineStopped: engine modules only) */
 static void stop_spinning(cap_engine *e)
 {
-    e->spinning = P_FALSE;
+    e->sp.spinning = 0;                   /* ce_spinup (the library's state machine) */
+    e->sp.up = 0;
     e->revolutions = 0u;
     if (!feq(e->rpm, 0.0f))
         assign_rpm(e, 0.0f);
     e->state = CAP_STOPPED;
 }
 
-/* rusEFI: RpmCalculator::setSpinningUp (Engine::OnTriggerStateProperState) */
+/* rusEFI: RpmCalculator::setSpinningUp (Engine::OnTriggerStateProperState): ce_spinup's state
+   machine decides; the cap state follows it */
 static void set_spinning_up(cap_engine *e, p_u32 now32)
 {
-    if (!e->cfg.fast_spin_up)
-        return;
-    if (is_stopped(e) && !e->spinning) {
+    ce_spinup_proper_state(&e->sp, &e->ir, &e->ik, e->shape.only_rising, e->dec.synced,
+                           is_stopped(e), now32);
+    if (e->sp.up)
         e->state = CAP_SPINNING_UP;
-        e->ir.spin_index = 0;
-        e->spinning = P_TRUE;
-    }
-    if (e->state == CAP_SPINNING_UP && !e->dec.synced)
-        ce_irpm_spin_event(&e->ir, now32, e->shape.only_rising);
 }
 
 /* rusEFI: TriggerCentral::engineMovedRecently */
@@ -316,34 +316,38 @@ void cap_slow_callback(cap_engine *e)
         stop_spinning(e);
 }
 
-/* rusEFI: rpmShaftPositionCallback */
+/* rusEFI: rpmShaftPositionCallback. The cycle rpm part is here; the instant rpm, the
+   spin-up's end and the pre-sync timestamps are ce_spinup_shaft's (the library under test) */
 static void rpm_callback(cap_engine *e, p_u32 index, p_u32 now32)
 {
+    float irpm = 0.0f;
+    int use;
+
     if (index == 0u) {
         /* checkIfSpinning */
         p_bool had = !(timer_s(&e->last_tdc, e->now) > (float)NO_RPM_EVENTS_TIMEOUT_SECS) &&
                      moved_recently(e);
         float period = timer_s(&e->last_tdc, e->now);
         timer_reset(&e->last_tdc, e->now);
-        if (had) {
-            if (!e->cfg.instant_rpm) {
-                if (feq(period, 0.0f)) {
-                    set_rpm(e, 0.0f);
-                } else {
-                    int mult = (int)e->engine_cycle / 360;
-                    set_rpm(e, (float)(60 * mult) / period);
-                }
+        if (had && !e->cfg.instant_rpm) {
+            if (feq(period, 0.0f)) {
+                set_rpm(e, 0.0f);
+            } else {
+                int mult = (int)e->engine_cycle / 360;
+                set_rpm(e, (float)(60 * mult) / period);
             }
-        } else {
-            ce_irpm_move_presync(&e->ir, ce_tw_length(&e->shape));
         }
         e->revolutions++;
     }
-    e->inst = ce_irpm_update(&e->ir, &e->shape, &e->angles, e->engine_cycle, index, now32);
-    if (e->cfg.instant_rpm)
-        set_rpm(e, e->inst);
-    else if (e->state == CAP_SPINNING_UP)
-        assign_rpm(e, e->inst);
+    use = ce_spinup_shaft(&e->sp, &e->ir, &e->ik, &e->shape, &e->angles, index, now32,
+                          TICKS_PER_S, e->engine_cycle, &irpm);
+    e->inst = e->ir.rpm;
+    if (use) {
+        if (e->cfg.instant_rpm)
+            set_rpm(e, irpm);
+        else
+            assign_rpm(e, irpm);
+    }
 }
 
 /* ---- trigger central -------------------------------------------------------------------- */
@@ -383,6 +387,7 @@ static void trigger_error(cap_engine *e)
 {
     inst_reset(e);
     timer_init(&e->last_tdc);
+    ce_spinup_error(&e->sp, &e->ir);
 }
 
 /* rusEFI: decodeTriggerEvent with the engine as listener. Returns 1 and the index when

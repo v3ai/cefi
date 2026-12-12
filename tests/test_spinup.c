@@ -282,6 +282,7 @@ typedef struct esim {
 } esim;
 
 static esim X;
+static int eng_no_cam;                 /* eng_run: the 60-2 on the crank (trig_rf_cam = 0) */
 
 static p_u16 adc_counts(p_s32 mv, p_s32 div)
 {
@@ -309,7 +310,7 @@ static void eng_run(esim *s, int fast, int always, int edges)
     ce_cfg_defaults(&s->c);
     s->c.trigger_type = CE_TRIG_RUSEFI;
     s->c.trig_rusefi = CE_TT_TOOTHED_WHEEL_60_2;
-    s->c.trig_rf_cam = 1;
+    s->c.trig_rf_cam = (p_u8)!eng_no_cam;
     s->c.cylinders = 4;
     s->c.firing_order[0] = 1;
     s->c.firing_order[1] = 3;
@@ -409,6 +410,24 @@ static void engine_spin_up(void)
     t_mix_u32(X.up_on[3] - X.up_on[0]);
     t_mix_u32(X.coils_run);
 
+    /* the same on a crank-speed 60-2 without a cam: the phase stays unknown while spinning
+       up, rusEFI still fires both coils of each pair (the unknown-phase one-wire fallback
+       must not take over). coils_run stays 5: the pre-existing fallback (coils 1 and 3 only,
+       without a cam) after the spin-up, left alone */
+    eng_no_cam = 1;
+    eng_run(&X, 1, 0, 400);
+    CHECK(X.up_edges > 0);
+    EQ(X.coils_up, 15);
+    CHECK(X.up_on[0] != 0u && X.up_on[0] == X.up_on[3]);
+    CHECK(X.up_on[2] != 0u && X.up_on[1] == X.up_on[2]);
+    EQ(X.coils_run, 5);
+    t_mix_u32(X.coils_up);
+    t_mix_u32(X.up_on[3] - X.up_on[0]);
+    eng_run(&X, 0, 0, 400);                 /* off: no spin-up, the old fallback */
+    EQ(X.up_edges, 0);
+    EQ(X.coils_up, 0);
+    eng_no_cam = 0;
+
     /* alwaysInstantRpm: the speed is the instant rpm throughout */
     eng_run(&X, 0, 1, 400);
     NEAR((long)ce_trig_rpm(&X.e.trig), 300, 3);
@@ -445,23 +464,21 @@ static void enable_while_running(void)
 
     EQ(start(&D, CE_TT_TOOTHED_WHEEL, 0, 60, 2, 0, 0, 0), 0);
     for (rev = 0; rev < 6; rev++) {
-        for (i = 0; i < 58; i++)
+        for (i = 0; i < 58; i++) {
             fire2(&D, 1, 1000UL);
+            edges += rev >= 3;
+        }
         D.now += 4000UL;                    /* the gap: two missing teeth */
-        if (rev == 3) {
+        if (rev == 2) {                     /* between revolutions, no extra tooth */
             CHECK(ce_trig_rpm(&D.t) != 0);
             ce_spinup_defaults(&ik);
             ik.faster_spinup = 1;           /* live */
             ce_trigrf_spinup_cfg(&D.t, &ik);
         }
-        if (rev >= 3) {
-            fire(&D, 1, 0UL);
-            fire(&D, 0, 1000UL);
-            edges++;
-        }
         if (ce_trigrf_spinning_up(&D.t))
             up_seen = 1;
     }
+    EQ(D.t.errors, 0);                      /* a clean running engine, not the error path */
     /* whole cycles of edges with the setting on, spinning up never started */
     CHECK(edges > 0);
     EQ(up_seen, 0);
@@ -484,24 +501,40 @@ static void disable_while_up(void)
 
 /* test_hd_cranking2's assert: after a phase sync that moves the event indices the instant
    rpm is not reset (offsetIndices rotates it) and the engine is still SPINNING_UP. rusEFI
-   plays a Harley CSV (EngineCsvReader, not available here); the same thing on the half
-   moon of spin_up_half_moon: spinning up, the phase sync shifts the indices, still up */
+   plays a Harley CSV (EngineCsvReader, not available here); the same thing on a half moon
+   on the crank (4 events per 720 degrees, 180 degrees apart): the first rise (index 0) is
+   stamped, the phase sync moves the indices by 2 (sync counter + 1, two events per crank
+   turn) so that stamp must rotate to index 2, and the next rise (index 3, 200 ms later,
+   180 degrees on) finds it there: 60 / (2 * 0.2 s) = 150 rpm. Without the rotation the
+   stamp at index 2 is missing and nothing is measured. */
 static void sync_while_up(void)
 {
     float shift;
 
-    EQ(start(&D, CE_TT_HALF_MOON, 1, 0, 0, 0, 1, 0), 0);
+    EQ(start(&D, CE_TT_HALF_MOON, 0, 0, 0, 0, 1, 0), 0);
     D.t.rf.cam.needs_disamb = 1;
     D.t.rf.cam.expect_disamb = 1;
     D.t.rf.cam.has_phase = 0;
     rise(&D, 1000000UL);
-    rise(&D, 200000UL);
     CHECK(ce_trigrf_spinning_up(&D.t));
-    shift = ce_tcam_sync_phase(&D.t.rf.cam, 2, 0);
+    EQ(D.t.rf.irpm.tole[0], D.now);
+    EQ(D.t.rf.irpm.tole[2], 0UL);
+    EQ(ce_trig_rpm(&D.t), 0);
+    shift = ce_tcam_sync_phase(&D.t.rf.cam, 2, 1);
+    NEAR(ce_f2i_round(shift), 360, 1);
+    EQ(D.t.rf.cam.index_offset, 2);
     t_mix_u32((p_u32)ce_f2i_round(shift));
-    CHECK(ce_trigrf_instant_rpm(&D.t) > 0.0f);
+    /* the next crank edge applies the rotation (ce_irpm_offset_indices) */
+    rise(&D, 200000UL);
+    EQ(D.t.rf.cam.index_offset, 0);
+    EQ(D.t.idx, 3);
+    EQ(D.t.rf.irpm.tole[0], 0UL);          /* moved away from index 0 */
+    EQ(D.t.rf.irpm.tole[2], D.now - 200000UL);
+    EQ(D.t.rf.irpm.tole[3], D.now);
+    NEAR(ce_f2i_round(ce_trigrf_instant_rpm(&D.t)), 150, 1);
+    EQ(ce_trig_rpm(&D.t), 150);
     CHECK(ce_trigrf_spinning_up(&D.t));
-    EQ(ce_trig_rpm(&D.t), 300);
+    t_mix_u32(ce_trig_rpm(&D.t));
 }
 
 void test_spinup(void)

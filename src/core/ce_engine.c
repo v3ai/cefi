@@ -668,7 +668,7 @@ static p_s32 wrapq(p_s32 a, p_s32 period)
    angle at this tooth's speed, limited to 40 % of the period (the same for every coil of
    a mode, so it is converted once per tooth). */
 static void schedule_coil(ce_engine *e, int out, p_s32 tdc, p_s32 adv, p_s32 evp, p_s32 a,
-                          p_s32 win, p_u32 t0, const tscale *sc, p_s32 dwa)
+                          p_s32 win, p_u32 t0, const tscale *sc, p_s32 dwa, int tach)
 {
     const ce_targets *g = &e->cur;
     int k = out - CE_OUT_IGN1;
@@ -691,7 +691,7 @@ static void schedule_coil(ce_engine *e, int out, p_s32 tdc, p_s32 adv, p_s32 evp
             e->coil_fire[k] = ton + dwell;
             ce_q_add(&e->q, e->coil_fire[k], out, 0);
             e->armed |= bit;
-            if (g->tach) {
+            if (g->tach && tach) {   /* not for a pair's second wire: one pulse per spark */
                 /* a tach pulse with every spark: 90 degrees long */
                 ce_q_add(&e->q, e->coil_fire[k], CE_OUT_TACH, 1);
                 ce_q_add(&e->q, e->coil_fire[k] + ang_us(9000L, sc), CE_OUT_TACH, 0);
@@ -794,19 +794,19 @@ static void schedule_spark(ce_engine *e, int full, int spin_up, p_s32 win, p_u32
        injection on a two-stroke, so only the distributor mode differs here */
     if (cyc != CE_CYCLE && mode != CE_IGN_SINGLE)
         mode = CE_IGN_COP;
-    if (mode == CE_IGN_COP && !full)
-        mode = CE_IGN_WASTED;             /* until the cam has been seen (only the first coil of
-                                             each pair fires: a pre-existing half-coil fallback) */
     /* rusEFI getCurrentIgnitionMode: while spinning up (faster spin-up) individual coils run
        as wasted spark, the phase being a guess. rusEFI's prepareIgnitionSchedule then fires
        the paired cylinder's coil too (isTwoWireWasted: individual coils), so each pair of
-       coils fires together at the wasted angle (pair). An odd cylinder count has no wasted
-       spark; a two-stroke (cyc != CE_CYCLE) keeps its coil on plug: its cylinders n/2 apart
-       share no crank angle (ce_cfg_check_tsk refuses wasted spark there) */
+       coils fires together at the wasted angle (pair); checked before the unknown-phase
+       fallback so it also applies on a crank-speed wheel without a cam. An odd cylinder count
+       has no wasted spark; a two-stroke keeps its coil on plug: its cylinders n/2 apart share
+       no crank angle (ce_cfg_check_tsk refuses wasted spark there) */
     if (mode == CE_IGN_COP && spin_up && cyc == CE_CYCLE && !(n & 1)) {
         mode = CE_IGN_WASTED;
         pair = 1;
-    }
+    } else if (mode == CE_IGN_COP && !full)
+        mode = CE_IGN_WASTED;             /* until the cam has been seen (only the first coil of
+                                             each pair fires: a pre-existing half-coil fallback) */
     if (mode == CE_IGN_SINGLE) {
         if (!full && (n & 1))
             return;
@@ -815,12 +815,12 @@ static void schedule_spark(ce_engine *e, int full, int spin_up, p_s32 win, p_u32
         trim = g->cyl_adv[0];
         for (i = 1; i < n; i++)
             trim = smin(trim, g->cyl_adv[i]);
-        schedule_coil(e, CE_OUT_IGN(0), 0, g->adv + trim, evp, ce_wrap(t->angle, evp), win, t0, sc, dwm);
+        schedule_coil(e, CE_OUT_IGN(0), 0, g->adv + trim, evp, ce_wrap(t->angle, evp), win, t0, sc, dwm, 1);
     } else if (mode == CE_IGN_COP) {
         a = ce_wrap(t->angle, cyc);
         dwm = smin(dwa, cyc * 4 / 10);
         for (c = 0; c < n; c++)
-            schedule_coil(e, CE_OUT_IGN(c), g->tdc[c], g->adv + g->cyl_adv[c], cyc, a, win, t0, sc, dwm);
+            schedule_coil(e, CE_OUT_IGN(c), g->tdc[c], g->adv + g->cyl_adv[c], cyc, a, win, t0, sc, dwm, 1);
     } else if (!(n & 1)) {
         a = ce_wrap(t->angle, CE_REV);
         dwm = smin(dwa, CE_REV * 4 / 10);
@@ -828,11 +828,11 @@ static void schedule_spark(ce_engine *e, int full, int spin_up, p_s32 win, p_u32
             c = g->fire[i];
             schedule_coil(e, CE_OUT_IGN(c), g->tdc[c],
                           g->adv + smin(g->cyl_adv[c], g->cyl_adv[g->fire[i + n / 2]]), CE_REV, a, win,
-                          t0, sc, dwm);
+                          t0, sc, dwm, 1);
             if (pair)                     /* the second wire of the pair, rusEFI's secondOutput */
                 schedule_coil(e, CE_OUT_IGN(g->fire[i + n / 2]), g->tdc[c],
                               g->adv + smin(g->cyl_adv[c], g->cyl_adv[g->fire[i + n / 2]]), CE_REV,
-                              a, win, t0, sc, dwm);
+                              a, win, t0, sc, dwm, 0);
         }
     }
 }
