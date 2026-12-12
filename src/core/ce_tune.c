@@ -28,6 +28,8 @@ static void scan_fields(int pg, size_t off, size_t n, field_cb cb, void *st)
             cb(st, i, &ce_cfg_fields[i]);
         for (i = ce_p2_areas[a].a_first; i < ce_p2_areas[a].a_end; i++)
             cb(st, i, &ce_cfg_fields[i]);
+        for (i = ce_p2_areas[a].b_first; i < ce_p2_areas[a].b_end; i++)
+            cb(st, i, &ce_cfg_fields[i]);
     }
 }
 
@@ -222,8 +224,12 @@ static void read_cb(void *st, int fi, const ce_field *f)
         eo = (size_t)f->offset + (size_t)k * sz;
         for (b = 0; b < sz; b++) {
             p = eo + b;
-            if (p >= r->off && p < r->off + r->n)
-                r->out[p - r->off] = e[b];
+            if (p >= r->off && p < r->off + r->n) {
+                if (f->ty == CE_T_BIT)               /* a byte of up to eight bits */
+                    r->out[p - r->off] = (unsigned char)(r->out[p - r->off] | e[b]);
+                else
+                    r->out[p - r->off] = e[b];
+            }
         }
     }
 }
@@ -352,6 +358,8 @@ static void write_cb(void *st, int fi, const ce_field *f)
             if (p >= w->off && p < w->off + w->n)
                 e[b] = w->in[p - w->off];
         }
+        if (f->ty == CE_T_BIT)                 /* the written byte holds other bits too: this one only */
+            e[0] = (unsigned char)(e[0] & (1u << f->bit));
         if (apply_elem(w->t, w->pg, f, k, e, &r, rs, w->ms) == ELEM_REFUSED) {
             w->busy = 1;
             return;
@@ -455,6 +463,7 @@ int ce_tune_set(ce_tune *t, int field, int idx, float v, p_u32 ms)
     raw = (p_s32)(x < 0.0f ? x - 0.5f : x + 0.5f);
     /* a count the stored type cannot hold is no value at all (it must not wrap into range) */
     switch (f->ty) {
+    case CE_T_BIT: if (raw < 0 || raw > 1) return CE_TUNE_REFUSED; break;
     case CE_T_U08: if (raw < 0 || raw > 255) return CE_TUNE_REFUSED; break;
     case CE_T_S08: if (raw < -128 || raw > 127) return CE_TUNE_REFUSED; break;
     case CE_T_U16: if (raw < 0 || raw > 65535L) return CE_TUNE_REFUSED; break;

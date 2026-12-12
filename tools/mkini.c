@@ -53,7 +53,11 @@ static void constants(FILE *o, int page)
         const ce_field *f = &ce_cfg_fields[i];
         if (f->page != page)
             continue;
-        if (f->rows) {
+        if (f->ty == CE_T_BIT) {
+            /* one bit of a byte, as rusEFI writes its bit members */
+            fprintf(o, "   %-16s = bits, U08, %4d, [%d:%d], %s\n", f->name, f->offset, f->bit, f->bit,
+                    f->opts);
+        } else if (f->rows) {
             fprintf(o, "   %-16s = array, %s, %4d, ", f->name, f->type, f->offset);
             if (f->cols > 1)
                 fprintf(o, "[%dx%d]", f->cols, f->rows);

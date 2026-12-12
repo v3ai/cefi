@@ -19,6 +19,7 @@
 
 #include "ce_math.h"
 #include "ce_cfg2.h"
+#include "ce_p4_second.h"
 
 P_BEGIN_DECLS
 
@@ -485,15 +486,83 @@ typedef p_s16 ce_t_S16;
 typedef p_u32 ce_t_U32;
 typedef float ce_t_F32;   /* IEEE-754 binary32 on the wire, little-endian (rusEFI's float) */
 
+/* Bits (BIT fields, rusEFI's bit members): X(name, byte, bit, "off", "on", since). The value of a
+   bit lives in ce_cfg.cbits, one bit per field, indexed by the enum below; the page byte and bit
+   are in the field table. Only the codec (ce_tune, ce_cfg*_decode) writes them. No C bit-fields:
+   offsetof cannot take them and their layout is implementation-defined. */
+#define CE_CFG_BITS(X)       /* page 1 keeps its U08 booleans: its offsets are frozen */
+#define CE_ALL_BITS(X) CE_CFG_BITS(X) CE_CFG2_BITS(X) CE_P4_BITS(X)
+#define CE_X_BENUM(name, byte, bit, off, on, since) CE_BI_##name,
+enum { CE_ALL_BITS(CE_X_BENUM) CE_NBITS };
+#define CE_NBITW (CE_NBITS / 32 + 1)      /* words of cbits */
+/* the value (0 or 1) of bit field f of tune c; unsigned shift and mask only */
+#define CE_B(c, f) ((int)(((c)->cbits[CE_BI_##f >> 5] >> (CE_BI_##f & 31)) & 1u))
+
 #define CE_X_SMEMBER(name, type, off, u, sc, lo, hi, dg, opts) ce_t_##type name;
 #define CE_X_AMEMBER(name, type, off, rows, cols, u, sc, lo, hi, dg) ce_t_##type name[(rows) * (cols)];
 
+/* The members are emitted by alignment: the 4-byte types first, then the 2-byte, then the
+   bytes, so the struct has no padding between members (the wire offsets are in the field table,
+   the codec uses offsetof). Each pass keeps only its own types: CE_MS<n>_<type> is the member
+   of a scalar, CE_MA<n>_<type> of an array, or nothing. */
+#define CE_MS4_U32(n) ce_t_U32 n;
+#define CE_MS4_F32(n) ce_t_F32 n;
+#define CE_MS4_U16(n)
+#define CE_MS4_S16(n)
+#define CE_MS4_U08(n)
+#define CE_MS4_S08(n)
+#define CE_MS2_U16(n) ce_t_U16 n;
+#define CE_MS2_S16(n) ce_t_S16 n;
+#define CE_MS2_U32(n)
+#define CE_MS2_F32(n)
+#define CE_MS2_U08(n)
+#define CE_MS2_S08(n)
+#define CE_MS1_U08(n) ce_t_U08 n;
+#define CE_MS1_S08(n) ce_t_S08 n;
+#define CE_MS1_U32(n)
+#define CE_MS1_F32(n)
+#define CE_MS1_U16(n)
+#define CE_MS1_S16(n)
+#define CE_MA4_U32(n, k) ce_t_U32 n[k];
+#define CE_MA4_F32(n, k) ce_t_F32 n[k];
+#define CE_MA4_U16(n, k)
+#define CE_MA4_S16(n, k)
+#define CE_MA4_U08(n, k)
+#define CE_MA4_S08(n, k)
+#define CE_MA2_U16(n, k) ce_t_U16 n[k];
+#define CE_MA2_S16(n, k) ce_t_S16 n[k];
+#define CE_MA2_U32(n, k)
+#define CE_MA2_F32(n, k)
+#define CE_MA2_U08(n, k)
+#define CE_MA2_S08(n, k)
+#define CE_MA1_U08(n, k) ce_t_U08 n[k];
+#define CE_MA1_S08(n, k) ce_t_S08 n[k];
+#define CE_MA1_U32(n, k)
+#define CE_MA1_F32(n, k)
+#define CE_MA1_U16(n, k)
+#define CE_MA1_S16(n, k)
+#define CE_X_SM4(name, type, off, u, sc, lo, hi, dg, opts) CE_MS4_##type(name)
+#define CE_X_SM2(name, type, off, u, sc, lo, hi, dg, opts) CE_MS2_##type(name)
+#define CE_X_SM1(name, type, off, u, sc, lo, hi, dg, opts) CE_MS1_##type(name)
+#define CE_X_AM4(name, type, off, rows, cols, u, sc, lo, hi, dg) CE_MA4_##type(name, (rows) * (cols))
+#define CE_X_AM2(name, type, off, rows, cols, u, sc, lo, hi, dg) CE_MA2_##type(name, (rows) * (cols))
+#define CE_X_AM1(name, type, off, rows, cols, u, sc, lo, hi, dg) CE_MA1_##type(name, (rows) * (cols))
+
 typedef struct ce_cfg {
-    CE_CFG_SCALARS(CE_X_SMEMBER)
-    CE_CFG_ARRAYS(CE_X_AMEMBER)
-    CE_CFG2_SCALARS(CE_X_SMEMBER)
-    CE_CFG2_ARRAYS(CE_X_AMEMBER)
+    p_u32 cbits[CE_NBITW];
+    CE_CFG_SCALARS(CE_X_SM4) CE_CFG_ARRAYS(CE_X_AM4)
+    CE_CFG2_SCALARS(CE_X_SM4) CE_CFG2_ARRAYS(CE_X_AM4)
+    CE_P4_SCALARS(CE_X_SM4) CE_P4_ARRAYS(CE_X_AM4)
+    CE_CFG_SCALARS(CE_X_SM2) CE_CFG_ARRAYS(CE_X_AM2)
+    CE_CFG2_SCALARS(CE_X_SM2) CE_CFG2_ARRAYS(CE_X_AM2)
+    CE_P4_SCALARS(CE_X_SM2) CE_P4_ARRAYS(CE_X_AM2)
+    CE_CFG_SCALARS(CE_X_SM1) CE_CFG_ARRAYS(CE_X_AM1)
+    CE_CFG2_SCALARS(CE_X_SM1) CE_CFG2_ARRAYS(CE_X_AM1)
+    CE_P4_SCALARS(CE_X_SM1) CE_P4_ARRAYS(CE_X_AM1)
 } ce_cfg;
+
+void ce_cfg_bit_set(ce_cfg *c, unsigned idx, int v);   /* set bit CE_BI_x of the tune to v */
+#define CE_SETB(c, f, v) ce_cfg_bit_set((c), CE_BI_##f, (v))
 
 /* the stored types of the decoded struct (ce_field.ty) */
 #define CE_T_U08 0
@@ -502,6 +571,7 @@ typedef struct ce_cfg {
 #define CE_T_S16 3
 #define CE_T_U32 4
 #define CE_T_F32 5
+#define CE_T_BIT 6    /* one bit of a byte: offset is the byte, bit the bit; the value is in ce_cfg.cbits */
 
 /* Field descriptions, for the .ini generator, the layout test and the tune codec
    (ce_tune.c): where the member sits in ce_cfg, its stored type and its limits. */
@@ -513,15 +583,18 @@ typedef struct ce_field {
     const char *units, *scale, *lo, *hi;
     int digits;
     const char *opts;      /* bit options, "" for a number */
-    int page;              /* 0: page 1, 1: page 2 (the offset is within that page) */
-    p_u16 member;          /* offsetof(ce_cfg, name) */
-    p_u8 ty;               /* CE_T_U08 ... */
+    int page;              /* 0: page 1, 1: page 2, 3: page 4 (the offset is within that page) */
+    p_u16 member;          /* offsetof(ce_cfg, name); for a BIT field its index CE_BI_<name> */
+    p_u8 ty;               /* CE_T_U08 ... CE_T_BIT */
+    p_u8 bit;              /* BIT field: 0..7, the bit of the byte at `offset`; 0 for every other type */
+    p_u8 since;            /* BIT field: the tune revision that added it (ce_field_since for the others) */
 } ce_field;
 
 /* every field: page 1's first, then page 2's, each in declaration order */
 extern const ce_field ce_cfg_fields[];
 extern const int ce_cfg_nfields;
 extern const int ce_cfg_nfields1;     /* how many of them are page 1's */
+extern const int ce_cfg_nfields2;     /* page 1's and page 2's: the fields before page 4's */
 /* bytes in page 0 (page 1), 1 (page 2) or 2 (page 3, the Lua script); 0 for any other number */
 int ce_cfg_page_size(int page);
 

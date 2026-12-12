@@ -89,7 +89,7 @@ static void t_adc(void)
 
     /* InvalidVoltageAfterInitialization: also with averaging disabled */
     setup();
-    C.isMapAveragingEnabled = 0;
+    CE_SETB(&C, isMapAveragingEnabled, 0);
     ce_mapavg_configure(&M, &C);
     ce_mapavg_adc(&M, 4.5f, 1);
     EQ(M.warn_instant, 1);
@@ -104,7 +104,7 @@ static void t_modules(void)
 
     /* MapAveragingModule_onEnginePhase: crank speed, one cylinder, 50 degrees late */
     setup();
-    C.measureMapOnlyInOneCylinder = 1;
+    CE_SETB(&C, measureMapOnlyInOneCylinder, 1);
     UPD(200.0f, 720.0f);
     n = ce_mapavg_phase(&M, 50.0f, 180.0f, ev);
     EQ(n, 1);
@@ -157,7 +157,7 @@ static void t_modules(void)
 
     /* onEnginePhase60_2_one_cylinder: phase 0 + the 100 degrees of the default */
     setup();
-    C.measureMapOnlyInOneCylinder = 1;
+    CE_SETB(&C, measureMapOnlyInOneCylinder, 1);
     UPD(200.0f, 720.0f);
     n = ce_mapavg_phase(&M, 0.0f, 180.0f, ev);
     EQ(n, 1);
@@ -165,7 +165,7 @@ static void t_modules(void)
 
     /* ...CustomSampleWindow */
     setup();
-    C.measureMapOnlyInOneCylinder = 1;
+    CE_SETB(&C, measureMapOnlyInOneCylinder, 1);
     {
         int i;
 
@@ -194,7 +194,7 @@ static void set_window(float start, float dur)
 static void fixture(void)
 {
     setup();
-    C.measureMapOnlyInOneCylinder = 1;
+    CE_SETB(&C, measureMapOnlyInOneCylinder, 1);
     UPD(1000.0f, 720.0f);
     set_window(100.0f, 50.0f);
 }
@@ -301,15 +301,15 @@ static void t_angle(void)
 
     /* DisabledAveragingDoesNotScheduleAnyCylinder */
     fixture();
-    C.isMapAveragingEnabled = 0;
-    C.measureMapOnlyInOneCylinder = 0;
+    CE_SETB(&C, isMapAveragingEnabled, 0);
+    CE_SETB(&C, measureMapOnlyInOneCylinder, 0);
     ce_mapavg_configure(&M, &C);
     EQ(ce_mapavg_phase(&M, 0.0f, 700.0f, ev), 0);
     EQ(M.is_averaging, 0);
 
     /* SchedulesAllCylindersInFiringOrder: 100/640/280/460 degrees for cylinders 1..4 */
     fixture();
-    C.measureMapOnlyInOneCylinder = 0;
+    CE_SETB(&C, measureMapOnlyInOneCylinder, 0);
     UPD(1000.0f, 720.0f);
     set_window(100.0f, 50.0f);
     n = ce_mapavg_phase(&M, 0.0f, 700.0f, ev);

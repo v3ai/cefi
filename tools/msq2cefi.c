@@ -619,7 +619,9 @@ static double field_scale(const ce_field *f)
 
 static void raw_limits(const char *type, long *lo, long *hi)
 {
-    if (!strcmp(type, "U08")) {
+    if (!strcmp(type, "BIT")) {
+        *lo = 0; *hi = 1;
+    } else if (!strcmp(type, "U08")) {
         *lo = 0; *hi = 255;
     } else if (!strcmp(type, "S08")) {
         *lo = -128; *hi = 127;
@@ -636,6 +638,8 @@ static long raw_get(const ce_field *f, int idx)
 {
     const unsigned char *p = page_of(f) + f->offset + idx * ce_type_size(f->type);
     long v;
+    if (f->ty == CE_T_BIT)
+        return (p[0] >> f->bit) & 1;
     if (!strcmp(f->type, "U08"))
         return p[0];
     if (!strcmp(f->type, "S08"))
@@ -650,6 +654,10 @@ static void raw_put(const ce_field *f, int idx, long v)
 {
     unsigned char *p = page_of(f) + f->offset + idx * ce_type_size(f->type);
     unsigned long u = (unsigned long)(v < 0 ? v + 65536L : v);
+    if (f->ty == CE_T_BIT) {            /* one bit of the byte: its neighbours stay */
+        p[0] = (unsigned char)((p[0] & ~(1u << f->bit)) | ((unsigned)(v & 1) << f->bit));
+        return;
+    }
     p[0] = (unsigned char)(u & 0xFFu);
     if (ce_type_size(f->type) > 1)
         p[1] = (unsigned char)((u >> 8) & 0xFFu);
@@ -2299,6 +2307,11 @@ static void map_page2(void)
         } else if (f->opts[0]) {
             if (!get_str(f->name, s, sizeof(s)))
                 continue;
+            if (f->ty == CE_T_BIT && (!strcmp(s, "true") || !strcmp(s, "false"))) {
+                store(f->name, 0, s[0] == 't' ? 1.0 : 0.0);        /* a bit also reads true / false */
+                mapped(f->name, f->name, "page 2");
+                continue;
+            }
             for (j = 0; j < opt_count(f->opts); j++)
                 if (opt_get(f->opts, j, t, sizeof(t))) {
                     size_t k;

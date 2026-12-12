@@ -281,7 +281,7 @@ static void t_sources(void)
     C.driveWheelRevPerKm = 1.0f;                       /* implausible VSS-path config: must not be used */
     C.finalGearRatio = 100;
     mock(CE_ST_VehicleSpeed, 0.0f);
-    C.gearDetectionUseOutputShaftSpeed = 1;
+    CE_SETB(&C, gearDetectionUseOutputShaftSpeed, 1);
     mock(CE_ST_OutputShaftSpeed, 4200.0f);
     NF(ce_gear_rpm_in_gear(&G, &C, 1), 4200.0f, 1e-2f);
 
@@ -296,18 +296,18 @@ static void t_sources(void)
     /* RpmSourceOnlyAppliesWithOutputShaftSpeed */
     setup();
     gears(1, g1);
-    C.gearDetectionUseOutputShaftSpeed = 1;
-    C.gearDetectionRpmSourceIsInputShaftSpeed = 1;
+    CE_SETB(&C, gearDetectionUseOutputShaftSpeed, 1);
+    CE_SETB(&C, gearDetectionRpmSourceIsInputShaftSpeed, 1);
     mock(CE_ST_OutputShaftSpeed, 2000.0f);
     mock(CE_ST_Rpm, 9999.0f);
     mock(CE_ST_InputShaftSpeed, 3000.0f);
     slow();
     NM3(G.ratio, 1.5f);                        /* ISS, not the deliberately wrong 9999 rpm */
-    C.gearDetectionRpmSourceIsInputShaftSpeed = 0;
+    CE_SETB(&C, gearDetectionRpmSourceIsInputShaftSpeed, 0);
     slow();
     NF(G.ratio, 9999.0f / 2000.0f, 0.001f);
     /* the selector does not change legacy VSS's automatic ISS preference */
-    C.gearDetectionUseOutputShaftSpeed = 0;
+    CE_SETB(&C, gearDetectionUseOutputShaftSpeed, 0);
     C.driveWheelRevPerKm = 600.0f;
     C.finalGearRatio = 100;
     mock(CE_ST_VehicleSpeed, 100.0f);
@@ -324,8 +324,8 @@ static void setup_slip(void)
     gears(1, g1);
     C.driveWheelRevPerKm = 600.0f;
     C.finalGearRatio = 100;
-    C.gearDetectionUseOutputShaftSpeed = 1;
-    C.transmissionSlipDetectionEnabled = 1;
+    CE_SETB(&C, gearDetectionUseOutputShaftSpeed, 1);
+    CE_SETB(&C, transmissionSlipDetectionEnabled, 1);
     C.transmissionSlipMinVss = 5;
     mock(CE_ST_VehicleSpeed, 100.0f);
     mock(CE_ST_OutputShaftSpeed, 1000.0f);
@@ -348,27 +348,27 @@ static void t_slip(void)
     slow();
     CHECK(G.slip_valid);
     XEQ(G.slip_percent, 0.0f);
-    C.transmissionSlipDetectionEnabled = 0;
+    CE_SETB(&C, transmissionSlipDetectionEnabled, 0);
     slow();
     CHECK(!G.slip_valid);
     XEQ(G.slip_percent, 0.0f);
 
     /* SlipRpmSourceIndependentOfGearRpmSource */
     setup_slip();
-    C.gearDetectionRpmSourceIsInputShaftSpeed = 1;
+    CE_SETB(&C, gearDetectionRpmSourceIsInputShaftSpeed, 1);
     mock(CE_ST_InputShaftSpeed, 1000.0f);
     mock(CE_ST_Rpm, 6000.0f);
     slow();
     FEQ(G.ratio, 1.0f);
     CHECK(G.slip_valid);
     FEQ(G.slip_percent, 500.0f);
-    C.transmissionSlipRpmSourceIsInputShaftSpeed = 1;
+    CE_SETB(&C, transmissionSlipRpmSourceIsInputShaftSpeed, 1);
     ce_sensor_mock_invalid(&R, CE_ST_Rpm);
     slow();
     CHECK(G.slip_valid);
     XEQ(G.slip_percent, 0.0f);
     /* gear RPM is valid, but the separately selected slip RPM is unavailable */
-    C.gearDetectionRpmSourceIsInputShaftSpeed = 0;
+    CE_SETB(&C, gearDetectionRpmSourceIsInputShaftSpeed, 0);
     mock(CE_ST_Rpm, 1000.0f);
     ce_sensor_mock_invalid(&R, CE_ST_InputShaftSpeed);
     slow();
@@ -381,11 +381,11 @@ static void t_slip(void)
     slow();
     CHECK(G.slip_valid);
     /* an otherwise valid gear from legacy VSS cannot establish OSS provenance */
-    C.gearDetectionUseOutputShaftSpeed = 0;
+    CE_SETB(&C, gearDetectionUseOutputShaftSpeed, 0);
     slow();
     EQ(G.gear, 1);
     CHECK(!G.slip_valid);
-    C.gearDetectionUseOutputShaftSpeed = 1;
+    CE_SETB(&C, gearDetectionUseOutputShaftSpeed, 1);
     mock(CE_ST_VehicleSpeed, 4.99f);
     slow();
     CHECK(!G.slip_valid);
@@ -454,8 +454,8 @@ static void t_shafts(void)
 
     /* MissingSelectedShaftSourceDoesNotFallBack */
     setup_slip();
-    C.gearDetectionRpmSourceIsInputShaftSpeed = 1;
-    C.transmissionSlipRpmSourceIsInputShaftSpeed = 1;
+    CE_SETB(&C, gearDetectionRpmSourceIsInputShaftSpeed, 1);
+    CE_SETB(&C, transmissionSlipRpmSourceIsInputShaftSpeed, 1);
     mock(CE_ST_InputShaftSpeed, 1000.0f);
     slow();
     EQ(G.gear, 1);
@@ -487,7 +487,7 @@ static void t_shafts(void)
 
         setup_slip();
         gears(2, g2);
-        C.gearDetectionRpmSourceIsInputShaftSpeed = 1;
+        CE_SETB(&C, gearDetectionRpmSourceIsInputShaftSpeed, 1);
         ce_gear_configure(&G, &C);
         ce_sensor_mock_reset(&R, CE_ST_OutputShaftSpeed);
         ce_sensor_mock_reset(&R, CE_ST_InputShaftSpeed);

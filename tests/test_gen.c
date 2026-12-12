@@ -96,31 +96,102 @@ static void gen_header(void)
 
 /* ---------------------------------------------------------------- budgets */
 
+/* the declared bytes of fields i0..i1-1 of the field table: the sizes of the numbers, and the bits of
+   the BIT fields counted as bits, rounded up to a byte (the area's, as the budget is) */
+static int declared_run(int i0, int i1)
+{
+    int i, d = 0, nbits = 0;
+
+    for (i = i0; i < i1; i++) {
+        if (ce_cfg_fields[i].ty == CE_T_BIT)
+            nbits++;
+        else
+            d += declared(&ce_cfg_fields[i]);
+    }
+    return d + (nbits + 7) / 8;
+}
+
+/* the declared bytes of one area: its scalars, arrays and bits */
+static int area_declared(const ce_p2_area *r)
+{
+    return declared_run(r->f_first, r->f_end) + declared_run(r->a_first, r->a_end) +
+           declared_run(r->b_first, r->b_end);
+}
+
 static void budgets(void)
 {
-    int a, i, d, p1 = 0, sum = 0, tot = 0;
+    int a, d, p1, p4, sum = 0, tot = 0;
 
-    for (i = 0; i < ce_cfg_nfields1; i++)
-        p1 += declared(&ce_cfg_fields[i]);
+    p1 = declared_run(0, ce_cfg_nfields1);
+    p4 = declared_run(ce_cfg_nfields2, ce_cfg_nfields);
     for (a = 0; a < CE_P2_NAREAS; a++) {
         const ce_p2_area *r = &ce_p2_areas[a];
 
-        d = 0;
-        for (i = r->f_first; i < r->f_end; i++)
-            d += declared(&ce_cfg_fields[i]);
-        for (i = r->a_first; i < r->a_end; i++)
-            d += declared(&ce_cfg_fields[i]);
+        d = area_declared(r);
         tot += d;
         sum += r->budget;
-        CHECK(r->budget > 0);
+        CHECK(r->budget >= 0);
         CHECK(d <= r->budget);                      /* the area stays within its budget */
         CHECK(r->budget <= r->size);                /* and its reservation holds it */
     }
-    /* the budgets, with page 1's declared bytes, fit the one copy of the tune */
-    CHECK(p1 + sum <= CE_CFG_RAM_MAX);
-    CHECK(p1 + tot <= CE_CFG_RAM_MAX);
+    /* the budgets of every area, with page 1 and page 4 declared and the padding allowance,
+       fit the one copy of the tune (the sum rule of docs/TUNE_LAYOUT.md) */
+    CHECK(p1 + sum + p4 + CE_CFG_PAD_ALLOW <= CE_CFG_RAM_MAX);
+    CHECK(p1 + tot + p4 <= CE_CFG_RAM_MAX);
     CHECK((long)sizeof(ce_cfg) <= (long)CE_CFG_RAM_MAX);
-    CHECK((long)sizeof(ce_cfg) >= (long)(p1 + tot));
+    CHECK((long)sizeof(ce_cfg) >= (long)(p1 + tot + p4));
+    /* alignment-ordered members: nothing is lost to padding but a few bytes of the bit words
+       and the struct's tail */
+    CHECK((long)sizeof(ce_cfg) - (long)(p1 + tot + p4) <= (long)CE_CFG_PAD_ALLOW);
+}
+
+/* The BIT fields: unique (byte, bit), inside the page, 0..7, none on page 1; no page-2 or page-4 U08 is
+   a 0..1 two-option list (it must be a BIT: lint L-BIT1); a byte that holds a restart bit holds only
+   restart bits (L-BIT2). */
+static void bit_lints(void)
+{
+    int i, j, nb = 0, bad1 = 0, bad2 = 0, dup = 0, range = 0, o1;
+    const ce_field *f, *g;
+
+    for (i = 0; i < ce_cfg_nfields; i++) {
+        f = &ce_cfg_fields[i];
+        if (f->ty == CE_T_BIT) {
+            nb++;
+            if (f->page == 0 || f->bit > 7 || f->offset < 0 || f->offset >= ce_cfg_page_size(f->page))
+                range++;
+            for (j = 0; j < i; j++) {
+                g = &ce_cfg_fields[j];
+                if (g->ty == CE_T_BIT && g->page == f->page && g->offset == f->offset && g->bit == f->bit)
+                    dup++;
+            }
+            if (ce_field_restart(i))
+                for (j = 0; j < ce_cfg_nfields; j++) {
+                    g = &ce_cfg_fields[j];
+                    if (j != i && g->page == f->page && g->ty != CE_T_BIT && g->rows == 0 &&
+                        g->offset == f->offset)
+                        bad2++;
+                    if (j != i && g->page == f->page && g->ty == CE_T_BIT && g->offset == f->offset &&
+                        !ce_field_restart(j))
+                        bad2++;
+                }
+        } else if (i >= ce_cfg_nfields1 && f->ty == CE_T_U08 && f->rows == 0 && f->opts[0] != '\0' &&
+                   strcmp(f->name, "demo_mode") != 0 /* a demonstration field, deleted with them */) {
+            /* two options (four quotes) on a byte: L-BIT1 */
+            o1 = 0;
+            for (j = 0; f->opts[j] != '\0'; j++)
+                if (f->opts[j] == '"')
+                    o1++;
+            if (o1 == 4)
+                bad1++;
+        }
+    }
+    CHECK(nb > 0);
+    EQ(range, 0);
+    EQ(dup, 0);
+    EQ(bad1, 0);
+    EQ(bad2, 0);
+    EQ(nb, CE_NBITS);
+    EQ(CE_NBITW, (CE_NBITS + 31) / 32 + (CE_NBITS % 32 == 0 ? 1 : 0));
 }
 
 /* a U32 count above 2147483647 is no value (ce_field_get): no field may allow one, and every
@@ -225,6 +296,7 @@ void test_gen(void)
 {
     gen_header();
     budgets();
+    bit_lints();
     limits();
     accessors();
     setf();

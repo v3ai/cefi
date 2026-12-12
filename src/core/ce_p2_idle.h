@@ -22,6 +22,9 @@ P_BEGIN_DECLS
 #define CE_P2_IDLE_OCH_OFF  224
 #define CE_P2_IDLE_OCH_SIZE 48
 
+#define CE_P2_IDLE_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
+#define CE_P2_IDLE_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
+#define CE_P2_IDLE_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */
 #define CE_P2_IDLE_SCALARS(X)
 #define CE_P2_IDLE_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_IDLE_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */

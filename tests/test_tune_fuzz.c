@@ -52,7 +52,7 @@ void test_tune_fuzz(void)
 
         t_random_tune(&fz_cfg, &seed);
         if ((t & 3) != 3)
-            fz_cfg.sens_en = 1;               /* the sensor library runs on most of the tunes */
+            CE_SETB(&fz_cfg, sens_en, 1);               /* the sensor library runs on most of the tunes */
         ce_engine_init(&fz_eng, &fz_cfg);
         memset(&fz_sr, 0, sizeof(fz_sr));
         fz_eng.sr = &fz_sr;

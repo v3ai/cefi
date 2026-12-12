@@ -24,26 +24,35 @@ P_STATIC_ASSERT(CE_HI_cylinders <= CE_MAXCYL, cylinders_within_array);
 P_STATIC_ASSERT(CE_N_firing_order >= CE_MAXCYL, firing_order_array);
 
 #define CE_X_SFIELD(name, type, off, u, sc, lo, hi, dg, opts) \
-    { #name, #type, off, 0, 0, u, sc, lo, hi, dg, opts, 0, (p_u16)offsetof(ce_cfg, name), CE_T_##type },
+    { #name, #type, off, 0, 0, u, sc, lo, hi, dg, opts, 0, (p_u16)offsetof(ce_cfg, name), CE_T_##type, 0, 0 },
 #define CE_X_AFIELD(name, type, off, rows, cols, u, sc, lo, hi, dg) \
-    { #name, #type, off, rows, cols, u, sc, lo, hi, dg, "", 0, (p_u16)offsetof(ce_cfg, name), CE_T_##type },
+    { #name, #type, off, rows, cols, u, sc, lo, hi, dg, "", 0, (p_u16)offsetof(ce_cfg, name), CE_T_##type, 0, 0 },
 #define CE_X_SFIELD2(name, type, off, u, sc, lo, hi, dg, opts) \
-    { #name, #type, off, 0, 0, u, sc, lo, hi, dg, opts, 1, (p_u16)offsetof(ce_cfg, name), CE_T_##type },
+    { #name, #type, off, 0, 0, u, sc, lo, hi, dg, opts, 1, (p_u16)offsetof(ce_cfg, name), CE_T_##type, 0, 0 },
 #define CE_X_AFIELD2(name, type, off, rows, cols, u, sc, lo, hi, dg) \
-    { #name, #type, off, rows, cols, u, sc, lo, hi, dg, "", 1, (p_u16)offsetof(ce_cfg, name), CE_T_##type },
+    { #name, #type, off, rows, cols, u, sc, lo, hi, dg, "", 1, (p_u16)offsetof(ce_cfg, name), CE_T_##type, 0, 0 },
+#define CE_X_BFIELD2(name, byte, bit, off, on, since) \
+    { #name, "BIT", byte, 0, 0, "", "1", "0", "1", 0, "\"" off "\", \"" on "\"", 1, (p_u16)CE_BI_##name, CE_T_BIT, bit, since },
 
-/* page 1's fields, then page 2's */
+/* page 1's fields, then page 2's (scalars, arrays, bits) */
 const ce_field ce_cfg_fields[] = {
     CE_CFG_SCALARS(CE_X_SFIELD)
     CE_CFG_ARRAYS(CE_X_AFIELD)
     CE_CFG2_SCALARS(CE_X_SFIELD2)
     CE_CFG2_ARRAYS(CE_X_AFIELD2)
-    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+    CE_CFG2_BITS(CE_X_BFIELD2)
+    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
 };
 const int ce_cfg_nfields = (int)(sizeof(ce_cfg_fields) / sizeof(ce_cfg_fields[0])) - 1;
-const int ce_cfg_nfields1 = (int)(0
 #define CE_X_COUNT(name, type, off, u, sc, lo, hi, dg, opts) + 1
 #define CE_X_ACOUNT(name, type, off, rows, cols, u, sc, lo, hi, dg) + 1
+const int ce_cfg_nfields2 = (int)(0
+    CE_CFG_SCALARS(CE_X_COUNT) CE_CFG_ARRAYS(CE_X_ACOUNT)
+    CE_CFG2_SCALARS(CE_X_COUNT) CE_CFG2_ARRAYS(CE_X_ACOUNT)
+#define CE_X_BCOUNT(name, byte, bit, off, on, since) + 1
+    CE_CFG2_BITS(CE_X_BCOUNT)
+);
+const int ce_cfg_nfields1 = (int)(0
     CE_CFG_SCALARS(CE_X_COUNT) CE_CFG_ARRAYS(CE_X_ACOUNT)
 );
 
@@ -54,6 +63,8 @@ int ce_cfg_page_size(int page)
 
 int ce_type_size(const char *type)
 {
+    if (strcmp(type, "BIT") == 0)
+        return 1;
     if (strcmp(type, "U08") == 0 || strcmp(type, "S08") == 0)
         return 1;
     if (strcmp(type, "U16") == 0 || strcmp(type, "S16") == 0)
@@ -184,6 +195,15 @@ float ce_dec_f(const char *s)
     return neg ? -v : v;
 }
 
+/* ---- bits ---- */
+void ce_cfg_bit_set(ce_cfg *c, unsigned idx, int v)
+{
+    if (v)
+        c->cbits[idx >> 5] |= 1u << (idx & 31u);
+    else
+        c->cbits[idx >> 5] &= ~(1u << (idx & 31u));
+}
+
 /* ---- per-type readers/writers on the byte page ---- */
 static ce_t_U08 rd_U08(const unsigned char *p) { return (ce_t_U08)p[0]; }
 static ce_t_S08 rd_S08(const unsigned char *p)
@@ -237,11 +257,15 @@ void ce_cfg_decode(ce_cfg *c, const unsigned char *page)
     CE_CFG_ARRAYS(CE_X_ADEC)
 }
 
+#define CE_X_BDEC(name, byte, bit, off, on, since) \
+    ce_cfg_bit_set(c, CE_BI_##name, (int)((page[(byte)] >> (bit)) & 1u));
+
 void ce_cfg2_decode(ce_cfg *c, const unsigned char *page)
 {
     int i;
     CE_CFG2_SCALARS(CE_X_SDEC)
     CE_CFG2_ARRAYS(CE_X_ADEC)
+    CE_CFG2_BITS(CE_X_BDEC)
 }
 
 #define CE_X_SENC(name, type, off, u, sc, lo, hi, dg, opts) \
@@ -263,11 +287,15 @@ void ce_cfg_encode(const ce_cfg *c, unsigned char *page)
     for (i = 0; i < (rows) * (cols); i++) \
         c->name[i] = 0;
 
+#define CE_X_BZERO(name, byte, bit, off, on, since) \
+    ce_cfg_bit_set(c, CE_BI_##name, 0);
+
 void ce_cfg2_zero(ce_cfg *c)
 {
     int i;
     CE_CFG2_SCALARS(CE_X_SZERO)
     CE_CFG2_ARRAYS(CE_X_AZERO)
+    CE_CFG2_BITS(CE_X_BZERO)
 }
 
 #define CE_X_SCOPY(name, type, off, u, sc, lo, hi, dg, opts) \
@@ -276,18 +304,27 @@ void ce_cfg2_zero(ce_cfg *c)
     for (i = 0; i < (rows) * (cols); i++) \
         dst->name[i] = src->name[i];
 
+#define CE_X_BCOPY(name, byte, bit, off, on, since) \
+    ce_cfg_bit_set(dst, CE_BI_##name, CE_B(src, name));
+
 void ce_cfg2_copy(ce_cfg *dst, const ce_cfg *src)
 {
     int i;
     CE_CFG2_SCALARS(CE_X_SCOPY)
     CE_CFG2_ARRAYS(CE_X_ACOPY)
+    CE_CFG2_BITS(CE_X_BCOPY)
 }
+
+/* the bit of a byte of the page is set to the field's value, its neighbours are kept */
+#define CE_X_BENC(name, byte, bit, off, on, since) \
+    page[(byte)] = (unsigned char)((page[(byte)] & ~(1u << (bit))) | ((unsigned)CE_B(c, name) << (bit)));
 
 void ce_cfg2_encode(const ce_cfg *c, unsigned char *page)
 {
     int i;
     CE_CFG2_SCALARS(CE_X_SENC)
     CE_CFG2_ARRAYS(CE_X_AENC)
+    CE_CFG2_BITS(CE_X_BENC)
 }
 
 /* every reader/writer is used by some field; keep the unused ones quiet */
@@ -480,7 +517,7 @@ int ce_range_outside(const ce_range *r, p_s32 raw)
 
 int ce_ty_size(int ty)
 {
-    return ty == CE_T_U08 || ty == CE_T_S08 ? 1 : (ty == CE_T_U32 || ty == CE_T_F32 ? 4 : 2);
+    return ty == CE_T_U08 || ty == CE_T_S08 || ty == CE_T_BIT ? 1 : (ty == CE_T_U32 || ty == CE_T_F32 ? 4 : 2);
 }
 
 int ce_field_count(const ce_field *f)
@@ -497,13 +534,20 @@ static const p_u16 restart_members[] = {
     0xFFFFu
 };
 
+/* No bit is a restart field yet: a held restart byte would have to carry its neighbours (ce_tune.c
+   holds whole bytes). The first restart BIT needs that hold code; until then the list must stay
+   empty, and this is the compile-time reminder. */
+#define CE_X_RSB(name) + 1
+P_STATIC_ASSERT(0 CE_CFG2_RESTART_BITS(CE_X_RSB) CE_P4_RESTART_BITS(CE_X_RSB) == 0, restart_bits_need_hold_code);
+#undef CE_X_RSB
+
 int ce_field_restart(int field)
 {
     p_u16 m;
     int i;
 
-    if (field < 0 || field >= ce_cfg_nfields)
-        return 0;
+    if (field < 0 || field >= ce_cfg_nfields || ce_cfg_fields[field].ty == CE_T_BIT)
+        return 0;                    /* a restart bit is not supported yet (see restart_bits below) */
     m = ce_cfg_fields[field].member;
     for (i = 0; restart_members[i] != 0xFFFFu; i++)
         if (restart_members[i] == m)
@@ -531,6 +575,7 @@ p_s32 ce_field_get(const ce_cfg *c, const ce_field *f, int k)
     p_u32 u32;
 
     switch (f->ty) {
+    case CE_T_BIT: return (p_s32)((c->cbits[f->member >> 5] >> (f->member & 31u)) & 1u);
     case CE_T_F32: return 0;
     case CE_T_U08: memcpy(&u8, b + k, 1); return (p_s32)u8;
     case CE_T_S08: memcpy(&s8, b + k, 1); return (p_s32)s8;
@@ -551,6 +596,7 @@ void ce_field_enc(const ce_cfg *c, const ce_field *f, int k, unsigned char *out)
     float f32;
 
     switch (f->ty) {
+    case CE_T_BIT: out[0] = (unsigned char)((unsigned)ce_field_get(c, f, k) << f->bit); break;
     case CE_T_F32: memcpy(&f32, b + 4 * k, 4); wr_F32(out, f32); break;
     case CE_T_U08: memcpy(&u8, b + k, 1); wr_U08(out, u8); break;
     case CE_T_S08: memcpy(&s8, b + k, 1); wr_S08(out, s8); break;
@@ -571,6 +617,7 @@ void ce_field_dec(ce_cfg *c, const ce_field *f, int k, const unsigned char *in)
     float f32;
 
     switch (f->ty) {
+    case CE_T_BIT: ce_cfg_bit_set(c, f->member, (int)((in[0] >> f->bit) & 1u)); break;
     case CE_T_F32: f32 = rd_F32(in); memcpy(b + 4 * k, &f32, 4); break;
     case CE_T_U08: u8 = rd_U08(in); memcpy(b + k, &u8, 1); break;
     case CE_T_S08: s8 = rd_S08(in); memcpy(b + k, &s8, 1); break;
@@ -583,6 +630,7 @@ void ce_field_dec(ce_cfg *c, const ce_field *f, int k, const unsigned char *in)
 int ce_field_bytes_raw(const ce_field *f, const unsigned char *in, p_s32 *raw)
 {
     switch (f->ty) {
+    case CE_T_BIT: *raw = (p_s32)((in[0] >> f->bit) & 1u); return 1;
     case CE_T_F32: *raw = 0; return 0;
     case CE_T_U08: *raw = (p_s32)rd_U08(in); return 1;
     case CE_T_S08: *raw = (p_s32)rd_S08(in); return 1;
@@ -599,6 +647,7 @@ int ce_field_bytes_raw(const ce_field *f, const unsigned char *in, p_s32 *raw)
 void ce_field_raw_bytes(const ce_field *f, p_s32 raw, unsigned char *out)
 {
     switch (f->ty) {
+    case CE_T_BIT: out[0] = (unsigned char)(((unsigned)raw & 1u) << f->bit); break;
     case CE_T_F32: wr_F32(out, (float)raw); break;
     case CE_T_U08: wr_U08(out, (p_u8)raw); break;
     case CE_T_S08: wr_S08(out, (p_s8)raw); break;

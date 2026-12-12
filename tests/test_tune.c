@@ -109,14 +109,17 @@ static void test_fields(void)
         f = &ce_cfg_fields[i];
         if (ce_ty_size(f->ty) != ce_type_size(f->type))
             ok = 0;
-        if (f->member + (size_t)ce_ty_size(f->ty) * (size_t)ce_field_count(f) > sizeof(ce_cfg))
+        if (f->ty != CE_T_BIT &&
+            f->member + (size_t)ce_ty_size(f->ty) * (size_t)ce_field_count(f) > sizeof(ce_cfg))
+            ok = 0;
+        if (f->ty == CE_T_BIT && (f->member >= CE_NBITS || f->bit > 7 || f->rows != 0))
             ok = 0;
         if (ce_field_restart(i))
             nrs++;
     }
     CHECK(ok);
 
-    /* every page-2 field is in the scalar or the array run of the area that owns its bytes */
+    /* every page-2 field is in the scalar, array or bit run of the area that owns its bytes */
     ok = 1;
     for (i = ce_cfg_nfields1; i < ce_cfg_nfields; i++) {
         f = &ce_cfg_fields[i];
@@ -124,10 +127,14 @@ static void test_fields(void)
         for (a = 0; a < CE_P2_NAREAS; a++)
             if (f->offset >= ce_p2_areas[a].off && f->offset < ce_p2_areas[a].off + ce_p2_areas[a].size)
                 break;
-        if (a == CE_P2_NAREAS ||
-            (sc && !(i >= ce_p2_areas[a].f_first && i < ce_p2_areas[a].f_end)) ||
-            (!sc && !(i >= ce_p2_areas[a].a_first && i < ce_p2_areas[a].a_end)))
+        if (a == CE_P2_NAREAS)
             ok = 0;
+        else if (f->ty == CE_T_BIT)
+            ok = ok && i >= ce_p2_areas[a].b_first && i < ce_p2_areas[a].b_end;
+        else if (sc)
+            ok = ok && i >= ce_p2_areas[a].f_first && i < ce_p2_areas[a].f_end;
+        else
+            ok = ok && i >= ce_p2_areas[a].a_first && i < ce_p2_areas[a].a_end;
     }
     CHECK(ok);
     /* the runs follow each other and cover every page-2 field once */
@@ -140,7 +147,11 @@ static void test_fields(void)
         EQ(ce_p2_areas[a].a_first, k);
         k = ce_p2_areas[a].a_end;
     }
-    EQ(k, ce_cfg_nfields);
+    for (a = 0; a < CE_P2_NAREAS; a++) {
+        EQ(ce_p2_areas[a].b_first, k);
+        k = ce_p2_areas[a].b_end;
+    }
+    EQ(k, ce_cfg_nfields2);
 
     /* the restart lists: every name is a field, flagged; nothing else is */
     n_restart_names = 0;

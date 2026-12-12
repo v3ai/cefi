@@ -5,10 +5,13 @@
 /* The field-table range of each area. ce_cfg_fields lists page 1, then every area's scalars,
    then every area's arrays (both in area order), so an area has one run of each: the counts
    are added up here, by the preprocessor, for the static initialiser. */
+/* RANGES-BEGIN */
 #define CE_X_NS(name, type, off, u, sc, lo, hi, dg, opts) + 1
 #define CE_X_NA(name, type, off, rows, cols, u, sc, lo, hi, dg) + 1
+#define CE_X_NB(name, byte, bit, off, on, since) + 1
 #define CE_NS(A) (0 CE_P2_##A##_SCALARS(CE_X_NS))
 #define CE_NA(A) (0 CE_P2_##A##_ARRAYS(CE_X_NA))
+#define CE_NB(A) (0 CE_P2_##A##_BITS(CE_X_NB))
 #define CE_FS0 (0 CE_CFG_SCALARS(CE_X_NS) CE_CFG_ARRAYS(CE_X_NA))
 #define CE_FS1 (CE_FS0 + CE_NS(KNOCK))
 #define CE_FS2 (CE_FS1 + CE_NS(IGN))
@@ -55,7 +58,29 @@
 #define CE_FA20 (CE_FA19 + CE_NA(IDLE2))
 #define CE_FA21 (CE_FA20 + CE_NA(BOOST2))
 #define CE_FA22 (CE_FA21 + CE_NA(SPARE))
-
+#define CE_FB0 CE_FA22
+#define CE_FB1 (CE_FB0 + CE_NB(KNOCK))
+#define CE_FB2 (CE_FB1 + CE_NB(IGN))
+#define CE_FB3 (CE_FB2 + CE_NB(IDLE))
+#define CE_FB4 (CE_FB3 + CE_NB(PROT))
+#define CE_FB5 (CE_FB4 + CE_NB(SENS))
+#define CE_FB6 (CE_FB5 + CE_NB(FUEL2))
+#define CE_FB7 (CE_FB6 + CE_NB(BOOST))
+#define CE_FB8 (CE_FB7 + CE_NB(LOG))
+#define CE_FB9 (CE_FB8 + CE_NB(MISC))
+#define CE_FB10 (CE_FB9 + CE_NB(SYS))
+#define CE_FB11 (CE_FB10 + CE_NB(ETB))
+#define CE_FB12 (CE_FB11 + CE_NB(CAN))
+#define CE_FB13 (CE_FB12 + CE_NB(CANDASH))
+#define CE_FB14 (CE_FB13 + CE_NB(CHIPS))
+#define CE_FB15 (CE_FB14 + CE_NB(LUA))
+#define CE_FB16 (CE_FB15 + CE_NB(BOARDS))
+#define CE_FB17 (CE_FB16 + CE_NB(GDI))
+#define CE_FB18 (CE_FB17 + CE_NB(VVT))
+#define CE_FB19 (CE_FB18 + CE_NB(IGN2))
+#define CE_FB20 (CE_FB19 + CE_NB(IDLE2))
+#define CE_FB21 (CE_FB20 + CE_NB(BOOST2))
+#define CE_FB22 (CE_FB21 + CE_NB(SPARE))
 #define CE_FSN0 CE_FS1
 #define CE_FSN1 CE_FS2
 #define CE_FSN2 CE_FS3
@@ -100,10 +125,32 @@
 #define CE_FAN19 CE_FA20
 #define CE_FAN20 CE_FA21
 #define CE_FAN21 CE_FA22
+#define CE_FBN0 CE_FB1
+#define CE_FBN1 CE_FB2
+#define CE_FBN2 CE_FB3
+#define CE_FBN3 CE_FB4
+#define CE_FBN4 CE_FB5
+#define CE_FBN5 CE_FB6
+#define CE_FBN6 CE_FB7
+#define CE_FBN7 CE_FB8
+#define CE_FBN8 CE_FB9
+#define CE_FBN9 CE_FB10
+#define CE_FBN10 CE_FB11
+#define CE_FBN11 CE_FB12
+#define CE_FBN12 CE_FB13
+#define CE_FBN13 CE_FB14
+#define CE_FBN14 CE_FB15
+#define CE_FBN15 CE_FB16
+#define CE_FBN16 CE_FB17
+#define CE_FBN17 CE_FB18
+#define CE_FBN18 CE_FB19
+#define CE_FBN19 CE_FB20
+#define CE_FBN20 CE_FB21
+#define CE_FBN21 CE_FB22
 
 #define AREA(k, id, title, N) \
     { id, title, CE_P2_##N##_OFF, CE_P2_##N##_SIZE, CE_P2_##N##_OCH_OFF, CE_P2_##N##_OCH_SIZE, \
-      CE_FS##k, CE_FSN##k, CE_FA##k, CE_FAN##k, CE_P2_##N##_BUDGET }
+      CE_FS##k, CE_FSN##k, CE_FA##k, CE_FAN##k, CE_FB##k, CE_FBN##k, CE_P2_##N##_BUDGET }
 
 const ce_p2_area ce_p2_areas[CE_P2_NAREAS] = {
     AREA(0, "knock", "Knock (page 2)", KNOCK),
@@ -129,10 +176,12 @@ const ce_p2_area ce_p2_areas[CE_P2_NAREAS] = {
     AREA(20, "boost2", "More boost tables (page 2)", BOOST2),
     AREA(21, "spare", "Page 2 headroom", SPARE)
 };
+/* RANGES-END */
 
 /* every area's factory settings (c is already zeroed) */
 void ce_cfg2_defaults(ce_cfg *c)
 {
+/* DEFAULTS-BEGIN */
     ce_p2_knock_defaults(c);
     ce_p2_ign_defaults(c);
     ce_p2_idle_defaults(c);
@@ -155,6 +204,7 @@ void ce_cfg2_defaults(ce_cfg *c)
     ce_p2_idle2_defaults(c);
     ce_p2_boost2_defaults(c);
     ce_p2_spare_defaults(c);
+/* DEFAULTS-END */
 }
 
 /* the first area's complaint, or NULL (every field's range is checked first, in
@@ -164,6 +214,7 @@ const char *ce_cfg2_check(const ce_cfg *c)
     const char *w;
 
 #define CHECK_AREA(f) w = f(c); if (w != 0) return w
+/* CHECK-BEGIN */
     CHECK_AREA(ce_p2_knock_check);
     CHECK_AREA(ce_p2_ign_check);
     CHECK_AREA(ce_p2_idle_check);
@@ -186,6 +237,7 @@ const char *ce_cfg2_check(const ce_cfg *c)
     CHECK_AREA(ce_p2_idle2_check);
     CHECK_AREA(ce_p2_boost2_check);
     CHECK_AREA(ce_p2_spare_check);
+/* CHECK-END */
 #undef CHECK_AREA
     return 0;
 }
@@ -193,6 +245,7 @@ const char *ce_cfg2_check(const ce_cfg *c)
 /* every area's output channels (b is already zeroed) */
 void ce_cfg2_och(const ce_engine *e, unsigned char *b)
 {
+/* OCH-BEGIN */
     ce_p2_knock_och(e, b);
     ce_p2_ign_och(e, b);
     ce_p2_idle_och(e, b);
@@ -215,4 +268,5 @@ void ce_cfg2_och(const ce_engine *e, unsigned char *b)
     ce_p2_idle2_och(e, b);
     ce_p2_boost2_och(e, b);
     ce_p2_spare_och(e, b);
+/* OCH-END */
 }

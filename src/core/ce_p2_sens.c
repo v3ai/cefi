@@ -26,7 +26,7 @@ void ce_p2_sens_scfg(const ce_cfg *c, ce_scfg *s)
 {
     s->adc_divider = (float)c->an_div * 0.001f;     /* the board's divider is the engine's */
     s->adc_rate_hz = 1000.0f;                       /* the main loop runs every millisecond */
-    s->vss_enabled = (p_u8)c->sens_vss_en;
+    s->vss_enabled = (p_u8)CE_B(c, sens_vss_en);
     s->map.type = (p_u8)c->map_sensor_type;
     s->map.ch = (p_u8)c->map_sensor_hwChannel;
     s->map.low_kpa = c->map_sensor_lowValue;
@@ -41,11 +41,11 @@ void ce_p2_sens_scfg(const ce_cfg *c, ce_scfg *s)
     s->baro.high_kpa = c->baroSensor_highValue;
     s->throttle_inlet_ch = (p_u8)c->throttleInletPressureChannel;
     s->compressor_discharge_ch = (p_u8)c->compressorDischargePressureChannel;
-    s->use_fixed_baro_from_map = (p_u8)c->useFixedBaroCorrFromMap;
-    s->clt_linear = (p_u8)c->useLinearCltSensor;
-    s->iat_linear = (p_u8)c->useLinearIatSensor;
-    s->clt_pulldown = (p_u8)c->cltSensorPulldown;
-    s->iat_pulldown = (p_u8)c->iatSensorPulldown;
+    s->use_fixed_baro_from_map = (p_u8)CE_B(c, useFixedBaroCorrFromMap);
+    s->clt_linear = (p_u8)CE_B(c, useLinearCltSensor);
+    s->iat_linear = (p_u8)CE_B(c, useLinearIatSensor);
+    s->clt_pulldown = (p_u8)CE_B(c, cltSensorPulldown);
+    s->iat_pulldown = (p_u8)CE_B(c, iatSensorPulldown);
     s->clt.c.temp_c[0] = c->clt_tempC_1;
     s->clt.c.temp_c[1] = c->clt_tempC_2;
     s->clt.c.temp_c[2] = c->clt_tempC_3;
@@ -150,7 +150,7 @@ void ce_p2_sens_scfg(const ce_cfg *c, ce_scfg *s)
     s->aux_linear[3].val1 = c->auxLinear4_value1;
     s->aux_linear[3].v2 = c->auxLinear4_v2;
     s->aux_linear[3].val2 = c->auxLinear4_value2;
-    s->injector_pressure_high = (p_u8)c->injectorPressureType;
+    s->injector_pressure_high = (p_u8)CE_B(c, injectorPressureType);
     s->afr.ch = (p_u8)c->afr_hwChannel;
     s->afr.ch2 = (p_u8)c->afr_hwChannel2;
     s->afr_type = (p_u8)c->afr_type;
@@ -160,7 +160,7 @@ void ce_p2_sens_scfg(const ce_cfg *c, ce_scfg *s)
     s->afr.afr2 = c->afr_value2;
     s->ego_shift = c->egoValueShift;
     s->afr_alpha = c->afrExpAverageAlpha;
-    s->can_wideband = (p_u8)c->enableAemXSeries;
+    s->can_wideband = (p_u8)CE_B(c, enableAemXSeries);
     s->fuel_level_ch = (p_u8)c->fuelLevelSensor;
     s->fuel_level.alpha = c->fuelLevelAveragingAlpha;
     s->fuel_level.update_period_s = c->fuelLevelUpdatePeriodSec;
@@ -206,9 +206,9 @@ void ce_p2_sens_scfg(const ce_cfg *c, ce_scfg *s)
     s->wastegate.open = c->wastegatePositionOpenedVoltage;
     s->idle_pos.closed = (float)c->idlePositionMin;
     s->idle_pos.open = (float)c->idlePositionMax;
-    s->use_ford_tps = (p_u8)c->useFordRedundantTps;
-    s->use_ford_pps = (p_u8)c->useFordRedundantPps;
-    s->allow_identical_pps = (p_u8)c->allowIdenticalPps;
+    s->use_ford_tps = (p_u8)CE_B(c, useFordRedundantTps);
+    s->use_ford_pps = (p_u8)CE_B(c, useFordRedundantPps);
+    s->allow_identical_pps = (p_u8)CE_B(c, allowIdenticalPps);
     s->tps_sec_max = (float)c->tpsSecondaryMaximum * 0.5f;
     s->pps_sec_max = (float)c->ppsSecondaryMaximum * 0.5f;
     s->etb_split = (float)c->etbSplit * 0.1f;
@@ -253,8 +253,8 @@ static void sens2_defaults(ce_cfg *c)
         c->map_samplingWindowBins[i] = bins[i];
         c->map_samplingWindow[i] = 50.0f;      /* setLinearCurve(samplingWindow, 50, 50, 1) */
     }
-    c->isMapAveragingEnabled = 1;
-    c->measureMapOnlyInOneCylinder = 0;
+    CE_SETB(c, isMapAveragingEnabled, 1);
+    CE_SETB(c, measureMapOnlyInOneCylinder, 0);
     c->mapMinBufferLength = 1;
     c->mapExpAverageAlpha = 1.0f;              /* 0 in the structure, 1 after the default fixup */
     c->totalGearsCount = 0;
@@ -262,11 +262,11 @@ static void sens2_defaults(ce_cfg *c)
         c->gearRatio[i] = 0;
     c->finalGearRatio = 100;                   /* finalGearRatio = 1 */
     c->transmissionSlipMinVss = 5;
-    c->gearDetectionUseOutputShaftSpeed = 0;
-    c->gearDetectionRpmSourceIsInputShaftSpeed = 0;
-    c->transmissionSlipDetectionEnabled = 0;
-    c->transmissionSlipRpmSourceIsInputShaftSpeed = 0;
-    c->clutchDownPin = 0;                      /* no clutch switch (rusEFI: pin unassigned) */
+    CE_SETB(c, gearDetectionUseOutputShaftSpeed, 0);
+    CE_SETB(c, gearDetectionRpmSourceIsInputShaftSpeed, 0);
+    CE_SETB(c, transmissionSlipDetectionEnabled, 0);
+    CE_SETB(c, transmissionSlipRpmSourceIsInputShaftSpeed, 0);
+    CE_SETB(c, clutchDownPin, 0);                      /* no clutch switch (rusEFI: pin unassigned) */
 }
 
 /* factory settings: rusEFI's defaults of every field, taken from the library's own */
@@ -275,7 +275,7 @@ void ce_p2_sens_defaults(ce_cfg *c)
     ce_scfg d;
 
     ce_scfg_defaults(&d);
-    c->sens_vss_en = (p_u8)d.vss_enabled;
+    CE_SETB(c, sens_vss_en, (p_u8)d.vss_enabled);
     c->map_sensor_type = (p_u8)d.map.type;
     c->map_sensor_hwChannel = (p_u8)d.map.ch;
     c->map_sensor_lowValue = d.map.low_kpa;
@@ -290,11 +290,11 @@ void ce_p2_sens_defaults(ce_cfg *c)
     c->baroSensor_highValue = d.baro.high_kpa;
     c->throttleInletPressureChannel = (p_u8)d.throttle_inlet_ch;
     c->compressorDischargePressureChannel = (p_u8)d.compressor_discharge_ch;
-    c->useFixedBaroCorrFromMap = (p_u8)d.use_fixed_baro_from_map;
-    c->useLinearCltSensor = (p_u8)d.clt_linear;
-    c->useLinearIatSensor = (p_u8)d.iat_linear;
-    c->cltSensorPulldown = (p_u8)d.clt_pulldown;
-    c->iatSensorPulldown = (p_u8)d.iat_pulldown;
+    CE_SETB(c, useFixedBaroCorrFromMap, (p_u8)d.use_fixed_baro_from_map);
+    CE_SETB(c, useLinearCltSensor, (p_u8)d.clt_linear);
+    CE_SETB(c, useLinearIatSensor, (p_u8)d.iat_linear);
+    CE_SETB(c, cltSensorPulldown, (p_u8)d.clt_pulldown);
+    CE_SETB(c, iatSensorPulldown, (p_u8)d.iat_pulldown);
     c->clt_tempC_1 = d.clt.c.temp_c[0];
     c->clt_tempC_2 = d.clt.c.temp_c[1];
     c->clt_tempC_3 = d.clt.c.temp_c[2];
@@ -399,7 +399,7 @@ void ce_p2_sens_defaults(ce_cfg *c)
     c->auxLinear4_value1 = d.aux_linear[3].val1;
     c->auxLinear4_v2 = d.aux_linear[3].v2;
     c->auxLinear4_value2 = d.aux_linear[3].val2;
-    c->injectorPressureType = (p_u8)d.injector_pressure_high;
+    CE_SETB(c, injectorPressureType, (p_u8)d.injector_pressure_high);
     c->afr_hwChannel = (p_u8)d.afr.ch;
     c->afr_hwChannel2 = (p_u8)d.afr.ch2;
     c->afr_type = (p_u8)d.afr_type;
@@ -409,7 +409,7 @@ void ce_p2_sens_defaults(ce_cfg *c)
     c->afr_value2 = d.afr.afr2;
     c->egoValueShift = d.ego_shift;
     c->afrExpAverageAlpha = d.afr_alpha;
-    c->enableAemXSeries = (p_u8)d.can_wideband;
+    CE_SETB(c, enableAemXSeries, (p_u8)d.can_wideband);
     c->fuelLevelSensor = (p_u8)d.fuel_level_ch;
     c->fuelLevelAveragingAlpha = d.fuel_level.alpha;
     c->fuelLevelUpdatePeriodSec = d.fuel_level.update_period_s;
@@ -455,9 +455,9 @@ void ce_p2_sens_defaults(ce_cfg *c)
     c->wastegatePositionOpenedVoltage = d.wastegate.open;
     c->idlePositionMin = (ce_t_U16)ce_f2u(d.idle_pos.closed + 0.5f);
     c->idlePositionMax = (ce_t_U16)ce_f2u(d.idle_pos.open + 0.5f);
-    c->useFordRedundantTps = (p_u8)d.use_ford_tps;
-    c->useFordRedundantPps = (p_u8)d.use_ford_pps;
-    c->allowIdenticalPps = (p_u8)d.allow_identical_pps;
+    CE_SETB(c, useFordRedundantTps, (p_u8)d.use_ford_tps);
+    CE_SETB(c, useFordRedundantPps, (p_u8)d.use_ford_pps);
+    CE_SETB(c, allowIdenticalPps, (p_u8)d.allow_identical_pps);
     c->tpsSecondaryMaximum = (ce_t_U08)ce_f2u(d.tps_sec_max / 0.5f + 0.5f);
     c->ppsSecondaryMaximum = (ce_t_U08)ce_f2u(d.pps_sec_max / 0.5f + 0.5f);
     c->etbSplit = (ce_t_U08)ce_f2u(d.etb_split / 0.1f + 0.5f);
@@ -484,7 +484,7 @@ void ce_p2_sens_defaults(ce_cfg *c)
 
 const char *ce_p2_sens_check(const ce_cfg *c)
 {
-    if (c->sens_en && c->an_div == 0)
+    if (CE_B(c, sens_en) && c->an_div == 0)
         return "sens_en needs an_div";
     return 0;
 }
@@ -551,7 +551,7 @@ static void sens2_configure(ce_engine *e, ce_sensrt *r)
     r->volts_per_count = (float)c->vref * 0.001f / 4095.0f;
     /* rusEFI's adcToVoltsDivided: the volts at the sensor, as the slow path's divider gives them */
     r->map_vpc = r->volts_per_count * r->cfg.adc_divider;
-    if (r->run && c->isMapAveragingEnabled && r->map_ch != 0)
+    if (r->run && CE_B(c, isMapAveragingEnabled) && r->map_ch != 0)
         r->mapon = 1;
 }
 
@@ -574,7 +574,7 @@ void ce_p2_sens_configure(ce_engine *e, p_u32 now_us, int force)
     if (r == 0)
         return;
     r->mapon = 0;                            /* first: the MAP interrupts stop using the library */
-    if (!c->sens_en) {
+    if (!CE_B(c, sens_en)) {
         if (r->run) {
             r->run = 0;                      /* first: the interrupt side stops feeding it */
             ce_sensors_stop(&r->S);
@@ -686,34 +686,34 @@ void ce_p2_sens_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
         ce_mapavg_update(&r->mapavg, c, (float)e->rpm, 720.0f, off);
     }
     if ((ms % 50u) == 0u) {
-        int cl = c->clutchDownPin ? (((e->din & CE_DIN_CLUTCH) != 0u) != (c->clutch_pol != 0)) : -1;
+        int cl = CE_B(c, clutchDownPin) ? (((e->din & CE_DIN_CLUTCH) != 0u) != (c->clutch_pol != 0)) : -1;
 
         ce_gear_update(&r->gear, c, now_us, cl, -1);
     }
 
-    if (c->sens_use_map && (valid & 1u)) {
+    if (CE_B(c, sens_use_map) && (valid & 1u)) {
         e->map10 = ce_clamp(tenth(val(r, CE_ST_Map, -1, &valid)), 0L, 10000L);
         e->status &= ~(p_u32)CE_ST_MAP_FAIL;
     }
-    if (c->sens_use_clt && (valid & 4u)) {
+    if (CE_B(c, sens_use_clt) && (valid & 4u)) {
         e->clt10 = ce_clamp(tenth(val(r, CE_ST_Clt, -1, &valid)), -500L, 2500L);
         e->status &= ~(p_u32)CE_ST_CLT_FAIL;
     }
-    if (c->sens_use_iat && (valid & 8u)) {
+    if (CE_B(c, sens_use_iat) && (valid & 8u)) {
         e->iat10 = ce_clamp(tenth(val(r, CE_ST_Iat, -1, &valid)), -500L, 2500L);
         e->status &= ~(p_u32)CE_ST_IAT_FAIL;
     }
-    if (c->sens_use_tps && (valid & 0x1000u)) {
+    if (CE_B(c, sens_use_tps) && (valid & 0x1000u)) {
         e->tps10 = ce_clamp(tenth(val(r, CE_ST_Tps1, -1, &valid)), 0L, 1000L);
         e->status &= ~(p_u32)CE_ST_TPS_FAIL;
     }
-    if (c->sens_use_lambda && (valid & 0x400u)) {
+    if (CE_B(c, sens_use_lambda) && (valid & 0x400u)) {
         e->lam_meas = ce_f2i_round(val(r, CE_ST_Lambda1, -1, &valid) * 1000.0f);
         e->lam_ok = e->lam_meas > 0;
         if (e->lam_ok)
             e->status |= CE_ST_LAMBDA_OK;
     }
-    if (c->sens_use_vss && (valid & 0x8000u))
+    if (CE_B(c, sens_use_vss) && (valid & 0x8000u))
         e->speed10 = ce_clamp(tenth(val(r, CE_ST_VehicleSpeed, -1, &valid)), 0L, 4000L);
 }
 

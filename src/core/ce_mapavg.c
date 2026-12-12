@@ -48,8 +48,8 @@ void ce_mapavg_configure(ce_mapavg *M, const ce_cfg *c)
         n = 1;                             /* cefi: rusEFI divides by cylindersCount */
     if (n > CE_MAPAVG_MAX_CYL)
         n = CE_MAPAVG_MAX_CYL;
-    M->enabled = (p_u8)(c->isMapAveragingEnabled != 0);
-    M->one_cylinder = (p_u8)(c->measureMapOnlyInOneCylinder != 0);
+    M->enabled = (p_u8)(CE_B(c, isMapAveragingEnabled) != 0);
+    M->one_cylinder = (p_u8)(CE_B(c, measureMapOnlyInOneCylinder) != 0);
     M->cylinders = (p_u8)n;
     if (!(a > 0.0f && a <= 1.0f))
         a = 1.0f;                          /* default_base_engine.cpp fixup */

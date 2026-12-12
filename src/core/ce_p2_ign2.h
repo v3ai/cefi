@@ -23,6 +23,9 @@ P_BEGIN_DECLS
 #define CE_P2_IGN2_OCH_OFF  0
 #define CE_P2_IGN2_OCH_SIZE 0
 
+#define CE_P2_IGN2_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
+#define CE_P2_IGN2_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
+#define CE_P2_IGN2_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */
 #define CE_P2_IGN2_SCALARS(X)
 #define CE_P2_IGN2_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
 #define CE_P2_IGN2_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */

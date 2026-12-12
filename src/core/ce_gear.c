@@ -104,7 +104,7 @@ static float driveshaft_rpm(const ce_gear *G, const ce_cfg *c)
 {
     float kph, wheel_rpm;
 
-    if (c->gearDetectionUseOutputShaftSpeed) {
+    if (CE_B(c, gearDetectionUseOutputShaftSpeed)) {
         /* OSS is measured at the transmission output: it already is driveshaft rpm */
         return ce_sensor_or_zero(G->reg, CE_ST_OutputShaftSpeed);
     }
@@ -123,8 +123,8 @@ static float gearbox_ratio(const ce_gear *G, const ce_cfg *c)
 
     if (!(drv > 0.0f) && !(drv < 0.0f) && !ce_fisnan(drv))   /* driveshaftRpm == 0; NaN divides on */
         return 0.0f;
-    if (c->gearDetectionUseOutputShaftSpeed)
-        eng = ce_sensor_or_zero(G->reg, c->gearDetectionRpmSourceIsInputShaftSpeed ? CE_ST_InputShaftSpeed : CE_ST_Rpm);
+    if (CE_B(c, gearDetectionUseOutputShaftSpeed))
+        eng = ce_sensor_or_zero(G->reg, CE_B(c, gearDetectionRpmSourceIsInputShaftSpeed) ? CE_ST_InputShaftSpeed : CE_ST_Rpm);
     else if (ce_sensor_has(G->reg, CE_ST_InputShaftSpeed))
         eng = ce_sensor_or_zero(G->reg, CE_ST_InputShaftSpeed);
     else
@@ -147,16 +147,16 @@ static void compute_slip(ce_gear *G, const ce_cfg *c)
 
     G->slip_percent = 0.0f;
     G->slip_valid = 0;
-    if (!c->transmissionSlipDetectionEnabled || G->gear == 0 || !ce_fisfinite(G->ratio))
+    if (!CE_B(c, transmissionSlipDetectionEnabled) || G->gear == 0 || !ce_fisfinite(G->ratio))
         return;
     /* only the explicit output shaft path guarantees an output-shaft reference */
-    if (!c->gearDetectionUseOutputShaftSpeed)
+    if (!CE_B(c, gearDetectionUseOutputShaftSpeed))
         return;
     vss = ce_sensor_get(G->reg, CE_ST_VehicleSpeed);
     min_vss = c->transmissionSlipMinVss ? (float)c->transmissionSlipMinVss : 5.0f;
     if (!vss.ok || !ce_fisfinite(vss.v) || vss.v < min_vss)
         return;
-    act = ce_sensor_get(G->reg, c->transmissionSlipRpmSourceIsInputShaftSpeed ? CE_ST_InputShaftSpeed : CE_ST_Rpm);
+    act = ce_sensor_get(G->reg, CE_B(c, transmissionSlipRpmSourceIsInputShaftSpeed) ? CE_ST_InputShaftSpeed : CE_ST_Rpm);
     if (!act.ok || !ce_fisfinite(act.v) || act.v < 0.0f)
         return;
     expected = ce_gear_rpm_in_gear(G, c, G->gear);

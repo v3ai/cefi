@@ -1221,7 +1221,7 @@ static void test_mapavg_engine(void)
     ce_sres mf, ms;
 
     sim_init(s, 0);
-    s->c.sens_en = 1;
+    CE_SETB(&s->c, sens_en, 1);
     s->c.map_sensor_hwChannel = (p_u8)(CE_AN_MAP + 1);
     pat_na(s);
     sim_start(s);
@@ -1283,7 +1283,7 @@ static void test_mapavg_engine(void)
     }
 
     /* averaging off in the tune: no window is scheduled */
-    s->c.isMapAveragingEnabled = 0;
+    CE_SETB(&s->c, isMapAveragingEnabled, 0);
     ce_p2_sens_configure(&s->e, s->now, 0);
     run(s, 3000, 4);
     mark = s->n;
@@ -1295,7 +1295,7 @@ static void test_mapavg_engine(void)
     EQ(n_on, 0);
 
     /* the sensor layer off: the interrupts do nothing at all */
-    s->c.sens_en = 0;
+    CE_SETB(&s->c, sens_en, 0);
     ce_p2_sens_configure(&s->e, s->now, 0);
     EQ(map_rt.mapon, 0);
     EQ(ce_p2_sens_map_ch(&s->e), 0);

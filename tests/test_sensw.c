@@ -60,7 +60,7 @@ static void run(int n)
 
     for (i = 0; i < n; i++) {
         R.ms++;
-        if (memcmp(&seen, &R.c, sizeof(seen)) != 0 || (R.c.sens_en && !RT.run && !RT.init)) {
+        if (memcmp(&seen, &R.c, sizeof(seen)) != 0 || (CE_B(&R.c, sens_en) && !RT.run && !RT.init)) {
             memcpy(&seen, &R.c, sizeof(seen));
             ce_p2_sens_configure(&R.e, R.ms * 1000u, 0);
         }
@@ -88,13 +88,13 @@ static void t_defaults(void)
     ce_cfg c;
 
     ce_cfg_defaults(&c);
-    EQ(c.sens_en, 0);
-    EQ(c.sens_use_map, 0);
-    EQ(c.sens_use_clt, 0);
-    EQ(c.sens_use_iat, 0);
-    EQ(c.sens_use_tps, 0);
-    EQ(c.sens_use_lambda, 0);
-    EQ(c.sens_use_vss, 0);
+    EQ(CE_B(&c, sens_en), 0);
+    EQ(CE_B(&c, sens_use_map), 0);
+    EQ(CE_B(&c, sens_use_clt), 0);
+    EQ(CE_B(&c, sens_use_iat), 0);
+    EQ(CE_B(&c, sens_use_tps), 0);
+    EQ(CE_B(&c, sens_use_lambda), 0);
+    EQ(CE_B(&c, sens_use_vss), 0);
     /* rusEFI's defaults (ce_scfg_defaults, default_base_engine.cpp) */
     EQ(c.map_sensor_type, CE_MT_MPX4250);
     EQ(c.map_sensor_hwChannel, 0);
@@ -132,7 +132,7 @@ static void t_off(void)
     rig_init();
     R.c.map_sensor_hwChannel = 4;          /* set, but the master switch is off */
     R.c.oilPressure_hwChannel = 8;
-    R.c.sens_use_map = 1;
+    CE_SETB(&R.c, sens_use_map, 1);
     run(200);
     get_och();
     CHECK(block_zero());
@@ -160,7 +160,7 @@ static void t_run(void)
     rig_init();
     run(100);
     own = R.e.map10;
-    R.c.sens_en = 1;
+    CE_SETB(&R.c, sens_en, 1);
     R.c.map_sensor_type = CE_MT_CUSTOM;
     R.c.map_sensor_hwChannel = 4;
     R.c.map_sensor_lowValue = 0;
@@ -178,7 +178,7 @@ static void t_run(void)
     t_mix(och_buf + 336, 48);
 
     /* the library's MAP replaces the engine's */
-    R.c.sens_use_map = 1;
+    CE_SETB(&R.c, sens_use_map, 1);
     run(300);
     NEAR(R.e.map10, 800, 3);
     NEAR(R.e.map10, s16at(336), 1);
@@ -214,7 +214,7 @@ static void t_run(void)
     CHECK((s16at(376) & 0x200) != 0);
 
     /* a thermistor: CLT with rusEFI's default points and bias, on the CLT input */
-    R.c.sens_use_clt = 1;
+    CE_SETB(&R.c, sens_use_clt, 1);
     R.adc[CE_AN_CLT] = cnt(2917L);         /* 2100 ohm on the 1500 ohm pull-up: 23.9 C */
     R.c.clt_adcChannel = CE_AN_CLT + 1;
     run(300);
@@ -224,7 +224,7 @@ static void t_run(void)
     NEAR(R.e.clt10, s16at(340), 1);
 
     /* TPS from the library: the 0 - 5 V primary sensor of rusEFI's defaults (0..1000 counts) */
-    R.c.sens_use_tps = 1;
+    CE_SETB(&R.c, sens_use_tps, 1);
     R.c.tps1_1AdcChannel = CE_AN_TPS + 1;
     R.adc[CE_AN_TPS] = cnt(2500L);
     run(400);
@@ -258,7 +258,7 @@ static void t_run(void)
     NEAR(s16at(338), 1000, 5);
 
     /* a wideband on the AFR input: rusEFI's "14Point7" preset, 0 - 5 V = AFR 9.996 - 19.992 */
-    R.c.sens_use_lambda = 1;
+    CE_SETB(&R.c, sens_use_lambda, 1);
     R.c.afr_hwChannel = CE_AN_AFR + 1;
     R.adc[CE_AN_AFR] = cnt(2500L);         /* mid scale: AFR 14.99, lambda about 1.02 */
     run(300);
@@ -269,13 +269,13 @@ static void t_run(void)
     NEAR(R.e.lam_meas, s16at(356), 1);
 
     /* a channel that is not wired reads nothing: an invalid sensor never replaces the engine's */
-    R.c.sens_use_iat = 1;
+    CE_SETB(&R.c, sens_use_iat, 1);
     own = R.e.iat10;
     run(100);
     EQ(R.e.iat10, own);
 
     /* switched off again: stops, the channels read zero */
-    R.c.sens_en = 0;
+    CE_SETB(&R.c, sens_en, 0);
     run(10);
     get_och();
     EQ(R.e.sr->run, 0);
@@ -288,9 +288,9 @@ static void t_vss(void)
     p_s32 own;
 
     rig_init();
-    R.c.sens_en = 1;
-    R.c.sens_vss_en = 1;
-    R.c.sens_use_vss = 1;
+    CE_SETB(&R.c, sens_en, 1);
+    CE_SETB(&R.c, sens_vss_en, 1);
+    CE_SETB(&R.c, sens_use_vss, 1);
     R.c.vssToothCount = 1;
     R.c.driveWheelRevPerKm = 500.0f;
     R.c.vssGearRatio = 1000;               /* 1.000 */
@@ -320,7 +320,7 @@ static void t_tune(void)
     /* the fields round trip through the page like every other page-2 field, and a refused value
        (a channel above the ten inputs) is caught by the range check */
     ce_cfg_defaults(&c);
-    c.sens_en = 1;
+    CE_SETB(&c, sens_en, 1);
     c.map_sensor_hwChannel = 4;
     c.oilPressure_value2 = 7000;
     c.auxAnalogInputs[3] = 9;
@@ -328,7 +328,7 @@ static void t_tune(void)
     pg = page;
     memset(&d, 0, sizeof(d));
     ce_cfg2_decode(&d, pg);
-    EQ(d.sens_en, 1);
+    EQ(CE_B(&d, sens_en), 1);
     EQ(d.map_sensor_hwChannel, 4);
     EQ(d.oilPressure_value2, 7000);
     EQ(d.auxAnalogInputs[3], 9);
@@ -347,12 +347,12 @@ static void t_zeroed(void)
     memset(page + CE_P2_SENS_OFF, 0, CE_P2_SENS_SIZE);
     ce_cfg_defaults(&d);
     ce_cfg2_decode(&d, page);
-    EQ(d.sens_en, 0);
+    EQ(CE_B(&d, sens_en), 0);
     EQ(d.vssFilterReciprocal, 0);
     EQ(d.tpsMax, 0);
     CHECK(ce_cfg_check(&d) == 0);
     /* and 0 is the library's default for the filter, whatever else is set */
-    d.sens_en = 1;
+    CE_SETB(&d, sens_en, 1);
     ce_scfg_defaults(&RT.cfg);
     ce_p2_sens_scfg(&d, &RT.cfg);
     CHECK(RT.cfg.vss_filter_recip >= 3);
@@ -393,7 +393,7 @@ static void t_edit(void)
     int old_ch, f, r;
 
     rig_init();
-    R.c.sens_en = 1;
+    CE_SETB(&R.c, sens_en, 1);
     ce_tune_init(&T, &R.c);
     ok_seen = T.ok_ver;
     ce_p2_sens_configure(&R.e, R.ms * 1000u, 1);
@@ -448,8 +448,8 @@ static void t_step4b(void)
 
     /* rusEFI's defaults (engine_configuration.cpp, default_base_engine.cpp) */
     ce_cfg_defaults(&c);
-    EQ(c.isMapAveragingEnabled, 1);
-    EQ(c.measureMapOnlyInOneCylinder, 0);
+    EQ(CE_B(&c, isMapAveragingEnabled), 1);
+    EQ(CE_B(&c, measureMapOnlyInOneCylinder), 0);
     EQ(c.mapMinBufferLength, 1);
     FEQ(c.mapExpAverageAlpha, 1.0);
     FEQ(c.map_samplingAngleBins[0], 650.0);
@@ -463,14 +463,14 @@ static void t_step4b(void)
     EQ(c.totalGearsCount, 0);
     EQ(c.finalGearRatio, 100);
     EQ(c.transmissionSlipMinVss, 5);
-    EQ(c.clutchDownPin, 0);
+    EQ(CE_B(&c, clutchDownPin), 0);
     for (i = 0; i < 10; i++)
         EQ(c.gearRatio[i], 0);
     CHECK(ce_cfg_check(&c) == 0);
 
     /* the gear detector through the engine: a mocked speed and rpm, 3 gears, a 600 rev/km wheel */
     rig_init();
-    R.c.sens_en = 1;
+    CE_SETB(&R.c, sens_en, 1);
     R.c.totalGearsCount = 3;
     R.c.gearRatio[0] = 350;
     R.c.gearRatio[1] = 200;
@@ -491,18 +491,18 @@ static void t_step4b(void)
     R.e.din = R.c.clutch_pol ? 0u : CE_DIN_CLUTCH;       /* the pedal is down, whatever the polarity */
     run(60);
     EQ(RT.gear.gear, 2);
-    R.c.clutchDownPin = 1;
+    CE_SETB(&R.c, clutchDownPin, 1);
     run(60);
     EQ(RT.gear.gear, 0);
     get_och();
     EQ(och_buf[397], 0);
     /* taking the gears away again takes the sensor away */
-    R.c.clutchDownPin = 0;
+    CE_SETB(&R.c, clutchDownPin, 0);
     R.c.totalGearsCount = 0;
     run(60);
     CHECK(!ce_sensor_has(&RT.S.reg, CE_ST_DetectedGear));
     /* the library's own VSS replaces the stand-in */
-    R.c.sens_vss_en = 1;
+    CE_SETB(&R.c, sens_vss_en, 1);
     R.c.vssToothCount = 4;
     run(60);
     CHECK(!RT.vss_eng_reg);

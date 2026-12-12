@@ -28,6 +28,9 @@ P_BEGIN_DECLS
    the engine and may be deleted once real page-2 fields cover the same cases. Stored
    tunes hold the demo values in bytes 8064-8091, so those bytes stay reserved after the
    demos are deleted: reusing them for a real field needs a CE_CFG2_LAYOUT bump. */
+#define CE_P2_SYS_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
+#define CE_P2_SYS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
+#define CE_P2_SYS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */
 #define CE_P2_SYS_SCALARS(X) \
  X(demo_gain,       S16, 8064, "%",     "0.1",   "0",    "200",   1, "") \
  X(demo_mode,       U08, 8066, "",      "",      "",     "",      0, "\"off\", \"on\"") \
