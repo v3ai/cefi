@@ -189,7 +189,7 @@ static void test_fields(void)
     CE_P4_RESTART_BITS(CHK_RS)
 #undef CHK_RS
     EQ(nrs, n_restart_names);
-    EQ(n_restart_names, 48 + 32 + 2 + 3 + 2 + 13 + 2 + 6 + 1 + 6);                  /* today's layout_changed + cams + outputs, and the firing order; + the 32 sensor inputs, + the two inputs that switch the second tables, + the Lua pins and pin modes (3), + the SD log button pin and its mode (tslog), + the emulator, comparator, VR pins, logic analyzer pins and MAP cam settings (trigio: 13), + twoStroke and allow_no_sync (twostroke), + kick-start, the noiseless decoder, the gap override (3 bits, the length, the 2 ratio arrays: enginetests), + isSdCardEnabled (sdcard), + the ETB hardware (etb: etbFunctions1/2, etbFreq and the three bridge bits) */
+    EQ(n_restart_names, 48 + 32 + 2 + 3 + 2 + 13 + 2 + 6 + 1 + 6 + 8);                  /* today's layout_changed + cams + outputs, and the firing order; + the 32 sensor inputs, + the two inputs that switch the second tables, + the Lua pins and pin modes (3), + the SD log button pin and its mode (tslog), + the emulator, comparator, VR pins, logic analyzer pins and MAP cam settings (trigio: 13), + twoStroke and allow_no_sync (twostroke), + kick-start, the noiseless decoder, the gap override (3 bits, the length, the 2 ratio arrays: enginetests), + isSdCardEnabled (sdcard), + the ETB hardware (etb: etbFunctions1/2, etbFreq and the three bridge bits), + the GDI hardware (the valve pin and its mode, the MC33816 pins and SPI device, injectorCompensationMode: 8) */
     CHECK(ce_field_restart(ce_tune_find("rev_limit")) == 0);
     EQ(ce_tune_find("no_such_field"), -1);
 }

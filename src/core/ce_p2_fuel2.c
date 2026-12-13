@@ -91,6 +91,28 @@ void ce_p2_fuel2_defaults(ce_cfg *c)
     c->cylinderBankSelect11 = 0;
     c->cylinderBankSelect12 = 0;
     c->injectorSecondary_flow = 200.0f;
+    /* the primary injector's deadtime (setBosch02880155868: the same table as the secondary's, rounded to the stored 0.01 ms and
+       0.1 kPa), the flow linearization (setLinearCurve(...FuelMassBins, 0, 500, 10), (...PressureBins, 0, 300, 25), the table 0),
+       the reference pressure rusEFI's engine defaults give (300 kPa) and the modes at None, Absolute. rusEFI's setGdiDefaults
+       (the GDI preset, applied by a board or preset) sets the lag table to a flat 0.2 ms, the reference to 10000 kPa and
+       ICM_SensedRailPressure instead */
+    {
+        static const ce_t_S16 bb[8] = { 600, 800, 1000, 1100, 1200, 1300, 1400, 1500 };
+        static const ce_t_S16 lag[16] = { 424, 248, 174, 150, 131, 115, 96, 91, 308, 164, 115, 119, 99, 76, 64, 60 };
+        int i;
+
+        for (i = 0; i < 8; i++)
+            c->injector_battLagCorrBattBins[i] = bb[i];
+        for (i = 0; i < 16; i++)
+            c->injector_battLagCorrTable[i] = lag[i];
+        c->injector_battLagCorrPressBins[0] = 2068;
+        c->injector_battLagCorrPressBins[1] = 4137;
+        c->injectorFlowLinearizationFuelMassBins[0] = 0;
+        c->injectorFlowLinearizationFuelMassBins[1] = 50000;
+        c->injectorFlowLinearizationPressureBins[0] = 0;
+        c->injectorFlowLinearizationPressureBins[1] = 3000;
+        c->fuelReferencePressure = 300.0f;
+    }
     {
         static const ce_t_S16 d[8] = {
             600, 800, 1000, 1100, 1200, 1300, 1400, 1500

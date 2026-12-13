@@ -19,7 +19,7 @@ P_BEGIN_DECLS
 
 #define CE_P2_SPARE_OFF      19456
 #define CE_P2_SPARE_SIZE     1024
-#define CE_P2_SPARE_BUDGET   216   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
+#define CE_P2_SPARE_BUDGET   200   /* declared bytes the area may use (with page 1: CE_CFG_RAM_MAX) */
 #define CE_P2_SPARE_OCH_OFF  0
 #define CE_P2_SPARE_OCH_SIZE 0
 #define CE_P2_SPARE_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */

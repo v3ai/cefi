@@ -51,7 +51,7 @@ void ce_limp_cfg_defaults(ce_limp_cfg *c)
     c->inj_duty_sustained_timeout = 0.5f;
     c->cylinder_cleanup = 1;        /* engine_configuration.cpp: isCylinderCleanupEnabled */
     c->kick_start_cranking = 0;
-    c->gdi_t_hold_tot = 0.0f;
+    c->gdi_t_hold_tot = 10000.0f;     /* mc33_t_hold_tot: rusEFI's setBoschHDEV_5_injectors value, the gdi area's default since step 9a (0 before) */
 }
 
 void ce_launch_cfg_defaults(ce_launch_cfg *c)

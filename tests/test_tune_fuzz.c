@@ -36,6 +36,8 @@
 #include "ce_blend.h"
 #include "ce_etb.h"
 #include "ce_thrm.h"
+#include "ce_hpfp.h"
+#include "ce_gdi.h"
 #ifdef CE_LUA
 #include "ce_lua.h"
 #include "ce_lua_eng.h"
@@ -812,6 +814,88 @@ static p_u32 fz_etb_run(const ce_cfg *c, p_u32 seed)
     return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
 }
 
+/* the high pressure pump and the GDI libraries on the tune (gdi): the pump's tables, profile and deadtime of a random tune
+   through a few seconds of 5 ms updates and the events they schedule, the injector's mass compensation, flow linearization and
+   deadtime, the module's frames and cut reasons, and the channels they publish */
+static ce_hpfp fz_hpfp;
+static ce_gdi_out fz_gdio;
+static ce_engine fz_gdi_eng;
+static unsigned char fz_gdib[CE_OCH_SIZE];
+
+static p_u32 fz_gdi_run(const ce_cfg *c, p_u32 seed)
+{
+    ce_hpfp_in in;
+    ce_hpfp_ev ev, nx;
+    ce_gdi_lag lag;
+    ce_gdi_comms comms;
+    ce_gdi_tx tx;
+    unsigned char frame[7];
+    p_u32 id, acc = 0u;
+    float acc_f = 0.0f;
+    int i, pending = 0, kind = 0;
+
+    ce_hpfp_init(&fz_hpfp);
+    memset(&in, 0, sizeof(in));
+    in.cycle_deg = (seed & 1u) ? 720.0f : 360.0f;
+    in.valve_ok = (int)((seed >> 1) & 1u);
+    in.vbatt_ok = 1;
+    for (i = 0; i < 400; i++) {
+        seed = (p_u32)(seed * 1664525UL + 1013904223UL);
+        in.rpm = (float)((seed >> 8) & 8191u);
+        in.vbatt = (float)((seed >> 4) & 31u);
+        in.load = (float)((seed >> 3) & 255u);
+        in.injection_mass_g = (float)((seed >> 9) & 255u) * 0.0005f;
+        in.fp_ok = (int)((seed >> 5) & 1u);
+        in.fp_kpa = (float)((seed >> 6) & 16383u);
+        in.vvt[0][0] = (float)((seed >> 7) & 63u) - 30.0f;
+        in.vvt[1][1] = (float)((seed >> 10) & 63u) - 30.0f;
+        if (ce_hpfp_fast(&fz_hpfp, c, &in, &ev)) {
+            pending = 1;
+            kind = ev.kind;
+        }
+        if (pending && (seed & 3u) == 0u) {
+            pending = ce_hpfp_event(&fz_hpfp, c, &in, kind, (float)((seed >> 12) & 1023u) * 0.7f, &nx) ? 1 : 0;
+            kind = nx.kind;
+            acc_f += nx.angle;
+        }
+        acc_f += fz_hpfp.requested_pump + fz_hpfp.deadangle + fz_hpfp.pressure_target_kpa;
+    }
+    ce_gdi_lag_init(&lag);
+    ce_gdi_comms_init(&comms);
+    ce_gdi_tx_init(&tx);
+    for (i = 0; i < 12; i++) {
+        seed = (p_u32)(seed * 1664525UL + 1013904223UL);
+        acc_f += ce_gdi_mass_comp(c, (seed & 1u) ? P_TRUE : P_FALSE, (float)((seed >> 4) & 32767u), (float)((seed >> 3) & 255u) * 0.0003f);
+        acc_f += ce_gdi_flow_lin_ms(c, (seed & 2u) ? P_TRUE : P_FALSE, (float)((seed >> 6) & 32767u), (float)((seed >> 5) & 255u) * 0.0003f);
+        ce_gdi_lag_update(&lag, c, (seed & 4u) ? P_TRUE : P_FALSE, (float)((seed >> 9) & 8191u), (seed & 8u) ? P_TRUE : P_FALSE,
+                          (float)((seed >> 12) & 255u));
+        acc_f += ce_gdi_deadtime_ms(c, &lag, (seed & 16u) ? P_TRUE : P_FALSE, (float)((seed >> 14) & 255u),
+                                    (seed & 32u) ? P_TRUE : P_FALSE, (float)((seed >> 16) & 31u));
+        ce_gdi_tx_tick(&tx, c, &id, frame);
+        acc += id + frame[1] + frame[3] + frame[5];
+        acc += (p_u32)ce_gdi_cut_reason(&comms, (p_u32)i * 400u, (int)((seed >> 20) & 1u), c, (float)((seed >> 21) & 1023u) * 0.01f);
+    }
+    {
+        ce_pt2001_cfg pc;
+
+        ce_gdi_pt2001_cfg(c, &pc);
+        acc_f += pc.boost_current + pc.pump_peak_current;
+    }
+    acc += (p_u32)ce_hpfp_validate(c) + (p_u32)ce_gdi_flow_validate(c) + (ce_p2_gdi_check(c) != 0 ? 1u : 0u);
+    memset(&fz_gdi_eng, 0, sizeof(fz_gdi_eng));
+    fz_gdio.h = &fz_hpfp;
+    fz_gdio.fp_ok = P_TRUE;
+    fz_gdio.fp_kpa = 12345.0f;
+    fz_gdio.fp_raw_v = 2.5f;
+    fz_gdio.status = CE_GDIS_DRIVER_READY;
+    fz_gdi_eng.gdi = &fz_gdio;
+    memset(fz_gdib, 0, sizeof(fz_gdib));
+    ce_p2_gdi_och(&fz_gdi_eng, fz_gdib);
+    for (i = 0; i < CE_OCH_SIZE; i++)
+        acc += fz_gdib[i];
+    return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
+}
+
 /* one simulated engine speed per tune: stopped, cranking, idle, running, high */
 static const p_u32 fz_rev[] = { 0u, 400000u, 120000u, 40000u, 15000u, 6000u, 4000u };
 #define FZ_NREV ((int)(sizeof(fz_rev) / sizeof(fz_rev[0])))
@@ -912,7 +996,7 @@ void test_tune_fuzz(void)
             sum += tr;
         }
         {
-            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed);
+            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed) + fz_gdi_run(&fz_cfg, seed);
 
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(dr);

@@ -29,7 +29,7 @@
  * A 2-D table is TunerStudio's [rows][cols], row-major: z[row * nx + col], the column bins xb
  * (nx of them, "x", rusEFI's colBins) and the row bins yb (ny of them, "y", rusEFI's rowBins).
  *
- * The functions exist for every combination of the stored types s16 u16 u08 s08 f32:
+ * The functions exist for every combination of the stored types s08 u08 s16 u16 u32 f32:
  *   float ce_tab2_<z>_<x>_<y>(const Z *z, float zs, const X *xb, float xm, int nx,
  *                             const Y *yb, float ym, int ny, float x, float y);
  *   float ce_curve_<b>_<v>(const B *bins, float bm, const V *vals, float vs, int n, float x);
@@ -47,18 +47,19 @@ typedef p_s8 ce_ct_s08;
 typedef p_u8 ce_ct_u08;
 typedef p_s16 ce_ct_s16;
 typedef p_u16 ce_ct_u16;
+typedef p_u32 ce_ct_u32;
 typedef float ce_ct_f32;
 
 /* every (z, x, y) type triple, as M(zname, xname, yname) */
-#define CE_TAB_N1(M, z, x) M(z, x, s08) M(z, x, u08) M(z, x, s16) M(z, x, u16) M(z, x, f32)
+#define CE_TAB_N1(M, z, x) M(z, x, s08) M(z, x, u08) M(z, x, s16) M(z, x, u16) M(z, x, u32) M(z, x, f32)
 #define CE_TAB_N2(M, z) CE_TAB_N1(M, z, s08) CE_TAB_N1(M, z, u08) CE_TAB_N1(M, z, s16) \
-                        CE_TAB_N1(M, z, u16) CE_TAB_N1(M, z, f32)
+                        CE_TAB_N1(M, z, u16) CE_TAB_N1(M, z, u32) CE_TAB_N1(M, z, f32)
 #define CE_TAB2_ALL(M) CE_TAB_N2(M, s08) CE_TAB_N2(M, u08) CE_TAB_N2(M, s16) CE_TAB_N2(M, u16) \
-                       CE_TAB_N2(M, f32)
+                       CE_TAB_N2(M, u32) CE_TAB_N2(M, f32)
 /* every (bins, values) pair, as M(bname, vname) */
-#define CE_CURVE_N1(M, b) M(b, s08) M(b, u08) M(b, s16) M(b, u16) M(b, f32)
+#define CE_CURVE_N1(M, b) M(b, s08) M(b, u08) M(b, s16) M(b, u16) M(b, u32) M(b, f32)
 #define CE_CURVE_ALL(M) CE_CURVE_N1(M, s08) CE_CURVE_N1(M, u08) CE_CURVE_N1(M, s16) \
-                        CE_CURVE_N1(M, u16) CE_CURVE_N1(M, f32)
+                        CE_CURVE_N1(M, u16) CE_CURVE_N1(M, u32) CE_CURVE_N1(M, f32)
 
 #define CE_DECL_TAB2(zn, xn, yn) \
     float ce_tab2_##zn##_##xn##_##yn(const ce_ct_##zn *z, float zs, const ce_ct_##xn *xb, float xm, \

@@ -2305,7 +2305,7 @@ static void defaults_tests(void)
         FEQ(lmc.inj_duty_instant, 110.0f); FEQ(lmc.inj_duty_sustained, 96.0f);
         FEQ(lmc.inj_duty_sustained_timeout, 0.5f);
         TRUE_(lmc.cylinder_cleanup); FALSE_(lmc.kick_start_cranking);
-        FEQ(lmc.gdi_t_hold_tot, 0.0f);
+        FEQ(lmc.gdi_t_hold_tot, 10000.0f);
     }
     /* launch: engine_configuration.cpp:505-511, MIN_launchTpsThreshold = 3 */
     {

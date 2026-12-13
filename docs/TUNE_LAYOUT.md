@@ -484,6 +484,50 @@ curves about 2 KB, the Lua script 8000 bytes.
   after step 8 (with the review fixes): text 409392, data 12, bss 85000; Lua heap SRAM 53088 + CCM 2584 = 55672, **+376** over `CE_LUA_HEAP_MIN`
   (the first projection, +1584, left out the 1200 bytes of `sa_transient`; the plan's figure is +332). `ce_ltft_state` is 2056 bytes (the 2048 of trims and an 8-byte hold for an element a TunerStudio chunk splits).
 
+  **Step 9a (etb, thrmodel, gdi)**: tune revisions 14 - 16 (`tests/tune_fields_rev14.txt` .. `rev16.txt`), 107 page-2 fields in rusEFI's names,
+  storage types, scales and limits (the generated ini's limits), read in place. **etb** (rev 14, 42 fields; etb area 328 declared bytes and
+  5 bits of 400): `etbFunctions1/2`, the PID `etb_*` and `etbWastegatePid_*` (pid_s as seven fields each), `etb_iTermMin/Max`,
+  `etbIdleThrottleRange`, `ALSEtbAdd`, `etbFreq`, `etbRevLimitStart/Range`, `etbMinimumPosition/MaximumPosition`, `etbJamDetectThreshold`,
+  `etbJamTimeout`, the bias curves (`etbBias*`, `dcWastegateBias*`), the pedal map (`pedalToTps*`), the second throttle's trim
+  (`throttle2Trim*`) and the five flags (`disableEtbWhenEngineStopped`, `pauseEtbControl`, `etb_use_two_wires`, `stepperDcInvertedPins`,
+  `useHbridgesToDriveIdleStepper`). The traction control tables are the prot and ign areas' (`tractionControlEtbDrop`, `...SlipBins`,
+  `...SpeedBins`), the throttle and pedal calibration the sens area's. `etbFunctions1/2`, `etbFreq` and the three bridge bits (one byte each: the
+  restart-bit lint) are restart fields, in one run of bytes (8330 - 8336) so that the hold spends one range on them; the
+  restart fields now need 68 ranges and **`CE_HOLD_RANGES` is 72** (`ce_tune` 1636: +64 bytes of CCM). **thrmodel** (rev 15, 8 fields): the effective
+  area table (`throttleEstimateEffectiveAreaBins`, `...Values`, etb area, 48 bytes) and the modeled-flow idle in the idle2 area (`modeledFlowIdle`,
+  `idleMaximumAirmass`, `idleFlowEstimateFlow/Position`, `airmassToTimingBins/Values`, 41 bytes and a bit); `cylindersCount` and
+  `useIdleTimingPidControl` are read where they are. **gdi** (rev 16, 57 fields): the pump (`hpfpCamLobes`, `hpfpCam`, `hpfpPeakPos`,
+  `hpfpMinAngle`, `hpfpActivationAngle`, `hpfpPumpVolume`, `hpfpPidP/I`, `hpfpTargetDecay`, the lobe profile, deadtime, target and compensation
+  tables), the MC33816 and the external module (`mc33_*`, `externalRusEfiGdiModule`), the HPFP fuel mass compensation, the valve and chip pins
+  (`hpfpValvePin` and its mode, `mc33816_cs/rstb/driven/flag0`, `mc33816spiDevice`: restart fields in one run, 15134 - 15145) in the gdi area
+  (626 declared bytes and 2 bits; its budget grew from 624 to 640 and the spare area's shrank from 216 to 200); the primary injector's deadtime
+  (`injector_battLagCorr*`), flow linearization (`injectorFlowLinearization*`, rusEFI's 2 x 2), `fuelReferencePressure`,
+  `fuelPressureSensorMode`, `injectorCompensationMode` (a restart field) and the two bits in the fuel2 area (78 bytes: 1039 of 1072 declared),
+  `FuelHighPressureSentType/Input` in the sens area. cefi's page-1 `fps_comp` / `fps_ref` (fixed rail compensation) are unchanged and keep running the
+  engine; the rusEFI fields are what the GDI libraries read, and the engine moves to them when it is wired (the page-1 pair retires then, as the R7
+  batch of the idle and ignition settings will). `ce_tab` has a U32 type now (the deadtime table's pressure axis).
+  **Duplicates**: the Biquad is `ce_biquad` (thrmodel's Q check was already in it), tanf_taylor `ce_tanf_taylor`, the PID `ce_fpid` (the throttle's
+  view of the pid_s members; the rusEFI PID tests are `tests/test_fpid.c`), ExpAverage, SmartExpAverage, LinearFunc, the redundant and Ford pairs,
+  initTps and the tps and pps filters are the sensor registry's (`ce_etbsens` is deleted; its tests of them are `tests/test_sens.c`), the limp state
+  is `ce_limp` (`ce_limp_report_etb_jammed`, `ce_limp_fatal_error`, `ce_limp_allow_etb`; the GDI cut reasons 18 and 21 are its `CE_CLR_GDI_*`),
+  the interpolation helpers are `ce_tab` (`ce_hpfp_interp3` and the float tables are gone), and the high pressure sensor is the registry's
+  `FuelPressureHigh` (`ce_hpsens` is deleted: `ce_gdi_hp_can_init` and `ce_gdi_hp_sent_conv` are the two other sources' registrations). The TLE9201
+  protocol stays in `ce_dcm` until drv-io merges (its `ce_tle9201` is the canonical one). **Where rusEFI's behaviour was reachable**: the throttle 2
+  trim axes start at zero, the injector deadtime table is stored at 0.01 ms and 0.1 kPa as rusEFI stores it (rusEFI's `InjectorModel.Deadtime` passes
+  on the stored table: 1.19 and 0.73 against 1.18 and 0.72 within EPS2D), the modeled idle forces closed loop and uses a cranking taper of 1.
+  **Channels**: etb 512 - 607 (throttle 1's `electronic_throttle_s`, `etb1DutyCycle`, `etbStatus`, `wastegateDcStatus`) and 1456 - 1511 (throttle 2),
+  1512 - 1519 (`throttle_model_s`, "Air" prefix), published by `ce_p2_etb_och` from the `ce_etbs` and `ce_thr` the platform points `ce_engine.etb` and
+  `.thr` at; idle 1280 - 1283 (`idleTargetAirmass`, `idleTargetFlow`, from `ce_ignidle_out`); gdi 880 - 927 (`high_pressure_fuel_pump_s` with the
+  "GDI" prefix, `highFuelPressure`, `rawHighFuelPressure`, `gdiStatusFlags`) from a `ce_gdi_out` at `ce_engine.gdi`; none set: zero. The accel area's
+  extension is 1424 - 1455 now (it uses 1424 - 1453); the block's free bytes are 1520 - 1535. **Not wired**: no engine or platform code runs `ce_etbs`, `ce_thr`,
+  `ce_hpfp`, the GDI frames or the PT2001 driver (the engine's own throttle-less control, idle valve and fixed rail compensation run as before);
+  `sa_etb` (1428) and `sa_gdi` (450) stay in the budget link until wiring instances them. **Tests**: `tests/fx_etb.c` and `tests/fx_gdi.c` hold the old
+  settings structs, their defaults and the write into the tune (every library call goes through a macro that writes the fixture first, rounded to the
+  stored type); `t_defaults` and `test_defaults` compare the tune's defaults with them byte for byte; `idle_connection` (test_thrm.c) checks the
+  idle library with and without the modeled flow on the same engine state; the libraries are in the tune fuzz. Firmware (./build.sh fw, miata-ecus)
+  after step 9a: text 424984, data 12, bss 86152; Lua heap SRAM 53088 + CCM 2504 = 55592, **+296** over `CE_LUA_HEAP_MIN` (step 8: +376; the 80 bytes
+  are the 8 more hold ranges and the last bytes of the area-table growth).
+
   - **The big buffer** (`ce_bigbuf.h`): one 8192-byte block lent to one user at a time, as rusEFI's
     `BigBuffer`. `ce_cfg_check` borrows it (`CE_BB_TRIGCHECK`) for the milliseconds the trigger
     shape takes to build, and only when the arguments changed since the last check (the answer is
@@ -635,7 +679,7 @@ test fails otherwise); ask before borrowing from a neighbour.
 | Tooth / composite logger | `ce_p2_log` | 7680 - 7807 | 128 | 480 - 495 | 16 |
 | Instant rpm / misc | `ce_p2_misc` | 7808 - 8063 | 256 | 496 - 511 | 16 |
 | System (revision stamp, layout; 8064 - 8091 retired) | `ce_p2_sys` | 8064 - 8191 | 128 | none | 0 |
-| Electronic throttle (2 throttles, pedal map, PID, bias tables, autocal, sensor calibration) | `ce_p2_etb` | 8192 - 10239 | 2048 | 512 - 607 | 96 |
+| Electronic throttle (2 throttles, pedal map, PID, bias tables, throttle model; the sensor calibration is the sens area's) | `ce_p2_etb` | 8192 - 10239 | 2048 | 512 - 607 and 1456 - 1535 | 96 + 80 |
 | CAN core (buses, bit rates, OBD, CAN sensors, CAN VSS) | `ce_p2_can` | 10240 - 11007 | 768 | 608 - 671 | 64 |
 | CAN dashes and devices (protocol selectors, AEM / MS io box, IMU) | `ce_p2_candash` | 11008 - 11519 | 512 | 672 - 735 | 64 |
 | Smart driver chips (TLE8888, TLE9104, MC33810, L9779, TLE6240: settings and pins) | `ce_p2_chips` | 11520 - 12287 | 768 | 736 - 799 | 64 |
@@ -646,7 +690,7 @@ test fails otherwise); ask before borrowing from a neighbour.
 | More ignition tables (extends Ignition) | `ce_p2_ign2` | 16896 - 17919 | 1024 | none | 0 |
 | More idle tables (extends Idle) | `ce_p2_idle2` | 17920 - 18431 | 512 | none | 0 |
 | More boost tables (extends Boost) | `ce_p2_boost2` | 18432 - 19455 | 1024 | none | 0 |
-| Spare (headroom, unassigned; budget 216) | `ce_p2_spare` | 19456 - 20479 | 1024 | none | 0 |
+| Spare (headroom, unassigned; budget 200) | `ce_p2_spare` | 19456 - 20479 | 1024 | none | 0 |
 | Blend tables (rusEFI's 14 `blend_table_s`, 188 bytes each, 2604 declared) | `ce_p2_blend` | 20480 - 23295 | 2816 | none | 0 |
 | Transient fuel (accel enrichment, wall wetting) | `ce_p2_accel` | 23296 - 24319 | 1024 | none | 0 |
 | Actuators (fans, A/C, fuel pump, alternator, tach, GPPWM, aux) | `ce_p2_act` | 24320 - 25343 | 1024 | none | 0 |
@@ -656,7 +700,7 @@ test fails otherwise); ask before borrowing from a neighbour.
 
 The Sensors area uses page-2 bytes 4352 - 5158 (207 fields, 4352 - 4991 the sensor layer and 4992 - 5158 MAP averaging and the gear detector; the rest of its 1024 is free) and output channels 336 - 406. Its fields carry rusEFI's names (`clt_tempC_1`, `oilPressure_v1`, `tpsMax`, ...), scaled integers where rusEFI has floats; `sens_en` (offset 4352) switches the whole layer on, `sens_use_*` let it replace the engine's own readings.
 
-Output channel bytes 1024 - 1535 are the areas' extension ranges (`CE_P2_<AREA>_OCH2_OFF`): knock 1024 - 1087, ign2 1088 - 1103, prot 1104 - 1135, sys 1136 - 1159, ign 1160 - 1239, idle 1240 - 1287, boost 1288 - 1359, vvt 1360 - 1423; 1424 - 1535 are unassigned. Bytes 992 - 1023 hold trigio's channels (992 - 1006). The areas for which the sizes were estimated
+Output channel bytes 1024 - 1535 are the areas' extension ranges (`CE_P2_<AREA>_OCH2_OFF`): knock 1024 - 1087, ign2 1088 - 1103, prot 1104 - 1135, sys 1136 - 1159, ign 1160 - 1239, idle 1240 - 1287, boost 1288 - 1359, vvt 1360 - 1423, accel 1424 - 1455, etb 1456 - 1535 (throttle 2 and the throttle model: 1456 - 1519). Bytes 992 - 1023 hold trigio's channels (992 - 1006). The areas for which the sizes were estimated
 (each from its branch's tune-field report and rusEFI's `rusefi_config.txt`):
 
 - ETB: rusEFI is about 1.5 KB for two throttles, the pedal map, PID x3 (20 bytes each), bias

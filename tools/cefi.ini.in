@@ -220,6 +220,14 @@
    requiresPowerCycle = triggerGapOverrideTo
    requiresPowerCycle = can_on
    requiresPowerCycle = sd_log
+   requiresPowerCycle = injectorCompensationMode
+   requiresPowerCycle = hpfpValvePin
+   requiresPowerCycle = hpfpValvePinMode
+   requiresPowerCycle = mc33816_cs
+   requiresPowerCycle = mc33816_rstb
+   requiresPowerCycle = mc33816_driven
+   requiresPowerCycle = mc33816_flag0
+   requiresPowerCycle = mc33816spiDevice
    requiresPowerCycle = etbFunctions1
    requiresPowerCycle = etbFunctions2
    requiresPowerCycle = etbFreq
@@ -764,6 +772,23 @@
       yBins = throttle2TrimTpsBins, tps
       zBins = throttle2TrimTable
       gridHeight = 2.0
+   ; rusEFI's high pressure fuel pump and GDI injector tables (gdi): the pump's target pressure and compensation, the injector's
+   ; fuel mass compensation
+   table = hpfpTargetTbl, hpfpTargetMap, "High pressure fuel pump: target pressure (kPa)", 1
+      xBins = hpfpTargetRpmBins, rpm
+      yBins = hpfpTargetLoadBins, load
+      zBins = hpfpTarget
+      gridHeight = 2.0
+   table = hpfpCompensationTbl, hpfpCompensationMap, "High pressure fuel pump: compensation (%)", 1
+      xBins = hpfpCompensationRpmBins, rpm
+      yBins = hpfpCompensationLoadBins, load
+      zBins = hpfpCompensation
+      gridHeight = 2.0
+   table = hpfpFuelMassCompTbl, hpfpFuelMassCompMap, "HPFP fuel mass compensation factor", 1
+      xBins = hpfpFuelMassCompensationFuelMass, pulseWidth
+      yBins = hpfpFuelMassCompensationFuelPressure, highFuelPressure
+      zBins = hpfpFuelMassCompensation
+      gridHeight = 2.0
 
 [CurveEditor]
    curve = wueCurve, "Warm-up enrichment"
@@ -1150,6 +1175,19 @@
       yAxis = -100, 100, 6
       xBins = dcWastegateBiasBins
       yBins = dcWastegateBiasValues
+   ; rusEFI's high pressure pump curves (gdi) and the injector's deadtime and flow linearization (fuel2)
+   curve = hpfpLobeProfileCurve, "High pressure pump: lobe profile"
+      columnLabel = "Pump stroke", "Valve angle"
+      xAxis = 0, 100, 6
+      yAxis = 0, 125, 6
+      xBins = hpfpLobeProfileQuantityBins
+      yBins = hpfpLobeProfileAngle
+   curve = hpfpDeadtimeCurve, "High pressure pump: valve deadtime"
+      columnLabel = "Battery", "Deadtime"
+      xAxis = 6, 22, 9
+      yAxis = 0, 5, 6
+      xBins = hpfpDeadtimeVoltsBins, vbat
+      yBins = hpfpDeadtimeMS
 
 [Menu]
    menuDialog = main
@@ -1231,6 +1269,14 @@
       subMenu = ewgDialog,         "Electronic wastegate actuator"
       subMenu = throttleEstimateCurve, "Throttle airflow model: effective area"
       subMenu = dcWastegateBiasCurve, "DC wastegate duty cycle bias"
+   menu = "&GDI"
+      subMenu = hpfpDialog,         "High pressure fuel pump"
+      subMenu = hpfpTargetTbl,      "Pump target pressure"
+      subMenu = hpfpCompensationTbl, "Pump compensation"
+      subMenu = hpfpLobeProfileCurve, "Pump lobe profile"
+      subMenu = hpfpDeadtimeCurve,  "Pump valve deadtime"
+      subMenu = hpfpFuelMassCompTbl, "HPFP fuel mass compensation"
+      subMenu = mc33816Dialog,      "MC33816 injector driver"
    menu = "&Protection"
       subMenu = cltRevCurve,  "Rev limit vs coolant"
       subMenu = limpRevLimit, "Rev limit, boost cut and injector duty limits"
@@ -1919,6 +1965,43 @@
       field = "PID max", etbWastegatePid_maxValue
    dialog = ewgDialog, "Electronic Wastegate actuator"
       panel = ewgPidDialog, Center
+
+   ; rusEFI's GDI dialogs (gdi): the library reads these settings from the tune; the pump and the driver run from the platform's
+   ; scheduler and SPI task once that wires them
+   dialog = hpfpDialog, "High pressure fuel pump"
+      field = "Cam lobes (0: no pump)", hpfpCamLobes
+      field = "Pump cam", hpfpCam, { hpfpCamLobes }
+      field = "Valve output", hpfpValvePin, { hpfpCamLobes }
+      field = "Valve output mode", hpfpValvePinMode, { hpfpCamLobes }
+      field = "Peak position", hpfpPeakPos, { hpfpCamLobes }
+      field = "Pump volume", hpfpPumpVolume, { hpfpCamLobes }
+      field = "Minimum valve angle", hpfpMinAngle, { hpfpCamLobes }
+      field = "Valve activation angle", hpfpActivationAngle, { hpfpCamLobes }
+      field = "PID P", hpfpPidP, { hpfpCamLobes }
+      field = "PID I", hpfpPidI, { hpfpCamLobes }
+      field = "Target decay", hpfpTargetDecay, { hpfpCamLobes }
+   dialog = mc33816Dialog, "MC33816 injector driver"
+      field = "External rusEFI GDI module", externalRusEfiGdiModule
+      field = "SPI device", mc33816spiDevice, { !externalRusEfiGdiModule }
+      field = "Chip select", mc33816_cs, { !externalRusEfiGdiModule }
+      field = "Reset", mc33816_rstb, { !externalRusEfiGdiModule }
+      field = "Driven", mc33816_driven, { !externalRusEfiGdiModule }
+      field = "Flag 0", mc33816_flag0, { !externalRusEfiGdiModule }
+      field = "Boost voltage", mc33_hvolt
+      field = "Boost current", mc33_i_boost
+      field = "Peak current", mc33_i_peak
+      field = "Hold current", mc33_i_hold
+      field = "Minimum boost time", mc33_t_min_boost
+      field = "Maximum boost time", mc33_t_max_boost
+      field = "Peak off time", mc33_t_peak_off
+      field = "Peak phase duration", mc33_t_peak_tot
+      field = "Bypass time", mc33_t_bypass
+      field = "Hold off time", mc33_t_hold_off
+      field = "Hold phase duration", mc33_t_hold_tot
+      field = "Pump peak current", mc33_hpfp_i_peak
+      field = "Pump hold current", mc33_hpfp_i_hold
+      field = "Pump hold off", mc33_hpfp_i_hold_off
+      field = "Pump maximum hold", mc33_hpfp_max_hold
 
 
 [GaugeConfigurations]

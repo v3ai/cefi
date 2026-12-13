@@ -110,6 +110,7 @@ P_BEGIN_DECLS
  X(tpsSecondaryMaximum, 1) X(ppsSecondaryMaximum, 1) X(etbSplit, 1) X(tpsErrorDetectionTooLow, 1) \
  X(tpsErrorDetectionTooHigh, 1) X(tpsExpAverageAlpha, 1) X(tpsExpAverageResetThreshold, 1) \
  X(tpsExpAverageResetTimeMs, 1) X(ppsExpAverageAlpha, 1) X(vssFilterReciprocal, 1) \
+ X(FuelHighPressureSentType, 16) X(FuelHighPressureSentInput, 16) \
  X(driveWheelRevPerKm, 1) X(vssGearRatio, 1) X(vssToothCount, 1) X(totalGearsCount, 1) \
  X(transmissionSlipMinVss, 1) X(mapMinBufferLength, 1) X(mapExpAverageAlpha, 1) X(finalGearRatio, 1) \
  X(fuelLevelBins, 1) X(fuelLevelValues, 1) X(auxAnalogInputs, 1) X(map_samplingAngleBins, 1) \
@@ -280,6 +281,8 @@ P_BEGIN_DECLS
  X(tpsExpAverageResetThreshold, F32, 4960, "%", "1", "0", "100", 1, "") \
  X(tpsExpAverageResetTimeMs, F32, 4964, "ms", "1", "0", "1000", 0, "") \
  X(ppsExpAverageAlpha, F32, 4968, "", "1", "0", "1", 4, "") \
+ X(FuelHighPressureSentType, U08, 5159, "", "1", "0", "2", 0, "\"None\", \"GM type\", \"Custom\"") \
+ X(FuelHighPressureSentInput, U08, 5160, "", "1", "0", "7", 0, "\"None\", \"SENT input 1\", \"SENT input 2\", \"SENT input 3\", \"SENT input 4\", \"SENT input 5\", \"SENT input 6\", \"SENT input 7\"") \
  X(vssFilterReciprocal, U08, 4972, "", "1", "3", "200", 0, "") \
  X(driveWheelRevPerKm, F32, 4976, "rev/km", "1", "0", "1000", 1, "") \
  X(vssGearRatio, U16, 4980, "", "0.001", "0", "65", 3, "") \

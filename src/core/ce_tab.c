@@ -44,6 +44,7 @@ CE_DEF_BIN(s08)
 CE_DEF_BIN(u08)
 CE_DEF_BIN(s16)
 CE_DEF_BIN(u16)
+CE_DEF_BIN(u32)
 CE_DEF_BIN(f32)
 
 /* rusEFI interpolate3d(table[ny][nx], rowBins, y, colBins, x) */

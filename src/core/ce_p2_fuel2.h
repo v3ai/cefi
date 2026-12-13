@@ -33,7 +33,9 @@ P_BEGIN_DECLS
  X(useEngineStateMachine, 5388, 3, "disabled", "enabled", 11) \
  X(stateBasedStft, 5388, 4, "disabled", "enabled", 11) \
  X(injectorFlowAsMassFlow, 5388, 5, "cc/min", "grams per second", 11) \
- X(wallWettingPerEvent, 6348, 0, "per cycle", "per injection event", 13)
+ X(wallWettingPerEvent, 6348, 0, "per cycle", "per injection event", 13) \
+ X(useAbsolutePressureForLagTime, 6430, 0, "no", "yes", 16) \
+ X(useInjectorFlowLinearizationTable, 6430, 1, "no", "yes", 16)
 #define CE_P2_FUEL2_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
 #define CE_P2_FUEL2_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
  X(ltft_deadband, 10) \
@@ -103,7 +105,10 @@ P_BEGIN_DECLS
  X(fuelTrims11_table, 13) \
  X(fuelTrims12_table, 13) \
  X(fuelTrimLoadBins, 13) \
- X(fuelTrimRpmBins, 13)
+ X(fuelTrimRpmBins, 13) \
+ X(fuelReferencePressure, 16) X(fuelPressureSensorMode, 16) X(injectorCompensationMode, 16) \
+ X(injector_battLagCorrPressBins, 16) X(injector_battLagCorrBattBins, 16) X(injector_battLagCorrTable, 16) \
+ X(injectorFlowLinearization, 16) X(injectorFlowLinearizationFuelMassBins, 16) X(injectorFlowLinearizationPressureBins, 16)
 #define CE_P2_FUEL2_SCALARS(X) \
  X(ltft_deadband, U08, 5377, "%", "0.1", "0", "3", 1, "") \
  X(ltft_maxAdd, U08, 5378, "%", "0.1", "0", "25", 1, "") \
@@ -149,8 +154,13 @@ P_BEGIN_DECLS
  X(cylinderBankSelect12, U08, 6069, "", "1", "0", "1", 0, "") \
  X(injectorSecondary_flow, F32, 6072, "", "1", "0", "99999", 2, "") \
  X(secondaryInjectorCompensationMode, U08, 6132, "", "1", "", "", 0, CE_P2_FUEL2_SECONDARYINJECTORCOMPENSATIONMODE_OPTS) \
- X(secondaryInjectorFuelReferencePressure, F32, 6136, "kPa", "1", "0", "700000", 0, "")
-#define CE_P2_FUEL2_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+ X(secondaryInjectorFuelReferencePressure, F32, 6136, "kPa", "1", "0", "700000", 0, "") \
+ X(fuelReferencePressure, F32, 6352, "kPa", "1", "50", "700000", 0, "") \
+ X(fuelPressureSensorMode, U08, 6428, "", "1", "0", "2", 0, "\"Absolute\", \"Gauge\", \"Differential\"") \
+ X(injectorCompensationMode, U08, 6429, "", "1", "", "", 0, CE_P2_FUEL2_SECONDARYINJECTORCOMPENSATIONMODE_OPTS)
+/* rusEFI: requiresPowerCycle = injectorCompensationMode */
+#define CE_P2_FUEL2_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
+ X(injectorCompensationMode)
 #define CE_P2_FUEL2_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
  X(ltft_deadband, (1.0f / 10.0f)) \
  X(ltft_maxAdd, (1.0f / 10.0f)) \
@@ -178,6 +188,12 @@ P_BEGIN_DECLS
  X(stft_cellCfgs4_maxRemove, (1.0f / 10.0f)) \
  X(stft_cellCfgs4_timeConstant, (1.0f / 10.0f))
 #define CE_P2_FUEL2_ARRAYS(X) \
+ X(injector_battLagCorrPressBins, U32, 6356, 2, 1, "kPa", "0.1", "0", "30000", 2) \
+ X(injector_battLagCorrBattBins, S16, 6364, 8, 1, "volts", "0.01", "0", "22", 2) \
+ X(injector_battLagCorrTable, S16, 6380, 2, 8, "ms", "0.01", "0", "50", 2) \
+ X(injectorFlowLinearization, U16, 6412, 2, 2, "ms", "0.01", "0", "600", 2) \
+ X(injectorFlowLinearizationFuelMassBins, U16, 6420, 2, 1, "fuel mass/mg", "0.01", "0", "650", 2) \
+ X(injectorFlowLinearizationPressureBins, U16, 6424, 2, 1, "bar", "0.1", "0", "300", 1) \
  X(injectorStagingTable, U08, 5389, 6, 6, "%", "1", "0", "90", 0) \
  X(injectorStagingLoadBins, U16, 5426, 6, 1, "load", "1", "0", "650", 0) \
  X(injectorStagingRpmBins, U16, 5438, 6, 1, "RPM", "1", "0", "18000", 0) \
@@ -235,6 +251,16 @@ P_BEGIN_DECLS
 #define CE_F_ltft_timeConstant4(c) ((float)(c)->ltft_timeConstant4 * (1.0f / 10.0f))
 
 #define CE_P2_FUEL2_INJECTIONTIMINGMODE_OPTS "\"End of injection\", \"Start of injection\", \"Center of injection\", \"INVALID\""
+#define CE_S_injector_battLagCorrBattBins (1.0f / 100.0f)
+#define CE_BM_injector_battLagCorrBattBins 100.0f
+#define CE_S_injector_battLagCorrPressBins (1.0f / 10.0f)
+#define CE_BM_injector_battLagCorrPressBins 10.0f
+#define CE_S_injector_battLagCorrTable (1.0f / 100.0f)
+#define CE_S_injectorFlowLinearization (1.0f / 100.0f)
+#define CE_S_injectorFlowLinearizationFuelMassBins (1.0f / 100.0f)
+#define CE_BM_injectorFlowLinearizationFuelMassBins 100.0f
+#define CE_S_injectorFlowLinearizationPressureBins (1.0f / 10.0f)
+#define CE_BM_injectorFlowLinearizationPressureBins 10.0f
 #define CE_S_injectorSecondary_battLagCorrBattBins (1.0f / 100.0f)
 #define CE_BM_injectorSecondary_battLagCorrBattBins 100.0f
 #define CE_S_injectorSecondary_battLagCorrPressBins (1.0f / 10.0f)
