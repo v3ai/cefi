@@ -4,7 +4,22 @@
 
 void ce_p2_idle2_defaults(ce_cfg *c)
 {
-    P_UNUSED(c);
+    /* LTIT: rusEFI sets none (every field 0, a zero table is "no valid data" and starts from 100 %). cefi keeps every element in
+       its limits (the tune's invariant): the smallest legal gains, no clamp on the high side but rusEFI's own 250 %, and a
+       table of 100 %, which the library takes up as the same 100 % start. The learning is off (ltitEnabled). */
+    int i;
+
+    c->ltitEmaAlpha = 1;
+    c->ltitStableRpmThreshold = 1;
+    c->ltitStableTime = 1;
+    c->ltitCorrectionRate = 1;
+    c->ltitIgnitionOnDelay = 1;
+    c->ltitIgnitionOffSaveDelay = 1;
+    c->ltitClampMin = 0.0f;
+    c->ltitClampMax = 250.0f;
+    c->ltitIntegratorThreshold = 0.0f;
+    for (i = 0; i < 8; i++)
+        c->ltitTable[i] = 1000;
 }
 
 const char *ce_p2_idle2_check(const ce_cfg *c)

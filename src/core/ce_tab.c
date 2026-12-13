@@ -10,7 +10,7 @@ static float linterp(float low, float high, float frac)
 /* The bin of value v (rusEFI priv::getBin): bins[*idx] <= v < bins[*idx + 1] with the
    fraction between them, the first bin below, the last interval at 1.0 above. */
 #define CE_DEF_BIN(bn) \
-static void bin_##bn(const ce_ct_##bn *b, float bm, int n, float v, int *idx, float *frac) \
+void ce_tab_bin_##bn(const ce_ct_##bn *b, float bm, int n, float v, int *idx, float *frac) \
 { \
     int i; \
     float lo, hi; \
@@ -56,8 +56,8 @@ float ce_tab2_##zn##_##xn##_##yn(const ce_ct_##zn *z, float zs, const ce_ct_##xn
     float rf, cf, ll, ul, lr, ur; \
     if (nx < 2 || ny < 2) \
         return nx > 0 && ny > 0 ? (float)z[0] * zs : 0.0f; \
-    bin_##yn(yb, ym, ny, y, &r, &rf); \
-    bin_##xn(xb, xm, nx, x, &c, &cf); \
+    ce_tab_bin_##yn(yb, ym, ny, y, &r, &rf); \
+    ce_tab_bin_##xn(xb, xm, nx, x, &c, &cf); \
     ll = (float)z[r * nx + c] * zs; \
     ul = (float)z[(r + 1) * nx + c] * zs; \
     lr = (float)z[r * nx + c + 1] * zs; \
@@ -74,7 +74,7 @@ float ce_curve_##bn##_##vn(const ce_ct_##bn *bins, float bm, const ce_ct_##vn *v
     float f; \
     if (n < 2) \
         return n > 0 ? (float)vals[0] * vs : 0.0f; \
-    bin_##bn(bins, bm, n, x, &i, &f); \
+    ce_tab_bin_##bn(bins, bm, n, x, &i, &f); \
     return linterp((float)vals[i] * vs, (float)vals[i + 1] * vs, f); \
 }
 

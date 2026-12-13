@@ -250,15 +250,33 @@ void ce_aux_slow(ce_engine *e, p_u32 dt)
     if (e->ac)
         e->status |= CE_ST_AC;
 
-    /* fans: coolant thermostats, both on with the A/C, fan 1 on if the sensor failed */
-    if (e->clt10 >= (p_s32)c->fan_on || (e->status & CE_ST_CLT_FAIL) || e->ac)
-        e->fan = 1;
-    else if (e->clt10 <= (p_s32)c->fan_off)
-        e->fan = 0;
-    if (e->clt10 >= (p_s32)c->fan2_on || e->ac)
-        e->fan2 = 1;
-    else if (e->clt10 <= (p_s32)c->fan2_off)
-        e->fan2 = 0;
+    /* fans: rusEFI's FanController (ce_act.h) on the tune's fan fields, every 50 ms as rusEFI's slow callback runs it. The relay
+       thresholds compare strictly (hot: above fanOnTemperature, cold: below fanOffTemperature; cefi's own were >= and <=),
+       a broken coolant sensor turns both fans on, and the A/C turns both on while fanNAcMode is Relay (the default) */
+    if (ce_time_age(ms, e->fan_ms) >= 50u) {
+        cea_fan_in fin;
+        cea_fan_cfg fv;
+        int k;
+
+        e->fan_ms = ms;
+        fin.cranking = e->next.cranking != 0;
+        fin.running = running && !fin.cranking;
+        fin.vss.v = (float)e->speed10 * 0.1f;
+        fin.vss.ok = 1;
+        fin.clt.v = (float)e->clt10 * 0.1f;
+        fin.clt.ok = (e->status & CE_ST_CLT_FAIL) == 0u;
+        fin.ac_active = e->ac;
+        fin.ac_pressure.v = 0.0f;
+        fin.ac_pressure.ok = 0;
+        fin.bench = 0;
+        fin.board_disable = fin.board_enable = 0;
+        for (k = 0; k < 2; k++) {
+            cea_fan_view(&fv, c, k);
+            cea_fan_slow(&e->fanrt[k], &fv, &fin);
+        }
+        e->fan = e->fanrt[0].pwm_active ? e->fanrt[0].state : e->fanrt[0].pin;
+        e->fan2 = e->fanrt[1].pwm_active ? e->fanrt[1].state : e->fanrt[1].pin;
+    }
 
     idle(e, dt);
     vvt(e, dt);
@@ -299,8 +317,11 @@ void ce_aux_slow(ce_engine *e, p_u32 dt)
     duty[CE_FN_PUMP] = e->pump ? 1000 : 0;
     duty[CE_FN_MAIN] = e->main_on ? 1000 : 0;
     duty[CE_FN_AC] = e->ac ? 1000 : 0;
-    duty[CE_FN_FAN1] = e->fan ? 1000 : 0;
-    duty[CE_FN_FAN2] = e->fan2 ? 1000 : 0;
+    /* a fan in PWM mode: its curve's duty (fanNMinPwm to fanNMaxPwm, in 0.1 %) at fanNPwmFrequency, else the relay */
+    duty[CE_FN_FAN1] = e->fanrt[0].pwm_active ? ce_f2i_round(e->fanrt[0].pwm_applied * 10.0f) : e->fan ? 1000 : 0;
+    hz[CE_FN_FAN1] = e->fanrt[0].pwm_active ? (p_u32)c->fan1PwmFrequency : 0u;
+    duty[CE_FN_FAN2] = e->fanrt[1].pwm_active ? ce_f2i_round(e->fanrt[1].pwm_applied * 10.0f) : e->fan2 ? 1000 : 0;
+    hz[CE_FN_FAN2] = e->fanrt[1].pwm_active ? (p_u32)c->fan2PwmFrequency : 0u;
     duty[CE_FN_CEL] = cel ? 1000 : 0;
     duty[CE_FN_GP1] = c->gp1_hz ? e->gp10[0] : (e->gp_on[0] ? 1000 : 0);  hz[CE_FN_GP1] = c->gp1_hz;
     duty[CE_FN_GP2] = c->gp2_hz ? e->gp10[1] : (e->gp_on[1] ? 1000 : 0);  hz[CE_FN_GP2] = c->gp2_hz;

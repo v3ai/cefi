@@ -38,15 +38,25 @@ P_BEGIN_DECLS
 #define CE_P2_SYS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
  X(twoStroke) X(allow_no_sync)
 #define CE_P2_SYS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
- X(tune2_rev, 1) X(warningPeriod, 7)
+ X(tune2_rev, 1) X(warningPeriod, 7) \
+ X(benchTestOnTime, 21) \
+ X(benchTestOffTime, 21) \
+ X(benchTestCount, 21)
 #define CE_P2_SYS_SCALARS(X) \
  X(warningPeriod, S16, 8094, "seconds", "1", "0", "60", 0, "") \
  X(tune2_rev,       U16, 8188, "",      "1",     "0",    "65535", 0, "") \
- X(tune2_layout,    U16, 8190, "",      "1",     "0",    "65535", 0, "")
+ X(tune2_layout,    U16, 8190, "",      "1",     "0",    "65535", 0, "") \
+ X(benchTestOnTime, U16, 8096, "ms", "0.01", "1", "500", 2, "") \
+ X(benchTestOffTime, U16, 8098, "ms", "0.1", "5", "2000", 1, "") \
+ X(benchTestCount, U32, 8100, "", "1", "1", "10000000", 0, "")
 #define CE_P2_SYS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
-#define CE_P2_SYS_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
+#define CE_P2_SYS_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
+ X(benchTestOnTime, 0.01f) \
+ X(benchTestOffTime, 0.1f)
 #define CE_P2_SYS_ARRAYS(X)
 /* the warning store (rusEFI warningCounter, lastErrorCode and recentErrorCode[8], ce_dtc): the channel block's extension */
+#define CE_F_benchTestOnTime(c) ((float)(c)->benchTestOnTime * 0.01f)
+#define CE_F_benchTestOffTime(c) ((float)(c)->benchTestOffTime * 0.1f)
 #define CE_P2_SYS_OCH(X) \
  X(warningCounter, U16, 1136, "count", "1", 0) \
  X(lastErrorCode, U16, 1138, "error", "1", 0) \

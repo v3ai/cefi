@@ -273,6 +273,15 @@ void ce_p2_sens_defaults(ce_cfg *c)
 {
     ce_scfg d;
 
+    /* CheckEngineLight::setDefaultConfiguration: 6 - 18 V, 0.2 - 4.8 V */
+    c->cel_battery_min_v = 60;
+    c->cel_battery_max_v = 180;
+    c->cel_map_min_v = 10;
+    c->cel_map_max_v = 240;
+    c->cel_iat_min_v = 10;
+    c->cel_iat_max_v = 240;
+    c->cel_tps_min_v = 10;
+    c->cel_tps_max_v = 240;
     ce_scfg_defaults(&d);
     CE_SETB(c, sens_vss_en, (p_u8)d.vss_enabled);
     c->map_sensor_type = (p_u8)d.map.type;

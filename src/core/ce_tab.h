@@ -71,6 +71,11 @@ typedef float ce_ct_f32;
 CE_TAB2_ALL(CE_DECL_TAB2)
 CE_CURVE_ALL(CE_DECL_CURVE)
 
+/* rusEFI's getBin on its own, for the callers that interpolate raw counts themselves (Map3D, the learned tables): the lower bin
+   index (0 .. n - 2) and the fraction (0 .. 1) of v * bm between it and the next; total like the rest (n < 2 or NaN: 0, 0). */
+#define CE_DECL_BIN(bn) void ce_tab_bin_##bn(const ce_ct_##bn *b, float bm, int n, float v, int *idx, float *frac);
+CE_DECL_BIN(s08) CE_DECL_BIN(u08) CE_DECL_BIN(s16) CE_DECL_BIN(u16) CE_DECL_BIN(u32) CE_DECL_BIN(f32)
+
 P_END_DECLS
 
 #endif /* CE_TAB_H */

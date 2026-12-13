@@ -53,6 +53,8 @@ void ce_engine_init_tsk(ce_engine *e, const ce_cfg *cfg, const ce_tsk_cfg *tsk)
         b[i] = 0;
     e->cfg = cfg;
     e->tsk = tk;
+    cea_fan_init(&e->fanrt[0]);
+    cea_fan_init(&e->fanrt[1]);
     ce_q_init(&e->q);
     ce_trig_init(&e->trig, cfg->trigger_type, (p_s32)cfg->trigger_offset * 10L,
                  (p_s32)cfg->cam_sync_angle * 10L,

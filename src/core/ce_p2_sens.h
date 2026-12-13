@@ -114,7 +114,15 @@ P_BEGIN_DECLS
  X(driveWheelRevPerKm, 1) X(vssGearRatio, 1) X(vssToothCount, 1) X(totalGearsCount, 1) \
  X(transmissionSlipMinVss, 1) X(mapMinBufferLength, 1) X(mapExpAverageAlpha, 1) X(finalGearRatio, 1) \
  X(fuelLevelBins, 1) X(fuelLevelValues, 1) X(auxAnalogInputs, 1) X(map_samplingAngleBins, 1) \
- X(map_samplingAngle, 1) X(map_samplingWindowBins, 1) X(map_samplingWindow, 1) X(gearRatio, 1)
+ X(map_samplingAngle, 1) X(map_samplingWindowBins, 1) X(map_samplingWindow, 1) X(gearRatio, 1) \
+ X(cel_battery_min_v, 21) \
+ X(cel_battery_max_v, 21) \
+ X(cel_map_min_v, 21) \
+ X(cel_map_max_v, 21) \
+ X(cel_iat_min_v, 21) \
+ X(cel_iat_max_v, 21) \
+ X(cel_tps_min_v, 21) \
+ X(cel_tps_max_v, 21)
 #define CE_P2_SENS_SCALARS(X) \
  X(map_sensor_type, U08, 4360, "", "1", "0", "16", 0, "\"Custom\", \"DENSO183\", \"MPX4250\", \"HONDA3BAR\", \"DODGE_NEON_2003\", \"SUBY_DENSO\", \"GM_3_BAR\", \"MPX4100\", \"TOYOTA_89420_02010\", \"MPX4250A\", \"BOSCH_2_5\", \"MAZDA_1_BAR\", \"GM_2_BAR\", \"GM_1_BAR\", \"MPXH6400\", \"MPXH6300\", \"BOSCH_3_BAR\"") \
  X(map_sensor_hwChannel, U08, 4361, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
@@ -291,7 +299,15 @@ P_BEGIN_DECLS
  X(transmissionSlipMinVss, U08, 4995, "km/h", "1", "0", "100", 0, "") \
  X(mapMinBufferLength, U32, 5000, "count", "1", "0", "24", 0, "") \
  X(mapExpAverageAlpha, F32, 5004, "", "1", "0", "1", 3, "") \
- X(finalGearRatio, U16, 5156, "ratio", "0.01", "0", "10", 2, "")
+ X(finalGearRatio, U16, 5156, "ratio", "0.01", "0", "10", 2, "") \
+ X(cel_battery_min_v, U08, 5161, "V", "0.1", "0", "25", 1, "") \
+ X(cel_battery_max_v, U08, 5162, "V", "0.1", "0", "25", 1, "") \
+ X(cel_map_min_v, U08, 5163, "V", "0.02", "0", "5", 2, "") \
+ X(cel_map_max_v, U08, 5164, "V", "0.02", "0", "5", 2, "") \
+ X(cel_iat_min_v, U08, 5165, "V", "0.02", "0", "5", 2, "") \
+ X(cel_iat_max_v, U08, 5166, "V", "0.02", "0", "5", 2, "") \
+ X(cel_tps_min_v, U08, 5167, "V", "0.02", "0", "5", 2, "") \
+ X(cel_tps_max_v, U08, 5168, "V", "0.02", "0", "5", 2, "")
 /* the ADC input of every sensor: which pin a sensor reads is hardware, so a change is applied with
    the engine stopped and the library is reconfigured at the restart (docs/TUNE_LAYOUT.md) */
 #define CE_P2_SENS_RESTART(X) \
@@ -307,7 +323,15 @@ P_BEGIN_DECLS
  X(throttlePedalPositionSecondAdcChannel) X(wastegatePositionSensor) X(idlePositionChannel) \
  X(auxAnalogInputs)
 #define CE_P2_SENS_F(X)   /* X(name, factor): the rusEFI floats are F32, read as c->name; scaled: */ \
- X(finalGearRatio, 0.01f)
+ X(finalGearRatio, 0.01f) \
+ X(cel_battery_min_v, 0.1f) \
+ X(cel_battery_max_v, 0.1f) \
+ X(cel_map_min_v, 0.02f) \
+ X(cel_map_max_v, 0.02f) \
+ X(cel_iat_min_v, 0.02f) \
+ X(cel_iat_max_v, 0.02f) \
+ X(cel_tps_min_v, 0.02f) \
+ X(cel_tps_max_v, 0.02f)
 /* rusEFI reads its scaled_channel<uint16_t, 100, 1> ratios as raw * (float(1) / 100) = raw * 0.01f,
    not raw / 100.0f (they differ in the last bit for about a quarter of the values) */
 #define CE_F_finalGearRatio(c)  ((float)(c)->finalGearRatio * 0.01f)
@@ -321,6 +345,14 @@ P_BEGIN_DECLS
  X(map_samplingWindowBins, F32, 5072, 8, 1, "RPM", "1", "0", "18000", 2) \
  X(map_samplingWindow, F32, 5104, 8, 1, "deg", "1", "-720", "720", 2) \
  X(gearRatio, U16, 5136, 10, 1, "ratio", "0.01", "0", "30", 2)
+#define CE_F_cel_battery_min_v(c) ((float)(c)->cel_battery_min_v * 0.1f)
+#define CE_F_cel_battery_max_v(c) ((float)(c)->cel_battery_max_v * 0.1f)
+#define CE_F_cel_map_min_v(c) ((float)(c)->cel_map_min_v * 0.02f)
+#define CE_F_cel_map_max_v(c) ((float)(c)->cel_map_max_v * 0.02f)
+#define CE_F_cel_iat_min_v(c) ((float)(c)->cel_iat_min_v * 0.02f)
+#define CE_F_cel_iat_max_v(c) ((float)(c)->cel_iat_max_v * 0.02f)
+#define CE_F_cel_tps_min_v(c) ((float)(c)->cel_tps_min_v * 0.02f)
+#define CE_F_cel_tps_max_v(c) ((float)(c)->cel_tps_max_v * 0.02f)
 #define CE_P2_SENS_OCH(X) \
  X(sens_map,       S16, 336, "kPa",  "0.1",   1) \
  X(sens_baro,      S16, 338, "kPa",  "0.1",   1) \

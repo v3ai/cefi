@@ -8,6 +8,7 @@
 
 void ce_p2_vvt_defaults(ce_cfg *c)
 {
+    c->acrRevolutions = 5;                 /* default_base_engine.cpp */
     c->auxPid1_pFactor = 2.0f;
     c->auxPid1_iFactor = 0.00499999989f;
     c->vvtControlMinRpm = 600;

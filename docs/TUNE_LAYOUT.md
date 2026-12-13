@@ -639,6 +639,37 @@ curves about 2 KB, the Lua script 8000 bytes.
   TLE6240 lock-hook tests, the MC33810 settings test through the spark frame. **Step 10 (boards)**: `smart.h` has `CHIP_NKINDS` at 7, the number `ce_chips.h` gives the
   L9779; add `CHIP_L9779 7` and make `CHIP_NKINDS` 8 when the boards merge.
 
+- **Step 9d (actuators)**: tune revision 21 (`tests/tune_fields_rev21.txt`), 158 page-2 fields in rusEFI's names, storage types, scales and
+  limits (the generated ini's), read in place through views (`cea_*_view`, `ce_act_view.c`: the scalars as the stored integers, every table a pointer
+  into the tune, a PID the seven `pid_s` members of `CE_FPID_VIEW`). **act area** (131 fields, 754 of 760 declared bytes): the hardware in one run of
+  restart fields (24320 - 24335: `fuelPumpMode`, `fuelPump2PinMode`, `fuelPump2Pin`, `auxValves1/2`, `gppwm1..4_pin`), then the fans (`fanOnTemperature`,
+  `fanOffTemperature`, `fan2On/OffTemperature`, `disableFan1/2AtSpeed` and `...Hysteresis`, `fan1/2PwmFrequency`, `fan1/2TempBins`, `fan1/2PwmValues`,
+  `fan1/2Min/MaxPwm`, `fan1/2SoftStartSec`, `fan1/2AcMode`, `fan1/2AcPressureOn/Off`), the A/C (`maxAcRpm` x50, `maxAcTps`, `maxAcClt`, `minAcPressure`,
+  `maxAcPressure`, `acPressureEnableHyst` x0.5, `acDelay` x0.1, `acRelayAlternatorDutyAdder`), the fuel pump (`startUpFuelPumpDuration`, `secondaryFp*`,
+  `fuelPumpPwmFrequency`, `fuelPumpMin/MaxDuty`, `fuelPumpControl_*` (pid_s), `fuelPump_iTermMin/Max`, `fuelPumpReliefMaxInjectedMass`,
+  `...EngageOverpressure`, `...RecoverOverpressure`, the two 4 x 4 tables and their bins), the alternator (`alternatorControl_*` (pid_s),
+  `alternator_iTermMin/Max`, `alternatorPwmFrequency` as U32 0 - 3000: rusEFI's int, cefi has no S32, the 4 x 4 voltage table x0.1 and its bins), the tach
+  (`tachPulsePerRev` x0.001, `tachPulseDuractionMs`), the speedometer, seven flag bits in one byte (`disableFan1/2WhenStopped`, `fan1/2PwmEnabled`,
+  `fuelPumpAggressiveRelief`, `isAlternatorControlEnabled`, `tachPulseDurationAsDutyCycle`) and the four GPPWM channels (`gppwm1..4_*`: duty on error, PWM
+  frequency, the on and off duty, the two axes, the 8 + 8 bins and the 8 x 8 table x0.5, the Map3D on the raw integers). The other areas: sens 8 (`cel_*_v`
+  at 5168 - 5175), sys 3 (`benchTestOnTime` x0.01, `benchTestOffTime` x0.1, `benchTestCount` at 8096 - 8103), idle2 12 (`ltitEnabled`, the six U08 settings,
+  `ltitClampMin/Max`, `ltitIntegratorThreshold`, `ltitSmoothingIntensity`, `ltitTable` x0.1; `cltIdleCorrBins` is the idle area's) and vvt 4 (`acrPin`,
+  `acrPin2` as restart fields, `acrRevolutions`, `acrDisablePhase`; the advanced mode's curves and its `vvtIntake/Exhaust_iTerm*` were declared by ignidle). The
+  script curves (`scriptCurve1/2`, 256 bytes) are the Lua area's, read by the aux valves. **Defaults** are rusEFI's (`ce_p2_act_defaults`), with the
+  documented deviations: `fan1AcMode` and `fan2AcMode` are Relay (rusEFI: Disabled), the LTIT fields are the smallest legal values (rusEFI's are 0, below the
+  limits the tune keeps: `ltitEmaAlpha` 1, ..., `ltitClampMax` 250, `ltitTable` 100 %, which the library takes up as the same 100 % start). **Duplicates**:
+  `ce_dsp` is the software knock's again (the actuators' copy is gone): TinyMT is `ce_tinymt`, the biquad `ce_biquad`, the exponential average `ce_expavg`,
+  tanf_taylor `ce_tanf_taylor`, the PID `ce_fpid` (the fuel pump, alternator and advanced VVT run on it: `i_term_min/max` and `err_amp` as the
+  libraries set them), the interpolation `ce_tab` (the fan curve, fuel pump and alternator tables are read in place, `ce_tab_bin_*` is the new public getBin for
+  Map3D and the LTIT), the CRC-8 of the Honda K-line is `ce_crc8` (new, drv-sens will use it). The actuators' Timer, Hysteresis, Deadband and pin helpers
+  stay in `ce_act_base.c` (drv-io's `ce_dtimer` replaces the Timer when it merges). **Wired**: the engine runs the two fans every 50 ms from `ce_aux_slow`
+  (`ce_engine.fanrt`) and drives the output as a relay or a PWM duty; the rest is library and channels. **Channels**: the output block grew to 1664 bytes
+  (`CE_OCH_SIZE`; the signature says `och1664`): act 1536 - 1599 (rusEFI's `fan1`/`fan2` `fan_control_s`, `ac_control_s`, `fuel_pump_control_s`, the GPPWM
+  outputs and axes, flag words with the ini's bit channels), published from the engine's fans and a `cea_rt` the platform points `ce_engine.act` at. **Tests**:
+  `tests/fx_act.c` holds port-actuators' settings structs and defaults and writes them into the tune before every call (rusEFI's numbers are unchanged:
+  `tests/test_act.c`), the tune's defaults are compared byte for byte with the old ones, the libraries are in the tune fuzz (`fz_act_run`). The
+  restart fields are 145 (hold: unchanged `CE_HOLD_RANGES` 72, the 11 new fields are two runs). Behaviour changes: PARITY.md, "Integration step 9d".
+
 ## Adding a field
 
 **Page 2** (use this): pick your area (the table below), open `src/core/ce_p2_<area>.h`, and add

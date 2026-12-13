@@ -40,6 +40,8 @@
 #include "ce_gdi.h"
 #include "ce_canio.h"
 #include "ce_chips.h"
+#include "ce_act.h"
+#include "ce_p2_act.h"
 #include "ce_p2_can.h"
 #include "ce_p2_candash.h"
 #ifdef CE_LUA
@@ -956,6 +958,206 @@ static p_u32 fz_can_run(const ce_cfg *c, p_u32 seed)
     return acc;
 }
 
+/* the actuator libraries on the tune (actuators): the fans, A/C, fuel pump (all three modes), alternator, tach, speedometer, aux
+   valves, CEL ranges, GPPWM channels, LTIT, advanced VVT and Harley ACR, each through its view of a random tune, run for 120 steps
+   on random inputs, and the channels */
+static cea_rt fz_art;
+static ce_engine fz_act_eng;
+static unsigned char fz_actb[CE_OCH_SIZE];
+
+static float fz_af(p_u32 *s, float scale)
+{
+    *s = (p_u32)(*s * 1664525UL + 1013904223UL);
+    return (float)((*s >> 8) & 0xFFFFu) * scale / 65536.0f;
+}
+
+static cea_val fz_av(p_u32 *s, float scale)
+{
+    cea_val v;
+
+    v.v = fz_af(s, scale) - scale * 0.2f;
+    v.ok = (int)((*s >> 5) & 7u) != 0;
+    return v;
+}
+
+static p_u32 fz_act_run(const ce_cfg *c, p_u32 seed)
+{
+    cea_fan_cfg fv;
+    cea_fan_in fin;
+    cea_fan fan[2];
+    cea_fp_cfg pv;
+    cea_fp_in pin;
+    cea_alt_cfg av;
+    cea_alt_in ain;
+    cea_ac_cfg acv;
+    cea_ac_in acin;
+    cea_tach_cfg tv;
+    cea_speedo_cfg sv;
+    cea_aux_cfg xv;
+    cea_cel_cfg cv;
+    cea_cel_in cin;
+    cea_gp_cfg gv;
+    cea_ltit_cfg lv;
+    cea_vvt_adv_cfg vv;
+    cea_acr_cfg rv;
+    cea_acr_in rin;
+    cea_bench_cfg bv;
+    cea_val axes[CEA_GP_AXES], none;
+    ce_fpid_cfg vpid;
+    p_u32 acc = 0, s = seed;
+    p_u16 save[CEA_LTIT_N];
+    float acc_f = 0.0f;
+    int i, k;
+
+    memset(&fz_act_eng, 0, sizeof(fz_act_eng));
+    cea_rt_init(&fz_art);
+    cea_fan_init(&fan[0]);
+    cea_fan_init(&fan[1]);
+    none.v = 0.0f;
+    none.ok = 0;
+    cea_ac_view(&acv, c);
+    cea_tach_view(&tv, c);
+    cea_speedo_view(&sv, c);
+    cea_aux_view(&xv, c);
+    cea_cel_view(&cv, c);
+    cea_ltit_view(&lv, c);
+    cea_acr_view(&rv, c);
+    cea_bench_view(&bv, c);
+    cea_fp_view(&pv, c);
+    cea_alt_view(&av, c);
+    cea_fp_start(&fz_art.fp, &pv);
+    cea_tach_init(&fz_art.tach, 1);
+    cea_speedo_init(&fz_art.speedo, 1);
+    for (i = 0; i < CEA_GP_AXES; i++)
+        axes[i].ok = 0, axes[i].v = 0.0f;
+    for (i = 0; i < 120; i++) {
+        p_u32 now = (p_u32)i * 50u;
+
+        fin.cranking = (int)((s >> 3) & 1u);
+        fin.running = !fin.cranking && (int)((s >> 4) & 1u);
+        fin.vss = fz_av(&s, 300.0f);
+        fin.clt = fz_av(&s, 300.0f);
+        fin.ac_active = (int)((s >> 6) & 1u);
+        fin.ac_pressure = fz_av(&s, 3000.0f);
+        fin.bench = (int)(((s >> 9) & 15u) == 0u);
+        fin.board_disable = (int)(((s >> 13) & 31u) == 0u);
+        fin.board_enable = (int)(((s >> 18) & 31u) == 0u);
+        for (k = 0; k < 2; k++) {
+            cea_fan_view(&fv, c, k);
+            cea_fan_slow(&fan[k], &fv, &fin);
+            acc_f += fan[k].speed_applied + fan[k].pwm_applied + fan[k].speed_target;
+            acc += (p_u32)fan[k].status + (p_u32)fan[k].pin;
+        }
+        acin.rpm = fz_af(&s, 9000.0f);
+        acin.clt = fz_av(&s, 300.0f);
+        acin.tps = fz_af(&s, 120.0f);
+        acin.ac_pressure = fz_av(&s, 3000.0f);
+        acin.pressure_sensor_configured = (int)((s >> 7) & 1u);
+        acin.ac_button = (int)((s >> 8) & 1u);
+        acin.disabled_by_lua = (int)((s >> 9) & 1u);
+        cea_ac_slow(&fz_art.ac, &acv, &acin, now);
+        acc += (p_u32)fz_art.ac.compressor;
+        cea_fp_view(&pv, c);
+        if ((i & 31) == 0)
+            cea_fp_start(&fz_art.fp, &pv);
+        pin.rpm = fz_af(&s, 9000.0f);
+        pin.rpm_s = fz_av(&s, 9000.0f);
+        pin.tps = fz_av(&s, 120.0f);
+        pin.load = fz_af(&s, 400.0f);
+        pin.pressure = fz_av(&s, 700.0f);
+        pin.fuel_mass_mg = fz_af(&s, 60.0f);
+        pin.engine_moved_recently = (int)((s >> 10) & 1u);
+        pin.firmware_error = (int)(((s >> 11) & 15u) == 0u);
+        pin.bench = (int)(((s >> 15) & 15u) == 0u);
+        cea_fp_ignition(&fz_art.fp, (int)((s >> 12) & 1u), now);
+        cea_fp_slow(&fz_art.fp, &pv, &pin, now);
+        cea_fp_fast(&fz_art.fp, &pv, &pin, 0.005f);
+        acc_f += fz_art.fp.duty + fz_art.fp.duty_cmd + fz_art.fp.pressure_target;
+        cea_alt_view(&av, c);
+        ain.rpm = fz_af(&s, 9000.0f);
+        ain.load = fz_af(&s, 400.0f);
+        ain.vbatt = fz_av(&s, 20.0f);
+        ain.ac_button = (int)((s >> 14) & 1u);
+        ain.dt_s = 0.005f;
+        cea_alt_fast(&fz_art.alt, &av, &ain);
+        acc_f += fz_art.alt.duty;
+        cea_tach_fast(&fz_art.tach, &tv, fz_af(&s, 9000.0f));
+        cea_speedo_update(&fz_art.speedo, &sv, fz_af(&s, 300.0f), now);
+        acc_f += fz_art.tach.freq_hz + fz_art.tach.duty + fz_art.speedo.freq_hz;
+        cea_aux_recalc(&fz_art.aux, &xv, fz_av(&s, 100.0f));
+        acc_f += cea_aux_open_angle(&fz_art.aux, i & 1, (i >> 1) & 1) + cea_aux_close_angle(&fz_art.aux, i & 1, 0);
+        cin.analog_should_work = (int)((s >> 16) & 1u);
+        cin.battery = fz_av(&s, 20.0f);
+        cin.map_raw_ok = (int)((s >> 17) & 1u);
+        cin.iat_raw_ok = (int)((s >> 18) & 1u);
+        cin.tps_raw_ok = (int)((s >> 19) & 1u);
+        cin.map_v = fz_af(&s, 5.0f);
+        cin.iat_v = fz_af(&s, 5.0f);
+        cin.tps_v = fz_af(&s, 5.0f);
+        cea_cel_slow(&fz_art.cel, &cv, &cin, &fz_art.errs, now);
+        cea_mil_ignition(&fz_art.mil, (int)((s >> 20) & 1u));
+        cea_mil_slow(&fz_art.mil, &fz_art.errs, (int)((s >> 21) & 1u), 0, 0, now);
+        acc += (p_u32)fz_art.mil.lamp + (p_u32)fz_art.errs.count;
+        for (k = 1; k < CEA_GP_AXES; k++)
+            axes[k] = fz_av(&s, 3000.0f);
+        for (k = 0; k < CEA_GP_CHANNELS; k++) {
+            cea_gp_view(&gv, c, k);
+            cea_gp_update_channel(&fz_art.gp, k, &gv, axes, (i & 7) == 0 ? fz_av(&s, 100.0f) : none);
+            acc_f += fz_art.gp.out[k] + fz_art.gp.ch[k].pwm_duty;
+        }
+        cea_ltit_view(&lv, c);
+        cea_ltit_ignition(&fz_art.ltit, (int)((s >> 22) & 1u), now);
+        cea_ltit_update(&fz_art.ltit, &lv, fz_af(&s, 1500.0f), (int)((s >> 23) & 1u), (int)((s >> 24) & 1u),
+                        fz_af(&s, 200.0f) - 40.0f, 900.0f, fz_af(&s, 30.0f) - 10.0f, now * 40u);
+        acc_f += cea_ltit_factor(&fz_art.ltit, &lv, fz_af(&s, 200.0f) - 40.0f);
+        if (cea_ltit_check_save(&fz_art.ltit, &lv, save, now * 40u))
+            acc += save[0];
+        if ((i & 15) == 0)
+            cea_ltit_smooth(&fz_art.ltit, &lv, fz_af(&s, 150.0f));
+        for (k = 0; k < 2; k++) {
+            vpid.p = 1.0f;
+            vpid.i = 0.01f;
+            vpid.d = 0.0f;
+            vpid.offset = 0.0f;
+            vpid.period_ms = 10.0f;
+            vpid.min_v = -100.0f;
+            vpid.max_v = 100.0f;
+            cea_vvt_adv_view(&vv, c, k);
+            (void)cea_vvt_adv_allow(&fz_art.vvt[k], &vv, k, fz_af(&s, 80.0f) - 40.0f);
+            acc_f += cea_vvt_adv_closed_loop(&fz_art.vvt[k], &vv, &vpid, k, fz_af(&s, 80.0f) - 40.0f, fz_af(&s, 80.0f) - 40.0f,
+                                             fz_af(&s, 1000.0f));
+        }
+        cea_acr_view(&rv, c);
+        rin.engine_moved_recently = (int)((s >> 25) & 1u);
+        rin.phase_ok = (int)((s >> 26) & 1u);
+        rin.phase = fz_af(&s, 720.0f);
+        rin.sync_counter = (int)((s >> 27) & 7u);
+        rin.hold = (int)(((s >> 28) & 7u) == 0u);
+        rin.board_state_set = rin.board_state = rin.outputs_set = rin.out1 = rin.out2 = 0;
+        cea_acr_slow(&fz_art.acr, &rv, &rin);
+        acc += (p_u32)fz_art.acr.active;
+        if ((i & 7) == 0) {
+            unsigned char d8[8];
+
+            for (k = 0; k < 8; k++)
+                d8[k] = (unsigned char)(fz_af(&s, 256.0f));
+            d8[0] = CEA_CAN_BENCH_HEADER;
+            cea_bench_ts(&fz_art.bench, &bv, (unsigned)(s >> 3) & 63u, (unsigned)(s >> 9) & 0xFFFFu, (int)((s >> 5) & 1u));
+            cea_bench_category(&fz_art.bench, &bv, (unsigned)(s >> 7) & 63u);
+            acc += (p_u32)cea_bench_can(&fz_art.bench, &bv, CEA_CAN_USER_CONTROL_ID, d8, (int)((s >> 6) & 1u));
+        }
+    }
+    fz_act_eng.fanrt[0] = fan[0];
+    fz_act_eng.fanrt[1] = fan[1];
+    fz_act_eng.act = &fz_art;
+    memset(fz_actb, 0, sizeof(fz_actb));
+    ce_p2_act_och(&fz_act_eng, fz_actb);
+    for (k = 0; k < CE_OCH_SIZE; k++)
+        acc += fz_actb[k];
+    acc += (ce_p2_act_check(c) != 0 ? 1u : 0u);
+    return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
+}
+
 /* the smart driver chips on the tune (chips): every chip added on a random tune, the SPI answering random words, the 1 kHz step
    for 150 ms with writes, the MC33810's settings (dwell timer, currents, gate driver modes) read at its init, and the channels */
 static ce_chips fz_chips;
@@ -1138,7 +1340,7 @@ void test_tune_fuzz(void)
             sum += tr;
         }
         {
-            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed) + fz_gdi_run(&fz_cfg, seed) + fz_can_run(&fz_cfg, seed) + fz_chips_run(&fz_cfg, seed);
+            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed) + fz_gdi_run(&fz_cfg, seed) + fz_can_run(&fz_cfg, seed) + fz_chips_run(&fz_cfg, seed) + fz_act_run(&fz_cfg, seed);
 
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(dr);

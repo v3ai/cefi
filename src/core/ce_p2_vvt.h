@@ -78,7 +78,11 @@ P_BEGIN_DECLS
  X(vvtTable1, 9) \
  X(vvtTable2, 9) \
  X(vvlController_fuelAdderPercent, 9) \
- X(vvlController_maximumAfr, 9)
+ X(vvlController_maximumAfr, 9) \
+ X(acrPin, 21) \
+ X(acrPin2, 21) \
+ X(acrRevolutions, 21) \
+ X(acrDisablePhase, 21)
 #define CE_P2_VVT_SCALARS(X) \
  X(mapCamDetectionAnglePosition, F32, 15872, "Deg", "1", "0", "360", 0, "") \
  X(mapSyncThreshold, U08, 15876, "kPa", "1", "0", "50", 0, "") \
@@ -111,9 +115,15 @@ P_BEGIN_DECLS
  X(vvlController_deactivationRpm, U16, 16256, "rpm", "1", "0", "20000", 0, "") \
  X(vvlController_deactivationRpmWindow, U16, 16258, "rpm", "1", "0", "20000", 0, "") \
  X(vvlController_fuelAdderPercent, S08, 16388, "%", "1", "0", "100", 0, "") \
- X(vvlController_maximumAfr, U08, 16389, "afr", "0.1", "0", "20", 1, "")
+ X(vvlController_maximumAfr, U08, 16389, "afr", "0.1", "0", "20", 1, "") \
+ X(acrPin, U16, 16390, "", "1", "0", "32", 0, "") \
+ X(acrPin2, U16, 16392, "", "1", "0", "32", 0, "") \
+ X(acrRevolutions, U08, 16394, "", "1", "0", "100", 0, "") \
+ X(acrDisablePhase, U16, 16396, "deg", "1", "0", "720", 0, "")
 #define CE_P2_VVT_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
- X(mapCamDetectionAnglePosition) X(mapSyncThreshold)
+ X(mapCamDetectionAnglePosition) X(mapSyncThreshold) \
+ X(acrPin) \
+ X(acrPin2)
 #define CE_P2_VVT_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
  X(vvlController_maximumAfr, (1.0f / 10.0f))
 #define CE_P2_VVT_ARRAYS(X) \

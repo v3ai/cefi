@@ -126,6 +126,8 @@ int main(void)
     test_tle8888();
     test_tle9104();
     test_chips();
+    test_act();
+    test_tinymt();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);
     return t_fail ? 1 : 0;

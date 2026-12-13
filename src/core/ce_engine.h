@@ -29,6 +29,7 @@
 #include "ce_misfire.h"
 #include "ce_dtc.h"
 #include "ce_cyl.h"
+#include "ce_act.h"
 
 P_BEGIN_DECLS
 
@@ -163,10 +164,10 @@ P_BEGIN_DECLS
  X(ignOnTime,   U32, 124, "s",   "1",     0) \
  CE_P2_OCH(X)
 
-/* Output channel block: bytes 0-127 are the list above; 128-1535 are reserved for the
+/* Output channel block: bytes 0-127 are the list above; 128-1663 are reserved for the
    page-2 areas (ce_cfg2.h: each ce_p2_<area>.h owns a range, and from step 7 an extension range past 1024,
    docs/TUNE_LAYOUT.md). */
-#define CE_OCH_SIZE 1536
+#define CE_OCH_SIZE 1664
 
 typedef struct ce_och_field {
     const char *name, *type;
@@ -271,6 +272,8 @@ typedef struct ce_engine {
     p_u32 run_ms;        /* when the engine left cranking (0 = not running) */
     p_u32 key_off_ms;
     int was_cranking;
+    cea_fan fanrt[2];                 /* the radiator fans (rusEFI FanController, ce_act.h), run from ce_aux_slow every 50 ms */
+    p_u32 fan_ms;                     /* when they last ran */
     int fan, fan2, pump, drivers, ac, n2o, launch, dfco, lam_cut, ob_cut, main_on;
     p_u32 dfco_since, lamp_since, ac_since;
     int ac_req_last;
@@ -329,6 +332,7 @@ typedef struct ce_engine {
     const struct ce_thr *thr;          /* the throttle airflow model (0: none); set by the platform */
     const struct ce_canio *canio;      /* the CAN stack: the bus counters for the channels (0: none); set by the platform */
     const struct ce_chips *chips;      /* the smart driver chips: their counters for the channels (0: none); set by the platform */
+    const struct cea_rt *act;          /* the actuator libraries' state for the channels (0: none); set by the platform */
     const struct ce_etbs *etb;         /* what the electronic throttle controllers publish for the channels (0: none); set by the platform */
     const struct ce_sdm_out *sd;   /* what the SD manager publishes for the channels (0: no manager); set by the platform */
     unsigned char sd_wb_status;    /* canReWidebandCmdStatus (ce_wbsd): CE_WBO_RE_* */

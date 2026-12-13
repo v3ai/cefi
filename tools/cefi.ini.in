@@ -77,6 +77,47 @@
    ochGetCommand = "O%2o%2c"
    ochBlockSize  = @OCHSIZE@
 @OUTPUTS@
+   ; the bits of the actuators' flag words (rusEFI's fan_control_s, ac_control_s, fuel_pump_control_s names)
+   fan1cranking = bits, U16, 1538, [0:0]
+   fan1notRunning = bits, U16, 1538, [1:1]
+   fan1disabledWhileEngineStopped = bits, U16, 1538, [2:2]
+   fan1brokenClt = bits, U16, 1538, [3:3]
+   fan1enabledForAc = bits, U16, 1538, [4:4]
+   fan1enabledForAcPressure = bits, U16, 1538, [5:5]
+   fan1hot = bits, U16, 1538, [6:6]
+   fan1cold = bits, U16, 1538, [7:7]
+   fan1disabledBySpeed = bits, U16, 1538, [8:8]
+   fan1m_state = bits, U16, 1538, [9:9]
+   fan1pwmActive = bits, U16, 1538, [10:10]
+   fan2cranking = bits, U16, 1554, [0:0]
+   fan2notRunning = bits, U16, 1554, [1:1]
+   fan2disabledWhileEngineStopped = bits, U16, 1554, [2:2]
+   fan2brokenClt = bits, U16, 1554, [3:3]
+   fan2enabledForAc = bits, U16, 1554, [4:4]
+   fan2enabledForAcPressure = bits, U16, 1554, [5:5]
+   fan2hot = bits, U16, 1554, [6:6]
+   fan2cold = bits, U16, 1554, [7:7]
+   fan2disabledBySpeed = bits, U16, 1554, [8:8]
+   fan2m_state = bits, U16, 1554, [9:9]
+   fan2pwmActive = bits, U16, 1554, [10:10]
+   m_acEnabled = bits, U16, 1568, [0:0]
+   engineTooSlow = bits, U16, 1568, [1:1]
+   engineTooFast = bits, U16, 1568, [2:2]
+   noClt = bits, U16, 1568, [3:3]
+   engineTooHot = bits, U16, 1568, [4:4]
+   tpsTooHigh = bits, U16, 1568, [5:5]
+   isDisabledByLua = bits, U16, 1568, [6:6]
+   acCompressorState = bits, U16, 1568, [7:7]
+   acPressureTooLow = bits, U16, 1568, [8:8]
+   acPressureTooHigh = bits, U16, 1568, [9:9]
+   isPrime = bits, U08, 1570, [0:0]
+   engineTurnedRecently = bits, U08, 1570, [1:1]
+   isFuelPumpOn = bits, U08, 1570, [2:2]
+   isSecondaryPumpOn = bits, U08, 1570, [4:4]
+   isFpPidActive = bits, U08, 1570, [5:5]
+   isFpReliefActive = bits, U08, 1570, [6:6]
+   acrActive = bits, U08, 1571, [0:0]
+   acrEngineMovedRecently = bits, U08, 1571, [1:1]
    time       = { timeNow }
    ; rusEFI Gego (egoCorrectionForVeAnalyze = 100 * stftCorrection[0], status_loop.cpp):
    ; the closed-loop trim as a percentage around 100, what VE Analyze and the warm-up
@@ -801,6 +842,43 @@
       zBins = hpfpFuelMassCompensation
       gridHeight = 2.0
 
+   ; rusEFI's actuator tables (actuators): the fuel pump's target pressure and base duty, the alternator's target voltage, the GPPWM channels
+   table = fuelPressureTargetTbl, fuelPressureTargetMap, "Fuel pump: target pressure (kPa)", 1
+      xBins = fuelPressureTargetRpmBins, rpm
+      yBins = fuelPressureTargetLoadBins, load
+      zBins = fuelPressureTargetTable
+      gridHeight = 2.0
+   table = fuelPumpBaseDutyTbl, fuelPumpBaseDutyMap, "Fuel pump: base duty (%)", 1
+      xBins = fuelPumpBaseDutyRpmBins, rpm
+      yBins = fuelPumpBaseDutyFpBins, fuelPressureTarget
+      zBins = fuelPumpBaseDutyTable
+      gridHeight = 2.0
+   table = alternatorTargetTbl, alternatorTargetMap, "Alternator: target voltage (V)", 1
+      xBins = alternatorVoltageTargetRpmBins, rpm
+      yBins = alternatorVoltageTargetLoadBins, load
+      zBins = alternatorVoltageTargetTable
+      gridHeight = 2.0
+   table = gppwm1Tbl, gppwm1Map, "GPPWM 1 (%)", 1
+      xBins = gppwm1_rpmBins, gppwmXAxis1
+      yBins = gppwm1_loadBins, gppwmYAxis1
+      zBins = gppwm1_table
+      gridHeight = 2.0
+   table = gppwm2Tbl, gppwm2Map, "GPPWM 2 (%)", 1
+      xBins = gppwm2_rpmBins, gppwmXAxis2
+      yBins = gppwm2_loadBins, gppwmYAxis2
+      zBins = gppwm2_table
+      gridHeight = 2.0
+   table = gppwm3Tbl, gppwm3Map, "GPPWM 3 (%)", 1
+      xBins = gppwm3_rpmBins, gppwmXAxis3
+      yBins = gppwm3_loadBins, gppwmYAxis3
+      zBins = gppwm3_table
+      gridHeight = 2.0
+   table = gppwm4Tbl, gppwm4Map, "GPPWM 4 (%)", 1
+      xBins = gppwm4_rpmBins, gppwmXAxis4
+      yBins = gppwm4_loadBins, gppwmYAxis4
+      zBins = gppwm4_table
+      gridHeight = 2.0
+
 [CurveEditor]
    curve = wueCurve, "Warm-up enrichment"
       columnLabel = "Coolant", "Fuel"
@@ -1200,6 +1278,19 @@
       xBins = hpfpDeadtimeVoltsBins, vbat
       yBins = hpfpDeadtimeMS
 
+   ; rusEFI's fan speed demand curves (fan_control)
+   curve = fan1PwmCurve, "Fan 1 speed demand vs temperature"
+      columnLabel = "Coolant", "Speed demand"
+      xAxis = -40, 250, 6
+      yAxis = 0, 100, 6
+      xBins = fan1TempBins, clt
+      yBins = fan1PwmValues
+   curve = fan2PwmCurve, "Fan 2 speed demand vs temperature"
+      columnLabel = "Coolant", "Speed demand"
+      xAxis = -40, 250, 6
+      yAxis = 0, 100, 6
+      xBins = fan2TempBins, clt
+      yBins = fan2PwmValues
 [Menu]
    menuDialog = main
    menu = "&Settings"
@@ -1293,6 +1384,28 @@
       subMenu = l9779Dialog,        "L9779"
       subMenu = mc33810Dialog,      "MC33810 IGN/INJ driver"
       subMenu = tle6240Dialog,      "TLE6240"
+   menu = "&Actuators"
+      subMenu = fan1Dialog,        "Fan 1"
+      subMenu = fan2Dialog,        "Fan 2"
+      subMenu = fan1PwmCurve,      "Fan 1 speed demand curve"
+      subMenu = fan2PwmCurve,      "Fan 2 speed demand curve"
+      subMenu = acDialog,          "A/C"
+      subMenu = fuelPumpDialog,    "Fuel pump"
+      subMenu = fuelPressureTargetTbl, "Fuel pump: target pressure"
+      subMenu = fuelPumpBaseDutyTbl,   "Fuel pump: base duty"
+      subMenu = alternatorDialog,  "Alternator"
+      subMenu = alternatorTargetTbl, "Alternator: target voltage"
+      subMenu = tachSpeedoDialog,  "Tachometer and speedometer"
+      subMenu = gppwmDialog,       "General purpose PWM"
+      subMenu = gppwm1Tbl,         "GPPWM 1 table"
+      subMenu = gppwm2Tbl,         "GPPWM 2 table"
+      subMenu = gppwm3Tbl,         "GPPWM 3 table"
+      subMenu = gppwm4Tbl,         "GPPWM 4 table"
+      subMenu = auxValvesDialog,   "Aux valves"
+      subMenu = celDialog,         "Check engine light ranges"
+      subMenu = ltitDialog,        "Long term idle trim"
+      subMenu = acrDialog,         "Harley ACR"
+      subMenu = benchDialog,       "Bench test"
    menu = "&Protection"
       subMenu = cltRevCurve,  "Rev limit vs coolant"
       subMenu = limpRevLimit, "Rev limit, boost cut and injector duty limits"
@@ -2107,6 +2220,172 @@
       field = "Pump maximum hold", mc33_hpfp_max_hold
 
 
+
+   ; rusEFI's actuator dialogs (actuators): fans (fan_control.dialogs.ini), A/C, fuel pump, alternator, tach, speedometer, GPPWM, aux valves, CEL
+   ; ranges, LTIT, Harley ACR and the bench test. The libraries read these fields from the tune; the fans run in the engine (a relay, or a
+   ; PWM output at the curve's duty), the rest runs from the platform once it wires them. The pins are cefi's plain numbers and need the engine stopped.
+   dialog = fan1Relay, "Fan 1 on/off"
+      field = "On temperature", fanOnTemperature, { !fan1PwmEnabled }
+      field = "Off temperature", fanOffTemperature, { !fan1PwmEnabled }
+   dialog = fan1Pwm, "Fan 1 PWM"
+      field = "Enable PWM mode", fan1PwmEnabled
+      field = "PWM frequency", fan1PwmFrequency, { fan1PwmEnabled }
+      field = "PWM duty for fan OFF", fan1MinPwm, { fan1PwmEnabled }
+      field = "PWM duty for fan FULL speed", fan1MaxPwm, { fan1PwmEnabled }
+      field = "Soft-start time", fan1SoftStartSec, { fan1PwmEnabled }
+   dialog = fan1Dialog, "Fan 1"
+      field = "A/C control mode", fan1AcMode
+      field = "A/C pressure on / full speed", fan1AcPressureOn, { fan1AcMode == 2 }
+      field = "A/C pressure off", fan1AcPressureOff, { fan1AcMode == 2 }
+      field = "Disable when engine stopped", disableFan1WhenStopped
+      field = "Disable above vehicle speed", disableFan1AtSpeed
+      field = "Disable speed hysteresis", disableFan1AtSpeedHysteresis, { disableFan1AtSpeed > 0 }
+      panel = fan1Relay
+      panel = fan1Pwm
+   dialog = fan2Relay, "Fan 2 on/off"
+      field = "On temperature", fan2OnTemperature, { !fan2PwmEnabled }
+      field = "Off temperature", fan2OffTemperature, { !fan2PwmEnabled }
+   dialog = fan2Pwm, "Fan 2 PWM"
+      field = "Enable PWM mode", fan2PwmEnabled
+      field = "PWM frequency", fan2PwmFrequency, { fan2PwmEnabled }
+      field = "PWM duty for fan OFF", fan2MinPwm, { fan2PwmEnabled }
+      field = "PWM duty for fan FULL speed", fan2MaxPwm, { fan2PwmEnabled }
+      field = "Soft-start time", fan2SoftStartSec, { fan2PwmEnabled }
+   dialog = fan2Dialog, "Fan 2"
+      field = "A/C control mode", fan2AcMode
+      field = "A/C pressure on / full speed", fan2AcPressureOn, { fan2AcMode == 2 }
+      field = "A/C pressure off", fan2AcPressureOff, { fan2AcMode == 2 }
+      field = "Disable when engine stopped", disableFan2WhenStopped
+      field = "Disable above vehicle speed", disableFan2AtSpeed
+      field = "Disable speed hysteresis", disableFan2AtSpeedHysteresis, { disableFan2AtSpeed > 0 }
+      panel = fan2Relay
+      panel = fan2Pwm
+   dialog = acDialog, "A/C"
+      field = "Disable above RPM (0: no check)", maxAcRpm
+      field = "Disable above TPS (0: no check)", maxAcTps
+      field = "Disable above coolant temperature (0: no check)", maxAcClt
+      field = "Pressure low disable", minAcPressure
+      field = "Pressure high disable", maxAcPressure
+      field = "Pressure high hysteresis", acPressureEnableHyst
+      field = "Compressor delay", acDelay
+      field = "Alternator duty added with the A/C", acRelayAlternatorDutyAdder
+   dialog = fuelPumpDialog, "Fuel pump"
+      field = "Mode", fuelPumpMode
+      field = "Second relay output", fuelPump2Pin, { fuelPumpMode == 1 }
+      field = "Second relay mode", fuelPump2PinMode, { fuelPumpMode == 1 }
+      field = "Prime duration", startUpFuelPumpDuration
+      field = "Second pump above RPM", secondaryFpActivationRpm, { fuelPumpMode == 1 }
+      field = "Second pump above load", secondaryFpActivationLoad, { fuelPumpMode == 1 }
+      field = "Second pump above TPS", secondaryFpActivationTps, { fuelPumpMode == 1 }
+      field = "RPM hysteresis", secondaryFpRpmHysteresis, { fuelPumpMode == 1 }
+      field = "Load hysteresis", secondaryFpLoadHysteresis, { fuelPumpMode == 1 }
+      field = "TPS hysteresis", secondaryFpTpsHysteresis, { fuelPumpMode == 1 }
+      field = "PWM frequency", fuelPumpPwmFrequency, { fuelPumpMode == 2 }
+      field = "Minimum duty", fuelPumpMinDuty, { fuelPumpMode == 2 }
+      field = "Maximum duty", fuelPumpMaxDuty, { fuelPumpMode == 2 }
+      field = "PID P", fuelPumpControl_pFactor, { fuelPumpMode == 2 }
+      field = "PID I", fuelPumpControl_iFactor, { fuelPumpMode == 2 }
+      field = "PID D", fuelPumpControl_dFactor, { fuelPumpMode == 2 }
+      field = "PID offset", fuelPumpControl_offset, { fuelPumpMode == 2 }
+      field = "PID period", fuelPumpControl_periodMs, { fuelPumpMode == 2 }
+      field = "PID minimum", fuelPumpControl_minValue, { fuelPumpMode == 2 }
+      field = "PID maximum", fuelPumpControl_maxValue, { fuelPumpMode == 2 }
+      field = "Integral minimum", fuelPump_iTermMin, { fuelPumpMode == 2 }
+      field = "Integral maximum", fuelPump_iTermMax, { fuelPumpMode == 2 }
+      field = "Aggressive relief", fuelPumpAggressiveRelief, { fuelPumpMode == 2 }
+      field = "Relief below injected mass", fuelPumpReliefMaxInjectedMass, { fuelPumpMode == 2 && fuelPumpAggressiveRelief }
+      field = "Relief engage overpressure", fuelPumpReliefEngageOverpressure, { fuelPumpMode == 2 && fuelPumpAggressiveRelief }
+      field = "Relief recover overpressure", fuelPumpReliefRecoverOverpressure, { fuelPumpMode == 2 && fuelPumpAggressiveRelief }
+   dialog = alternatorDialog, "Alternator"
+      field = "Enable alternator control", isAlternatorControlEnabled
+      field = "PWM frequency", alternatorPwmFrequency, { isAlternatorControlEnabled }
+      field = "PID P", alternatorControl_pFactor, { isAlternatorControlEnabled }
+      field = "PID I", alternatorControl_iFactor, { isAlternatorControlEnabled }
+      field = "PID D", alternatorControl_dFactor, { isAlternatorControlEnabled }
+      field = "PID offset", alternatorControl_offset, { isAlternatorControlEnabled }
+      field = "PID period", alternatorControl_periodMs, { isAlternatorControlEnabled }
+      field = "PID minimum", alternatorControl_minValue, { isAlternatorControlEnabled }
+      field = "PID maximum", alternatorControl_maxValue, { isAlternatorControlEnabled }
+      field = "Integral minimum", alternator_iTermMin, { isAlternatorControlEnabled }
+      field = "Integral maximum", alternator_iTermMax, { isAlternatorControlEnabled }
+   dialog = tachSpeedoDialog, "Tachometer and speedometer"
+      field = "Tach pulses per revolution", tachPulsePerRev
+      field = "Tach pulse length is a duty cycle", tachPulseDurationAsDutyCycle
+      field = "Tach pulse length (ms, or duty cycle)", tachPulseDuractionMs
+      field = "Speedometer pulses per km", speedometerPulsePerKm
+      field = "Speedometer bench test frequency", speedometerBenchTestFrequency
+   dialog = gppwm1Dialog, "GPPWM 1"
+      field = "Output", gppwm1_pin
+      field = "Load axis", gppwm1_loadAxis
+      field = "RPM axis", gppwm1_rpmAxis
+      field = "PWM frequency (0: on/off)", gppwm1_pwmFrequency
+      field = "Duty on error", gppwm1_dutyIfError
+      field = "On above duty", gppwm1_onAboveDuty, { gppwm1_pwmFrequency == 0 }
+      field = "Off below duty", gppwm1_offBelowDuty, { gppwm1_pwmFrequency == 0 }
+   dialog = gppwm2Dialog, "GPPWM 2"
+      field = "Output", gppwm2_pin
+      field = "Load axis", gppwm2_loadAxis
+      field = "RPM axis", gppwm2_rpmAxis
+      field = "PWM frequency (0: on/off)", gppwm2_pwmFrequency
+      field = "Duty on error", gppwm2_dutyIfError
+      field = "On above duty", gppwm2_onAboveDuty, { gppwm2_pwmFrequency == 0 }
+      field = "Off below duty", gppwm2_offBelowDuty, { gppwm2_pwmFrequency == 0 }
+   dialog = gppwm3Dialog, "GPPWM 3"
+      field = "Output", gppwm3_pin
+      field = "Load axis", gppwm3_loadAxis
+      field = "RPM axis", gppwm3_rpmAxis
+      field = "PWM frequency (0: on/off)", gppwm3_pwmFrequency
+      field = "Duty on error", gppwm3_dutyIfError
+      field = "On above duty", gppwm3_onAboveDuty, { gppwm3_pwmFrequency == 0 }
+      field = "Off below duty", gppwm3_offBelowDuty, { gppwm3_pwmFrequency == 0 }
+   dialog = gppwm4Dialog, "GPPWM 4"
+      field = "Output", gppwm4_pin
+      field = "Load axis", gppwm4_loadAxis
+      field = "RPM axis", gppwm4_rpmAxis
+      field = "PWM frequency (0: on/off)", gppwm4_pwmFrequency
+      field = "Duty on error", gppwm4_dutyIfError
+      field = "On above duty", gppwm4_onAboveDuty, { gppwm4_pwmFrequency == 0 }
+      field = "Off below duty", gppwm4_offBelowDuty, { gppwm4_pwmFrequency == 0 }
+   dialog = gppwmDialog, "General purpose PWM"
+      panel = gppwm1Dialog
+      panel = gppwm2Dialog
+      panel = gppwm3Dialog
+      panel = gppwm4Dialog
+   dialog = auxValvesDialog, "Aux valves"
+      field = "Valve 1 output", auxValves1
+      field = "Valve 2 output", auxValves2
+   dialog = celDialog, "Check engine light ranges"
+      field = "Battery minimum", cel_battery_min_v
+      field = "Battery maximum", cel_battery_max_v
+      field = "MAP minimum", cel_map_min_v
+      field = "MAP maximum", cel_map_max_v
+      field = "IAT minimum", cel_iat_min_v
+      field = "IAT maximum", cel_iat_max_v
+      field = "TPS minimum", cel_tps_min_v
+      field = "TPS maximum", cel_tps_max_v
+   dialog = ltitDialog, "Long term idle trim"
+      field = "Enable learning", ltitEnabled
+      field = "EMA alpha (0 - 255)", ltitEmaAlpha, { ltitEnabled }
+      field = "Stable idle RPM range", ltitStableRpmThreshold, { ltitEnabled }
+      field = "Stable idle time", ltitStableTime, { ltitEnabled }
+      field = "Learning rate", ltitCorrectionRate, { ltitEnabled }
+      field = "Delay after ignition on", ltitIgnitionOnDelay, { ltitEnabled }
+      field = "Save delay after ignition off", ltitIgnitionOffSaveDelay, { ltitEnabled }
+      field = "Minimum", ltitClampMin, { ltitEnabled }
+      field = "Maximum", ltitClampMax, { ltitEnabled }
+      field = "Integrator threshold", ltitIntegratorThreshold, { ltitEnabled }
+      field = "Smoothing intensity", ltitSmoothingIntensity, { ltitEnabled }
+   dialog = acrDialog, "Harley ACR"
+      field = "Output 1", acrPin
+      field = "Output 2", acrPin2
+      field = "Revolutions", acrRevolutions
+      field = "Disable phase", acrDisablePhase
+   dialog = benchDialog, "Bench test"
+      field = "Pulse on time", benchTestOnTime
+      field = "Pulse off time", benchTestOffTime
+      field = "Pulse count", benchTestCount
+
+
 [GaugeConfigurations]
    ; Names, units, ranges and limits are rusEFI's gauge declarations
    ; (gauge_declarations.ini, metric branch; the title is rusEFI's text) for the output
@@ -2275,6 +2554,19 @@
    etbStatus_outputGauge = etbStatus_output, "ETB 1 PID output", "", -100.0, 100.0, -100.0, 100.0, -100.0, 100.0, 3, 3
    etbStatus_errorGauge = etbStatus_error, "ETB 1 PID error", "", -100.0, 100.0, -100.0, 100.0, -100.0, 100.0, 3, 3
    etbStatus_resetCounterGauge = etbStatus_resetCounter, "ETB 1 PID resetCounter", "", 0, 100.0, 0, 100.0, 0, 100.0, 0, 0
+   gaugeCategory = "Actuators"
+   fan1SpeedTargetGauge = fan1fanSpeedTarget, "Fan 1 speed target", "%", 0, 100, 0, 0, 100, 100, 1, 1
+   fan1SpeedAppliedGauge = fan1fanSpeedApplied, "Fan 1 speed applied", "%", 0, 100, 0, 0, 100, 100, 1, 1
+   fan1PwmAppliedGauge = fan1pwmAppliedPwm, "Fan 1 PWM duty", "%", 0, 100, 0, 0, 100, 100, 1, 1
+   fan2SpeedTargetGauge = fan2fanSpeedTarget, "Fan 2 speed target", "%", 0, 100, 0, 0, 100, 100, 1, 1
+   fan2SpeedAppliedGauge = fan2fanSpeedApplied, "Fan 2 speed applied", "%", 0, 100, 0, 0, 100, 100, 1, 1
+   fan2PwmAppliedGauge = fan2pwmAppliedPwm, "Fan 2 PWM duty", "%", 0, 100, 0, 0, 100, 100, 1, 1
+   fuelPumpDutyGauge = fuelPumpDuty, "Fuel pump duty", "%", 0, 100, 0, 0, 100, 100, 1, 1
+   fuelPressureTargetGauge = fuelPressureTarget, "Fuel pressure target", "kPa", 0, 1275, 0, 0, 1275, 1275, 1, 1
+   gppwmOutput1Gauge = gppwmOutput1, "GPPWM 1 output", "%", 0, 100, 0, 0, 100, 100, 1, 1
+   gppwmOutput2Gauge = gppwmOutput2, "GPPWM 2 output", "%", 0, 100, 0, 0, 100, 100, 1, 1
+   gppwmOutput3Gauge = gppwmOutput3, "GPPWM 3 output", "%", 0, 100, 0, 0, 100, 100, 1, 1
+   gppwmOutput4Gauge = gppwmOutput4, "GPPWM 4 output", "%", 0, 100, 0, 0, 100, 100, 1, 1
 
 [FrontPage]
    gauge1 = rpmGauge

@@ -44,7 +44,7 @@ static void test_layout(void)
             CHECK(p->och_off >= och_end);
             och_end = p->och_off + p->och_size;
         }
-        /* the extension past 1024 (CE_OCH_SIZE 1536): ranges of their own, none inside another */
+        /* the extension past 1024 (CE_OCH_SIZE 1664): ranges of their own, none inside another */
         if (p->och2_size > 0) {
             int b;
 
@@ -91,7 +91,7 @@ static void test_layout(void)
             EQ(found, 1);
         }
     }
-    EQ(CE_OCH_SIZE, 1536);
+    EQ(CE_OCH_SIZE, 1664);
 
     /* the ranges as docs/TUNE_LAYOUT.md fixes them: the first ten never move (ports are
        written against them), the rest are the areas added for the ports */
@@ -200,7 +200,7 @@ static void test_defaults(void)
     EQ(b[8191], 0);
     EQ(b[8188], CE_TUNE_REV);
     EQ(b[20480 + 186], 0xA5);                       /* rusEFI's alignment fill: outside any field, left alone */
-    EQ(b[8100], 0xA5);
+    EQ(b[8120], 0xA5);
     ce_cfg2_decode(&d, b);
     EQ(DG(d), DG_DEF);
     CHECK(memcmp(d.ignBlends1_blendValues, c.ignBlends1_blendValues, sizeof(c.ignBlends1_blendValues)) == 0);
@@ -288,7 +288,7 @@ static void test_load(void)
     EQ(c.rev_limit, 6900);
     EQ(DG(c), DG_DEF);
     EQ(pg2[DG_OFF], DG_DEF & 0xFF);                 /* the buffer holds what runs */
-    EQ(pg2[8100], 0);
+    EQ(pg2[8120], 0);
 
     /* a corrupt page 2 (its layout number, then a value out of range) must not lose page 1 */
     ce_cfg_defaults(&r);
