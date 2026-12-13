@@ -1,6 +1,8 @@
-/* main.c - cefi on an STM32F4 board: start-up, the 1 kHz loop, the tuner link,
- * CAN, the SD log, controller commands and the wideband flasher. Platform code
- * (C99). The engine logic itself is the universal-C core. */
+/* main.c - cefi on an STM32 board (the F4 and F7 platforms share it): start-up, the 1 kHz loop,
+ * the tuner link, CAN, the SD log, controller commands and the wideband flasher. Platform code
+ * (C99). The engine logic itself is the universal-C core. It touches no register, only the
+ * platform's hw.h, usb.h, board_cfg.h and board_ram.h, which build.sh puts on the include path
+ * (-I src/plat/<platform>); that is why it lives here and not in a platform directory. */
 #include <string.h>
 #include "board_cfg.h"
 #include "board_ram.h"
@@ -793,6 +795,9 @@ int main(void)
     hw_init();
     hw_mpu_guard();
     hw_periph_init();
+#ifdef HW_BOARD_ID
+    hw_board_id_detect();               /* rusEFI getBoardId(): a Hellen board's ID resistors (about 0.4 s) or the fixed ID */
+#endif
     /* .ccm is not cleared by the start-up code: what main() does not initialise itself is zeroed */
     memset(&sens_rt, 0, sizeof(sens_rt));
     ce_tcu_rt_init(&tcu_rt);

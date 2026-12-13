@@ -54,6 +54,9 @@ void     hw_wbo_putc(int c);
 void     hw_wbo_pins(int boot0, int nrst);
 void     hw_reboot(int dfu);
 void     hw_dfu_check(void);
+/* board_id.c: rusEFI getBoardId(): Hellen resistor detection (takes about 0.4 s) or the fixed ID */
+int      hw_board_id_detect(void);
+int      hw_board_id(void);         /* the ID once detected, -2 before */
 /* tune storage: load returns 1 if a valid tune was found */
 int      hw_tune_load(uint8_t *page, size_t n);
 int      hw_tune_save(const uint8_t *page, size_t n);

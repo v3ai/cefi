@@ -7,7 +7,7 @@
  * the crystal in MHz so the VCO input is 1 MHz. The crystal frequency to assume if the
  * measurement fails comes from the board.h on the include path (BOARD_HSE_HZ). */
 #include "stm32f7.h"
-#include "board.h"
+#include "board_cfg.h"   /* board.h, with the pin type its chip tables use */
 #include "hw.h"
 
 static unsigned hse_mhz;

@@ -14,6 +14,13 @@
  *                       board: output numbers, dividers
  * Optional:
  *   BOARD_SAFE_LOW      { pin, ... }  more pins to drive low from reset (LEDs, enables)
+ *   BOARD_SAFE_HIGH     { pin, ... }  pins to drive high from reset: chip selects of SPI
+ *                       devices that must stay deselected (Hellen: TLE9104 CS, accelerometer CS2)
+ *   BOARD_INIT_HIGH     { pin, ... }  control pins rusEFI drives high from its defaults (board-switched
+ *                       pull-ups): high from reset, like BOARD_SAFE_HIGH but not chip selects
+ *   PIN_PWR_EN          Hellen "megaEn" peripheral power enable: low from reset and in a
+ *                       fault, driven high by hw_init
+ *   BOARD_LEDS_INVERTED 1  the LEDs light when the pin is low (Hellen: rusEFI LED_PIN_MODE=OM_INVERTED)
  *   PIN_DRV_EN          open-drain driver enable, low = drivers on
  *   PIN_LED_RUN/COMM/WARN/ERR
  *   PIN_VSS, PIN_FLEX   frequency inputs (EXTI, rising edges)
@@ -33,8 +40,25 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 
 #include "board.h"
 
+/* BOARD_TUNE_BOARD(c): the board's part of BOARD_TUNE_DEFAULTS alone, without a car (rusEFI's
+   setBoardDefaultConfiguration; ce_etype_apply runs it before an engine type's preset) */
+#ifndef BOARD_TUNE_BOARD
+#define BOARD_TUNE_BOARD(c) BOARD_TUNE_DEFAULTS(c)
+#endif
 #ifndef BOARD_SAFE_LOW
 #define BOARD_SAFE_LOW { PIN_NONE }
+#endif
+#ifndef BOARD_SAFE_HIGH
+#define BOARD_SAFE_HIGH { PIN_NONE }
+#endif
+#ifndef BOARD_INIT_HIGH
+#define BOARD_INIT_HIGH { PIN_NONE }
+#endif
+#ifndef PIN_PWR_EN
+#define PIN_PWR_EN PIN_NONE
+#endif
+#ifndef BOARD_LEDS_INVERTED
+#define BOARD_LEDS_INVERTED 0
 #endif
 #ifndef PIN_DRV_EN
 #define PIN_DRV_EN PIN_NONE
