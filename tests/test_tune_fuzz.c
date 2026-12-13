@@ -34,6 +34,7 @@
 #include "ce_ignidle_out.h"
 #include "ce_fuelout.h"
 #include "ce_blend.h"
+#include "ce_etb.h"
 #ifdef CE_LUA
 #include "ce_lua.h"
 #include "ce_lua_eng.h"
@@ -718,6 +719,75 @@ static p_u32 fz_cyl_run(const ce_cfg *c, p_u32 seed)
     return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
 }
 
+/* the electronic throttle on the tune (etb): both controllers, their pedal, trim and traction tables, the bias curves and the
+   PIDs of a random tune, with sensors that come and go, a few seconds of 500 Hz updates, a configuration change, and the
+   channels they publish */
+static ce_etbs fz_etbs;
+static ce_limp fz_etb_limp;
+static ce_engine fz_etb_eng;
+static unsigned char fz_etbb[CE_OCH_SIZE];
+
+static p_u32 fz_etb_run(const ce_cfg *c, p_u32 seed)
+{
+    ce_etb_env env;
+    float acc_f = 0.0f;
+    p_u32 acc = 0u;
+    int i, j;
+
+    ce_limp_init(&fz_etb_limp);
+    ce_etbs_create(&fz_etbs, c, 0, &fz_etb_limp);
+    memset(&env, 0, sizeof(env));
+    env.engine_moved_recently = P_TRUE;
+    env.ign_on = P_TRUE;
+    env.sensors_should_work = P_TRUE;
+    env.batt_ok = P_TRUE;
+    env.batt_v = 13.5f;
+    env.pedal_primary_present = P_TRUE;
+    env.pedal.present = P_TRUE;
+    env.pedal.redundant = P_TRUE;
+    for (i = 0; i < CE_POS_COUNT; i++) {
+        env.pos[i].present = P_TRUE;
+        env.pos[i].redundant = P_TRUE;
+    }
+    env.board_allows_no_pps = (seed & 1u) ? P_TRUE : P_FALSE;
+    for (i = 0; i < 300; i++) {
+        seed = (p_u32)(seed * 1664525UL + 1013904223UL);
+        env.now_us = (p_u32)i * 2000u;
+        env.rpm = (float)((seed >> 8) & 8191u) * ((seed & 2u) ? 1.5f : 0.0f);
+        env.pedal.val = (seed & 0x10u) ? ce_sres_bad(CE_SC_UNKNOWN) : ce_sres_val((float)((seed >> 4) & 255u) - 20.0f);
+        env.driver_intent = env.pedal.val;
+        for (j = 0; j < CE_POS_COUNT; j++)
+            env.pos[j].val = ((seed >> (j + 12)) & 15u) == 0u ? ce_sres_bad(CE_SC_HIGH) :
+                             ce_sres_val((float)((seed >> (j + 2)) & 127u) - 10.0f);
+        env.vehicle_speed = (float)((seed >> 9) & 255u);
+        env.wheel_slip = (float)((seed >> 13) & 31u) * 0.07f;
+        env.antilag_condition = (seed & 0x400u) ? P_TRUE : P_FALSE;
+        env.lua_disable_etb = (seed & 0x4000u) ? P_TRUE : P_FALSE;
+        env.auto_tune = ((seed & 0x60000u) == 0u) ? P_TRUE : P_FALSE;
+        if (i == 0)
+            acc += (p_u32)ce_etbs_init(&fz_etbs, &env, P_TRUE);
+        if (i == 150)
+            ce_etbs_config_changed(&fz_etbs, &env);
+        if (i == 100)
+            ce_etbs_set_lua(&fz_etbs, &env, (float)((seed >> 5) & 63u) - 30.0f);
+        if (i == 120)
+            ce_etbs_set_idle(&fz_etbs, (float)((seed >> 5) & 127u));
+        ce_etbs_update(&fz_etbs, &env);
+        acc_f += ce_dcm_get(&fz_etbs.m[0]) + ce_dcm_get(&fz_etbs.m[1]) + fz_etbs.e[0].m_adjustedTarget +
+                 fz_etbs.e[1].m_adjustedTarget + fz_etbs.e[0].etbFeedForward + fz_etbs.e[1].etbFeedForward;
+        acc += (p_u32)fz_etbs.e[0].state + (p_u32)fz_etbs.e[1].etbErrorCode;
+    }
+    acc_f += ce_etb_pedal_table(c, (float)(seed & 9999u), (float)((seed >> 4) & 127u));
+    acc_f += ce_etb_trim_table(c, (float)((seed >> 3) & 9999u), (float)((seed >> 4) & 127u));
+    memset(&fz_etb_eng, 0, sizeof(fz_etb_eng));
+    fz_etb_eng.etb = &fz_etbs;
+    memset(fz_etbb, 0, sizeof(fz_etbb));
+    ce_p2_etb_och(&fz_etb_eng, fz_etbb);
+    for (i = 0; i < CE_OCH_SIZE; i++)
+        acc += fz_etbb[i];
+    return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
+}
+
 /* one simulated engine speed per tune: stopped, cranking, idle, running, high */
 static const p_u32 fz_rev[] = { 0u, 400000u, 120000u, 40000u, 15000u, 6000u, 4000u };
 #define FZ_NREV ((int)(sizeof(fz_rev) / sizeof(fz_rev[0])))
@@ -818,7 +888,7 @@ void test_tune_fuzz(void)
             sum += tr;
         }
         {
-            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed);
+            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed);
 
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(dr);

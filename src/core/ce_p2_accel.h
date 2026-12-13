@@ -25,7 +25,7 @@ P_BEGIN_DECLS
 #define CE_P2_ACCEL_OCH_OFF  0
 #define CE_P2_ACCEL_OCH_SIZE 0
 #define CE_P2_ACCEL_OCH2_OFF  1424      /* the channel block extension past 1024 (0, 0: none) */
-#define CE_P2_ACCEL_OCH2_SIZE 64
+#define CE_P2_ACCEL_OCH2_SIZE 32   /* 1424 - 1455 (the channels use 30 bytes); 1456 - 1535 are the etb area's */
 
 #define CE_P2_ACCEL_SCALARS(X) \
  X(accelEnrichmentMode, U08, 23296, "", "1", "", "", 0, CE_P2_ACCEL_ACCELENRICHMENTMODE_OPTS) \

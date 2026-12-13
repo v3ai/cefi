@@ -220,6 +220,12 @@
    requiresPowerCycle = triggerGapOverrideTo
    requiresPowerCycle = can_on
    requiresPowerCycle = sd_log
+   requiresPowerCycle = etbFunctions1
+   requiresPowerCycle = etbFunctions2
+   requiresPowerCycle = etbFreq
+   requiresPowerCycle = etb_use_two_wires
+   requiresPowerCycle = stepperDcInvertedPins
+   requiresPowerCycle = useHbridgesToDriveIdleStepper
 
 ; rusEFI [KeyActions] has showPanel = spi / con (SPI buses and connection dialogs,
 ; which cefi does not have). cefi: the controller and bench dialogs.
@@ -747,7 +753,18 @@
       xBins = fuelTrimRpmBins, rpm
       yBins = fuelTrimLoadBins, load
       zBins = fuelTrims12_table
-      gridHeight = 1.0
+      gridHeight = 1.0   ; rusEFI's electronic throttle tables (etb): the pedal map and the second throttle's trim
+   table = pedalToTpsTbl, pedalToTpsMap, "ETB pedal map (target throttle position, %)", 1
+      xBins = pedalToTpsRpmBins, rpm
+      yBins = pedalToTpsPedalBins, tps
+      zBins = pedalToTpsTable
+      gridHeight = 2.0
+   table = throttle2TrimTbl, throttle2TrimMap, "Throttle 2 trim (%)", 1
+      xBins = throttle2TrimRpmBins, rpm
+      yBins = throttle2TrimTpsBins, tps
+      zBins = throttle2TrimTable
+      gridHeight = 2.0
+
 [CurveEditor]
    curve = wueCurve, "Warm-up enrichment"
       columnLabel = "Coolant", "Fuel"
@@ -1099,7 +1116,21 @@
       xAxis = 0, 100, 9
       yAxis = 0, 5, 5
       xBins = crankingTpsBins, tps
-      yBins = crankingTpsCoef
+      yBins = crankingTpsCoef   ; rusEFI's ETB feed forward curves (etb): the duty cycle that holds the throttle at a position
+   curve = etbBiasCurve, "ETB duty cycle bias (feed forward)"
+      columnLabel = "Target position", "Duty cycle bias"
+      xAxis = 0, 100, 6
+      yAxis = -100, 100, 6
+      xBins = etbBiasBins, tps
+      yBins = etbBiasValues
+      gauge = tpsGauge
+   curve = dcWastegateBiasCurve, "DC wastegate duty cycle bias"
+      columnLabel = "Target position", "Duty cycle bias"
+      xAxis = 0, 100, 6
+      yAxis = -100, 100, 6
+      xBins = dcWastegateBiasBins
+      yBins = dcWastegateBiasValues
+
 [Menu]
    menuDialog = main
    menu = "&Settings"
@@ -1171,6 +1202,13 @@
       subMenu = vvtTbl,         "VVT target"
       subMenu = gp1Tbl,         "Generic PWM 1"
       subMenu = gp2Tbl,         "Generic PWM 2"
+   menu = "&Throttle"
+      subMenu = etbDialog,         "Electronic throttle body"
+      subMenu = pedalToTpsTbl,     "ETB pedal map"
+      subMenu = throttle2TrimTbl,  "Throttle 2 trim"
+      subMenu = etbBiasCurve,      "ETB duty cycle bias"
+      subMenu = ewgDialog,         "Electronic wastegate actuator"
+      subMenu = dcWastegateBiasCurve, "DC wastegate duty cycle bias"
    menu = "&Protection"
       subMenu = cltRevCurve,  "Rev limit vs coolant"
       subMenu = limpRevLimit, "Rev limit, boost cut and injector duty limits"
@@ -1803,6 +1841,58 @@
       commandButton = "Flash the wideband controller", cmd_wbo
       commandButton = "Start a new SD log file",      cmd_newlog
       commandButton = "Restart the Lua script",       cmd_luareset
+   ; rusEFI's electronic throttle dialogs (etb): the library reads these settings from the tune; the throttle runs from the
+   ; platform's 500 Hz task once that wires it
+   dialog = etbPidDialog, "PID settings"
+      field = "pFactor", etb_pFactor
+      field = "iFactor", etb_iFactor
+      field = "dFactor", etb_dFactor
+      field = "pid min", etb_minValue
+      field = "pid max", etb_maxValue
+      field = "iTermMin", etb_iTermMin
+      field = "iTermMax", etb_iTermMax
+   dialog = etbDialogIdle, "ETB Idle"
+      field = "ETB idle maximum angle", etbIdleThrottleRange
+   dialog = etbDialogBase, "Base ETB settings"
+      field = "ETB function 1", etbFunctions1
+      field = "ETB function 2", etbFunctions2
+      field = "Two-wire H-bridge", etb_use_two_wires
+      field = "Bridge inverts the signals", stepperDcInvertedPins
+      field = "Disable ETB Motor", pauseEtbControl
+      field = "Disable ETB if engine is stopped", disableEtbWhenEngineStopped
+      field = "PWM Frequency", etbFreq
+      field = "Minimum ETB position", etbMinimumPosition
+      field = "Maximum ETB position", etbMaximumPosition
+   dialog = etbLimits, "Electronic Throttle Limiting"
+      field = "Smoothly close the throttle to limit RPM."
+      field = "Soft limiter start", etbRevLimitStart
+      field = "Soft limiter range", etbRevLimitRange
+   dialog = etbDialogJam, "ETB Jam detection settings"
+      field = "Jam detection error max", etbJamDetectThreshold, { etbJamDetectThreshold == 0 || etbJamTimeout != 0 }
+      field = "Jam detection timeout period", etbJamTimeout, { etbJamDetectThreshold != 0 }
+   dialog = etbAntilag, "Antilag"
+      field = "Throttle added by the antilag", ALSEtbAdd
+   dialog = etbDialogLeft
+      panel = etbDialogBase
+      panel = etbDialogIdle
+      panel = etbDialogJam
+      panel = etbLimits
+   dialog = etbDialogRight
+      panel = etbPidDialog, Center
+      panel = etbAntilag, Center
+   dialog = etbDialog, "Electronic Throttle Body", border
+      panel = etbDialogLeft, West
+      panel = etbDialogRight, East
+   dialog = ewgPidDialog, "PID settings"
+      field = "This PID is controlling how EWG Actuator DC motor reaches desired position"
+      field = "P gain", etbWastegatePid_pFactor
+      field = "I gain", etbWastegatePid_iFactor
+      field = "D gain", etbWastegatePid_dFactor
+      field = "PID min", etbWastegatePid_minValue
+      field = "PID max", etbWastegatePid_maxValue
+   dialog = ewgDialog, "Electronic Wastegate actuator"
+      panel = ewgPidDialog, Center
+
 
 [GaugeConfigurations]
    ; Names, units, ranges and limits are rusEFI's gauge declarations
@@ -1922,6 +2012,17 @@
    warningCounterGauge = warningCounter, "Warning: counter", "", 0, 100, 0, 0, 100, 100, 0, 0
    lastErrorCodeGauge = lastErrorCode, "Warning: last", "", 0, 18000, 0, 0, 18000, 18000, 0, 0
    sdErrorGauge = sd_error, "SD card error", "", 0, 255, 0, 0, 255, 255, 0, 0
+   gaugeCategory = "Throttle Body (incl. ETB)"
+   ; rusEFI gauge_declarations.ini (the output channels of throttle 1)
+   etbTargetGauge = etb1m_adjustedTarget, "ETB Target", "%", 0, 100, 0, 0, 100, 100, 1, 1
+   etbErrorGauge = etbStatus_error, "ETB Error", "%", -20, 20, -10, -5, 5, 10, 2, 0
+   etbDutyCycleGauge = etb1DutyCycle, "ETB Duty", "%", -100, 100, -75, -50, 50, 75, 0, 0
+   gaugeCategory = "Etb PID"
+   etbStatus_iTermGauge = etbStatus_iTerm, "ETB 1 PID iTerm", "", -100.0, 100.0, -100.0, 100.0, -100.0, 100.0, 3, 3
+   etbStatus_dTermGauge = etbStatus_dTerm, "ETB 1 PID dTerm", "", -100.0, 100.0, -100.0, 100.0, -100.0, 100.0, 3, 3
+   etbStatus_outputGauge = etbStatus_output, "ETB 1 PID output", "", -100.0, 100.0, -100.0, 100.0, -100.0, 100.0, 3, 3
+   etbStatus_errorGauge = etbStatus_error, "ETB 1 PID error", "", -100.0, 100.0, -100.0, 100.0, -100.0, 100.0, 3, 3
+   etbStatus_resetCounterGauge = etbStatus_resetCounter, "ETB 1 PID resetCounter", "", 0, 100.0, 0, 100.0, 0, 100.0, 0, 0
 
 [FrontPage]
    gauge1 = rpmGauge

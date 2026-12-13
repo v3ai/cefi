@@ -39,7 +39,7 @@ P_BEGIN_DECLS
 /* 768: the largest table (512 bytes, page 1 or 4) with every restart field held at once (about 170 bytes) and
    some to spare; step 4d took the other 256 of the CCM for the F405 tune cap (docs/TUNE_LAYOUT.md, "RAM") */
 #define CE_HOLD_BYTES  768
-#define CE_HOLD_RANGES 64
+#define CE_HOLD_RANGES 72
 enum { CE_HOLD_RANGE = 1, CE_HOLD_RESTART = 2 };   /* why bytes are held */
 
 typedef struct ce_tune_hold {

@@ -189,7 +189,7 @@ static void test_fields(void)
     CE_P4_RESTART_BITS(CHK_RS)
 #undef CHK_RS
     EQ(nrs, n_restart_names);
-    EQ(n_restart_names, 48 + 32 + 2 + 3 + 2 + 13 + 2 + 6 + 1);                  /* today's layout_changed + cams + outputs, and the firing order; + the 32 sensor inputs, + the two inputs that switch the second tables, + the Lua pins and pin modes (3), + the SD log button pin and its mode (tslog), + the emulator, comparator, VR pins, logic analyzer pins and MAP cam settings (trigio: 13), + twoStroke and allow_no_sync (twostroke), + kick-start, the noiseless decoder, the gap override (3 bits, the length, the 2 ratio arrays: enginetests), + isSdCardEnabled (sdcard) */
+    EQ(n_restart_names, 48 + 32 + 2 + 3 + 2 + 13 + 2 + 6 + 1 + 6);                  /* today's layout_changed + cams + outputs, and the firing order; + the 32 sensor inputs, + the two inputs that switch the second tables, + the Lua pins and pin modes (3), + the SD log button pin and its mode (tslog), + the emulator, comparator, VR pins, logic analyzer pins and MAP cam settings (trigio: 13), + twoStroke and allow_no_sync (twostroke), + kick-start, the noiseless decoder, the gap override (3 bits, the length, the 2 ratio arrays: enginetests), + isSdCardEnabled (sdcard), + the ETB hardware (etb: etbFunctions1/2, etbFreq and the three bridge bits) */
     CHECK(ce_field_restart(ce_tune_find("rev_limit")) == 0);
     EQ(ce_tune_find("no_such_field"), -1);
 }
@@ -421,24 +421,24 @@ static void test_hold_full(void)
     ce_cfg_defaults(&c);
     ce_tune_init(&t, &c);
     CHECK(above_hi(f, &raw));
-    /* every other element out of range: one range each, 64 of them fit */
-    for (i = 0; i < 160; i += 2) {
+    /* every other element out of range: one range each, CE_HOLD_RANGES of them fit */
+    for (i = 0; i < 2 * CE_HOLD_RANGES + 32; i += 2) {
         put_raw(&t, "ve", i, raw, 100, &res);
         if (res == CE_TS_BUSY && !busy)
             busy = i;
     }
-    EQ(busy, 128);
+    EQ(busy, 2 * CE_HOLD_RANGES);
     EQ(t.hold.nr, CE_HOLD_RANGES);
     EQ(t.holds_full, 16);
     /* a good value for a held element frees its slot (a whole range goes) */
     put_raw(&t, "ve", 2, 500, 101, &res);
     EQ(res, CE_TS_OK);
     EQ(t.hold.nr, CE_HOLD_RANGES - 1);
-    put_raw(&t, "ve", 128, raw, 102, &res);
+    put_raw(&t, "ve", 2 * CE_HOLD_RANGES, raw, 102, &res);
     EQ(res, CE_TS_OK);
     EQ(t.hold.nr, CE_HOLD_RANGES);
     ce_field_raw_bytes(f, raw, e);
-    ce_tune_read(&t, 0, (size_t)f->offset + 128u * 2u, out, 2);
+    ce_tune_read(&t, 0, (size_t)f->offset + 2u * (size_t)CE_HOLD_RANGES * 2u, out, 2);
     CHECK(out[0] == e[0] && out[1] == e[1]);                  /* reads back what was written */
 
     /* a whole table out of range in one write: adjacent elements share one range */
