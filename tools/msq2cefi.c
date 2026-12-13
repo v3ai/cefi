@@ -2406,6 +2406,12 @@ static void map_page2(void)
             mapped(f->name, f->name, f->page == CE_PG_SECOND ? "page 4" : "page 2");
         }
     }
+    /* a cefi .msq written before rev 19 names the wideband id wbo_idx (retired): it is canWbo1_reId now, unless the
+       file has that constant (the same rule as the firmware's load migration) */
+    if (!has("canWbo1_reId") && get_num("wbo_idx", &x1) && x1 != 0.0) {
+        store("canWbo1_reId", 0, x1);
+        mapped("wbo_idx", "canWbo1_reId", "page 2");
+    }
     /* rusEFI's per-gear constants gearRatio1..10 are one array here (ratios, 0.01 steps) */
     for (j = 1; j <= 10; j++) {
         sprintf(s, "gearRatio%d", j);

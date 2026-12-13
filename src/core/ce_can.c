@@ -46,7 +46,7 @@ int ce_can_rx(ce_can *s, ce_engine *e, const ce_can_frame *f)
     p_u32 base = CE_CAN_WBO_DATA + 2u * (p_u32)c->canWbo1_reId;   /* canWbo[0].reId: 0x190 + 2 * id (AemXSeriesLambda::getReCanId) */
 
     s->rx++;
-    if (!f->ext && f->id == base && f->len >= 6 && f->d[0] == 0xA0u) {
+    if (!f->ext && f->id == base && f->len == 8 && f->d[0] == 0xA0u) {
         e->wbo_valid = (f->d[1] & 1u) != 0u;
         e->wbo_lam = (p_s32)ce_udiv_round((p_u64)ce_rd16le(f->d + 2), (p_u64)10u);   /* x10000 -> x1000 */
         e->wbo_temp = ce_rd16le_s(f->d + 4);
@@ -54,7 +54,7 @@ int ce_can_rx(ce_can *s, ce_engine *e, const ce_can_frame *f)
         e->wbo_seen = 1;
         return 1;
     }
-    if (!f->ext && f->id == base + 1u && f->len >= 6) {
+    if (!f->ext && f->id == base + 1u && f->len == 8) {
         e->wbo_status = f->d[5];
         return 1;
     }

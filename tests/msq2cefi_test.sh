@@ -468,6 +468,19 @@ cat > $T/p2.msq <<'EOF'
 EOF
 run $T/p2.msq $T/p2.out $T/p2.rep
 eq "page 2 status" "$rc" 0
+
+# a cefi .msq of before rev 19 has the retired wbo_idx: it becomes canWbo1_reId, unless the file names that
+cat > $T/wbo.msq <<'EOF'
+<msq><page><constant name="wbo_idx">3</constant></page></msq>
+EOF
+run $T/wbo.msq $T/wbo.out $T/wbo.rep
+eq "wbo_idx status" "$rc" 0
+eq wbo_idx_migrated "$(val $T/wbo.out canWbo1_reId)" "ID4 0x196/197"
+cat > $T/wbo2.msq <<'EOF'
+<msq><page><constant name="wbo_idx">3</constant><constant name="canWbo1_reId">"ID6 0x19A/19B"</constant></page></msq>
+EOF
+run $T/wbo2.msq $T/wbo2.out $T/wbo2.rep
+eq wbo_idx_new_wins "$(val $T/wbo2.out canWbo1_reId)" "ID6 0x19A/19B"
 eq p2_param "$(val $T/p2.out ignBlends1_blendParameter)" TPS
 eq p2_bins "$(arr $T/p2.out ignBlends1_blendBins)" "-10.0 0.0 30.0 500.0 600.0 700.0 3000.0 3200.0"
 eq p2_tab_last "$(elem $T/p2.out ignBlends1_table 63)" 100.0

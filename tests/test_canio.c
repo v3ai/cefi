@@ -281,6 +281,11 @@ static void test_re_wideband(void)
     EQ(ce_canio_rx(&io, &eng, 0, &f, 12), 1);
     EQ(eng.wbo_seen, 1);
     EQ(eng.wbo_lam, 1050);
+    f.len = 6;                                         /* rusEFI takes only a DLC 8 frame */
+    eng.wbo_seen = 0;
+    EQ(ce_canio_rx(&io, &eng, 0, &f, 12), 0);
+    EQ(eng.wbo_seen, 0);
+    f.len = 8;
     cfg.canWbo1_reId = 8;                              /* ID9: 0x190 + 2 * 8 */
     eng.wbo_seen = 0;
     EQ(ce_canio_rx(&io, &eng, 0, &f, 13), 0);

@@ -52,7 +52,7 @@ static ce_con con;                  /* the text console behind TunerStudio's G a
 static ce_logopt logopt;            /* SD logging options (rate, mode, conditional logging) */
 static ce_logtrig logtrig;
 static ce_wbf wbf;
-static int sd_card, log_tried, wbf_on, can_up, canio_ready;
+static int sd_card, log_tried, wbf_on, can_up, can_tried, canio_ready;
 static p_u32 live_seen, ok_seen;   /* tune.live_ver / ok_ver as last acted on */
 static unsigned char wbf_status;    /* shown as benchStatus: 2 flashing, 3 done, 4 failed */
 static unsigned sys_cmd;            /* reboot / DFU, done once the reply has gone */
@@ -610,6 +610,7 @@ static int can_send(void *ctx, int bus, const ce_can_frame *f)
 /* the controller's bit rate and listen-only mode from the tune (canBaudRate, can1ListenMode); false: no bus */
 static int can_start(void)
 {
+    can_tried = 1;
     can_up = hw_can_init(ce_cb_btr_f4((int)canio.cb.baud[0]), ce_canio_listen_only(&eng, 0));
     return can_up;
 }
@@ -620,8 +621,9 @@ static void can_configure(void)
 {
     if (!canio_ready || !eng.tune_ok)         /* (the first restart_engine runs before ce_canio_init) */
         return;
-    if (ce_canio_configure(&canio, &eng, &sens_rt.S.reg) && can_up)
-        (void)can_start();                    /* the bit rate or listen mode changed: the controller restarts */
+    if (ce_canio_configure(&canio, &eng, &sens_rt.S.reg) && can_tried)
+        (void)can_start();                    /* the bit rate or listen mode changed: the controller restarts, and one
+                                                 that failed to start (no transceiver, a stuck bus) is tried again */
 }
 
 static void can_service(void)

@@ -188,11 +188,39 @@ static void wbo_migration(void)
     r2[CE_TUNE2_REV_OFF + 1] = 0;
     (void)load2(&c, sizeof(r2));
     EQ(c.canWbo1_reId, 3);
+    EQ(c.wbo_idx, 3);                                  /* kept in RAM until a rev-19 settings page is stored */
+    /* a boot that migrated, then a burn of page 1 alone (TunerStudio burns the dirty pages only): the stored
+       page 1 is of this revision, the settings page is still the old one */
+    ce_cfg_encode(&c, r1);
+    EQ(r1[1700], 3);                                   /* the byte survives the page-1 burn */
+    (void)load2(&c, sizeof(r2));
+    EQ(c.canWbo1_reId, 3);                             /* the next boot migrates again: the id is not lost */
+    /* a power cut while the settings page is written leaves the old record: same result */
+    (void)load2(&c, sizeof(r2));
+    EQ(c.canWbo1_reId, 3);
+    /* the settings page burned at last: its id is the one, and the byte is a gap again */
+    ce_cfg2_encode(&c, r2);
+    (void)load2(&c, sizeof(r2));
+    EQ(c.canWbo1_reId, 3);
     EQ(c.wbo_idx, 0);
+    ce_cfg_encode(&c, r1);
+    EQ(r1[1700], 0);
+    /* the id changed in settings-2 and burned there alone: the settings page wins over a stale byte */
+    r1[1700] = 3;
+    c.canWbo1_reId = 5;
+    ce_cfg2_encode(&c, r2);
+    (void)load2(&c, sizeof(r2));
+    EQ(c.canWbo1_reId, 5);
     r2[CE_TUNE2_REV_OFF] = CE_TUNE_REV;                /* settings page already migrated: its id wins */
+    r1[1700] = 3;
+    r1[CE_TUNE1_REV_OFF] = 18;
+    r2[CE_TUNE2_REV_OFF] = CE_TUNE_REV;
+    ce_cfg_defaults(&def);
+    ce_cfg2_encode(&def, r2);
     (void)load2(&c, sizeof(r2));
     EQ(c.canWbo1_reId, 0);
-    r1[CE_TUNE1_REV_OFF] = CE_TUNE_REV;                /* a page 1 of this revision: the byte is a gap */
+    r1[CE_TUNE1_REV_OFF] = CE_TUNE_REV;                /* a page 1 of this revision with a zero byte: a gap */
+    r1[1700] = 0;
     r2[CE_TUNE2_REV_OFF] = 18;
     (void)load2(&c, sizeof(r2));
     EQ(c.canWbo1_reId, 0);

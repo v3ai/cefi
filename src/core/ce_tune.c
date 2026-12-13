@@ -730,12 +730,16 @@ int ce_tune_load(ce_cfg *c, const ce_rec rec[CE_STORE_NPAGES], void (*board)(ce_
     }
     if (!p2)
         flags |= CE_LOAD_P2_DEFAULTS;
-    /* retired page-1 byte wbo_idx (rev 19): the rusEFI wideband id is canWbo1_reId now. An older page 1 keeps its
-       id there, unless the settings page is already of this revision (its value wins) */
-    if (!(flags & CE_LOAD_DEFAULTS) && c->wbo_idx != 0u && rec_rev(r1, rec[CE_PG_SET1].n, CE_TUNE1_REV_OFF) < 19 &&
-        !(p2 && rec_rev(r2, n2, CE_TUNE2_REV_OFF) >= 19))
+    /* retired page-1 byte wbo_idx (rev 19): the rusEFI wideband id is canWbo1_reId now. It is gated on the stored
+       settings page alone: a page 2 of rev < 19 (or none) takes the id from the byte, and the byte stays in RAM,
+       so a burn of page 1 alone keeps it and the next boot migrates again until a rev-19 page 2 is stored.
+       A rev-19 page 2 holds the id itself and the byte is a gap. */
+    if (p2 && rec_rev(r2, n2, CE_TUNE2_REV_OFF) >= 19)
+        c->wbo_idx = 0;
+    else if (!(flags & CE_LOAD_DEFAULTS) && c->wbo_idx != 0u)
         c->canWbo1_reId = c->wbo_idx;
-    c->wbo_idx = 0;
+    else
+        c->wbo_idx = 0;
     /* page 4 last: its defaults copy the page 1 that is in c now (rusEFI's loadExtraPages runs after
        loadConfiguration, so a valid second-table record survives a refused page 1 and a refused
        settings page) */
