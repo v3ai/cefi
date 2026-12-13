@@ -9,6 +9,10 @@
  * see test_cdash_aim_vacuum(). */
 #include <string.h>
 #include "t.h"
+#include "ce_cfg.h"
+
+/* the tune the dashes read in place */
+static ce_cfg tc;
 #include "ce_cdash.h"
 #include "ce_engine.h"
 #include "fixtures/cdash_scen.h"
@@ -79,21 +83,20 @@ static int is(const ce_cdash_out *o, int n, p_u32 id, int len, const unsigned ch
 static void cross_check(void)
 {
     ce_cdash s;
-    ce_cdash_cfg c;
     ce_cdash_in in;
     ce_cdash_out out[CE_CDASH_MAXOUT];
     int sc, p, k, n, idx = 0, bad = 0;
 
-    ce_cdash_cfg_defaults(&c);
-    c.baud = CE_CAN_B1MBPS;
+    ce_cfg_defaults(&tc);
+    tc.canBaudRate = CE_CB_B1M;
     ce_cdash_init(&s);
     for (sc = 0; sc < CDASH_NSCEN; sc++) {
         load(&in, cdash_scen[sc]);
         for (p = 1; p <= CDASH_NPROTO; p++) {
-            c.nbc_type = (unsigned char)p;
+            tc.canNbcType = (p_u8)((unsigned char)p);
             for (k = 0; k < CDASH_NCTR; k++) {
                 in.now_ms = (p_u32)(1000UL + (unsigned long)sc * 100000UL + cdash_ctr[k] * 5UL);
-                n = ce_cdash_update(&s, &c, &in, cdash_ctr[k], out, CE_CDASH_MAXOUT);
+                n = ce_cdash_update(&s, &tc, &in, ce_cb_cycle_flags(cdash_ctr[k]), out, CE_CDASH_MAXOUT);
                 if (n != cdash_golden[idx].n || hash(out, n) != cdash_golden[idx].hash) {
                     if (bad < 10)
                         printf("cdash: scenario %d protocol %d tick %lu differs from rusEFI\n",
@@ -110,19 +113,17 @@ static void cross_check(void)
 
 static int upd(ce_cdash *s, int type, const ce_cdash_in *in, p_u32 ctr, ce_cdash_out *out)
 {
-    ce_cdash_cfg c;
 
-    ce_cdash_cfg_defaults(&c);
-    c.nbc_type = (unsigned char)type;
-    c.baud = CE_CAN_B1MBPS;
-    return ce_cdash_update(s, &c, in, ctr, out, CE_CDASH_MAXOUT);
+    ce_cfg_defaults(&tc);
+    tc.canNbcType = (p_u8)((unsigned char)type);
+    tc.canBaudRate = CE_CB_B1M;
+    return ce_cdash_update(s, &tc, in, ce_cb_cycle_flags(ctr), out, CE_CDASH_MAXOUT);
 }
 
 void test_cdash(void)
 {
     ce_cdash s;
     ce_cdash_in in;
-    ce_cdash_cfg c;
     ce_cdash_out o[CE_CDASH_MAXOUT];
     int n, i;
     const ce_cdash_out *f;
@@ -159,29 +160,29 @@ void test_cdash(void)
     cross_check();
 
     /* the tick flags: CanCycle::computeFlags */
-    EQ(ce_cdash_flags(0), 0x1FFu);
-    EQ(ce_cdash_flags(1), 0x01u);
-    EQ(ce_cdash_flags(2), 0x03u);
-    EQ(ce_cdash_flags(4), 0x07u);
-    EQ(ce_cdash_flags(10), 0x0Bu);
-    EQ(ce_cdash_flags(20), 0x1Fu);
-    EQ(ce_cdash_flags(40), 0x3Fu);
-    EQ(ce_cdash_flags(50), 0x4Bu);
-    EQ(ce_cdash_flags(100), 0xDFu);
+    EQ(ce_cb_cycle_flags(0), 0x1FFu);
+    EQ(ce_cb_cycle_flags(1), 0x01u);
+    EQ(ce_cb_cycle_flags(2), 0x03u);
+    EQ(ce_cb_cycle_flags(4), 0x07u);
+    EQ(ce_cb_cycle_flags(10), 0x0Bu);
+    EQ(ce_cb_cycle_flags(20), 0x1Fu);
+    EQ(ce_cb_cycle_flags(40), 0x3Fu);
+    EQ(ce_cb_cycle_flags(50), 0x4Bu);
+    EQ(ce_cb_cycle_flags(100), 0xDFu);
 
     load(&in, cdash_scen[0]);
     ce_cdash_init(&s);
-    ce_cdash_cfg_defaults(&c);
-    EQ(c.nbc_type, CE_NBC_NONE);
-    EQ(c.baud, CE_CAN_B500KBPS);
-    EQ(ce_cdash_update(&s, &c, &in, 0, o, CE_CDASH_MAXOUT), 0);   /* none: nothing sent */
-    c.nbc_type = CE_NBC_COUNT;
-    EQ(ce_cdash_update(&s, &c, &in, 0, o, CE_CDASH_MAXOUT), -1);  /* unsupported */
-    c.nbc_type = CE_NBC_HALTECH;                                   /* needs 1 Mbit/s */
-    EQ(ce_cdash_update(&s, &c, &in, 0, o, CE_CDASH_MAXOUT), -1);
-    c.baud = CE_CAN_B1MBPS;
-    EQ(ce_cdash_update(&s, &c, &in, 0, o, CE_CDASH_MAXOUT), 38);
-    EQ(ce_cdash_update(&s, &c, &in, 0, o, 5), 5);                  /* limited to max */
+    ce_cfg_defaults(&tc);
+    EQ(tc.canNbcType, CE_NBC_NONE);
+    EQ(tc.canBaudRate, CE_CB_B500K);
+    EQ(ce_cdash_update(&s, &tc, &in, ce_cb_cycle_flags(0), o, CE_CDASH_MAXOUT), 0);   /* none: nothing sent */
+    tc.canNbcType = (p_u8)(CE_NBC_COUNT);
+    EQ(ce_cdash_update(&s, &tc, &in, ce_cb_cycle_flags(0), o, CE_CDASH_MAXOUT), -1);  /* unsupported */
+    tc.canNbcType = (p_u8)(CE_NBC_HALTECH);                                   /* needs 1 Mbit/s */
+    EQ(ce_cdash_update(&s, &tc, &in, ce_cb_cycle_flags(0), o, CE_CDASH_MAXOUT), -1);
+    tc.canBaudRate = CE_CB_B1M;
+    EQ(ce_cdash_update(&s, &tc, &in, ce_cb_cycle_flags(0), o, CE_CDASH_MAXOUT), 38);
+    EQ(ce_cdash_update(&s, &tc, &in, ce_cb_cycle_flags(0), o, 5), 5);                  /* limited to max */
 
     /* frames of the first value set, spelled out */
     n = upd(&s, CE_NBC_BMW_E46, &in, 0, o);
@@ -217,7 +218,7 @@ void test_cdash(void)
     ce_cdash_init(&s);
     n = upd(&s, CE_NBC_NISSAN_VQ, &in, 0, o);
     CHECK(n == 3 && is(o, n, 0x23D, 8, nis_a));
-    EQ(find(o, n, 0x551)->cat, CE_CANCAT_OBD);
+    EQ(find(o, n, 0x551)->cat, CE_CB_CAT_OBD);
     EQ(find(o, n, 0x551)->f.d[0], 135);
     n = upd(&s, CE_NBC_NISSAN_VQ, &in, 10, o);
     CHECK(is(o, n, 0x23D, 8, nis_b));
@@ -237,7 +238,7 @@ void test_cdash(void)
     CHECK(is(o, n, 0x1D0, 8, e90_tmp));
     CHECK(is(o, n, 0x1A6, 8, e90_spd));
     CHECK(is(o, n, 0x39E, 8, e90_time));
-    EQ(find(o, n, 0x175)->cat, CE_CANCAT_OBD);
+    EQ(find(o, n, 0x175)->cat, CE_CB_CAT_OBD);
     n = upd(&s, CE_NBC_BMW_E90, &in, 10, o);         /* 50 ms tick: no clock, no 100 ms frames */
     EQ(n, 4);
     CHECK(is(o, n, 0x175, 3, e90_rpm2));
@@ -270,7 +271,7 @@ void test_cdash(void)
     CHECK(is(o, n, 0x158, 8, hon_spd));
     CHECK(is(o, n, 0x17C, 8, hon_cel));
     CHECK(is(o, n, 0x324, 8, hon_tmp));
-    EQ(o[0].cat, CE_CANCAT_HONDA_NBC);
+    EQ(o[0].cat, CE_CB_CAT_HONDA);
     {
         unsigned char d[4];
 
@@ -286,19 +287,17 @@ void test_cdash(void)
     CHECK(is(o, n, 0x5F4, 8, aim4));
     CHECK(is(o, n, 0x5F7, 8, aim7));
     EQ(upd(&s, CE_NBC_AIM, &in, 1, o), 0);
-    c.nbc_type = CE_NBC_AIM;
-    c.aim_bus = 1;
-    n = ce_cdash_update(&s, &c, &in, 2, o, CE_CDASH_MAXOUT);
+    tc.canNbcType = (p_u8)(CE_NBC_AIM);
+    tc.canBroadcastUseChannel = 1;
+    n = ce_cdash_update(&s, &tc, &in, ce_cb_cycle_flags(2), o, CE_CDASH_MAXOUT);
     EQ(o[0].bus, 1);
     n = upd(&s, CE_NBC_MS_SIMPLE, &in, 2, o);
     EQ(n, 5);
     CHECK(is(o, n, 0x5E8, 8, ms0));
     CHECK(is(o, n, 0x5EA, 8, ms2));
-    c.nbc_type = CE_NBC_MS_SIMPLE;
-    c.ms_base_id = 0x600;
-    n = ce_cdash_update(&s, &c, &in, 2, o, CE_CDASH_MAXOUT);
-    EQ(o[0].f.id, 0x600u);
-    EQ(o[4].f.id, 0x604u);
+    /* the base id is rusEFI's constant 1512 (can_dash_ms.cpp), no tune field */
+    EQ(o[0].f.id, 1512u);
+    EQ(o[4].f.id, 1516u);
 
     /* Haltech: 50 Hz, 20 Hz, 10 Hz and 5 Hz groups; the switch bits */
     n = upd(&s, CE_NBC_HALTECH, &in, 4, o);
@@ -321,7 +320,6 @@ void test_cdash(void)
 static void test_cdash_aim_vacuum(void)
 {
     ce_cdash_in in;
-    ce_cdash_cfg c;
     ce_cdash s;
     ce_cdash_out o[CE_CDASH_MAXOUT];
     int n;
@@ -330,10 +328,10 @@ static void test_cdash_aim_vacuum(void)
     in.map = 40.0f;
     in.baro = 101.3f;
     in.baro_valid = 1;
-    ce_cdash_cfg_defaults(&c);
-    c.nbc_type = CE_NBC_AIM;
+    ce_cfg_defaults(&tc);
+    tc.canNbcType = (p_u8)(CE_NBC_AIM);
     ce_cdash_init(&s);
-    n = ce_cdash_update(&s, &c, &in, 0, o, CE_CDASH_MAXOUT);
+    n = ce_cdash_update(&s, &tc, &in, ce_cb_cycle_flags(0), o, CE_CDASH_MAXOUT);
     CHECK(n > 0);
     EQ(find(o, n, 0x5F4u) != 0, 1);
     EQ(find(o, n, 0x5F4u)->f.d[0], 0);

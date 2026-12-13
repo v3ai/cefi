@@ -15,18 +15,26 @@
  *    by zero.
  */
 #include "ce_cdev.h"
+#include "ce_cfg.h"
 #include "ce_fmath.h"
 #include "p_util.h"
 
 /* ---------------------------------------------------------- AEM X-series lambda */
 
-void ce_aem_cfg_defaults(ce_aem_cfg *c, int idx)
+/* wbo_s canWbo[idx]: type, reId, aemId (can area: the tune's canWbo1_* and canWbo2_*) */
+int ce_aem_type(const ce_cfg *c, int idx)
 {
-    c->type = CE_WBO_RUSEFI;
-    c->re_id = (unsigned char)idx;          /* default_fuel.cpp:331-333: reId = aemId = i */
-    c->aem_id = (unsigned char)idx;
-    /* default_base_engine.cpp:240 forces afrExpAverageAlpha to 1 when it is <= 0 or > 1 */
-    c->alpha = 1.0f;
+    return idx == 0 ? (int)c->canWbo1_type : (int)c->canWbo2_type;
+}
+
+int ce_aem_re_id(const ce_cfg *c, int idx)
+{
+    return idx == 0 ? (int)c->canWbo1_reId : (int)c->canWbo2_reId;
+}
+
+int ce_aem_aem_id(const ce_cfg *c, int idx)
+{
+    return idx == 0 ? (int)c->canWbo1_aemId : (int)c->canWbo2_aemId;
 }
 
 void ce_aem_init(ce_aem *s)
@@ -44,18 +52,19 @@ void ce_aem_init(ce_aem *s)
     s->state = CE_AEM_STATE_CANSILENT;   /* silent: nobody has spoken to us so far */
 }
 
-int ce_aem_accept(const ce_aem_cfg *c, const ce_can_frame *f)
+int ce_aem_accept(const ce_cfg *c, int idx, const ce_can_frame *f)
 {
     p_u32 rb;
+    int type = ce_aem_type(c, idx);
 
-    if (f->len != 8 || c->type == CE_WBO_DISABLED)
+    if (f->len != 8 || type == CE_WBO_DISABLED)
         return 0;
-    if (!f->ext && c->type == CE_WBO_RUSEFI) {       /* rusEFI wideband: standard ids */
-        rb = CE_RE_WBO_BASE + 2u * c->re_id;
+    if (!f->ext && type == CE_WBO_RUSEFI) {          /* rusEFI wideband: standard ids */
+        rb = CE_RE_WBO_BASE + 2u * (p_u32)ce_aem_re_id(c, idx);
         return f->id == rb || f->id == rb + 1u;
     }
-    if (f->ext && c->type == CE_WBO_AEM)             /* AEM: extended id 0x180 + id */
-        return f->id == CE_AEM_BASE + c->aem_id;
+    if (f->ext && type == CE_WBO_AEM)                /* AEM: extended id 0x180 + id */
+        return f->id == CE_AEM_BASE + (p_u32)ce_aem_aem_id(c, idx);
     return 0;
 }
 
@@ -77,12 +86,13 @@ void ce_aem_refresh(ce_aem *s, p_u32 now_ms)
     }
 }
 
-int ce_aem_rx(ce_aem *s, const ce_aem_cfg *c, const ce_can_frame *f, p_u32 now_ms)
+int ce_aem_rx(ce_aem *s, const ce_cfg *c, int idx, const ce_can_frame *f, p_u32 now_ms)
 {
     p_u32 raw;
     int ok;
+    float alpha = c->afrExpAverageAlpha;
 
-    if (c->type != CE_WBO_AEM || !ce_aem_accept(c, f))
+    if (ce_aem_type(c, idx) != CE_WBO_AEM || !ce_aem_accept(c, idx, f))
         return 0;
     s->started = 1;
     /* reports in 0.0001 lambda per LSB; bytes 2-3: oxygen in 0.001 %, byte 4: system volts */
@@ -97,7 +107,10 @@ int ce_aem_rx(ce_aem *s, const ce_aem_cfg *c, const ce_can_frame *f, p_u32 now_m
             s->smoothed = s->lambda;
             s->smoothed_init = 1;
         } else {
-            s->smoothed = c->alpha * s->lambda + (1.0f - c->alpha) * s->smoothed;
+            /* default_base_engine.cpp:240 forces afrExpAverageAlpha to 1 when it is <= 0 or > 1 */
+            if (!(alpha > 0.0f && alpha <= 1.0f))
+                alpha = 1.0f;
+            s->smoothed = alpha * s->lambda + (1.0f - alpha) * s->smoothed;
         }
         s->last_ms = now_ms;
     }
@@ -205,14 +218,6 @@ int ce_imu_rx(ce_imu *s, int imu_type, const ce_can_frame *f)
 
 /* ----------------------------------------------------------- MS I/O box (GPIO) */
 
-void ce_iobox_cfg_defaults(ce_iobox_cfg *c)
-{
-    c->id = 0;
-    c->vss = 0;
-    c->period_ms = 20;
-    c->bus = 0;
-}
-
 void ce_iobox_init(ce_iobox *s)
 {
     int i;
@@ -244,14 +249,16 @@ void ce_iobox_init(ce_iobox *s)
     s->need_cfg = 0;
 }
 
-int ce_iobox_config(ce_iobox *s, const ce_iobox_cfg *c, p_u32 now_ms)
+int ce_iobox_config(ce_iobox *s, const ce_cfg *c, p_u32 now_ms)
 {
-    if (c->id == 0 || c->id > 3)
+    unsigned id = c->msIoBox0_id;
+
+    if (id == 0 || id > 3)
         return -1;
     /* initCanGpioMsiobox(): base = 0x200 + 0x20 * (id - ID200) */
-    s->base = CE_IOBOX_BASE1 + 0x20u * (p_u32)(c->id - 1u);
-    s->period_ms = c->period_ms;
-    s->bus = c->bus;
+    s->base = CE_IOBOX_BASE1 + 0x20u * (p_u32)(id - 1u);
+    s->period_ms = CE_IOBOX_PERIOD_MS;
+    s->bus = CE_IOBOX_BUS;
     s->state = CE_IOBOX_WAIT_INIT;                   /* force init */
     s->state_ms = now_ms;
     return 0;
@@ -414,7 +421,8 @@ int ce_iobox_tick(ce_iobox *s, p_u32 now_ms, ce_can_frame *out, int max)
     case CE_IOBOX_DISABLED:
         break;
     case CE_IOBOX_WAIT_INIT:
-        (void)newf(out, n++, s->base + CE_IOBOX_PING, 0);        /* ping */
+        /* rusEFI sends the ping as CanTxTyped<iobox_ping>: its DLC is sizeof(TData), 1 for an empty packed struct */
+        (void)newf(out, n++, s->base + CE_IOBOX_PING, 1);        /* ping */
         s->state = CE_IOBOX_WAIT_WHOAMI;
         s->state_ms = now_ms;
         break;

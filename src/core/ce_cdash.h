@@ -6,13 +6,13 @@
  * A dash protocol here is a function from the engine values (ce_cdash_in) to CAN frames:
  * it knows nothing about the CAN driver. The platform calls ce_cdash_update() every 5 ms
  * with a free-running 200 Hz counter (rusEFI's CanCycle) and sends the frames returned.
- * Settings come from ce_cdash_cfg (rusEFI defaults in ce_cdash_cfg_defaults()); the tune
- * fields it stands for are listed in the porting report, none are in ce_cfg.h.
+ * Settings are the tune's (ce_p2_candash.h), read in place.
  */
 #ifndef CE_CDASH_H
 #define CE_CDASH_H
 
 #include "ce_can.h"
+#include "ce_cbus.h"
 
 P_BEGIN_DECLS
 
@@ -33,33 +33,13 @@ P_BEGIN_DECLS
 #define CE_NBC_MS_SIMPLE   13
 #define CE_NBC_COUNT       14
 
-/* CanCategory (can_category.h), same numbers; rusEFI uses it to switch groups of frames */
-#define CE_CANCAT_NBC       0
-#define CE_CANCAT_OBD       6
-#define CE_CANCAT_HONDA_NBC 11
+/* The settings are the tune's (ce_p2_candash.h, read in place): canNbcType, canBroadcastUseChannel (the AiM frames' bus) and the bit rate
+   canBaudRate (the Haltech protocol needs 1 Mbit/s). The categories (CE_CB_CAT_*) and the interval bits (CE_CB_5MS ...) are the bus
+   layer's (ce_cbus.h): the same numbers as rusEFI's CanCategory and CanInterval. The MegaSquirt simplified broadcast starts at id 1512
+   (can_dash_ms.cpp: "TODO: get from settings", a constant in rusEFI too). */
+#define CE_MS_BASE_ID 1512u
 
-/* CanInterval bits (can.h) */
-#define CE_CI_5MS    0x001u
-#define CE_CI_10MS   0x002u
-#define CE_CI_20MS   0x004u
-#define CE_CI_50MS   0x008u
-#define CE_CI_100MS  0x010u
-#define CE_CI_200MS  0x020u
-#define CE_CI_250MS  0x040u
-#define CE_CI_500MS  0x080u
-#define CE_CI_1000MS 0x100u
-
-/* can_baudrate_e value of 1 Mbit/s: Haltech needs it (criticalAssert in rusEFI) */
-#define CE_CAN_B1MBPS 8
-#define CE_CAN_B500KBPS 6
-
-/* settings */
-typedef struct ce_cdash_cfg {
-    unsigned char nbc_type;       /* canNbcType, CE_NBC_* */
-    unsigned char baud;           /* canBaudRate (can_baudrate_e) */
-    unsigned char aim_bus;        /* canBroadcastUseChannel: bus index of the AiM frames */
-    p_u16 ms_base_id;             /* MS simple broadcast base id (rusEFI: constant 1512 = 0x5E8) */
-} ce_cdash_cfg;
+struct ce_cfg;
 
 /* The engine values the dashes show, in rusEFI's units (Sensor::getOrZero(): 0 when the
  * sensor has no value). */
@@ -100,26 +80,24 @@ typedef struct ce_cdash {
 /* one frame to send */
 typedef struct ce_cdash_out {
     ce_can_frame f;
-    unsigned char cat;            /* CE_CANCAT_* */
+    unsigned char cat;            /* CE_CB_CAT_* */
     unsigned char bus;            /* CAN bus index */
 } ce_cdash_out;
 
 #define CE_CDASH_MAXOUT 40        /* the most frames one call returns (Haltech: 38 at a 200 ms tick) */
 
-void ce_cdash_cfg_defaults(ce_cdash_cfg *c);   /* rusEFI: none, 500 kbit/s, bus 0, base 1512 */
 void ce_cdash_init(ce_cdash *s);
-/* CanCycle::computeFlags(): the CE_CI_* bits due at 200 Hz tick `counter` */
-p_u32 ce_cdash_flags(p_u32 counter);
 /* updateDash(): the frames the selected protocol sends at this tick, at most `max`
- * (CE_CDASH_MAXOUT covers everything). Returns the count; -1 when the selection is
+ * (CE_CDASH_MAXOUT covers everything). `fl` is the bus layer's interval flags of the tick (ce_cb_cycle: the CE_CB_5MS ... bits;
+ * CanCycle wraps its counter at 200, so does the bus layer's). Returns the count; -1 when the selection is
  * unsupported (rusEFI: criticalError) or Haltech is selected at a baud rate other than
  * 1 Mbit/s (rusEFI: criticalAssertVoid). */
-int ce_cdash_update(ce_cdash *s, const ce_cdash_cfg *c, const ce_cdash_in *in, p_u32 counter,
+int ce_cdash_update(ce_cdash *s, const struct ce_cfg *c, const ce_cdash_in *in, p_u32 fl,
                     ce_cdash_out *out, int max);
 /* the protocols that need no state, by tick flags; return the new count */
 int ce_cdash_haltech(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n);
-int ce_cdash_aim(const ce_cdash_cfg *c, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n);
-int ce_cdash_ms(const ce_cdash_cfg *c, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n);
+int ce_cdash_aim(const struct ce_cfg *c, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n);
+int ce_cdash_ms(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n);
 
 struct ce_engine;
 /* fill the inputs from a cefi engine (ce_cdash_eng.c); values cefi has no sensor for stay 0 */

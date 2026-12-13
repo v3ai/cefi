@@ -14,6 +14,7 @@
  *  - the CAN driver (CanTxMessage, bus, transmit queue) is gone: frames are returned.
  */
 #include "ce_cdash_i.h"
+#include "ce_cfg.h"
 
 /* ---------------------------------------------------------------- helpers */
 
@@ -95,14 +96,6 @@ p_u32 cd_sc_u8(float v, float mul)
 
 /* ------------------------------------------------------------------ setup */
 
-void ce_cdash_cfg_defaults(ce_cdash_cfg *c)
-{
-    c->nbc_type = CE_NBC_NONE;
-    c->baud = CE_CAN_B500KBPS;   /* setDefaultCanSettings(): OBD-II default rate */
-    c->aim_bus = 0;              /* canBroadcastUseChannel: CAN_BUS_FIRST */
-    c->ms_base_id = 1512;        /* can_dash_ms.cpp: "TODO: get from settings" */
-}
-
 void ce_cdash_init(ce_cdash *s)
 {
     s->rpmcounter = 0;
@@ -122,20 +115,6 @@ void ce_cdash_init(ce_cdash *s)
     s->honda_roll = 0;
 }
 
-p_u32 ce_cdash_flags(p_u32 n)
-{
-    p_u32 m = CE_CI_5MS;
-
-    if (n % 2u == 0) m |= CE_CI_10MS;
-    if (n % 4u == 0) m |= CE_CI_20MS;
-    if (n % 10u == 0) m |= CE_CI_50MS;
-    if (n % 20u == 0) m |= CE_CI_100MS;
-    if (n % 40u == 0) m |= CE_CI_200MS;
-    if (n % 50u == 0) m |= CE_CI_250MS;
-    if (n % 100u == 0) m |= CE_CI_500MS;
-    if (n % 200u == 0) m |= CE_CI_1000MS;
-    return m;
-}
 
 /* ------------------------------------------------------------------ dashes */
 
@@ -144,9 +123,9 @@ static int bmw_e46(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n)
 {
     ce_can_frame *f;
 
-    if (!(fl & CE_CI_10MS))
+    if (!(fl & CE_CB_10MS))
         return n;
-    f = cd_new(out, n++, 0x316, 8, CE_CANCAT_NBC, 0);
+    f = cd_new(out, n++, 0x316, 8, CE_CB_CAT_NBC, 0);
     f->d[0] = 0x05;                                  /* ASC message */
     f->d[1] = 0x0C;                                  /* indexed engine torque, TBD */
     cd_le16(f, cd_i16f(in->rpm * 6.4f), 2);
@@ -155,7 +134,7 @@ static int bmw_e46(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n)
     f->d[6] = 0x00;
     f->d[7] = 0x35;
 
-    f = cd_new(out, n++, 0x329, 8, CE_CANCAT_NBC, 0);
+    f = cd_new(out, n++, 0x329, 8, CE_CB_CAT_NBC, 0);
     f->d[0] = 0x11;
     f->d[1] = cd_u8f((in->clt + 48.373f) / 0.75f);
     f->d[2] = 0x00;                                  /* baro sensor */
@@ -169,17 +148,17 @@ static int mazda_rx8(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n)
     ce_can_frame *f;
     float clt = in->clt_valid ? in->clt : 0.0f;
 
-    if (!(fl & CE_CI_50MS))
+    if (!(fl & CE_CB_50MS))
         return n;
-    (void)cd_new(out, n++, 0x300, 8, CE_CANCAT_NBC, 0);   /* steering warning: all zero */
+    (void)cd_new(out, n++, 0x300, 8, CE_CB_CAT_NBC, 0);   /* steering warning: all zero */
 
-    f = cd_new(out, n++, 0x201, 8, CE_CANCAT_NBC, 0);
+    f = cd_new(out, n++, 0x201, 8, CE_CB_CAT_NBC, 0);
     /* rusEFI: setShortValue(SWAP_UINT16(...)), i.e. big-endian */
     cd_be16(f, cd_u16f(in->rpm * 4.0f), 0);
     cd_le16(f, 0xFFFFu, 2);
     cd_be16(f, cd_i16f(100.0f * in->vss + 10000.0f), 4);
 
-    f = cd_new(out, n++, 0x212, 8, CE_CANCAT_NBC, 0);
+    f = cd_new(out, n++, 0x212, 8, CE_CB_CAT_NBC, 0);
     f->d[0] = 0xFE;
     f->d[1] = 0xFE;
     f->d[2] = 0xFE;
@@ -187,7 +166,7 @@ static int mazda_rx8(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n)
     f->d[4] = 0x00;
     f->d[5] = 0x40;                                  /* TCS */
 
-    f = cd_new(out, n++, 0x420, 8, CE_CANCAT_NBC, 0);
+    f = cd_new(out, n++, 0x420, 8, CE_CB_CAT_NBC, 0);
     f->d[0] = cd_u8f(clt + 57.0f);                   /* temp gauge */
     f->d[4] = 0x01;                                  /* oil pressure (not really a gauge) */
     if (in->rpm > 0.0f && (in->vbat_valid ? in->vbat : CD_VBAT_FALLBACK) < 13.0f)
@@ -202,9 +181,9 @@ static int fiat(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n)
 {
     ce_can_frame *f;
 
-    if (!(fl & CE_CI_50MS))
+    if (!(fl & CE_CB_50MS))
         return n;
-    f = cd_new(out, n++, 0x561, 8, CE_CANCAT_NBC, 0);
+    f = cd_new(out, n++, 0x561, 8, CE_CB_CAT_NBC, 0);
     cd_le16(f, cd_i16f(in->clt - 40.0f), 3);
     cd_le16(f, cd_u16f(in->rpm / 32.0f), 6);
     return n;
@@ -216,16 +195,16 @@ static int vag(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n)
     ce_can_frame *f;
     p_u32 clt;
 
-    if (!(fl & CE_CI_10MS))
+    if (!(fl & CE_CB_10MS))
         return n;
     clt = cd_i16f((in->clt + 48.373f) / 0.75f);
-    f = cd_new(out, n++, 0x280, 8, CE_CANCAT_NBC, 0);        /* CAN_VAG_Motor_1 */
+    f = cd_new(out, n++, 0x280, 8, CE_CB_CAT_NBC, 0);        /* CAN_VAG_Motor_1 */
     cd_le16(f, cd_u16f(in->rpm * 4.0f), 2);
-    f = cd_new(out, n++, 0x288, 8, CE_CANCAT_NBC, 0);        /* CAN_VAG_Motor_2 */
+    f = cd_new(out, n++, 0x288, 8, CE_CB_CAT_NBC, 0);        /* CAN_VAG_Motor_2 */
     cd_le16(f, clt, 1);
-    f = cd_new(out, n++, 0x420, 8, CE_CANCAT_NBC, 0);        /* CAN_VAG_CLT_V2 */
+    f = cd_new(out, n++, 0x420, 8, CE_CB_CAT_NBC, 0);        /* CAN_VAG_CLT_V2 */
     cd_le16(f, clt, 4);
-    f = cd_new(out, n++, 0x3D0, 8, CE_CANCAT_NBC, 0);        /* CAN_VAG_IMMO */
+    f = cd_new(out, n++, 0x3D0, 8, CE_CB_CAT_NBC, 0);        /* CAN_VAG_IMMO */
     cd_le16(f, 0x80u, 1);
     return n;
 }
@@ -239,22 +218,22 @@ static int w202(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n)
     ce_can_frame *f;
     int i;
 
-    if (fl & CE_CI_20MS) {
-        f = cd_new(out, n++, 0x308, 8, CE_CANCAT_NBC, 0);    /* W202_STAT_1 */
+    if (fl & CE_CB_20MS) {
+        f = cd_new(out, n++, 0x308, 8, CE_CB_CAT_NBC, 0);    /* W202_STAT_1 */
         f->d[0] = 0x08;
         cd_be16(f, cd_u16f(in->rpm), 1);
     }
-    if (fl & CE_CI_100MS) {
-        f = cd_new(out, n++, 0x608, 8, CE_CANCAT_NBC, 0);    /* W202_STAT_2 */
+    if (fl & CE_CB_100MS) {
+        f = cd_new(out, n++, 0x608, 8, CE_CB_CAT_NBC, 0);    /* W202_STAT_2 */
         for (i = 1; i < 8; i++)
             f->d[i] = s2[i];
         f->d[0] = cd_i8f(in->clt + 40.0f);                   /* CLT, -40 offset */
     }
-    if (fl & CE_CI_200MS) {
-        f = cd_new(out, n++, 0x210, 8, CE_CANCAT_NBC, 0);    /* W202_ALIVE */
+    if (fl & CE_CB_200MS) {
+        f = cd_new(out, n++, 0x210, 8, CE_CB_CAT_NBC, 0);    /* W202_ALIVE */
         for (i = 0; i < 8; i++)
             f->d[i] = alive[i];
-        f = cd_new(out, n++, 0x310, 8, CE_CANCAT_NBC, 0);    /* W202_STAT_3 */
+        f = cd_new(out, n++, 0x310, 8, CE_CB_CAT_NBC, 0);    /* W202_STAT_3 */
         for (i = 0; i < 8; i++)
             f->d[i] = s3[i];
     }
@@ -266,11 +245,11 @@ static int genesis(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n)
 {
     ce_can_frame *f;
 
-    if (!(fl & CE_CI_50MS))
+    if (!(fl & CE_CB_50MS))
         return n;
-    f = cd_new(out, n++, 0x316, 8, CE_CANCAT_NBC, 0);
+    f = cd_new(out, n++, 0x316, 8, CE_CB_CAT_NBC, 0);
     cd_be16(f, cd_u16f(in->rpm * 4.0f), 3);
-    f = cd_new(out, n++, 0x329, 8, CE_CANCAT_NBC, 0);
+    f = cd_new(out, n++, 0x329, 8, CE_CB_CAT_NBC, 0);
     f->d[1] = cd_i8f(in->clt * 2.0f);
     return n;
 }
@@ -280,11 +259,11 @@ static int mqb(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n)
 {
     ce_can_frame *f;
 
-    if (!(fl & CE_CI_50MS))
+    if (!(fl & CE_CB_50MS))
         return n;
-    f = cd_new(out, n++, 0x3C0, 4, CE_CANCAT_NBC, 0);        /* 'turn-on' */
+    f = cd_new(out, n++, 0x3C0, 4, CE_CB_CAT_NBC, 0);        /* 'turn-on' */
     f->d[2] = 3;                                             /* ignition ON */
-    f = cd_new(out, n++, 0x107, 8, CE_CANCAT_NBC, 0);        /* RPM */
+    f = cd_new(out, n++, 0x107, 8, CE_CB_CAT_NBC, 0);        /* RPM */
     cd_le16(f, cd_u16f(in->rpm / 3.5f), 3);
     return n;
 }
@@ -294,29 +273,29 @@ static int bmw_e90(ce_cdash *s, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *o
 {
     ce_can_frame *f;
 
-    if (fl & CE_CI_50MS) {
-        f = cd_new(out, n++, 0x130, 5, CE_CANCAT_NBC, 0);    /* E90_T15, 'turn-on' */
+    if (fl & CE_CB_50MS) {
+        f = cd_new(out, n++, 0x130, 5, CE_CB_CAT_NBC, 0);    /* E90_T15, 'turn-on' */
         f->d[0] = 0x45;
         f->d[1] = 0x41;
         f->d[2] = 0x61;
         f->d[3] = 0x8F;
         f->d[4] = 0xFC;
 
-        f = cd_new(out, n++, 0x34F, 2, CE_CANCAT_OBD, 0);    /* E90_EBRAKE */
+        f = cd_new(out, n++, 0x34F, 2, CE_CB_CAT_OBD, 0);    /* E90_EBRAKE */
         f->d[0] = 0xFD;
         f->d[1] = 0xFF;
 
         s->rpmcounter = (unsigned char)(s->rpmcounter + 1u);
         if (s->rpmcounter > 0xFE)
             s->rpmcounter = 0xF0;
-        f = cd_new(out, n++, 0x175, 3, CE_CANCAT_OBD, 0);    /* E90_RPM */
+        f = cd_new(out, n++, 0x175, 3, CE_CB_CAT_OBD, 0);    /* E90_RPM */
         f->d[0] = s->rpmcounter;
         cd_le16(f, cd_u16f(in->rpm * 4.0f), 1);
 
         s->tmp_cnt = (unsigned char)(s->tmp_cnt + 1u);
         if (s->tmp_cnt >= 0x0F)
             s->tmp_cnt = 0x00;
-        f = cd_new(out, n++, 0x1D0, 8, CE_CANCAT_OBD, 0);    /* E90_TEMP: all in C */
+        f = cd_new(out, n++, 0x1D0, 8, CE_CB_CAT_OBD, 0);    /* E90_TEMP: all in C */
         f->d[0] = cd_i8f(in->clt + 49.0f);                   /* coolant */
         f->d[1] = cd_i8f(in->aux_temp1 + 49.0f);             /* oil (AuxTemp1) */
         f->d[2] = s->tmp_cnt;
@@ -327,11 +306,11 @@ static int bmw_e90(ce_cdash *s, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *o
         f->d[7] = 0xA8;
     }
 
-    if (fl & CE_CI_100MS) {
+    if (fl & CE_CB_100MS) {
         s->seatbeltcnt = (unsigned char)(s->seatbeltcnt + 1u);
         if (s->seatbeltcnt > 0xFE)
             s->seatbeltcnt = 0x00;
-        f = cd_new(out, n++, 0x0D7, 2, CE_CANCAT_NBC, 0);    /* E90_SEATBELT_COUNTER */
+        f = cd_new(out, n++, 0x0D7, 2, CE_CB_CAT_NBC, 0);    /* E90_SEATBELT_COUNTER */
         f->d[0] = s->seatbeltcnt;
         f->d[1] = 0xFF;
 
@@ -341,7 +320,7 @@ static int bmw_e90(ce_cdash *s, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *o
             s->brakecnt_1 = 0x0F;
         if (s->brakecnt_2 > 0xF0)
             s->brakecnt_2 = 0xA0;
-        f = cd_new(out, n++, 0x19E, 8, CE_CANCAT_NBC, 0);    /* E90_BRAKE_COUNTER */
+        f = cd_new(out, n++, 0x19E, 8, CE_CB_CAT_NBC, 0);    /* E90_BRAKE_COUNTER */
         f->d[0] = 0x00;
         f->d[1] = 0xE0;
         f->d[2] = s->brakecnt_1;
@@ -354,11 +333,11 @@ static int bmw_e90(ce_cdash *s, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *o
         s->abscounter = (unsigned char)(s->abscounter + 1u);
         if (s->abscounter > 0xFE)
             s->abscounter = 0xF0;
-        f = cd_new(out, n++, 0x0C0, 2, CE_CANCAT_NBC, 0);    /* E90_ABS_COUNTER */
+        f = cd_new(out, n++, 0x0C0, 2, CE_CB_CAT_NBC, 0);    /* E90_ABS_COUNTER */
         f->d[0] = s->abscounter;
         f->d[1] = 0xFF;
 
-        f = cd_new(out, n++, 0x349, 5, CE_CANCAT_NBC, 0);    /* E90_FUEL */
+        f = cd_new(out, n++, 0x349, 5, CE_CB_CAT_NBC, 0);    /* E90_FUEL */
         f->d[0] = 0x76;
         f->d[1] = 0x0F;
         f->d[2] = 0xBE;
@@ -368,7 +347,7 @@ static int bmw_e90(ce_cdash *s, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *o
         s->gear_cnt = (unsigned char)(s->gear_cnt + 1u);
         if (s->gear_cnt >= 0x0F)
             s->gear_cnt = 0x00;
-        f = cd_new(out, n++, 0x1D2, 6, CE_CANCAT_NBC, 0);    /* E90_GEAR */
+        f = cd_new(out, n++, 0x1D2, 6, CE_CB_CAT_NBC, 0);    /* E90_GEAR */
         f->d[0] = 0x78;
         f->d[1] = 0x0F;
         f->d[2] = 0xFF;
@@ -390,7 +369,7 @@ static int bmw_e90(ce_cdash *s, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *o
             if (s->mph_counter >= 0xFFF0u)
                 s->mph_counter = 0xF000u;
             s->mph_timer = in->now_ms;
-            f = cd_new(out, n++, 0x1A6, 8, CE_CANCAT_NBC, 0);
+            f = cd_new(out, n++, 0x1A6, 8, CE_CB_CAT_NBC, 0);
             cd_le16(f, s->mph_2a, 0);
             cd_le16(f, s->mph_2a, 2);
             cd_le16(f, s->mph_2a, 4);
@@ -400,7 +379,7 @@ static int bmw_e90(ce_cdash *s, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *o
     }
 
     if (!s->cluster_time_set) {                  /* sent once: the cluster clock */
-        f = cd_new(out, n++, 0x39E, 8, CE_CANCAT_NBC, 0);    /* E90_TIME */
+        f = cd_new(out, n++, 0x39E, 8, CE_CB_CAT_NBC, 0);    /* E90_TIME */
         f->d[0] = cd_wrap8(in->rtc_hour);
         f->d[1] = cd_wrap8(in->rtc_min);
         f->d[2] = cd_wrap8(in->rtc_sec);
@@ -420,15 +399,15 @@ static int nissan_vq(ce_cdash *s, const ce_cdash_in *in, p_u32 fl, ce_cdash_out 
     static const unsigned char magic[4] = { 0x03, 0x23, 0x42, 0x63 };
     ce_can_frame *f;
 
-    if (!(fl & CE_CI_50MS))
+    if (!(fl & CE_CB_50MS))
         return n;
-    f = cd_new(out, n++, 0x1F9, 8, CE_CANCAT_NBC, 0);        /* NISSAN_ENGINE_1_RPM */
+    f = cd_new(out, n++, 0x1F9, 8, CE_CB_CAT_NBC, 0);        /* NISSAN_ENGINE_1_RPM */
     cd_be16(f, cd_u16f(in->rpm * 8.0f), 2);
 
-    f = cd_new(out, n++, 0x551, 8, CE_CANCAT_OBD, 0);        /* NISSAN_ENGINE_5_CLT */
+    f = cd_new(out, n++, 0x551, 8, CE_CB_CAT_OBD, 0);        /* NISSAN_ENGINE_5_CLT */
     f->d[0] = cd_wrap8(ce_f2i(in->clt) + 45);
 
-    f = cd_new(out, n++, 0x23D, 8, CE_CANCAT_NBC, 0);        /* NISSAN_ENGINE_3 */
+    f = cd_new(out, n++, 0x23D, 8, CE_CB_CAT_NBC, 0);        /* NISSAN_ENGINE_3 */
     s->nissan_roll = (s->nissan_roll + 1) % 4;
     f->d[0] = magic[s->nissan_roll];
     f->d[1] = cd_i8f(in->pedal * 255.0f / 100.0f);
@@ -460,7 +439,7 @@ unsigned char ce_cdash_honda_csum(unsigned id, int len, const unsigned char *d)
 /* one Honda frame: counter in the high nibble of the last byte, checksum in the low one */
 static ce_can_frame *honda_frame(ce_cdash_out *out, int n, unsigned id, int len)
 {
-    return cd_new(out, n, id, len, CE_CANCAT_HONDA_NBC, 0);
+    return cd_new(out, n, id, len, CE_CB_CAT_HONDA, 0);
 }
 
 static void honda_seal(ce_can_frame *f, int roll)
@@ -478,7 +457,7 @@ static int honda_k(ce_cdash *s, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *o
     p_u32 v;
     int n0 = n, i;
 
-    if (!(fl & CE_CI_20MS))
+    if (!(fl & CE_CB_20MS))
         return n;
     s->honda_roll = (s->honda_roll + 1) & 3;
 
@@ -534,18 +513,16 @@ static int honda_k(ce_cdash *s, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *o
 
 /* ---------------------------------------------------------------- selector */
 
-static int dispatch(ce_cdash *s, const ce_cdash_cfg *c, const ce_cdash_in *in, p_u32 counter,
-                    ce_cdash_out *tmp)
+static int dispatch(ce_cdash *s, const ce_cfg *c, const ce_cdash_in *in, p_u32 fl, ce_cdash_out *tmp)
 {
-    p_u32 fl = ce_cdash_flags(counter);
     int n = 0;
 
-    switch (c->nbc_type) {
+    switch (c->canNbcType) {
     case CE_NBC_NONE:
         break;
     case CE_NBC_BMW_E46:      n = bmw_e46(in, fl, tmp, n); break;
     case CE_NBC_HALTECH:
-        if (c->baud != CE_CAN_B1MBPS)            /* criticalAssertVoid: Haltech requires 1Mbps */
+        if (c->canBaudRate != CE_CB_B1M)            /* criticalAssertVoid: Haltech requires 1Mbps */
             return -1;
         n = ce_cdash_haltech(in, fl, tmp, n);
         break;
@@ -559,7 +536,7 @@ static int dispatch(ce_cdash *s, const ce_cdash_cfg *c, const ce_cdash_in *in, p
     case CE_NBC_GENESIS_COUPE: n = genesis(in, fl, tmp, n); break;
     case CE_NBC_HONDA_K:      n = honda_k(s, in, fl, tmp, n); break;
     case CE_NBC_AIM:          n = ce_cdash_aim(c, in, fl, tmp, n); break;
-    case CE_NBC_MS_SIMPLE:    n = ce_cdash_ms(c, in, fl, tmp, n); break;
+    case CE_NBC_MS_SIMPLE:    n = ce_cdash_ms(in, fl, tmp, n); break;
     default:
         return -1;                               /* criticalError("Unsupported CAN dash type") */
     }
@@ -568,11 +545,11 @@ static int dispatch(ce_cdash *s, const ce_cdash_cfg *c, const ce_cdash_in *in, p
 
 /* A buffer of CE_CDASH_MAXOUT frames is written directly; only a smaller `max` (rare) goes
  * through a local copy, so the usual 5 ms call does not put about a kilobyte on the stack. */
-static int update_small(ce_cdash *s, const ce_cdash_cfg *c, const ce_cdash_in *in, p_u32 counter,
+static int update_small(ce_cdash *s, const ce_cfg *c, const ce_cdash_in *in, p_u32 fl,
                         ce_cdash_out *out, int max)
 {
     ce_cdash_out tmp[CE_CDASH_MAXOUT];
-    int n = dispatch(s, c, in, counter, tmp), i;
+    int n = dispatch(s, c, in, fl, tmp), i;
 
     if (n > max)
         n = max;
@@ -581,10 +558,10 @@ static int update_small(ce_cdash *s, const ce_cdash_cfg *c, const ce_cdash_in *i
     return n;
 }
 
-int ce_cdash_update(ce_cdash *s, const ce_cdash_cfg *c, const ce_cdash_in *in, p_u32 counter,
+int ce_cdash_update(ce_cdash *s, const ce_cfg *c, const ce_cdash_in *in, p_u32 fl,
                     ce_cdash_out *out, int max)
 {
     if (max < CE_CDASH_MAXOUT)
-        return update_small(s, c, in, counter, out, max);
-    return dispatch(s, c, in, counter, out);
+        return update_small(s, c, in, fl, out, max);
+    return dispatch(s, c, in, fl, out);
 }

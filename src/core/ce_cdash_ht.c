@@ -12,13 +12,13 @@
 /* a frame of constant zeros (the "todo" frames) */
 static int zero(ce_cdash_out *out, int n, p_u32 id, int len)
 {
-    (void)cd_new(out, n, id, len, CE_CANCAT_NBC, 0);
+    (void)cd_new(out, n, id, len, CE_CB_CAT_NBC, 0);
     return n + 1;
 }
 
 static ce_can_frame *nf(ce_cdash_out *out, int n, p_u32 id, int len)
 {
-    return cd_new(out, n, id, len, CE_CANCAT_NBC, 0);
+    return cd_new(out, n, id, len, CE_CB_CAT_NBC, 0);
 }
 
 int ce_cdash_haltech(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n)
@@ -27,7 +27,7 @@ int ce_cdash_haltech(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n)
     float t;
     p_u32 v10;
 
-    if (fl & CE_CI_20MS) {
+    if (fl & CE_CB_20MS) {
         f = nf(out, n++, 0x360, 8);              /* 50 Hz */
         cd_be16(f, cd_u16f(in->rpm), 0);
         cd_be16(f, cd_u16f(in->map * 10.0f), 2);
@@ -54,7 +54,7 @@ int ce_cdash_haltech(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n)
         cd_be16(f, cd_u16f(in->pedal * 10.0f), 2);
     }
 
-    if (fl & CE_CI_50MS) {
+    if (fl & CE_CB_50MS) {
         n = zero(out, n, 0x363, 4);              /* 20 Hz: wheel slip, wheel diff */
 
         f = nf(out, n++, 0x368, 8);              /* wideband 1, 2 (3, 4 unused) */
@@ -99,7 +99,7 @@ int ce_cdash_haltech(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n)
         n = zero(out, n, 0x472, 8);
     }
 
-    if (fl & CE_CI_100MS) {
+    if (fl & CE_CB_100MS) {
         n = zero(out, n, 0x371, 4);              /* 10 Hz: fuel flow */
 
         f = nf(out, n++, 0x372, 8);
@@ -117,7 +117,7 @@ int ce_cdash_haltech(const ce_cdash_in *in, p_u32 fl, ce_cdash_out *out, int n)
         n = zero(out, n, 0x376, 8);
     }
 
-    if (fl & CE_CI_200MS) {
+    if (fl & CE_CB_200MS) {
         f = nf(out, n++, 0x3E0, 8);              /* 5 Hz: temperatures in K, y = x/10 */
         cd_be16(f, cd_u16f((in->clt + CD_C_K_OFFSET) * 10.0f), 0);
         cd_be16(f, cd_u16f((in->iat + CD_C_K_OFFSET) * 10.0f), 2);

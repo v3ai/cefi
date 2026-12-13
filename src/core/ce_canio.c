@@ -5,6 +5,7 @@
  * 4185dc5, (C) rusEFI contributors, GPL v3). */
 #include "ce_canio.h"
 #include "ce_cfg.h"
+#include "ce_fmath.h"
 
 void ce_canio_init(ce_canio *io, ce_engine *e, int nbuses, const char *cal_id)
 {
@@ -25,6 +26,14 @@ void ce_canio_init(ce_canio *io, ce_engine *e, int nbuses, const char *cal_id)
         io->obd_in.dtc[i] = 0;
     ce_obd2_in_from_engine(&io->obd_in, e);
     (void)ce_obd2_attach(&io->obd, &io->cb, &io->obd_in);
+    ce_cdash_init(&io->dash);
+    io->dash_err = 0;
+    ce_aem_init(&io->aem[0]);
+    ce_aem_init(&io->aem[1]);
+    ce_aem_egt_init(&io->egt);
+    ce_imu_init(&io->imu);
+    ce_iobox_init(&io->iobox);
+    io->iobox_id = 0;
     io->cecu.user_control = 0;
     io->cecu.get_value = 0;
     io->cecu.user = 0;
@@ -175,6 +184,12 @@ int ce_canio_configure(ce_canio *io, ce_engine *e, ce_sreg *reg)
             io->vss_on = 1;
         }
     }
+    /* the I/O box follows msIoBox0_id (config() forces a reconnect, so only a change of the id) */
+    if ((int)c->msIoBox0_id != io->iobox_id) {
+        io->iobox_id = (int)c->msIoBox0_id;
+        if (ce_iobox_config(&io->iobox, c, io->now_ms) != 0)
+            ce_iobox_init(&io->iobox);                  /* off */
+    }
     /* initCanSensors(): the OBD-II sensors, when the ECU is a BCM or TCM */
     if (CE_B(c, consumeObdSensors))
         io->obds_on = ce_cansens_register_obd_set(&io->cb, reg, io->obds);
@@ -189,7 +204,36 @@ int ce_canio_rx(ce_canio *io, ce_engine *e, int bus, const ce_can_frame *f, p_u3
         (void)ce_cecu_dispatch(&io->cb, &io->cecu, f);      /* processCanEcuControl: the answer goes out on bus 0 */
     if (io->sl_buf != 0 && ce_slcan_wants(&io->slcan, e->cfg, bus, 0))
         sl_frame(io, bus, f, now_ms);
-    return ce_can_rx(&io->can, e, f);
+    /* the devices: the AEM X-series wideband entries and EGT kit, the IMU, the MS I/O box */
+    {
+        const ce_cfg *cfg = e->cfg;
+        int i, wbus = CE_B(cfg, widebandOnSecondBus) ? 1 : 0;
+
+        if (CE_B(cfg, canReadEnabled)) {
+            for (i = 0; i < 2; i++)
+                if (bus == wbus && ce_aem_type(cfg, i) == CE_WBO_AEM && ce_aem_accept(cfg, i, f) &&
+                    ce_aem_rx(&io->aem[i], cfg, i, f, now_ms) && i == 0) {
+                    /* the first entry is the engine's CAN lambda (lambda_src): the sample, in lambda x1000 */
+                    e->wbo_valid = 1;
+                    e->wbo_lam = ce_f2i_round(io->aem[0].lambda * 1000.0f);
+                    e->wbo_ms = e->ms;
+                    e->wbo_seen = 1;
+                }
+            if (CE_B(cfg, enableAemXSeriesEgt))
+                (void)ce_aem_egt_rx(&io->egt, f, now_ms);
+            if (!CE_B(cfg, useSpiImu))
+                (void)ce_imu_rx(&io->imu, (int)cfg->imuType, f);
+            if (io->iobox_id != 0 && ce_iobox_accept(&io->iobox, f)) {
+                ce_can_frame out[CE_IOBOX_MAXOUT];
+                int k, n = ce_iobox_rx(&io->iobox, f, now_ms, out, CE_IOBOX_MAXOUT);
+
+                for (k = 0; k < n; k++)
+                    (void)ce_cb_tx(&io->cb, CE_IOBOX_BUS, CE_CB_CAT_IOBOX, &out[k]);
+            }
+        }
+        /* canWbo[0] is the rusEFI wideband (the default) or an AEM X-series (above) or the analog one: only the first takes these frames */
+        return ce_aem_type(cfg, 0) == CE_WBO_RUSEFI ? ce_can_rx(&io->can, e, f) : 0;
+    }
 }
 
 int ce_canio_tx(ce_canio *io, int bus, int cat, const ce_can_frame *f)
@@ -202,6 +246,7 @@ void ce_canio_service(ce_canio *io, ce_engine *e, p_u32 now_ms, ce_canio_send_fn
     ce_can_frame out[16];
     ce_cb_frame q;
     int n, i, bus;
+    unsigned fl;
 
     io->now_ms = now_ms;
     if (io->sl_buf != 0 && ce_time_since(now_ms, io->sl_last_ms) >= 100u)
@@ -211,10 +256,36 @@ void ce_canio_service(ce_canio *io, ce_engine *e, p_u32 now_ms, ce_canio_send_fn
     /* the periodic frames: the wideband's ECU status and the broadcast, on the first bus (rusEFI: the verbose broadcast
        and the wideband go out on the bus canBroadcastUseChannel / the wideband bus select) */
     n = ce_can_tx(&io->can, e, now_ms, out, 16);
-    for (i = 0; i < n; i++)
-        (void)ce_cb_tx(&io->cb, 0, out[i].ext && out[i].id == CE_CAN_WBO_ECU ? CE_CB_CAT_WBO : CE_CB_CAT_VERBOSE, &out[i]);
-    if (ce_cb_cycle(&io->cb, e->cfg, now_ms))
+    {
+        int wbus = CE_B(e->cfg, widebandOnSecondBus) ? 1 : 0;       /* getWidebandBus() */
+
+        for (i = 0; i < n; i++)
+            (void)ce_cb_tx(&io->cb, out[i].ext && out[i].id == CE_CAN_WBO_ECU ? wbus : 0,
+                           out[i].ext && out[i].id == CE_CAN_WBO_ECU ? CE_CB_CAT_WBO : CE_CB_CAT_VERBOSE, &out[i]);
+    }
+    for (i = 0; i < 2; i++)
+        ce_aem_refresh(&io->aem[i], now_ms);
+    if (io->iobox_id != 0) {
+        ce_can_frame iob[CE_IOBOX_MAXOUT];
+
+        n = ce_iobox_tick(&io->iobox, now_ms, iob, CE_IOBOX_MAXOUT);
+        for (i = 0; i < n; i++)
+            (void)ce_cb_tx(&io->cb, CE_IOBOX_BUS, CE_CB_CAT_IOBOX, &iob[i]);
+    }
+    fl = ce_cb_cycle(&io->cb, e->cfg, now_ms);
+    if (fl) {
         ce_cb_requests(&io->cb, now_ms);
+        if (e->cfg->canNbcType != CE_NBC_NONE) {
+            ce_cdash_in din;
+            ce_cdash_out dout[CE_CDASH_MAXOUT];
+
+            ce_cdash_load(&din, e);
+            n = ce_cdash_update(&io->dash, e->cfg, &din, fl, dout, CE_CDASH_MAXOUT);
+            io->dash_err = n < 0;
+            for (i = 0; i < n; i++)
+                (void)ce_cb_tx(&io->cb, dout[i].bus, dout[i].cat, &dout[i].f);
+        }
+    }
     for (bus = 0; bus < (int)io->cb.nbuses; bus++) {
         while (ce_cb_pop(&io->cb, bus, &q)) {
             int ok = send(ctx, bus, &q.f);

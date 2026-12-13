@@ -528,6 +528,34 @@ curves about 2 KB, the Lua script 8000 bytes.
   after step 9a: text 424984, data 12, bss 86152; Lua heap SRAM 53088 + CCM 2504 = 55592, **+296** over `CE_LUA_HEAP_MIN` (step 8: +376; the 80 bytes
   are the 8 more hold ranges and the last bytes of the area-table growth).
 
+  **Step 9b (can, can2, candash)**: tune revisions 17 - 19 (`tests/tune_fields_rev17.txt` .. `rev19.txt`), 38 page-2 fields in rusEFI's names and
+  types, all live (none is a restart field: the hold table has no free range, `CE_HOLD_RANGES` is unchanged; `ce_canio_configure` applies them whenever the
+  checked tune changes). **can** (rev 17, 13 fields; 9 of the area's 56 bytes and bits): `canBaudRate`, `can2BaudRate`, `can3BaudRate` (can_baudrate_e), `canVssNbcType`,
+  `canVssScaling` (U16 x0.0001), and the bits `can1/2/3ListenMode`, `enableCanVss`, `canInputBCM`, `consumeObdSensors`, `canReadEnabled`, `canWriteEnabled`
+  (byte 10246). `ce_cb_cfg`, `ce_canvss_cfg` and `ce_obd_cfg` are gone; the VIN of OBD mode 09 is the misc area's `vinNumber`, the calibration id the firmware's
+  version string (no tune field: rusEFI has neither). **can2** (rev 18, 11 fields, bytes 10247 - 10249): `canSniffer1..3_read`, `_listenOurs`, `_handleInjected`,
+  `canSnifferIncludeBus` (default on), `canSnifferTxBus`; `listenOurs` defaults to 1 on every bus (setDefaultCanSettings). **candash** (rev 19, 14 fields; 12 of 16
+  bytes): `canNbcType`, `canBroadcastUseChannel`, `canWbo1_*` and `canWbo2_*` (type, reId, aemId), `imuType`, `msIoBox0_id` and `_vss`, and the bits
+  `enableAemXSeriesEgt`, `useSpiImu`, `widebandOnSecondBus`; the MS broadcast id (1512), the I/O box period (20 ms) and bus (0) are rusEFI's constants, the AEM smoothing is the sens
+  area's `afrExpAverageAlpha`, `canBaudRate` is the can area's. **One CAN stack, `ce_canio`** (4116 bytes on the ARM build, SRAM: the CCM has 5280 free and the
+  Lua heap region 0 is what it takes from): the bus layer (`ce_cbus`, queues for `CE_CB_BUSES` buses: 2 in the firmware, 3 in the tests: 896 bytes each), the wideband and
+  broadcast, OBD-II, CAN VSS and sensors, the dashes, the AEM receivers, the IMU, the I/O box, the ECU control packets and the SLCAN session; `build.sh` drops the `sa_can` and `sa_candash` stand-ins.
+  The STM32F4 platform runs it (`can_service`: receive, `ce_canio_service` every loop, the controller's bit timing and listen-only mode from the tune; a changed rate restarts the controller). The
+  SLCAN session is entered with the console command `slcan` (rusEFI has a second USB serial port; here one port: TunerStudio is off until the host closes the terminal with `C`
+  or the link drops), its trace ring is the big buffer (`CE_BB_SNIFFER`). **Channels**: can 608 - 615 (`canReadCounter`, `canWriteOk`, `canWriteNotOk`: rusEFI's, the
+  sum over the buses, 64000 at most; `canTxDrops`), candash 672 - 725 (`aemLambda1/2`, `aemSmoothedLambda1/2`, `aemState1/2`, `egt1..6`, `accelerationLat/Lon/Vert`, `gyroYaw`,
+  `ioBoxState`, `ioBoxAdc1..7`, `ioBoxTach1..4`), published from the `ce_canio` at `ce_engine.canio`. **Duplicates**: `CanCycle` flags, `CanCategory` and `CanInterval` of
+  the dashes are `ce_cbus`'s (`ce_cdash_flags`, `CE_CANCAT_*`, `CE_CI_*` are gone: the dash takes the bus layer's cycle flags, so the 200-tick wrap is the bus layer's);
+  `squirt_cycle` is cylfuel's `inj_spc`; the CAN sensors and CAN VSS are registry sensors (Rpm, Clt, Iat, Tps1, VehicleSpeed, WheelSlipRatio); the private OBD mode 01 of `ce_can_rx` is
+  gone. **Where rusEFI's behaviour was reachable**: the request walk asks the newest listener first (TPS, IAT, CLT, RPM), the I/O box ping has DLC 1, the dash duty and the other sensors read
+  zero on a failed sensor (getOrZero), a failed IAT/MAP/TPS/flex is 0 on the dashes. **Kept deviations**: the OBD supported-PID bitmaps list the next range and PID 0x10 (a scan tool
+  can walk on; before the merge cefi's PID 0 bitmap had the next-range bit too), the throttle OBD sensor asks PID 0x11 (rusEFI asks PID 0x0F, a typo), the dash duty is the duty of the
+  pulses the scheduler made (`inj_spc`; rusEFI's uses the configured mode). **Not wired**: the QC fixture frames and `ce_qc` (no output fixture), the I/O box's pins to a GPIO chip layer, the
+  EGT values into the sensor registry, DTCs into OBD mode 03 (`ndtc` 0), TunerStudio over CAN. **Tests**: `tests/test_canio.c` (the wiring: gates by `canReadEnabled` and
+  `canWriteEnabled`, the bus of each frame, the sensors in the registry, the dashes, AEM, EGT, IMU, I/O box, ECU control, the SLCAN session, the channels); the libraries' tests read the
+  tune in place (`test_can.c`, `test_slcan.c`, `test_cdash.c`, `test_cdev.c`). Firmware (./build.sh fw, miata-ecus) after step 9b: text 447760, data 12, bss 90536 (proteus-f4 text 420744);
+  Lua heap SRAM 53800 + CCM 2504 = 56304, **+1008** over `CE_LUA_HEAP_MIN` (step 9a: +296; the stand-ins `sa_can` 4556 and `sa_candash` 528 went, `ce_canio` 4116 came).
+
   - **The big buffer** (`ce_bigbuf.h`): one 8192-byte block lent to one user at a time, as rusEFI's
     `BigBuffer`. `ce_cfg_check` borrows it (`CE_BB_TRIGCHECK`) for the milliseconds the trigger
     shape takes to build, and only when the arguments changed since the last check (the answer is

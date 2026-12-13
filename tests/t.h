@@ -72,6 +72,7 @@ void test_gdi(void);
 void test_pt2001(void);
 void test_cancore(void);
 void test_slcan(void);
+void test_canio(void);
 void test_cdash(void);
 void test_cdev(void);
 void test_cdash_engine(void);

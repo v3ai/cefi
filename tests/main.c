@@ -94,6 +94,7 @@ int main(void)
     test_pt2001();
     test_cancore();
     test_slcan();
+    test_canio();
     test_cdash();
     test_cdev();
     test_cdash_engine();

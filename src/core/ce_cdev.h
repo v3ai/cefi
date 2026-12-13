@@ -5,13 +5,15 @@
  * hw_layer/drivers/gpio/can_gpio_msiobox.cpp at 4185dc5, (C) rusEFI contributors, GPL v3.
  *
  * Like ce_cdash these are plain functions over ce_can_frame; the platform feeds them the
- * received frames and the time, and sends the frames they return. Settings live in C
- * config structs with rusEFI's defaults; none are in ce_cfg.h.
+ * received frames and the time, and sends the frames they return. Settings are the tune's
+ * (ce_p2_candash.h: canWbo1_* and canWbo2_*, imuType, msIoBox0_id, msIoBox0_vss, and the sens area's
+ * afrExpAverageAlpha), read in place.
  */
 #ifndef CE_CDEV_H
 #define CE_CDEV_H
 
 #include "ce_can.h"
+#include "ce_cbus.h"
 
 P_BEGIN_DECLS
 
@@ -30,12 +32,11 @@ P_BEGIN_DECLS
 #define CE_AEM_STATE_CANSILENT 7
 #define CE_AEM_STATE_INVALID 8        /* HACK_INVALID_AEM */
 
-typedef struct ce_aem_cfg {           /* one wbo_s entry of canWbo[] */
-    unsigned char type;               /* wbo.type: CE_WBO_* */
-    unsigned char re_id;              /* wbo.reId: 0 = ID1 ... */
-    unsigned char aem_id;             /* wbo.aemId: 0 = 0x180 ... */
-    float alpha;                      /* afrExpAverageAlpha: smoothing of the smoothed lambda */
-} ce_aem_cfg;
+struct ce_cfg;
+/* the wbo_s entry idx (0, 1) of canWbo: its type (CE_WBO_*), reId and aemId */
+int ce_aem_type(const struct ce_cfg *c, int idx);
+int ce_aem_re_id(const struct ce_cfg *c, int idx);
+int ce_aem_aem_id(const struct ce_cfg *c, int idx);
 
 typedef struct ce_aem {
     int started;                      /* a frame was accepted at some time */
@@ -49,13 +50,12 @@ typedef struct ce_aem {
     unsigned char state;              /* stateCode */
 } ce_aem;
 
-void ce_aem_cfg_defaults(ce_aem_cfg *c, int idx);   /* rusEFI: RUSEFI (0), ids = sensor index, alpha 1 */
 void ce_aem_init(ce_aem *s);
-/* acceptFrame(): the frame belongs to this sensor (bus check is the caller's). */
-int  ce_aem_accept(const ce_aem_cfg *c, const ce_can_frame *f);
+/* acceptFrame(): the frame belongs to sensor `idx` (bus check is the caller's). */
+int  ce_aem_accept(const struct ce_cfg *c, int idx, const ce_can_frame *f);
 /* decodeAemXSeries() + refreshState() for an accepted AEM frame; returns 1 for a valid
- * lambda sample. (rusEFI-wideband frames are decoded by ce_can_rx().) */
-int  ce_aem_rx(ce_aem *s, const ce_aem_cfg *c, const ce_can_frame *f, p_u32 now_ms);
+ * lambda sample. The smoothing is the tune's afrExpAverageAlpha. (rusEFI-wideband frames are decoded by ce_can_rx().) */
+int  ce_aem_rx(ce_aem *s, const struct ce_cfg *c, int idx, const ce_can_frame *f, p_u32 now_ms);
 /* refreshState() without a frame: call periodically (the sensor timed out) */
 void ce_aem_refresh(ce_aem *s, p_u32 now_ms);
 
@@ -128,12 +128,9 @@ int  ce_imu_rx(ce_imu *s, int imu_type, const ce_can_frame *f);
 #define CE_PIN_UNKNOWN    (-1)
 #define CE_PIN_DRIVER_OFF 1
 
-typedef struct ce_iobox_cfg {         /* msIoBox0 */
-    unsigned char id;                 /* msIoBox0.id: 0 off, 1 = 0x200, 2 = 0x220, 3 = 0x240 */
-    unsigned char vss;                /* msIoBox0.vss (not used by the rusEFI driver yet) */
-    unsigned char period_ms;          /* broadcast period: rusEFI hard-codes 20 */
-    unsigned char bus;                /* CAN bus: rusEFI hard-codes 0 */
-} ce_iobox_cfg;
+/* the bus the box is on and its broadcast period: rusEFI hard-codes bus 0 and 20 ms */
+#define CE_IOBOX_BUS 0
+#define CE_IOBOX_PERIOD_MS 20
 
 typedef struct ce_iobox_tach {
     p_u32 period;
@@ -154,11 +151,10 @@ typedef struct ce_iobox {
     int need_update, need_cfg;
 } ce_iobox;
 
-void ce_iobox_cfg_defaults(ce_iobox_cfg *c);   /* rusEFI: off, 20 ms, bus 0 */
 void ce_iobox_init(ce_iobox *s);
-/* config(): bind to a CAN base id and force a reconnect (the base follows cfg->id);
+/* config(): bind to a CAN base id and force a reconnect (the base follows the tune's msIoBox0_id);
  * returns 0, or -1 when the box is off in the tune */
-int  ce_iobox_config(ce_iobox *s, const ce_iobox_cfg *c, p_u32 now_ms);
+int  ce_iobox_config(ce_iobox *s, const struct ce_cfg *c, p_u32 now_ms);
 int  ce_iobox_accept(const ce_iobox *s, const ce_can_frame *f);
 /* decodeFrame() for an accepted frame; returns the frames to send (whoami answers with
  * the config and PWM packets); -1 when max < CE_IOBOX_MAXOUT (nothing is done) */

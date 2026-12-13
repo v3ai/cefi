@@ -257,7 +257,7 @@ static void mode_info(ce_obd2 *o, int pid, p_u32 now_ms, int bus)
         c[2] = 1;
         end = 0;                                  /* stop at the first NUL, pad with 0 */
         for (i = 0; i < 16; i++) {
-            if (o->cal_id[i] == '\0')
+            if (!end && o->cal_id[i] == '\0')
                 end = 1;
             c[3 + i] = (unsigned char)(end ? 0 : o->cal_id[i]);
         }

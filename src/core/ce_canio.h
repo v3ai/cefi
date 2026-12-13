@@ -8,6 +8,10 @@
  * feeds the characters to ce_canio_slcan_put and drains ce_canio_slcan_read. The sniffer lists the frames received on the buses the
  * tune's canSniffer<n>_read selects, and the frames the ECU sent where canSniffer<n>_listenOurs says (after the controller took them).
  *
+ * The dashes (ce_cdash), the AEM X-series wideband and EGT receivers, the CAN IMU and the MS I/O box (ce_cdash.h, ce_cdev.h) run on
+ * the same bus layer: the dash frames go out at the 200 Hz cycle, the receivers see every frame. The wideband bus is
+ * widebandOnSecondBus (rusEFI's getWidebandBus()): the wideband controller's status frame and the AEM sensors use it.
+ *
  * Settings are the tune's (ce_p2_can.h) and are read in place: canWriteEnabled and canReadEnabled live, the bit
  * rates, listen modes, the OEM vehicle speed and the OBD sensors when ce_canio_configure runs (every restart and
  * whenever the checked tune changes). Threading: loop only (ce_cbus.h).
@@ -22,6 +26,8 @@
 #include "ce_cansens.h"
 #include "ce_slcan.h"
 #include "ce_cecu.h"
+#include "ce_cdash.h"
+#include "ce_cdev.h"
 
 P_BEGIN_DECLS
 
@@ -39,6 +45,13 @@ typedef struct ce_canio {
     ce_sreg *reg;               /* the sensor registry the consumers publish to (NULL: none) */
     p_u32 baud_applied[CE_CB_BUSES];   /* bit rates the controllers were last asked for (bps) */
     p_u32 now_ms;
+    ce_cdash dash;              /* the dash protocols' counters (canNbcType) */
+    int dash_err;               /* the last ce_cdash_update refused: an unsupported dash, or Haltech off 1 Mbit/s (rusEFI: a fatal error) */
+    ce_aem aem[2];              /* canWbo[0] and canWbo[1] when their type is AEM X-series */
+    ce_aem_egt egt;             /* the AEM EGT gauge kit (enableAemXSeriesEgt) */
+    ce_imu imu;                 /* the CAN IMU (imuType, not useSpiImu) */
+    ce_iobox iobox;             /* the MS I/O box (msIoBox0_id) */
+    int iobox_id;               /* the id the box was configured with */
     ce_cecu_ops cecu;           /* the ECU control packets' callbacks (ce_canio_ecu_ops) */
     ce_slcan slcan;             /* the sniffer's session */
     unsigned char *sl_buf;      /* the sniffer's output ring (the platform's buffer, NULL: no session) */

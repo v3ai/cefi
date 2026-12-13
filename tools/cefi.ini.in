@@ -1301,6 +1301,9 @@
       subMenu = canBusDialog, "CAN buses"
       subMenu = canVssDialog, "CAN vehicle speed"
       subMenu = canObdDialog, "OBD-II"
+      subMenu = canDashDialog, "CAN dash"
+      subMenu = canWidebandDialog, "CAN wideband (rusEFI or AEM X-series)"
+      subMenu = canDevicesDialog, "CAN IMU and MS I/O box"
       subMenu = canSnifferDialog, "CAN sniffer (SLCAN)"
    menu = "&Lua"
       subMenu = scriptSettingDialog, "Script settings"
@@ -1824,6 +1827,25 @@
       field = "CAN3: show received frames", canSniffer3_read
       field = "CAN3: show frames the ECU sends", canSniffer3_listenOurs
       field = "CAN3: handle frames from the host as received", canSniffer3_handleInjected
+   dialog = canDashDialog, "CAN dash"
+      field = "Dash protocol", canNbcType
+      field = "AiM frames on", canBroadcastUseChannel, { canNbcType == 12 }
+      field = "!The Haltech protocol needs the bus at 1 Mbps (CAN buses)"
+      field = "Wideband controller on CAN2", widebandOnSecondBus
+   dialog = canWidebandDialog, "CAN wideband (rusEFI or AEM X-series)"
+      field = "Sensor 1 type", canWbo1_type
+      field = "Sensor 1 rusEFI id", canWbo1_reId, { canWbo1_type == 0 }
+      field = "Sensor 1 AEM id", canWbo1_aemId, { canWbo1_type == 1 }
+      field = "Sensor 2 type", canWbo2_type
+      field = "Sensor 2 rusEFI id", canWbo2_reId, { canWbo2_type == 0 }
+      field = "Sensor 2 AEM id", canWbo2_aemId, { canWbo2_type == 1 }
+      field = "AEM X-series EGT gauge kit", enableAemXSeriesEgt
+      field = "Lambda smoothing (alpha)", afrExpAverageAlpha
+   dialog = canDevicesDialog, "CAN IMU and MS I/O box"
+      field = "IMU type (CAN)", imuType
+      field = "Use the on-board accelerometer instead of CAN", useSpiImu
+      field = "MS I/O box", msIoBox0_id
+      field = "MS I/O box speed input", msIoBox0_vss, { msIoBox0_id }
    dialog = canObdDialog, "OBD-II"
       field = "Consume engine speed - coolant - intake air and throttle from another ECU (OBD-II)", consumeObdSensors
       field = "!The answers to scan tool requests (modes 01 and 03 to 09) are always on"
@@ -2169,6 +2191,23 @@
    canWriteOkGauge = canWriteOk, "CAN frames written", "", 0, 64000, 0, 0, 64000, 64000, 0, 0
    canWriteNotOkGauge = canWriteNotOk, "CAN write errors", "", 0, 64000, 0, 0, 64000, 64000, 0, 0
    canTxDropsGauge = canTxDrops, "CAN frames dropped (queue full)", "", 0, 65535, 0, 0, 65535, 65535, 0, 0
+   aemLambda1Gauge = aemLambda1, "AEM lambda 1", "", 0, 2, 0.7, 0.8, 1.1, 1.2, 3, 3
+   aemLambda2Gauge = aemLambda2, "AEM lambda 2", "", 0, 2, 0.7, 0.8, 1.1, 1.2, 3, 3
+   aemSmoothedLambda1Gauge = aemSmoothedLambda1, "AEM lambda 1 smoothed", "", 0, 2, 0.7, 0.8, 1.1, 1.2, 3, 3
+   aemSmoothedLambda2Gauge = aemSmoothedLambda2, "AEM lambda 2 smoothed", "", 0, 2, 0.7, 0.8, 1.1, 1.2, 3, 3
+   aemState1Gauge = aemState1, "AEM state 1", "", 0, 8, 0, 0, 8, 8, 0, 0
+   aemState2Gauge = aemState2, "AEM state 2", "", 0, 8, 0, 0, 8, 8, 0, 0
+   egt1Gauge = egt1, "EGT 1", "deg C", 0, 1200, 0, 0, 1000, 1100, 0, 0
+   egt2Gauge = egt2, "EGT 2", "deg C", 0, 1200, 0, 0, 1000, 1100, 0, 0
+   egt3Gauge = egt3, "EGT 3", "deg C", 0, 1200, 0, 0, 1000, 1100, 0, 0
+   egt4Gauge = egt4, "EGT 4", "deg C", 0, 1200, 0, 0, 1000, 1100, 0, 0
+   egt5Gauge = egt5, "EGT 5", "deg C", 0, 1200, 0, 0, 1000, 1100, 0, 0
+   egt6Gauge = egt6, "EGT 6", "deg C", 0, 1200, 0, 0, 1000, 1100, 0, 0
+   accelerationLatGauge = accelerationLat, "Acceleration: Lateral", "G", -3, 3, -3, -3, 3, 3, 2, 2
+   accelerationLonGauge = accelerationLon, "Acceleration: Longitudinal", "G", -3, 3, -3, -3, 3, 3, 2, 2
+   accelerationVertGauge = accelerationVert, "Acceleration: Vertical", "G", -3, 3, -3, -3, 3, 3, 2, 2
+   gyroYawGauge = gyroYaw, "Gyro: Yaw rate", "deg/sec", -500, 500, -500, -500, 500, 500, 1, 1
+   ioBoxStateGauge = ioBoxState, "MS I/O box state", "", 0, 4, 0, 0, 4, 4, 0, 0
    gaugeCategory = "Etb PID"
    etbStatus_iTermGauge = etbStatus_iTerm, "ETB 1 PID iTerm", "", -100.0, 100.0, -100.0, 100.0, -100.0, 100.0, 3, 3
    etbStatus_dTermGauge = etbStatus_dTerm, "ETB 1 PID dTerm", "", -100.0, 100.0, -100.0, 100.0, -100.0, 100.0, 3, 3

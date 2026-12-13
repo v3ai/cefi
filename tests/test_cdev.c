@@ -5,6 +5,7 @@
  * can_rx.cpp and can_gpio_msiobox.cpp. */
 #include <string.h>
 #include "t.h"
+#include "ce_cfg.h"
 #include "ce_cdev.h"
 
 static void frame(ce_can_frame *f, p_u32 id, int ext, int len, const unsigned char *d)
@@ -18,51 +19,54 @@ static void frame(ce_can_frame *f, p_u32 id, int ext, int len, const unsigned ch
         f->d[i] = d ? d[i] : 0;
 }
 
+/* the tune the receivers read in place */
+static ce_cfg tc;
+
 static void test_aem(void)
 {
-    ce_aem_cfg c;
     ce_aem a;
     ce_can_frame f;
     /* AcceptFrameId0 / AcceptFrameId1 */
-    c.type = CE_WBO_AEM; c.re_id = 0; c.aem_id = 0; c.alpha = 1.0f;
+    ce_cfg_defaults(&tc);
+    tc.canWbo1_type = CE_WBO_AEM; tc.canWbo1_reId = 0; tc.canWbo1_aemId = 0; tc.afrExpAverageAlpha = 1.0f;
     frame(&f, 0x180, 1, 8, 0);
-    CHECK(ce_aem_accept(&c, &f));                    /* AEM: extended 0x180 */
+    CHECK(ce_aem_accept(&tc, 0, &f));                    /* AEM: extended 0x180 */
     f.ext = 0;
-    CHECK(!ce_aem_accept(&c, &f));                   /* with a standard id: no */
-    c.type = CE_WBO_RUSEFI;
+    CHECK(!ce_aem_accept(&tc, 0, &f));                   /* with a standard id: no */
+    tc.canWbo1_type = CE_WBO_RUSEFI;
     f.id = 0x190;
-    CHECK(ce_aem_accept(&c, &f));                    /* rusEFI standard data */
+    CHECK(ce_aem_accept(&tc, 0, &f));                    /* rusEFI standard data */
     f.id = 0x191;
-    CHECK(ce_aem_accept(&c, &f));                    /* and diag */
+    CHECK(ce_aem_accept(&tc, 0, &f));                    /* and diag */
     f.ext = 1; f.id = 0x190;
-    CHECK(!ce_aem_accept(&c, &f));                   /* extended rusEFI id: no */
+    CHECK(!ce_aem_accept(&tc, 0, &f));                   /* extended rusEFI id: no */
     f.id = 0x191;
-    CHECK(!ce_aem_accept(&c, &f));
-    c.type = CE_WBO_AEM; c.aem_id = 1;
+    CHECK(!ce_aem_accept(&tc, 0, &f));
+    tc.canWbo1_type = CE_WBO_AEM; tc.canWbo1_aemId = 1;
     f.id = 0x181;
-    CHECK(ce_aem_accept(&c, &f));
+    CHECK(ce_aem_accept(&tc, 0, &f));
     f.id = 0x180;
-    CHECK(!ce_aem_accept(&c, &f));
-    c.type = CE_WBO_RUSEFI; c.re_id = 1;
+    CHECK(!ce_aem_accept(&tc, 0, &f));
+    tc.canWbo1_type = CE_WBO_RUSEFI; tc.canWbo1_reId = 1;
     f.ext = 0; f.id = 0x192;
-    CHECK(ce_aem_accept(&c, &f));
+    CHECK(ce_aem_accept(&tc, 0, &f));
     f.id = 0x193;
-    CHECK(ce_aem_accept(&c, &f));
+    CHECK(ce_aem_accept(&tc, 0, &f));
     f.id = 0x190;
-    CHECK(!ce_aem_accept(&c, &f));
-    c.type = CE_WBO_DISABLED;
+    CHECK(!ce_aem_accept(&tc, 0, &f));
+    tc.canWbo1_type = CE_WBO_DISABLED;
     f.id = 0x192;
-    CHECK(!ce_aem_accept(&c, &f));
-    c.type = CE_WBO_AEM; c.aem_id = 0;
+    CHECK(!ce_aem_accept(&tc, 0, &f));
+    tc.canWbo1_type = CE_WBO_AEM; tc.canWbo1_aemId = 0;
     frame(&f, 0x180, 1, 7, 0);                       /* DLC must be 8 */
-    CHECK(!ce_aem_accept(&c, &f));
+    CHECK(!ce_aem_accept(&tc, 0, &f));
 
     {   /* DecodeAemXSeriesInvalidLambda: byte 6 = 0b01000000 (valid bit clear) */
         static const unsigned char d[8] = { 0x1F, 0x40, 0, 0, 0x79, 0x6E, 0x40, 0 };
 
         ce_aem_init(&a);
         frame(&f, 0x180, 1, 8, d);
-        CHECK(!ce_aem_rx(&a, &c, &f, 100));
+        CHECK(!ce_aem_rx(&a, &tc, 0, &f, 100));
         CHECK(!a.is_valid);
     }
     {   /* DecodeAemXSeriesSensorFault: byte 7 = 0b10 */
@@ -70,14 +74,14 @@ static void test_aem(void)
 
         ce_aem_init(&a);
         frame(&f, 0x180, 1, 8, d);
-        CHECK(!ce_aem_rx(&a, &c, &f, 100));
+        CHECK(!ce_aem_rx(&a, &tc, 0, &f, 100));
     }
     {   /* DecodeAemXSeriesValidLambda: 0x2F00 = 12032 -> 1.2032 */
         static const unsigned char d[8] = { 0x2F, 0x00, 0, 0, 0, 0, 0x82, 0 };
 
         ce_aem_init(&a);
         frame(&f, 0x180, 1, 8, d);
-        CHECK(ce_aem_rx(&a, &c, &f, 100));
+        CHECK(ce_aem_rx(&a, &tc, 0, &f, 100));
         NEAR((long)(a.lambda * 10000.0f + 0.5f), 12032, 1);
         NEAR((long)(a.smoothed * 10000.0f + 0.5f), 12032, 1);
         CHECK(a.fae);                                /* bit 1: LSU 4.9 detected */
@@ -92,22 +96,22 @@ static void test_aem(void)
         ce_aem_init(&a);
         CHECK(!a.is_valid);
         frame(&f, 0x180, 1, 8, ok);
-        CHECK(ce_aem_rx(&a, &c, &f, 100));
+        CHECK(ce_aem_rx(&a, &tc, 0, &f, 100));
         CHECK(a.is_valid);
         NEAR((long)(a.lambda * 10000.0f + 0.5f), 8000, 1);
         frame(&f, 0x180, 1, 8, inv);
-        CHECK(!ce_aem_rx(&a, &c, &f, 110));
+        CHECK(!ce_aem_rx(&a, &tc, 0, &f, 110));
         CHECK(!a.is_valid);
         EQ(a.state, CE_AEM_STATE_WARMUP);
         frame(&f, 0x180, 1, 8, ok);
-        CHECK(ce_aem_rx(&a, &c, &f, 120));
+        CHECK(ce_aem_rx(&a, &tc, 0, &f, 120));
         frame(&f, 0x180, 1, 8, flt);
-        CHECK(!ce_aem_rx(&a, &c, &f, 130));
+        CHECK(!ce_aem_rx(&a, &tc, 0, &f, 130));
         CHECK(!a.is_valid);
         EQ(a.state, CE_AEM_STATE_INVALID);
         /* the sensor falls silent: three missed frames */
         frame(&f, 0x180, 1, 8, ok);
-        CHECK(ce_aem_rx(&a, &c, &f, 200));
+        CHECK(ce_aem_rx(&a, &tc, 0, &f, 200));
         ce_aem_refresh(&a, 220);
         CHECK(a.is_valid);
         ce_aem_refresh(&a, 231);
@@ -119,12 +123,12 @@ static void test_aem(void)
         static const unsigned char l1[8] = { 0x1F, 0x40, 0, 0, 0, 0, 0x82, 0 };
         static const unsigned char l2[8] = { 0x2F, 0x00, 0, 0, 0, 0, 0x82, 0 };
 
-        c.alpha = 0.5f;
+        tc.afrExpAverageAlpha = 0.5f;
         ce_aem_init(&a);
         frame(&f, 0x180, 1, 8, l1);
-        (void)ce_aem_rx(&a, &c, &f, 10);
+        (void)ce_aem_rx(&a, &tc, 0, &f, 10);
         frame(&f, 0x180, 1, 8, l2);
-        (void)ce_aem_rx(&a, &c, &f, 20);
+        (void)ce_aem_rx(&a, &tc, 0, &f, 20);
         NEAR((long)(a.smoothed * 10000.0f + 0.5f), 10016, 1);   /* (0.8 + 1.2032) / 2 */
         t_mix_u32((p_u32)(a.smoothed * 10000.0f));
     }
@@ -133,16 +137,17 @@ static void test_aem(void)
         static const unsigned char l1[8] = { 0x1F, 0x40, 0, 0, 0, 0, 0x82, 0 };
         static const unsigned char l2[8] = { 0x2F, 0x00, 0, 0, 0, 0, 0x82, 0 };
 
-        ce_aem_cfg_defaults(&c, 1);
-        EQ(c.re_id, 1);
-        EQ(c.aem_id, 1);
-        CHECK(c.alpha > 0.99f && c.alpha < 1.01f);
-        c.type = CE_WBO_AEM;
+        ce_cfg_defaults(&tc);
+        EQ(tc.canWbo2_reId, 1);
+        EQ(tc.canWbo2_aemId, 1);
+        EQ(tc.canWbo2_type, CE_WBO_RUSEFI);
+        CHECK(tc.afrExpAverageAlpha > 0.99f && tc.afrExpAverageAlpha < 1.01f);
+        tc.canWbo2_type = CE_WBO_AEM;
         ce_aem_init(&a);
         frame(&f, 0x181, 1, 8, l1);
-        CHECK(ce_aem_rx(&a, &c, &f, 10));
+        CHECK(ce_aem_rx(&a, &tc, 1, &f, 10));
         frame(&f, 0x181, 1, 8, l2);
-        CHECK(ce_aem_rx(&a, &c, &f, 20));
+        CHECK(ce_aem_rx(&a, &tc, 1, &f, 20));
         NEAR((long)(a.smoothed * 10000.0f + 0.5f), 12032, 1);
         NEAR((long)(a.lambda * 10000.0f + 0.5f), 12032, 1);
     }
@@ -210,7 +215,6 @@ static void test_imu(void)
 static void test_iobox(void)
 {
     ce_iobox b;
-    ce_iobox_cfg c;
     ce_can_frame out[CE_IOBOX_MAXOUT], f;
     int n;
     static const unsigned char who[8] = { 3, 0, 0, 0, 0x13, 0x88, 0x00, 0x42 };
@@ -218,19 +222,19 @@ static void test_iobox(void)
     static const unsigned char adc57[8] = { 0x05, 0, 0x00, 0x11, 0x00, 0x22, 0x00, 0x33 };
     static const unsigned char tach[8] = { 0x00, 0x01, 0x23, 0x45, 0x00, 0x10, 0x02, 0x00 };
 
-    ce_iobox_cfg_defaults(&c);
-    EQ(c.period_ms, 20);
+    ce_cfg_defaults(&tc);
+    EQ(CE_IOBOX_PERIOD_MS, 20);
     ce_iobox_init(&b);
-    EQ(ce_iobox_config(&b, &c, 0), -1);              /* off in the tune */
-    c.id = 2;                                        /* ID220 */
-    EQ(ce_iobox_config(&b, &c, 0), 0);
+    EQ(ce_iobox_config(&b, &tc, 0), -1);              /* off in the tune */
+    tc.msIoBox0_id = 2;                              /* ID220 */
+    EQ(ce_iobox_config(&b, &tc, 0), 0);
     EQ(b.base, 0x220u);
     EQ(b.state, CE_IOBOX_WAIT_INIT);
 
     n = ce_iobox_tick(&b, 0, out, CE_IOBOX_MAXOUT);  /* ping */
     EQ(n, 1);
     EQ(out[0].id, 0x220u);
-    EQ(out[0].len, 0);
+    EQ(out[0].len, 1);                                /* rusEFI: the ping is CanTxTyped<iobox_ping>, DLC sizeof(an empty packed struct) = 1 */
     EQ(b.state, CE_IOBOX_WAIT_WHOAMI);
 
     frame(&f, 0x228, 0, 8, who);
@@ -324,8 +328,8 @@ static void test_iobox(void)
 
     /* a whoami with zero periods must not divide by zero: defaults stay */
     ce_iobox_init(&b);
-    c.id = 3;
-    (void)ce_iobox_config(&b, &c, 0);
+    tc.msIoBox0_id = 3;
+    (void)ce_iobox_config(&b, &tc, 0);
     EQ(b.base, 0x240u);
     (void)ce_iobox_tick(&b, 0, out, CE_IOBOX_MAXOUT);
     memset(f.d, 0, 8);
