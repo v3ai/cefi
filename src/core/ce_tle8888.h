@@ -20,7 +20,10 @@
  * must therefore reach step() before the deadline. The WWD frame pre-empts all other work:
  * it is sent at the next job boundary or between register dump frames, and a job in
  * progress is finished past the burst once the WWD is due (at most 21 frames). So its
- * lateness is at most one step period plus that. The window leaves 6.6 ms, so steps must
+ * lateness is at most one step period plus that. While the chip reports a watchdog reset
+ * cause the status job polls every 7 ms instead of the normal period and a poll is a job of
+ * its own,
+ * so the bound holds only without that cause. The window leaves 6.6 ms, so steps must
  * come at least every 6.6 ms minus jitter and execution time (the 1 kHz loop does,
  * whatever the burst, re-init storms and verbose dumps included); ce_tle8888_next_us()
  * says when the next call is needed.

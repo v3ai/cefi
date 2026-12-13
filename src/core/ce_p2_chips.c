@@ -32,6 +32,7 @@ static void p16(unsigned char *b, int off, p_u32 v)
     b[off + 1] = (unsigned char)((v >> 8) & 0xFFu);
 }
 
+#if CE_CHIPS_HAVE_MC33810
 static void pf(unsigned char *b, int off, float v)
 {
     p_u32 u = ce_f32_to_bits(ce_fisnan(v) ? 0.0f : v);
@@ -41,6 +42,7 @@ static void pf(unsigned char *b, int off, float v)
     b[off + 2] = (unsigned char)((u >> 16) & 0xFFu);
     b[off + 3] = (unsigned char)((u >> 24) & 0xFFu);
 }
+#endif
 
 void ce_p2_chips_och(const ce_engine *e, unsigned char *b)
 {
@@ -50,6 +52,7 @@ void ce_p2_chips_och(const ce_engine *e, unsigned char *b)
 
     if (s == 0)
         return;
+#if CE_CHIPS_HAVE_MC33810
     if ((s->have & (1u << 1)) != 0) {
         /* engine_state.txt int8_t, the MC33810's counters truncated to 8 bits as rusEFI's thread assigns them */
         b[736] = (unsigned char)(s->mc33810.init_cnt & 0xFFu);
@@ -60,26 +63,37 @@ void ce_p2_chips_och(const ce_engine *e, unsigned char *b)
         p16(b, 766, s->mc33810.rst_cnt + s->mc33810.cor_cnt + s->mc33810.sor_cnt + s->mc33810.ov_cnt +
                     s->mc33810.lv_cnt);
     }
+#endif
     p16(b, 756, ce_chips_state(s));
+#if CE_CHIPS_HAVE_TLE8888
     if ((s->have & (1u << 0)) != 0) {
         p16(b, 758, (p_u32)s->tle8888.por_cnt + (p_u32)s->tle8888.wdr_cnt);
         p16(b, 760, (p_u32)s->tle8888.tot_err_cnt);
     }
+#endif
+#if CE_CHIPS_N_TLE9104 > 0
     sum = 0;
-    for (i = 0; i < CE_CHIPS_TLE9104_MAX; i++)
+    for (i = 0; i < CE_CHIPS_N_TLE9104; i++)
         if ((s->have & (1u << (8u + i))) != 0)
             sum += (p_u32)s->tle9104[i].por_cnt + (p_u32)s->tle9104[i].wdr_cnt;
     p16(b, 762, sum);
     sum = 0;
-    for (i = 0; i < CE_CHIPS_TLE9104_MAX; i++)
+    for (i = 0; i < CE_CHIPS_N_TLE9104; i++)
         if ((s->have & (1u << (8u + i))) != 0)
             sum += (p_u32)s->tle9104[i].fault_cnt + (p_u32)s->tle9104[i].fault_comm_cnt +
                    (p_u32)s->tle9104[i].spi_parity_err_cnt;
     p16(b, 764, sum);
+#endif
+#if CE_CHIPS_HAVE_L9779
     if ((s->have & (1u << 2)) != 0) {
         p16(b, 768, s->l9779.spi_err_parity + s->l9779.spi_err_frame + s->l9779.spi_err);
         p16(b, 770, s->l9779.wd_fail_cnt);
     }
+#endif
+#if CE_CHIPS_HAVE_TLE6240
     if ((s->have & (1u << 3)) != 0)
         p16(b, 772, s->tle6240.update_cnt);
+#endif
+    (void)sum;
+    (void)i;
 }

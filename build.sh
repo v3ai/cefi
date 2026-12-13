@@ -316,6 +316,13 @@ firmware() {
     cat > "$FW/budget/standin.c" <<'EOF'
 #include "ce_cfg.h"
 #include "ce_cfg2.h"
+/* the smart chips of the worst real F405 board (rusEFI's Subaru EG33: a TLE8888, an MC33810 and a TLE6240; the boards that
+   have four TLE9104 or an L9779 are smaller): a board header defines these before ce_chips.h, ce_chips holds only them */
+#define CE_CHIPS_N_TLE9104 0
+#define CE_CHIPS_HAVE_TLE8888 1
+#define CE_CHIPS_HAVE_MC33810 1
+#define CE_CHIPS_HAVE_L9779 0
+#define CE_CHIPS_HAVE_TLE6240 1
 #include "ce_chips.h"
 #define CCM __attribute__((section(".ccm"), aligned(8)))
 /* the one tune (cfg, in the CCM) grown to CE_CFG_RAM_MAX (the worst case a tune may declare) */
@@ -325,7 +332,7 @@ unsigned char sa_ignidle[2160];
 unsigned char sa_fuel2[524];                /* the protection, launch, trim, fuel and accel states (588 less what is real): the LTFT trims (2048, wire page 0x0200, CEF5) and ce_ltft are the platform's since step 8 */
 unsigned char sa_transient[1200];          /* the libraries not yet instanced by the platform (ARM sizeof): ce_accel 636, ce_fuelout 228, ce_pmap 60 and the views ce_accel_cfg 72, ce_crank_cfg 44, ce_inj_cfg 160 */
 unsigned char sa_etb[1428];
-ce_chips sa_chips;                          /* the worst board's smart chips, the real object: a TLE8888, four TLE9104, an MC33810, an L9779 and a TLE6240 (no firmware board declares chips yet) */
+ce_chips sa_chips;                          /* the worst real F405 board's smart chips, the real object sized by the macros above (no firmware board declares chips yet) */
 unsigned char sa_drvio[3492];
 unsigned char sa_drvsens[1208];
 unsigned char sa_gdi[450];

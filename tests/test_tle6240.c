@@ -230,6 +230,31 @@ static void test_direct_upper(void)
     EQ(m.pin_level[7], 1);
 }
 
+/* the optional lock hook brackets every write's read-modify-write; a null hook is allowed */
+static void test_lock_hook(void)
+{
+    static tle t;
+    static mock m;
+    static ce_tle6240 c;
+    ce_tle6240_cfg cfg;
+    p_u32 ms = 0;
+
+    ce_tle6240_defaults(&cfg);
+    cfg.direct_present = 0x0f;
+    setup(&t, &m, &c, &cfg);
+    EQ(ce_tle6240_start(&c), 0);
+    steps(&c, &m, &ms, 30);
+    EQ(ce_tle6240_write(&c, &m.hw, 3, 1), 0);
+    EQ(ce_tle6240_write(&c, &m.hw, 9, 1), 0);
+    EQ(m.lock_cnt, 2);
+    EQ(m.lock_depth, 0);
+    EQ(ce_tle6240_write(&c, &m.hw, 16, 1), -1);          /* a bad pin takes no lock */
+    EQ(m.lock_cnt, 2);
+    m.hw.lock = 0;
+    EQ(ce_tle6240_write(&c, &m.hw, 4, 1), 0);
+    EQ(m.lock_cnt, 2);
+}
+
 static void test_failures(void)
 {
     static tle t;
@@ -312,5 +337,6 @@ void test_tle6240(void)
     test_init_and_update();
     test_direct_upper();
     test_failures();
+    test_lock_hook();
     test_diag();
 }

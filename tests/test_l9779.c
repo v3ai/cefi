@@ -614,9 +614,21 @@ static void test_watchdog(void)
     c.wd_prev_cycle_clean = 1;
     c.wd_ec_sat_cycles = 0;
     c.wda_fire_period_us = 32000;
-    for (i = 0; i < 8; i++)
+    for (i = 0; i < 7; i++)
         feed(&c, &m, &us, 32000);
-    CHECK(c.wd_delay_ms != 32);
+    EQ(c.wd_delay_ms, 32);                              /* seven cycles: not yet */
+    feed(&c, &m, &us, 32000);
+    EQ(c.wd_delay_ms, 27);                              /* the eighth steps -5 ms, back to the nominal 27 */
+    /* mirrored: a delay below the nominal steps +5 ms on the eighth cycle */
+    c.wd_delay_ms = 22;
+    c.wd_prev_cycle_clean = 1;
+    c.wd_ec_sat_cycles = 0;
+    c.wda_fire_period_us = 22000;
+    for (i = 0; i < 7; i++)
+        feed(&c, &m, &us, 22000);
+    EQ(c.wd_delay_ms, 22);
+    feed(&c, &m, &us, 22000);
+    EQ(c.wd_delay_ms, 27);
 
     /* the interrupt line: kill counted on a rising edge only */
     k.wd_int = 1;

@@ -79,7 +79,7 @@ static const p_u8 fwd_responses[16][4] = {
 /* ---- driver stages, iteration steps, jobs ---- */
 enum { ST_IDLE, ST_ITER, ST_RESET_SEND, ST_JOBWAIT, ST_RESET_WAIT };
 enum { IT_OUT, IT_WWD, IT_FWD, IT_STAT, IT_WDGET, IT_POSTWD, IT_REOUT, IT_DIAG, IT_END };
-enum { J_NONE, J_RESET, J_OUT, J_WWD, J_FWDQ, J_FWDR, J_STAT, J_WDGET, J_INIT, J_DIAG, J_DUMP };
+enum { J_NONE, J_RESET, J_OUT, J_FWDQ, J_FWDR, J_STAT, J_WDGET, J_INIT, J_DIAG, J_DUMP };
 
 #define DUMP_FRAMES 129u
 
@@ -521,9 +521,6 @@ static void finish_job(ce_tle8888 *c)
             c->o_data_cached = c->o_data_pending;
         }
         break;
-    case J_WWD:
-        wwd_done(c);
-        break;
     case J_FWDQ:
     {
         /* the answer to the first frame is FWDStat1: question and answer counter */
@@ -593,7 +590,11 @@ static void finish_job(ce_tle8888 *c)
         c->diag_ts = c->now + DIAG_PERIOD_US;
         break;
     case J_DUMP:
-        c->dumped = 1;
+        /* a dump requested while this one ran is a new one (request_dump cleared dumped): its register values are the
+           ones to wait for, not these */
+        if (!c->dump_req) {
+            c->dumped = 1;
+        }
         break;
     default:
         break;
@@ -1018,7 +1019,11 @@ void ce_tle8888_cranking_hack(ce_tle8888 *c, p_u32 now_us, int cranking)
         return;
     }
     /* Reset the chip every 300 ms while cranking: the best rusEFI can do against the
-     * undervoltage reset. */
+     * undervoltage reset.
+     * DEVIATION (first 300 ms of the clock): rusEFI's tle8888startup() keeps a static reset time that starts at 0 and
+     * resets when "now - 0 > 300 ms", so cranking that starts within 300 ms of the time base's zero (boot) gets no reset
+     * until the clock passes 300 ms. Here the first cranking call always resets (crank_valid is 0). After 300 ms of uptime
+     * the two behave the same. The hack is on by default (useTLE8888_cranking_hack). */
     if (!c->crank_valid || (p_u32)(now_us - c->crank_ts) > CRANK_RESET_US) {
         ce_tle8888_req_init(c);
         c->crank_ts = now_us;

@@ -342,6 +342,32 @@ static void test_diag(void)
     EQ(ce_mc33810_diag(&c, 8), CE_PIN_UNKNOWN);
 }
 
+/* the optional lock hook brackets every write's state update; a null hook is allowed */
+static void test_lock_hook(void)
+{
+    static mcchip k;
+    static mock m;
+    static ce_mc33810 c;
+    ce_mc33810_cfg cfg;
+    p_u32 ms = 0;
+
+    ce_mc33810_defaults(&cfg);
+    ce_cfg_defaults(&T);
+    cfg.direct_present = 0xff;
+    setup(&k, &m, &c, &cfg);
+    EQ(ce_mc33810_start(&c, &m.hw, 0), 0);
+    steps(&c, &m, &ms, 30);
+    EQ(ce_mc33810_write(&c, &m.hw, 4, 1), 0);
+    EQ(ce_mc33810_write(&c, &m.hw, 2, 1), 0);
+    EQ(m.lock_cnt, 2);
+    EQ(m.lock_depth, 0);
+    EQ(ce_mc33810_write(&c, &m.hw, 9, 1), -12);          /* a bad pin takes no lock */
+    EQ(m.lock_cnt, 2);
+    m.hw.lock = 0;
+    EQ(ce_mc33810_write(&c, &m.hw, 3, 1), 0);
+    EQ(m.lock_cnt, 2);
+}
+
 static void test_spkdur(void)
 {
     static mcchip k;
@@ -474,6 +500,7 @@ void test_mc33810(void)
     test_init_frames();
     test_init_settings();
     test_failures();
+    test_lock_hook();
     test_statistics();
     test_diag();
     test_spkdur();

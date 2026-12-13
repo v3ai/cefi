@@ -11,15 +11,29 @@
  *     naming the chip (kind and instance);
  *   - ce_chips_add / ce_chips_step: the drivers, configured from the wire data and the tune (the settings are the tune's
  *     fields, read in place), run from the 1 kHz loop;
- *   - the chip enables: a chip's EN (TLE9104, MC33810, TLE8888 IGN_EN), RESN (TLE9104, TLE8888 and TLE6240 reset) and the
- *     TLE8888's INJ_EN are driven by the drivers through io->pin as rusEFI's drivers and board code do: low while the chip
- *     is reset and configured, high when it is ready. rusEFI's board code drives a TLE9104 board's EN and RESN high before
- *     the chips are set up and the chips' own pins are unassigned; here the first TLE9104 that lists the pins owns them
- *     (a board lists them once, a second TLE9104 on the same two pins must not reset the first one again).
+ *   - the chip enables: a chip's EN (MC33810, TLE8888 IGN_EN), RESN / reset (TLE8888, TLE6240) and the TLE8888's INJ_EN
+ *     are driven by the drivers through io->pin as rusEFI's drivers do, each with its own polarity (the MC33810's EN is
+ *     active low: driven 1 while the chip is off and 0 once it is ready; the TLE8888's IGN_EN and INJ_EN are driven low
+ *     first and high when the chip is ready). The TLE9104's EN and RESN are board pins in rusEFI: the boards that have
+ *     the chips (alphax 4K-GDI, gold, silver) leave the chips' own en / resn Unassigned and the board code drives TleEn
+ *     and TleReset high before the chips start, with no reset pulse. Here the first TLE9104 whose wire lists en / rst makes
+ *     ce_chips_add drive the pin once (push-pull output, high), before that chip starts, and no TLE9104 touches the
+ *     pins again (the drivers keep their own en_used / resn_used for a board with a pin of its own, ce_tle9104.h; ce_chips
+ *     never sets them). So a chip never starts while another one holds the shared reset low, and a failed chip does not
+ *     keep EN low for the others.
  *
- * The objects are the platform's (R7 of the tune plan): one ce_chips instance in src/plat/<mcu>/main.c, in the SRAM, on a
- * board that declares chips (about 1.9 KB on the ARM build with a TLE8888, four TLE9104, an MC33810, an L9779 and a TLE6240).
- * ce_engine.chips points at it for the output channels. */
+ * Time: ce_chips_step takes microseconds (a 32 bit counter that wraps every 71.6 minutes). The TLE8888 and TLE9104 use
+ * them as they are; the stepped chips count milliseconds, and ce_chips derives a millisecond counter that wraps at 2^32
+ * ms of its own (adding the elapsed microseconds across the wrap), which their wrap-safe deadlines need.
+ *
+ * Size: the objects are the platform's (R7 of the tune plan): one ce_chips instance in src/plat/<mcu>/main.c, in the SRAM,
+ * on a board that declares chips, and only the chips that board has. The board header defines (before ce_chips.h):
+ *   CE_CHIPS_N_TLE9104       0 .. 4 TLE9104 chips (default 4)
+ *   CE_CHIPS_HAVE_TLE8888, CE_CHIPS_HAVE_MC33810, CE_CHIPS_HAVE_L9779, CE_CHIPS_HAVE_TLE6240    0 or 1 (default 1)
+ * A chip that is compiled out makes ce_chips_add return -1 for it. The defaults (every chip) are the superset the host
+ * tests use: 2420 bytes on the ARM build. The budget link (build.sh) uses the worst real F405 board, the Subaru EG33's
+ * TLE8888, MC33810 and TLE6240 (about 0.9 KB), docs/TUNE_LAYOUT.md has the row. ce_engine.chips points at it for the
+ * output channels. */
 #ifndef CE_CHIPS_H
 #define CE_CHIPS_H
 
@@ -34,14 +48,33 @@ P_BEGIN_DECLS
 
 struct ce_cfg;
 
-/* chip kinds (the numbers of the board header's CHIP_* where the board header has the chip) */
+/* the chips a board has (see the header comment) */
+#ifndef CE_CHIPS_N_TLE9104
+#define CE_CHIPS_N_TLE9104 4
+#endif
+#ifndef CE_CHIPS_HAVE_TLE8888
+#define CE_CHIPS_HAVE_TLE8888 1
+#endif
+#ifndef CE_CHIPS_HAVE_MC33810
+#define CE_CHIPS_HAVE_MC33810 1
+#endif
+#ifndef CE_CHIPS_HAVE_L9779
+#define CE_CHIPS_HAVE_L9779 1
+#endif
+#ifndef CE_CHIPS_HAVE_TLE6240
+#define CE_CHIPS_HAVE_TLE6240 1
+#endif
+
+/* chip kinds (the numbers of the board header's CHIP_* where the board header has the chip; the boards' smart.h has
+   CHIP_NKINDS at 7: when the boards merge (step 10) CHIP_L9779 7 is added there and CHIP_NKINDS becomes 8) */
 #define CE_CHIPS_TLE9104 1
 #define CE_CHIPS_MC33810 2
 #define CE_CHIPS_TLE8888 3
 #define CE_CHIPS_TLE6240 4
 #define CE_CHIPS_L9779   7
 
-#define CE_CHIPS_TLE9104_MAX 4
+#define CE_CHIPS_WAIT_TRIES 20000    /* polls of done() a blocking frame waits for */
+#define CE_CHIPS_TLE9104_MAX 4      /* the most a ce_chips_add accepts; CE_CHIPS_N_TLE9104 is how many this build holds */
 
 /* io->pin(which): the chip's own pins and its direct inputs */
 #define CE_CHIPS_PIN_EN     0u      /* TLE9104 EN, MC33810 EN, TLE8888 IGN_EN */
@@ -62,10 +95,15 @@ typedef struct ce_chip_wire {
 /* the platform's hardware calls; kind and inst name the chip */
 typedef struct ce_chips_io {
     void *ctx;
-    /* start one 16-bit frame (chip select low, clock out tx, chip select high): 0 = started, nonzero = bus busy. The bit
-       order is the chip's (TLE8888 LSB first); the TLE9104 and the stepped chips MSB first */
+    /* start one 16-bit frame (chip select low, clock out tx, chip select high): 0 = started, nonzero = bus busy. Busy
+       means only that the hardware is shifting a frame right now (a platform with a polled frame finishes it inside
+       xfer and never reports busy); it must not mean "a frame of another chip is not collected yet". The bit order is
+       the chip's (TLE8888 LSB first); the TLE9104 and the stepped chips MSB first */
     int (*xfer)(void *ctx, unsigned kind, unsigned inst, p_u16 tx);
-    /* 1 when the frame started by xfer is finished, with the word clocked in at *rx */
+    /* 1 when the frame started by xfer is finished, with the word clocked in at *rx. The platform keeps the received
+       word per chip (kind and inst), so a stepped chip's frame that is not collected yet never blocks another chip's xfer.
+       The blocking chips (TLE8888, TLE9104) wait for done for at most CE_CHIPS_WAIT_TRIES polls per frame and one step
+       stops its burst after the first frame that timed out */
     int (*done)(void *ctx, unsigned kind, unsigned inst, p_u16 *rx);
     /* drive a pin (CE_CHIPS_PIN_*) */
     void (*pin)(void *ctx, unsigned kind, unsigned inst, unsigned which, int level);
@@ -94,24 +132,39 @@ typedef struct ce_chips {
     const ce_chips_io *io;
     p_u16 have;                 /* bits: 0 TLE8888, 1 MC33810, 2 L9779, 3 TLE6240, 8 + n TLE9104 n */
     p_u8 tle9104_n;
-    p_u8 en_owner, rst_owner;   /* the first TLE9104 that drives the shared EN / RESN is added */
+    p_u8 en_owner, rst_owner;   /* the shared EN / RESN of the TLE9104s are driven (once) */
+    p_u8 blk_dead;              /* a blocking frame timed out in this step: the rest of the step's frames answer 0xFFFF at once */
+    p_u8 started;               /* the millisecond counter below has a first reading */
+    p_u16 us_rem;               /* microseconds not yet counted in ms */
+    p_u32 last_us;              /* the last now_us seen */
+    p_u32 ms;                   /* milliseconds, wrapping at 2^32 (for the stepped chips' deadlines) */
+#if CE_CHIPS_HAVE_TLE8888
     ce_tle8888 tle8888;
     ce_tle8888_cfg tle8888_cfg;
     ce_tle8888_hw tle8888_hw;
     ce_chips_bind tle8888_b;
-    ce_tle9104 tle9104[CE_CHIPS_TLE9104_MAX];
-    ce_tle9104_cfg tle9104_cfg[CE_CHIPS_TLE9104_MAX];
-    ce_tle9104_hw tle9104_hw[CE_CHIPS_TLE9104_MAX];
-    ce_chips_bind tle9104_b[CE_CHIPS_TLE9104_MAX];
+#endif
+#if CE_CHIPS_N_TLE9104 > 0
+    ce_tle9104 tle9104[CE_CHIPS_N_TLE9104];
+    ce_tle9104_cfg tle9104_cfg[CE_CHIPS_N_TLE9104];
+    ce_tle9104_hw tle9104_hw[CE_CHIPS_N_TLE9104];
+    ce_chips_bind tle9104_b[CE_CHIPS_N_TLE9104];
+#endif
+#if CE_CHIPS_HAVE_MC33810
     ce_mc33810 mc33810;
     ce_chip_hw mc33810_hw;
     ce_chips_bind mc33810_b;
+#endif
+#if CE_CHIPS_HAVE_L9779
     ce_l9779 l9779;
     ce_chip_hw l9779_hw;
     ce_chips_bind l9779_b;
+#endif
+#if CE_CHIPS_HAVE_TLE6240
     ce_tle6240 tle6240;
     ce_chip_hw tle6240_hw;
     ce_chips_bind tle6240_b;
+#endif
 } ce_chips;
 
 /* zero the set and give it the tune (the chip settings are read from it) and the hardware calls */

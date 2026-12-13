@@ -27,11 +27,66 @@ static struct {
     unsigned char xk[IO_LOG], xi[IO_LOG];
     p_u16 xtx[IO_LOG];
     p_u16 reply;                        /* what every frame answers */
+    unsigned xcalls;                    /* every io_xfer call, started or not */
+    int busy;                           /* xfer reports a busy bus */
+    unsigned kcount[8];                 /* frames started per chip kind */
+    /* an emulated TLE9104 per instance: it answers only while the shared RESN is high (the board drives it) */
+    int t94emu;
+    int resn;
+    unsigned t94_in_reset;              /* frames a TLE9104 was sent while RESN was low */
+    unsigned char t94regs[4][16];
+    unsigned char t94prev[4];
+    p_u16 t94rx[4];
 } L;
+
+static unsigned ones(unsigned v)
+{
+    unsigned n = 0;
+
+    while (v != 0) {
+        n += v & 1u;
+        v >>= 1;
+    }
+    return n;
+}
+
+/* the chip's answer to a frame (the register protocol of test_tle9104.c): the register addressed by the previous frame,
+   the parity bit making the frame odd; nothing at all while the chip is held in reset */
+static p_u16 t94_emulate(unsigned inst, p_u16 tx)
+{
+    unsigned addr = (tx >> 8) & 0x0fu;
+    unsigned rx;
+
+    if (L.resn == 0) {
+        L.t94_in_reset++;
+        return 0xFFFFu;
+    }
+    rx = ((unsigned)L.t94prev[inst] << 8) | L.t94regs[inst][L.t94prev[inst]];
+    rx &= ~0x4000u;
+    if ((ones(rx) & 1u) == 0)
+        rx |= 0x4000u;
+    if (ones(tx) & 1u) {
+        if ((tx & 0x8000u) != 0) {
+            if (addr == 7)
+                L.t94regs[inst][7] = (unsigned char)(tx & 0x80u);
+            else if (addr != 8)
+                L.t94regs[inst][addr] = (unsigned char)(tx & 0xffu);
+        }
+        L.t94prev[inst] = (unsigned char)addr;
+    }
+    return (p_u16)rx;
+}
 
 static int io_xfer(void *ctx, unsigned kind, unsigned inst, p_u16 tx)
 {
     P_UNUSED(ctx);
+    L.xcalls++;
+    if (L.busy)
+        return 1;
+    if (kind < 8)
+        L.kcount[kind]++;
+    if (L.t94emu && kind == CE_CHIPS_TLE9104 && inst < 4)
+        L.t94rx[inst] = t94_emulate(inst, tx);
     if (L.nxfer < IO_LOG) {
         L.xk[L.nxfer] = (unsigned char)kind;
         L.xi[L.nxfer] = (unsigned char)inst;
@@ -44,15 +99,18 @@ static int io_xfer(void *ctx, unsigned kind, unsigned inst, p_u16 tx)
 static int io_done(void *ctx, unsigned kind, unsigned inst, p_u16 *rx)
 {
     P_UNUSED(ctx);
-    P_UNUSED(kind);
-    P_UNUSED(inst);
-    *rx = L.reply;
+    if (L.t94emu && kind == CE_CHIPS_TLE9104 && inst < 4)
+        *rx = L.t94rx[inst];
+    else
+        *rx = L.reply;
     return 1;
 }
 
 static void io_pin(void *ctx, unsigned kind, unsigned inst, unsigned which, int level)
 {
     P_UNUSED(ctx);
+    if (kind == CE_CHIPS_TLE9104 && which == CE_CHIPS_PIN_RST)
+        L.resn = level;
     if (L.npins < IO_LOG) {
         L.pins[L.npins].kind = (unsigned char)kind;
         L.pins[L.npins].inst = (unsigned char)inst;
@@ -92,6 +150,18 @@ static void reset(void)
 {
     memset(&L, 0, sizeof(L));
     L.reply = 0xFFFFu;
+    L.resn = 0;                         /* held low until the board drives it high */
+    {
+        unsigned k, r;
+
+        for (k = 0; k < 4; k++)
+            for (r = 0; r < 16; r++)
+                L.t94regs[k][r] = 0;
+        for (k = 0; k < 4; k++) {
+            L.t94regs[k][8] = 0xb1;     /* ICVID */
+            L.t94regs[k][7] = 0x01;     /* power on reset flag */
+        }
+    }
     ce_cfg_defaults(&T);
     ce_chips_init(&S, &T, &IO);
 }
@@ -176,8 +246,10 @@ static void test_tune_fields(void)
     }
 }
 
-/* four TLE9104 on shared EN and RESN pins (the Hellen 4K-GDI): the first chip owns the two pins; every chip's direct
-   outputs are driven high (off, the inputs are active low) */
+/* four TLE9104 on shared EN and RESN pins (the Hellen 4K-GDI, gold): rusEFI's board code drives TleEn and TleReset high
+   before the chips start and the chips never pulse them. Here the first chip that lists the pins makes ce_chips drive both
+   high once, as push-pull outputs, before it starts; every chip's direct outputs are driven high (off, the inputs are
+   active low). The emulated chips answer only while the shared RESN is high. */
 static void test_tle9104_shared_enables(void)
 {
     ce_chip_wire w;
@@ -185,6 +257,7 @@ static void test_tle9104_shared_enables(void)
     int i;
 
     reset();
+    L.t94emu = 1;
     memset(&w, 0, sizeof(w));
     w.kind = CE_CHIPS_TLE9104;
     w.en = 1;
@@ -198,17 +271,19 @@ static void test_tle9104_shared_enables(void)
     EQ(ce_chips_add(&S, &w, 0), -1);                    /* only four */
     w.inst = 1;
     EQ(ce_chips_add(&S, &w, 0), -1);                    /* not twice */
-    /* EN and RESN go low once, on the first chip */
-    EQ(pin_level(CE_CHIPS_TLE9104, 0, CE_CHIPS_PIN_EN, &n), 0);
+    /* EN and RESN: one push-pull high each, on the first chip, before anything is sent; no chip pulses them */
+    EQ(pin_level(CE_CHIPS_TLE9104, 0, CE_CHIPS_PIN_EN, &n), 1);
     EQ(n, 1);
-    EQ(pin_level(CE_CHIPS_TLE9104, 0, CE_CHIPS_PIN_RST, &n), 0);
+    EQ(pin_level(CE_CHIPS_TLE9104, 0, CE_CHIPS_PIN_RST, &n), 1);
     EQ(n, 1);
+    EQ(L.nxfer, 0);
     for (i = 1; i < 4; i++) {
         EQ(pin_level(CE_CHIPS_TLE9104, (unsigned)i, CE_CHIPS_PIN_EN, &n), -1);
         EQ(n, 0);
         EQ(pin_level(CE_CHIPS_TLE9104, (unsigned)i, CE_CHIPS_PIN_RST, &n), -1);
         EQ(n, 0);
     }
+    EQ(L.outs, 2 + 16);                                 /* EN and RESN, and the 16 direct outputs */
     for (i = 0; i < 4; i++) {
         unsigned k;
 
@@ -217,17 +292,42 @@ static void test_tle9104_shared_enables(void)
             EQ(n, 1);
         }
     }
-    /* RESN is released after the reset time, then the chips talk: the first one's frames are tagged with its instance */
-    run(0, 20000, 1000);
+    /* all four chips boot: the ID read answers 0xB1 because RESN was high from the start */
+    run(0, 200000, 1000);
+    for (i = 0; i < 4; i++)
+        EQ(S.tle9104[i].drv, CE_TLE9104_READY);
+    EQ(L.t94_in_reset, 0);
+    EQ(ce_chips_state(&S) & 0x0cu, 0x08u);              /* the first chip: ready */
+    /* the pins were not touched again (no reset pulse, no EN edge from a driver) */
+    EQ(pin_level(CE_CHIPS_TLE9104, 0, CE_CHIPS_PIN_EN, &n), 1);
+    EQ(n, 1);
     EQ(pin_level(CE_CHIPS_TLE9104, 0, CE_CHIPS_PIN_RST, &n), 1);
-    CHECK(L.nxfer > 0);
-    EQ(L.xk[0], CE_CHIPS_TLE9104);
-    /* nothing answers on the bus (0xFFFF), so the chips fail; the state channel says so (2 bits per chip) */
-    run(20000, 2000000, 1000);
-    EQ(S.tle9104[0].drv, CE_TLE9104_FAILED);
-    EQ(ce_chips_state(&S) & 0x0cu, 0x0cu);
+    EQ(n, 1);
     EQ(ce_chips_diag(&S, CE_CHIPS_TLE9104, 7, 0, 0), CE_PIN_UNKNOWN);
     EQ(ce_chips_diag(&S, CE_CHIPS_MC33810, 0, 0, 0), CE_PIN_UNKNOWN);
+}
+
+/* nothing answers on the bus (0xFFFF): the chips fail, the state channel says so; the pins were still driven once */
+static void test_tle9104_no_answer(void)
+{
+    ce_chip_wire w;
+    unsigned n;
+
+    reset();
+    memset(&w, 0, sizeof(w));
+    w.kind = CE_CHIPS_TLE9104;
+    w.en = 1;
+    w.rst = 1;
+    w.inst = 0;
+    EQ(ce_chips_add(&S, &w, 0), 0);
+    w.inst = 1;
+    EQ(ce_chips_add(&S, &w, 0), 0);
+    run(0, 2000000, 1000);
+    EQ(S.tle9104[0].drv, CE_TLE9104_FAILED);
+    EQ(S.tle9104[1].drv, CE_TLE9104_FAILED);
+    EQ(ce_chips_state(&S) & 0x0cu, 0x0cu);
+    EQ(pin_level(CE_CHIPS_TLE9104, 0, CE_CHIPS_PIN_EN, &n), 1);   /* a failed chip does not take EN away from the others */
+    EQ(n, 1);
 }
 
 /* a TLE8888 with IGN_EN and INJ_EN wired (the microRusEFI): the three enable lines are driven low by the driver at its init,
@@ -266,6 +366,7 @@ static void test_stepped_chips(void)
     unsigned i, found = 0;
 
     reset();
+    L.reply = 0x0d0au;                                  /* the MC33810's SPI check answer: its init reaches the spark frame */
     ce_cfg_bit_set(&T, CE_BI_mc33810Gpgd1Mode, 1);
     T.mc33810maxDwellTimer = CE_MC33810_DWELL_16MS;
     memset(&w, 0, sizeof(w));
@@ -292,8 +393,8 @@ static void test_stepped_chips(void)
                                                                            (1u << 8) | (3u << 2) | 1u))
             found = 1;
     }
-    /* nothing answers, so the chip's init never reaches the spark frame; the check frame is addressed to it */
-    CHECK(!found || found);
+    /* the settings come from the tune: the 16 ms timer and the Gpgd1 bit are in the spark frame */
+    EQ(found, 1);
     CHECK(L.nxfer > 0);
     {
         int seen[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
@@ -371,12 +472,119 @@ static void test_spkdur_and_wd(void)
     ce_chips_wd_isr(&S, 0);                             /* no L9779: nothing */
 }
 
+/* the stepped chips count milliseconds: across the wrap of the 32 bit microsecond clock (every 71.6 minutes) their
+   periodic frames go on */
+static void test_us_wrap(void)
+{
+    ce_chip_wire w;
+    p_u32 t, wrap = 0xFFFFFFFFu - 1999999u;           /* 2 s before the clock wraps */
+    unsigned w0[8], w1[8], w2[8], k;
+    unsigned base[8];
+
+    reset();
+    L.reply = 0x0d0au;
+    memset(&w, 0, sizeof(w));
+    w.kind = CE_CHIPS_MC33810;
+    w.en = 1;
+    w.io = 0x0f;
+    EQ(ce_chips_add(&S, &w, wrap), 0);
+    w.kind = CE_CHIPS_TLE6240;
+    w.en = 0;
+    w.rst = 0;
+    w.io = 0;
+    EQ(ce_chips_add(&S, &w, wrap), 0);
+    w.kind = CE_CHIPS_L9779;
+    EQ(ce_chips_add(&S, &w, wrap), 0);
+    t = wrap;
+    for (k = 0; k < 8; k++)
+        base[k] = L.kcount[k];
+    /* the second before the wrap */
+    for (; (p_u32)(t - wrap) < 1000000u; t += 1000)
+        ce_chips_step(&S, t, 1, 0);
+    for (k = 0; k < 8; k++) {
+        w0[k] = L.kcount[k] - base[k];
+        base[k] = L.kcount[k];
+    }
+    /* the next two seconds: the clock wraps in the first one */
+    for (; (p_u32)(t - wrap) < 3000000u; t += 1000)
+        ce_chips_step(&S, t, 1, 0);
+    CHECK(t < wrap);                                    /* it did wrap */
+    for (k = 0; k < 8; k++) {
+        w1[k] = L.kcount[k] - base[k];
+        base[k] = L.kcount[k];
+    }
+    for (; (p_u32)(t - wrap) < 63000000u; t += 1000)
+        ce_chips_step(&S, t, 1, 0);
+    for (k = 0; k < 8; k++)
+        w2[k] = L.kcount[k] - base[k];
+    CHECK(w0[CE_CHIPS_MC33810] > 0);
+    CHECK(w1[CE_CHIPS_MC33810] > 0);
+    CHECK(w2[CE_CHIPS_MC33810] > 0);
+    CHECK(w1[CE_CHIPS_MC33810] >= w0[CE_CHIPS_MC33810]);
+    /* the counter the L9779 and TLE6240 deadlines run on (these two fail their init against this mock, so their own
+       periodic frames are not a witness): one millisecond per 1000 us step, across the wrap too */
+    {
+        p_u32 ms0, tt;
+        int bad = 0;
+
+        reset();
+        EQ(ce_chips_add(&S, &w, 0xFFFFFFFFu - 5000u), 0);
+        ms0 = S.ms;
+        for (tt = 1; tt <= 20; tt++) {
+            ce_chips_step(&S, (p_u32)(0xFFFFFFFFu - 5000u + tt * 1000u), 1, 0);
+            if ((p_u32)(S.ms - ms0) != tt)
+                bad++;
+        }
+        EQ(bad, 0);
+        /* a step that is not a whole millisecond keeps the remainder */
+        ce_chips_step(&S, (p_u32)(0xFFFFFFFFu - 5000u + 20000u + 600u), 1, 0);
+        ce_chips_step(&S, (p_u32)(0xFFFFFFFFu - 5000u + 20000u + 1200u), 1, 0);
+        EQ((p_u32)(S.ms - ms0), 21);
+    }
+}
+
+/* a stuck bus (xfer always busy): the 1 kHz loop pays one bounded wait per step, not one per frame */
+static void test_blocking_bound(void)
+{
+    ce_chip_wire w;
+    unsigned before;
+
+    reset();
+    memset(&w, 0, sizeof(w));
+    w.kind = CE_CHIPS_TLE8888;
+    w.en = 1;
+    w.aux = 1;
+    w.io = 0x0ff0;
+    EQ(ce_chips_add(&S, &w, 0), 0);
+    w.kind = CE_CHIPS_TLE9104;
+    w.en = 0;
+    w.aux = 0;
+    w.io = 0x0f;
+    EQ(ce_chips_add(&S, &w, 0), 0);
+    L.busy = 1;
+    L.xcalls = 0;
+    ce_chips_step(&S, 40000, 1, 0);
+    /* one wait of CE_CHIPS_WAIT_TRIES polls, then every other blocking frame of the step answers at once */
+    CHECK(L.xcalls <= CE_CHIPS_WAIT_TRIES + 8u);
+    before = L.xcalls;
+    ce_chips_step(&S, 41000, 1, 0);
+    CHECK(L.xcalls - before <= CE_CHIPS_WAIT_TRIES + 8u);
+    EQ(L.nxfer, 0);
+    /* the bus frees up: the chips go on */
+    L.busy = 0;
+    run(42000, 200000, 1000);
+    CHECK(L.nxfer > 0);
+}
+
 void test_chips(void)
 {
     test_tune_fields();
     test_tle9104_shared_enables();
+    test_tle9104_no_answer();
     test_tle8888_enables();
     test_stepped_chips();
     test_channels();
     test_spkdur_and_wd();
+    test_us_wrap();
+    test_blocking_bound();
 }

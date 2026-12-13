@@ -74,9 +74,9 @@ P_BEGIN_DECLS
 #define CE_F_mc33810Nomi(c) ((float)(c)->mc33810Nomi * 0.25f)
 
 /* The channels: smartChipRestartCounter and smartChipAliveCounter (engine_state.txt, int8_t: the init and alive counts of the
-   last chip that reported, as rusEFI's MC33810 thread publishes them, here the chip with the most restarts), mc33810spiErrorCounter
+   MC33810, the only chip whose thread publishes them in rusEFI; zero without an MC33810), mc33810spiErrorCounter
    (output_channels.txt) and sparkDuration1..4 (mc33810_state_s, ms) are rusEFI's. The rest is cefi's: a per-chip state and error
-   counters for the TLE8888, TLE9104 (the first one), MC33810, L9779 and TLE6240, with the chip's driver state (CE_CHIP_*), and
+   counters for the TLE8888, TLE9104 (the resets and the errors are summed over the added chips; the state is the first one's), MC33810, L9779 and TLE6240, with the chip's driver state (CE_CHIP_*), and
    each chip's pin diagnostics as a mask, published from the ce_chips the platform points ce_engine.chips at (zero without one) */
 #define CE_P2_CHIPS_OCH(X) \
  X(smartChipRestartCounter, S08, 736, "", "1", 0) \
