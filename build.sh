@@ -3,7 +3,11 @@
 #
 #   ./build.sh fw        firmware for one board (arm-none-eabi-gcc), BOARD=name,
 #                        default miata-ecus; boards are src/boards/<name>/board.h
-#                        -> build/fw/<board>/cefi.elf .bin .hex
+#                        -> build/fw/<board>/cefi.elf .bin .hex. A board for another MCU
+#                        family has a file src/boards/<name>/plat (src/plat/stm32f7: the
+#                        STM32F76x/F77x, Cortex-M7; a second line "f746" there: the
+#                        STM32F74x/F75x); the default platform is src/plat/stm32f4. QEMU has
+#                        no F7 machine: an F7 image is checked by its own tables (f7check)
 #   ./build.sh boards    firmware for every board
 #   ./build.sh stim      the trigger stimulator firmware (STM32F407 Discovery), see
 #                        docs/BENCH.md -> build/fw/stim/stim.elf .bin .hex
@@ -19,6 +23,9 @@
 #   ./build.sh armtest   the same tests built for the Cortex-M4 and run in QEMU
 #                        (qemu-system-arm, semihosting); the output digest must
 #                        match the host run
+#   ./build.sh armtest7  the same tests for the Cortex-M7 (the STM32F7 core, double-precision-
+#                        capable FPv5 as on the F76x) on QEMU mps2-an500: QEMU has no STM32F7
+#                        machine; the digest must match the host run
 #   ./build.sh bench     instructions per trigger tooth (12 cyl COP/seq, 60-2, 8000 rpm;
 #                        cefi's decoders against rusEFI's shapes) on the Cortex-M4 in
 #                        QEMU (tools/bench.c)
@@ -27,7 +34,7 @@
 #                        build/trigdump, every trigger shape as rusEFI's triggers.txt;
 #                        build/trigcap, rusEFI's trigger capture tests (tests/capture)
 #   ./build.sh all       test, tools and their tests, strict, every board's fw, the stim
-#                        fw and its QEMU boot, armtest
+#                        fw and its QEMU boot, armtest, armtest7
 #   ./build.sh clean
 #
 # Env: BENCH_OPT (optimisation flag for bench, default -O2), CC (host compiler, default cc), CROSS (default arm-none-eabi-), JOBS, BOARD,
@@ -228,6 +235,14 @@ strict() {
 
 ARMFLAGS="-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard $FPFLAGS \
 -ffunction-sections -fdata-sections"
+# the Cortex-M7 boards (src/boards/<name>/plat): the F76x/F77x have the double-precision-capable
+# FPv5 (fpv5-d16, as rusEFI's stm32f7 hw_ports.mk builds them), the F74x/F75x only the single-
+# precision one (fpv5-sp-d16). The core is single precision either way (UNIVERSAL_C.md); f7check
+# refuses any double-precision instruction in an F7 image.
+ARMFLAGS_M7="-mcpu=cortex-m7 -mthumb -mfpu=fpv5-sp-d16 -mfloat-abi=hard $FPFLAGS \
+-ffunction-sections -fdata-sections"
+ARMFLAGS_M7D="-mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard $FPFLAGS \
+-ffunction-sections -fdata-sections"
 
 # The on-board wideband controller's firmware (a binary for its STM32F103, e.g. the
 # rusEFI wideband project built for this board), linked in for the "flash wideband"
@@ -275,7 +290,30 @@ firmware() {
     FW=build/fw/$BOARD
     rm -rf "$FW"
     mkdir -p "$FW"
-    PLAT=src/plat/stm32f4
+    # the platform of the board: STM32F4 unless the board directory says otherwise
+    # (a file "plat" holding the src/plat directory name, and on a second line the variant)
+    PLATNAME=stm32f4
+    [ -f "src/boards/$BOARD/plat" ] && PLATNAME=$(sed -n '1p' "src/boards/$BOARD/plat")
+    PLAT=src/plat/$PLATNAME
+    [ -d "$PLAT" ] || { echo "fw: board $BOARD wants platform '$PLATNAME', no $PLAT" >&2; exit 1; }
+    ARMFLAGS_KEEP=$ARMFLAGS
+    MCUDEF=
+    LDSCRIPT=$PLAT/stm32f405vg.ld
+    IRQS="EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 CAN1_RX0 CAN2_RX0"
+    # the tune's RAM cap (CE_CFG_RAM_MAX, ce_cfg2.h, is the F405's): the budget link grows the
+    # tune to this platform's cap
+    CFGMAX=
+    if [ "$PLATNAME" = stm32f7 ]; then
+        ARMFLAGS=$ARMFLAGS_M7D
+        LDSCRIPT=$PLAT/stm32f767.ld
+        # the STM32F74x/F75x (single-precision FPU, 320 KB RAM): the second line of plat
+        if [ "$(sed -n '2p' "src/boards/$BOARD/plat")" = f746 ]; then
+            ARMFLAGS=$ARMFLAGS_M7
+            MCUDEF=-DSTM32F746xx
+            LDSCRIPT=$PLAT/stm32f746.ld
+        fi
+        CFGMAX=24576
+    fi
     # CE_CB_BUSES 2: the F405 has two CAN controllers (the bus layer's queue is 32 frames a bus, 896 bytes: a third bus is for boards that have one)
     # The core is universal C; the platform files are the isolated, chip-specific
     # part (UNIVERSAL_C.md section 11) and are built as C99 for the register
@@ -294,7 +332,7 @@ firmware() {
     LFW_LIB=$(ls "$FW"/lua/*.o)
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
-        -Isrc/core -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS $CHIPSDEF -c $PLAT/*.c
+        $MCUDEF -Isrc/core -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS $CHIPSDEF -c $PLAT/*.c src/plat/stm32common/main.c
     mv ./*.o "$FW"/
     # No libm in the core, the Lua runtime or the platform (docs/UNIVERSAL_C.md): only the interpreter's
     # own objects (the Lua math library, $FW/lua) may use it, which is why -lm is on the link line.
@@ -307,7 +345,7 @@ firmware() {
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/wbo_image.c" -o "$FW/wbo_image.o"
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
-        -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
+        -T "$LDSCRIPT" -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
         -Wl,--defsym=ce_lua_heap_min=55296 \
         "$FW"/*.o $LFW_LIB -o "$FW/cefi.elf" -lm
     # The firmware has a fixed heap and no operating system: nothing may reach newlib's malloc
@@ -345,8 +383,12 @@ firmware() {
 #include "ce_chips.h"
 #include "ce_act.h"
 #define CCM __attribute__((section(".ccm"), aligned(8)))
-/* the one tune (cfg, in the CCM) grown to CE_CFG_RAM_MAX (the worst case a tune may declare) */
-unsigned char sa_cfg_growth[CE_CFG_RAM_MAX - sizeof(ce_cfg)] __attribute__((section(".ccm"), aligned(4)));
+/* the one tune (cfg, in the CCM; the DTCM on the F7) grown to CE_CFG_RAM_MAX (the worst case a tune may declare;
+   a platform with more RAM has its own cap, build.sh passes it as CE_FW_CFG_MAX) */
+#ifndef CE_FW_CFG_MAX
+#define CE_FW_CFG_MAX CE_CFG_RAM_MAX
+#endif
+unsigned char sa_cfg_growth[CE_FW_CFG_MAX - sizeof(ce_cfg)] __attribute__((section(".ccm"), aligned(4)));
 /* SRAM, one per unmerged branch */
 unsigned char sa_ignidle[2160];
 unsigned char sa_fuel2[524];                /* the protection, launch, trim, fuel and accel states (588 less what is real): the LTFT trims (2048, wire page 0x0200, CEF5) and ce_ltft are the platform's since step 8 */
@@ -368,12 +410,12 @@ EOF
     KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb
     KEEP=$KEEP,sa_act,sa_chips,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_blt,sa_console,sa_conn,sa_och,sa_caches
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core $CHIPSDEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
+    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core $CHIPSDEF ${CFGMAX:+-DCE_FW_CFG_MAX=$CFGMAX} -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
     U=
     for sym in $(echo "$KEEP" | tr , ' '); do U="$U -Wl,-u,$sym"; done
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
-        -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,--defsym=ce_lua_heap_min=55296 \
+        -T "$LDSCRIPT" -Wl,--gc-sections -Wl,--defsym=ce_lua_heap_min=55296 \
         -Wl,-Map="$FW/budget/budget.map" $U \
         "$FW"/*.o $LFW_LIB "$FW/budget/standin.o" -lm -o "$FW/budget/budget.elf" || {
         echo "build.sh: the merged firmware does not fit the RAM (docs/TUNE_LAYOUT.md, \"RAM\")" >&2
@@ -388,7 +430,7 @@ EOF
     # startup.c gives these handlers weak defaults (the stim firmware needs none of
     # them); the engine firmware must define each, or an edge would hang it there
     dh=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "Default_Handler" { print $1 }')
-    for h in EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 CAN1_RX0 CAN2_RX0; do
+    for h in $IRQS; do
         a=$(${CROSS}nm "$FW/cefi.elf" | awk -v n="${h}_IRQHandler" '$3 == n { print $1 }')
         if [ -z "$a" ] || [ "$a" = "$dh" ]; then
             echo "build.sh: ${h}_IRQHandler is not defined in the engine firmware" >&2
@@ -398,7 +440,48 @@ EOF
     ${CROSS}objcopy -O binary "$FW/cefi.elf" "$FW/cefi.bin"
     ${CROSS}objcopy -O ihex "$FW/cefi.elf" "$FW/cefi.hex"
     ${CROSS}size "$FW/cefi.elf"
+    # QEMU has no STM32F7 machine, so for an F7 board check the image by its own tables
+    if [ "$PLATNAME" = stm32f7 ]; then f7check; fi
+    ARMFLAGS=$ARMFLAGS_KEEP
     echo "firmware: $FW/cefi.bin (board $BOARD, flash at 0x08000000)"
+}
+
+# The image of an STM32F7 board, read back from the .bin: the first words are the
+# initial stack pointer (top of the linker script's RAM) and 125 vectors, each either
+# 0 (reserved) or an odd (Thumb) address inside the 768 KB code area at 0x08000000, the
+# Reset vector is Reset_Handler, and the binary fits that area (the tune sectors lie above
+# it, flash_geom.h). The core is single precision: no double-precision FPU instruction
+# (any .f64 mnemonic) and no call of the C library's double helpers may be in the image.
+f7check() {
+    est=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "_estack" { print $1 }')
+    rst=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "Reset_Handler" { print $1 }')
+    n=0
+    bad=0
+    for w in $(od -An -v -tx4 -w4 -N504 "$FW/cefi.bin"); do
+        v=$((0x$w))
+        if [ $n -eq 0 ]; then
+            [ "$v" -eq $((0x$est)) ] || { echo "f7check: initial SP $w is not _estack $est" >&2; bad=1; }
+        elif [ $n -eq 1 ]; then
+            [ "$v" -eq $((0x$rst | 1)) ] || { echo "f7check: reset vector $w is not Reset_Handler" >&2; bad=1; }
+        elif [ "$v" -ne 0 ]; then
+            if [ $((v & 1)) -eq 0 ] || [ $((v & ~1)) -lt $((0x08000000)) ] ||
+               [ $((v & ~1)) -ge $((0x08000000 + 768 * 1024)) ]; then
+                echo "f7check: vector $n is $w" >&2
+                bad=1
+            fi
+        fi
+        n=$((n + 1))
+    done
+    [ $n -eq 126 ] || { echo "f7check: only $n vector words" >&2; bad=1; }
+    [ "$(wc -c < "$FW/cefi.bin")" -le $((768 * 1024)) ] || { echo "f7check: image over 768 KB" >&2; bad=1; }
+    if ${CROSS}objdump -d "$FW/cefi.elf" | grep -qE '^[[:space:]]*[0-9a-f]+:.*[[:space:]]v[a-z0-9]*\.f64'; then
+        echo "f7check: double-precision instructions in the image" >&2
+        bad=1
+    fi
+    dbl=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 ~ /^(__aeabi_d[a-z0-9]+|__[a-z]+df[0-9]|__[a-z]+df)$/ { print $3 }' | tr '\n' ' ')
+    [ -z "$dbl" ] || { echo "f7check: double-precision helpers in the image: $dbl" >&2; bad=1; }
+    [ $bad -eq 0 ] || exit 1
+    echo "f7check: $n vectors, SP $est, reset $rst, image fits, no double-precision code"
 }
 
 # The trigger stimulator: portable pattern code from the core, plus the F4 start-up,
@@ -463,6 +546,42 @@ armtest() {
         echo "armtest: Cortex-M4 output identical to the host ($a)"
     else
         echo "armtest: host '$h' differs from Cortex-M4 '$a'" >&2
+        exit 1
+    fi
+}
+
+# The same tests built for the Cortex-M7 of the STM32F7 (the double-precision-capable FPv5 of the
+# F76x, as those boards are built) and run in QEMU's mps2-an500 (Cortex-M7). QEMU has no STM32F7
+# machine, so this checks the core on the M7 instruction set and FPU, not the F7 peripherals:
+# the digest must equal the host's, so the single-precision results are the same on that CPU.
+armtest7() {
+    find_cross
+    command -v qemu-system-arm >/dev/null 2>&1 || { echo "armtest7: qemu-system-arm not found" >&2; exit 1; }
+    mkdir -p build/armtest7
+    LUAOBJ=
+    if [ "$LUA" = 1 ]; then
+        lua_objs "${CROSS}gcc" build/armtest7/lua "$ARMFLAGS_M7D -O2 -g"
+        LUAOBJ=$(ls build/armtest7/lua/*.o)
+    fi
+    # shellcheck disable=SC2086
+    ${CROSS}gcc -std=c89 $ARMFLAGS_M7D -O2 -g -Isrc/core $TESTDEF -Itests $LUAFLAGS \
+        -nostartfiles --specs=rdimon.specs -T src/plat/qemu/mps2.ld \
+        -DFUZZ_TUNES=20 src/plat/qemu/start.c $CORE $TESTS $LUA_CE $LUAOBJ -o build/armtest7/cefi_test.elf -lm -lrdimon
+    qemu-system-arm -M mps2-an500 -nographic -monitor none -serial none \
+        -semihosting-config enable=on,target=native \
+        -kernel build/armtest7/cefi_test.elf | tee build/armtest7/test.out
+    [ -f build/host/test.out ] || host_test >/dev/null
+    h=$(grep '^digest' build/host/test.out)
+    a=$(grep '^digest' build/armtest7/test.out)
+    # a CHECK that fails only on the M7 does not change the digest: require 0 failed too
+    if ! grep -q ' 0 failed' build/armtest7/test.out; then
+        echo "armtest7: the Cortex-M7 run has failed checks" >&2
+        exit 1
+    fi
+    if [ "$h" = "$a" ]; then
+        echo "armtest7: Cortex-M7 output identical to the host ($a)"
+    else
+        echo "armtest7: host '$h' differs from Cortex-M7 '$a'" >&2
         exit 1
     fi
 }
@@ -570,10 +689,11 @@ case ${1:-fw} in
     test)    host_test; tools_test ;;
     strict)  strict ;;
     armtest) armtest ;;
+    armtest7) armtest7 ;;
     bench)   bench ;;
     ini)     ini ;;
     tools)   tools ;;
-    all)     host_test; tools_test; strict; all_boards; stim; stimboot; armtest ;;
+    all)     host_test; tools_test; strict; all_boards; stim; stimboot; armtest; armtest7 ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,31p' "$0"; exit 1 ;;
+    *)       sed -n '2,38p' "$0"; exit 1 ;;
 esac

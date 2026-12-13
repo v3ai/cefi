@@ -2,7 +2,9 @@
 
 A board is one header, `src/boards/<name>/board.h`. Build it with
 `BOARD=<name> ./build.sh fw`. The output goes to `build/fw/<name>/`. All boards share the
-STM32F4 platform code in `src/plat/stm32f4/`. `board_cfg.h` lists what a header must
+STM32F4 platform code in `src/plat/stm32f4/`, except a board with a `plat` file (three lines: platform
+directory, linker script, FPU), which uses that platform: `proteus-f7` builds on the
+STM32F767 platform in `src/plat/stm32f7/`. `board_cfg.h` lists what a header must
 define and what it may leave out.
 
 As in rusEFI, outputs are assigned in the tune, not in the firmware. The board lists its
