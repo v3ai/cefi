@@ -9,6 +9,7 @@ void ce_can_init(ce_can *s)
     s->rx = 0;
     s->tx = 0;
     s->started = 0;
+    s->serial_slow = 0;
 }
 
 static void clear(ce_can_frame *f, p_u32 id, int ext, int len)
@@ -164,7 +165,7 @@ int ce_can_tx(ce_can *s, ce_engine *e, p_u32 ms, ce_can_frame *out, int max)
     if (c->can_bcast && !ce_time_before(ms, s->next_bcast)) {
         for (k = 0; k < CE_CAN_NBCAST && n < max; k++)
             ce_can_bcast(e, k, &out[n++]);
-        s->next_bcast = ms + 50u;
+        s->next_bcast = ms + (s->serial_slow ? 250u : 50u);
     }
     s->tx += (p_u32)n;
     return n;

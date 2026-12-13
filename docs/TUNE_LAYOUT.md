@@ -210,7 +210,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   | ignidle 2160, fuel2 + LTFT trims 2636, etb 1428, can 4556, candash 528 (diag is real since step 7, in `eng`; tslog is real since step 6: `con` 2080, `logger`, `tlog` 136, the transmit buffers) | 11308 | measured |
   | smart chips (a conservative upper bound, not a real board: the real `ce_chips` object of step 9c sized to a TLE8888, an MC33810 and a TLE6240, at least as big as any single real F4 board's set - microRusEFI TLE8888 472, four TLE9104 808, an L9779 832; the superset of every chip is 2432 on the ARM build) 848, drv-io 3492, drv-sens 1208, gdi 450 | 5998 | measured |
   | trigio 592 + engine sniffer 5076 (rusEFI `WAVE_LOGGING_SIZE` 5000) | 5668 | measured |
-  | blt 1232, console 6664 (`CE_LOG_LINES` 32; rusEFI 64), conn 2064 | 9960 | measured |
+  | blt 0 since step 10b (the bootloader has its own RAM; TunerStudio over CAN, `BOARD_TS_CAN`, is off on these boards: 1232 planned), console 6664 (`CE_LOG_LINES` 32; rusEFI 64), conn 2064 | 8728 | measured |
   | output channels growth to rusEFI's 2252 (the plan's 2048 included the transmit buffers, 1896 of them real since step 6) | 152 | estimate |
   | derived caches of all the libraries | 3000 | estimate |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
@@ -687,6 +687,10 @@ curves about 2 KB, the Lua script 8000 bytes.
   tcuEnabled; the solenoid and PWM outputs, the buttons and the digital range pins are not mapped to pins (the tune's ids are not mapped by any platform), and the shaft edges
   need the platform to call `ce_sensors_iss_edge` / `ce_sensors_oss_edge`. **Channels** 1600 - 1620 (tcu_controller_s, `ISSValue`, `issEdgeCounter`, `outputShaftSpeed`).
   Output block 1664 bytes. The restart fields are 199 and **`CE_HOLD_RANGES` is 80** (`ce_tune` +64 bytes of CCM). Not done: the range ADC's rusEFI low-pass, the tcusolbench console command, a Lua TCU binding.
+
+- **Step 10b (blt)**: no tune fields and no new revision. rusEFI's CAN ids of TunerStudio over CAN and of the bootloader are compile-time
+  (`BOARD_TS_CAN*`, `BOARD_BLT_*`), `widebandOnSecondBus` was declared in step 9b. **The store stays where step 4d put it**: the bootloader's application ends
+  at 0x080C0000 (`TUNE_ADDR_A`), both sectors are refused for erase and write (tests/test_blt.c). System command ids: 16 bootloader, 17 wideband update over CAN.
 
 ## Adding a field
 

@@ -6,6 +6,9 @@
 #include "hw.h"
 #include "ce_engine.h"
 #include "ce_can.h"
+#ifdef CE_BLT_APP
+#include "shared.h"           /* the RAM shared with the bootloader */
+#endif
 
 extern ce_engine eng;      /* main.c */
 
@@ -241,6 +244,10 @@ static void can_rx_isr(void)
         uint32_t lo = CAN_RDL0R(CANX), hi = CAN_RDH0R(CANX);
         uint32_t h = crx_h, n = (h + 1u) % CRX;
         CAN_RF0R(CANX) = 1u << 5;             /* RFOM0: release */
+#ifdef CE_BLT_APP
+        if (ri & 2u)
+            continue;                              /* a remote frame is no data (rusEFI isOpenBltCanFrame) */
+#endif
         if (n == crx_t)
             continue;                              /* full: drop */
         ce_can_frame *f = &crx[h];
@@ -278,6 +285,12 @@ int hw_can_tx(const ce_can_frame *f)
     ctx_q[ctx_h] = *f;
     ctx_h = n;
     return 1;
+}
+
+/* free entries in the transmit queue (callers that must not lose a frame, e.g. ISO-TP) */
+unsigned hw_can_tx_free(void)
+{
+    return (ctx_t + CTX - ctx_h - 1u) % CTX;
 }
 
 /* main loop: move queued frames into free mailboxes */
@@ -798,11 +811,21 @@ void hw_wbo_pins(int boot0, int nrst) { (void)boot0; (void)nrst; }
 __attribute__((section(".noinit"))) static volatile uint32_t dfu_magic;
 #define DFU_MAGIC 0xDF00B007u
 
-void hw_reboot(int dfu)
+/* mode: HW_REBOOT_NORMAL, HW_REBOOT_DFU (the ST ROM bootloader), HW_REBOOT_BLT (the OpenBLT
+   bootloader: needs the build behind it) */
+void hw_reboot(int mode)
 {
     irq_disable();
     hw_outputs_safe();
-    dfu_magic = dfu ? DFU_MAGIC : 0u;
+#ifdef CE_BLT_APP
+    /* the bootloader owns the reset vector: it takes both requests from the shared RAM
+       parameters (jump_to_openblt: SharedParamsInit, byte 0 = 1) */
+    ce_blt_sp_init(blt_shared);
+    (void)ce_blt_sp_write(blt_shared, CE_BLT_SP_BOOT, mode == HW_REBOOT_BLT ? 1u : 0u);
+    (void)ce_blt_sp_write(blt_shared, CE_BLT_SP_DFU, mode == HW_REBOOT_DFU ? 1u : 0u);
+#else
+    dfu_magic = mode == HW_REBOOT_DFU ? DFU_MAGIC : 0u;
+#endif
     SCB_AIRCR = 0x05FA0004u;
     for (;;)
         ;

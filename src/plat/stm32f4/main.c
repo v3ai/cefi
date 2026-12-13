@@ -22,11 +22,25 @@
 #include "ce_tlog.h"
 #include "ce_wbf.h"
 #include "ce_lua_eng.h"
+#include "ce_wbc.h"
+#include "ce_tscan.h"
+#include "ce_blt.h"
 #include "ce_version.h"
+#ifdef CE_BLT_APP
+#include "shared.h"
+#endif
+#ifdef CE_BLT_APP
+#define CE_BLT_CAN_UP 1
+#else
+#define CE_BLT_CAN_UP 0
+#endif
 
 /* the wideband controller's firmware, built in when WBO_IMAGE is given to build.sh */
 extern const unsigned char wbo_image[];
 extern const unsigned long wbo_image_len;
+/* the wideband controller's CAN-bootloader image (WBO_CAN_IMAGE), 0 bytes if none */
+extern const unsigned char wbo_can_image[];
+extern const unsigned long wbo_can_image_len;
 
 ce_engine eng CE_RAM_CPU;           /* shared with the interrupt handlers in hw.c (they run on the CPU:
                                        the CCM is fine; rusEFI keeps its Engine there too) */
@@ -56,6 +70,13 @@ static ce_logtrig logtrig;
 static ce_wbf wbf;
 static int sd_card, log_tried, wbf_on, can_up, can_tried, canio_ready;
 static p_u32 live_seen, ok_seen;   /* tune.live_ver / ok_ver as last acted on */
+static ce_wbc wbc;                  /* the wideband update over CAN (CE_SYS_WBC) */
+static ce_wbc_cfg wbcc;
+static int wbc_on;
+#if BOARD_TS_CAN
+static ce_ts ts_can;                /* TunerStudio over CAN: its own parser, same tune */
+static ce_tscan tscan;
+#endif
 static unsigned char wbf_status;    /* shown as benchStatus: 2 flashing, 3 done, 4 failed */
 static unsigned sys_cmd;            /* reboot / DFU, done once the reply has gone */
 static uint32_t sys_at;
@@ -446,6 +467,15 @@ static void tune_service(uint32_t ms)
         eng.ext_status |= CE_ST_TUNE_BAD;
 }
 
+#ifdef CE_BLT_APP
+/* the 'L' query: this build is linked behind the OpenBLT bootloader and can reboot into it */
+static int ts_bootloader(void *ctx)
+{
+    (void)ctx;
+    return CE_TS_BOOTLOADER_OPENBLT;
+}
+#endif
+
 /* 'Z' sub idx from TunerStudio's buttons */
 static int ts_command(void *ctx, unsigned sub, unsigned idx)
 {
@@ -480,6 +510,24 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
                 return CE_TS_BUSY;
             sys_cmd = idx;
             sys_at = ms_now + 100u;       /* after the reply is out */
+            return CE_TS_OK;
+        case CE_SYS_BLT:
+#ifdef CE_BLT_APP
+            if (!engine_stopped())
+                return CE_TS_BUSY;
+            sys_cmd = idx;
+            sys_at = ms_now + 100u;       /* after the reply is out */
+            return CE_TS_OK;
+#else
+            return CE_TS_RANGE;           /* no bootloader behind this build */
+#endif
+        case CE_SYS_WBC:
+            if (!engine_stopped() || wbf_on || wbc_on)
+                return CE_TS_BUSY;
+            if (wbo_can_image_len == 0u || !can_up)
+                return CE_TS_RANGE;       /* no wideband image, or no CAN */
+            ce_wbc_start(&wbc, wbo_can_image, (p_u32)wbo_can_image_len, CE_WBC_ANY, ms_now);
+            wbc_on = 1;
             return CE_TS_OK;
         case CE_SYS_WBO:
             if (!engine_stopped() || wbf_on)
@@ -635,14 +683,69 @@ static void can_service(void)
     int i, n;
 
     while (hw_can_rx(&f)) {
+#ifdef CE_BLT_APP
+        /* OpenBLT's host starts a CAN update with a CONNECT: reboot into the bootloader
+           (rusEFI can_rx.cpp isOpenBltCanFrame -> jump_to_openblt). cefi does it only with
+           the engine stopped, as the tuner's command does. */
+        if (ce_blt_can_is_connect(&f) && engine_stopped() && !sys_cmd) {
+            sys_cmd = CE_SYS_BLT;
+            sys_at = ms_now;
+        }
+#endif
+        if (wbc_on)
+            ce_wbc_rx(&wbc, &f, ms_now);
+#if BOARD_TS_CAN
+        if (ce_tscan_is_ours(&tscan, &f))
+            ce_tscan_rx(&tscan, &f, ms_now);
+#endif
+        if (!cfg.can_on)
+            continue;                         /* up only for the bootloader or TunerStudio */
         ce_lua_eng_can_rx(&lua, 0, &f);
         (void)ce_canio_rx(&canio, &eng, 0, &f, ms_now);
     }
     /* frames the script queued (txCan); allowCanTx is the script's enableCanTx() */
-    n = ce_lua_eng_can_tx(&lua, out, 16);
+    n = cfg.can_on ? ce_lua_eng_can_tx(&lua, out, 16) : 0;
     for (i = 0; i < n; i++)
         (void)ce_canio_tx(&canio, 0, CE_CB_CAT_LUA, &out[i]);
-    ce_canio_service(&canio, &eng, ms_now, can_send, 0);
+    if (wbc_on) {
+        ce_can_frame r;
+
+        if (ce_wbc_poll(&wbc, ms_now, &r))
+            (void)ce_canio_tx(&canio, CE_B(&cfg, widebandOnSecondBus) ? 1 : 0, CE_CB_CAT_WBO, &r);   /* getWidebandBus() */
+        eng.sd_wb_status = (unsigned char)wbc.status;          /* canReWidebandCmdStatus: CE_WBC_* = can_wbo_re_status_e */
+        if (wbc.status != CE_WBC_BUSY)
+            wbc_on = 0;
+    }
+#if BOARD_TS_CAN
+    {
+        static unsigned char tcb[64];
+        static size_t tcn;
+        size_t used;
+        ce_can_frame r;
+
+        if (tcn == 0 && ts_can.txn == 0)
+            tcn = ce_tscan_read(&tscan, tcb, sizeof(tcb));
+        if (tcn) {
+            used = ce_ts_rx(&ts_can, tcb, tcn, ms_now);
+            memmove(tcb, tcb + used, tcn - used);   /* what a pending response held back */
+            tcn -= used;
+        }
+        ce_ts_tick(&ts_can, ms_now);
+        if (ts_can.txn && ce_tscan_write(&tscan, ts_can.tx, ts_can.txn))
+            ts_can.txn = 0;
+        /* only pop a frame when the bus queue can take it: a lost consecutive frame breaks the
+           TS session */
+        for (i = 0; i < 6 && canio.cb.qn[0] < CE_CB_TXQ && ce_tscan_poll(&tscan, ms_now, &r); i++)
+            (void)ce_canio_tx(&canio, 0, CE_CB_CAT_SERIAL, &r);
+        /* rusEFI slows the verbose broadcast fivefold while a serial-over-CAN host is talking
+           (can_tx.cpp, pauseCANdueToSerialUntil) */
+        canio.can.serial_slow = ce_tscan_quiet(&tscan, ms_now);
+    }
+#endif
+    if (cfg.can_on)
+        ce_canio_service(&canio, &eng, ms_now, can_send, 0);
+    else
+        ce_canio_flush(&canio, &eng, ms_now, can_send, 0);
     hw_can_poll();
 }
 
@@ -746,7 +849,7 @@ static void tick_1ms(void)
     tune_service(ms_now);
     tl_resume_service();
     ce_ts_tick(&ts, ms_now);
-    if (can_up && cfg.can_on)
+    if (can_up)
         can_service();
     if (wbf_on)
         wbf_service();
@@ -761,9 +864,16 @@ static void tick_1ms(void)
             (st & (CE_ST_HSE_FAIL | CE_ST_TUNE_BAD | CE_ST_LAM_CUT | CE_ST_OVERBOOST)) != 0u);
     if (comm_blink)
         comm_blink--;
+#ifdef CE_BLT_APP
+    /* the application has run for 3 s: the watchdog and software resets that sent it here
+       were not a loop (rusEFI errorHandlerResetCounters) */
+    if (ms_now == 3000u)
+        ce_blt_reset_counters(blt_shared);
+#endif
     if (sys_cmd && !ce_time_before(ms_now, sys_at)) {
         log_close();
-        hw_reboot(sys_cmd == CE_SYS_DFU);
+        hw_reboot(sys_cmd == CE_SYS_DFU ? HW_REBOOT_DFU :
+                  (sys_cmd == CE_SYS_BLT ? HW_REBOOT_BLT : HW_REBOOT_NORMAL));
     }
     hw_wdg_feed();
 }
@@ -835,7 +945,9 @@ int main(void)
     lua.rt.host.alarm = lua_alarm;         /* the slice ends at its limit: a one-shot TIM2 compare */
     hw_systick_start(lua_tick_isr);
     ce_wbf_init(&wbf);
-    if (cfg.can_on)
+    /* CAN comes up for the tune, and in the builds that listen on it for the bootloader's
+       CONNECT or carry TunerStudio (the engine data goes out only with the tune's switch) */
+    if (cfg.can_on || BOARD_TS_CAN || CE_BLT_CAN_UP)
         (void)can_start();            /* no transceiver or bus: CAN stays off */
 
     memset(&h, 0, sizeof(h));
@@ -860,7 +972,22 @@ int main(void)
     ce_log_options(&logger, &logopt);
     ce_log_tooth(&logger, &tlog);
     ce_logtrig_init(&logtrig);
+#ifdef CE_BLT_APP
+    h.bootloader = ts_bootloader;           /* the 'L' query: this build can reboot into OpenBLT */
+    ce_blt_sp_init(blt_shared);
+#endif
     ce_ts_init(&ts, &h);
+#if BOARD_TS_CAN
+    ce_ts_init(&ts_can, &h);
+    {
+        ce_tscan_cfg tc;
+
+        ce_tscan_cfg_defaults(&tc);
+        ce_tscan_init(&tscan, &tc);
+    }
+#endif
+    ce_wbc_cfg_defaults(&wbcc);
+    ce_wbc_init(&wbc, &wbcc);
     usb_on = hse;                         /* USB needs the crystal's accurate 48 MHz */
     if (usb_on)
         usb_init();

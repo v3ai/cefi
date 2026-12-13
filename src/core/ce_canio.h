@@ -76,6 +76,9 @@ int  ce_canio_rx(ce_canio *io, ce_engine *e, int bus, const ce_can_frame *f, p_u
 /* every loop: the periodic traffic into the bus layer's queues, the OBD-II multi-frame answers and requests, then the
    queued frames to `send`. */
 void ce_canio_service(ce_canio *io, ce_engine *e, p_u32 now_ms, ce_canio_send_fn send, void *ctx);
+/* the queued frames to `send`, without the periodic traffic (the bus is up but the tune's can_on is off: the
+   bootloader's CONNECT, TunerStudio over CAN, the wideband update) */
+void ce_canio_flush(ce_canio *io, ce_engine *e, p_u32 now_ms, ce_canio_send_fn send, void *ctx);
 /* queue a frame for the bus (a Lua script's, a bench command's): 0 if the bus is bad or its queue is full */
 int  ce_canio_tx(ce_canio *io, int bus, int cat, const ce_can_frame *f);
 

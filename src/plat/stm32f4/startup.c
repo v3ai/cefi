@@ -2,7 +2,7 @@
 #include "stm32f4.h"
 #include "hw.h"
 
-extern uint32_t _sidata, _sdata, _edata, _sbss, _ebss, _estack;
+extern uint32_t _sidata, _sdata, _edata, _sbss, _ebss, _estack, _isr_vector;
 int main(void);
 
 void Reset_Handler(void);
@@ -28,7 +28,7 @@ void Reset_Handler(void)
         *dst++ = *src++;
     for (dst = &_sbss; dst < &_ebss; dst++)
         *dst = 0;
-    SCB_VTOR = 0x08000000u;
+    SCB_VTOR = (uint32_t)(uintptr_t)&_isr_vector;   /* 0x08000000, or after the bootloader */
     main();
     for (;;)
         ;

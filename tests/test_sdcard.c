@@ -1287,7 +1287,12 @@ static unsigned char wb_first_data[8];
 /* a wideband that acks every frame (or none when wb_ack_every is 0) */
 static void wb_run(ce_sdm *s, ce_wbsd *w, int budget)
 {
+    ce_can_frame wb_ack;
     int i;
+
+    memset(&wb_ack, 0, sizeof(wb_ack));
+    wb_ack.id = CE_WBC_ID_ACK;
+    wb_ack.ext = 1;
 
     for (i = 0; i < budget; i++) {
         ce_sdm_poll(s, clk, 0, 1);
@@ -1295,14 +1300,14 @@ static void wb_run(ce_sdm *s, ce_wbsd *w, int budget)
         if (w->tx_ready) {
             if (wb_frames < 8) {
                 wb_ids[wb_frames] = w->tx.id;
-                wb_dlcs[wb_frames] = w->tx.dlc;
+                wb_dlcs[wb_frames] = w->tx.len;
                 if (wb_frames == 3)
-                    memcpy(wb_first_data, w->tx.data, 8);
+                    memcpy(wb_first_data, w->tx.d, 8);
             }
             wb_frames++;
             w->tx_ready = 0;
             if (wb_ack_every)
-                ce_wbsd_ack(w);
+                ce_wbsd_rx(w, &wb_ack, clk);
         }
         clk++;
         if (w->st == 0 && i > 5)
@@ -1342,7 +1347,7 @@ static void test_wbsd(void)
     wb_ack_every = 1;
     ce_wbsd_start(&w, 2);
     wb_run(&s, &w, 4000);
-    EQ(w.status, CE_WBO_RE_DONE);
+    EQ(w.status, CE_WBC_DONE);
     /* enter (addressed, one data byte), enter, erase, 5 data frames of 8 bytes, reboot */
     EQ(wb_frames, 2 + 1 + 5 + 1);
     EQ(wb_ids[0], 0x0EF00000UL);
@@ -1355,7 +1360,7 @@ static void test_wbsd(void)
     EQ(wb_first_data[0], 1);
     EQ(wb_first_data[7], 8);
     EQ(wb_ids[4], 0x0EF20008UL);
-    EQ(w.off, 40);
+    EQ(w.wb.off, 40);
     EQ(s.owner, 0);
     EQ(w.file.mode, 0);
 
@@ -1365,7 +1370,7 @@ static void test_wbsd(void)
     memset(&w, 0, sizeof(w));
     ce_wbsd_start(&w, 0xFF);
     wb_run(&s, &w, 4000);
-    EQ(w.status, CE_WBO_RE_FAILED);
+    EQ(w.status, CE_WBC_FAILED);
     EQ(wb_frames, 1);
     EQ(wb_dlcs[0], 0);                                      /* broadcast: no index byte */
     EQ(w.st, 0);
@@ -1379,7 +1384,7 @@ static void test_wbsd(void)
     wb_frames = 0;
     ce_wbsd_start(&w, 0xFF);
     wb_run(&s, &w, 100);
-    EQ(w.status, CE_WBO_RE_IDLE);
+    EQ(w.status, CE_WBC_IDLE);
     EQ(wb_frames, 0);
     EQ(bad_contract, 0);
 }
