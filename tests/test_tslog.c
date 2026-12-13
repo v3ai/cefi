@@ -490,11 +490,12 @@ static const char *h_error(void *ctx, int *code)
 }
 
 static ce_con con;
+static ce_logc conlog;
 
 static size_t h_text(void *ctx, unsigned char *buf, size_t max)
 {
     (void)ctx;
-    return ce_con_read(&con, buf, max);
+    return ce_logc_drain(&conlog, buf, max, max);
 }
 
 static void h_exec(void *ctx, char *line)
@@ -502,7 +503,7 @@ static void h_exec(void *ctx, char *line)
     (void)ctx;
     exec_n++;
     strcpy(exec_line, line);
-    ce_con_exec(&con, line);
+    (void)ce_con_line(&con, line);
 }
 
 static int h_board(void *ctx, const unsigned char *in, size_t n, unsigned char *out, size_t max)
@@ -579,20 +580,12 @@ static size_t raw(ce_ts *s, const char *in, size_t n)
     return n;
 }
 
-static ce_con_cmd cmds[1];
-
-static int cmd_set(ce_con *c, int argc, char **argv)
+static void cmd_setx(ce_con *c, p_s32 v)
 {
-    int ok;
-    long v;
-
-    (void)argc;
-    v = ce_con_atoi(argv[1], &ok);
-    if (!ok)
-        return -1;
-    ce_con_put_int(c, argv[0], v);
-    return 0;
+    ce_con_printf(c, "set_x %ld", (long)v);
 }
+
+#define MSG(text) CE_LOGC_PROTOCOL_MSG CE_LOGC_DELIMITER text CE_LOGC_DELIMITER   /* a line of rusEFI's text log */
 
 static void test_ts_commands(void)
 {
@@ -637,10 +630,10 @@ static void test_ts_commands(void)
     h.tlog = &tl;
     h.scatter = 1;
     ce_tlog_init(&tl);
-    cmds[0].name = "set_x";
-    cmds[0].nparams = 1;
-    cmds[0].fn = cmd_set;
-    ce_con_init(&con, cmds, 1, 0);
+    ce_logc_init(&conlog);
+    ce_con_init(&con, &conlog, 0, 0);
+    ce_con_add_standard(&con);
+    CHECK(ce_con_add_i(&con, "set_x", cmd_setx));
     ce_ts_init(&s, &h);
     test_err = "";
     test_err_code = 0;
@@ -854,8 +847,8 @@ static void test_ts_commands(void)
     EQ(st, CE_TS_OK);
     rsp[n] = 0;
     CHECK(strcmp((const char *)rsp,
-                 "got value: 5\r\nconfirmation_echo 5:6\r\nset_x 7\r\nconfirmation_set_x 7:7\r\n"
-                 "unknown command [nosuch]\r\nfailed to handle command [nosuch]\r\n") == 0);
+                 MSG("got value: 5") MSG("confirmation_echo 5:6") MSG("set_x 7") MSG("confirmation_set_x 7:7")
+                 MSG("unknown command [nosuch]") MSG("failed to handle command [nosuch]")) == 0);
     st = cmd1(&s, 'G', &n);
     CHECK(st == CE_TS_OK && n == 0);                   /* drained */
 
@@ -1002,61 +995,60 @@ static void test_ts_logger(void)
 
 /* ---------------------------------------------------------------- console */
 
+static size_t con_read(ce_logc *l, unsigned char *out, size_t max)
+{
+    size_t n = ce_logc_drain(l, out, max - 1u, max - 1u);
+
+    out[n] = 0;
+    return n;
+}
+
 static void test_console(void)
 {
     static ce_con c;
-    unsigned char out[600];
-    char line[64];
+    static ce_logc l;
+    static unsigned char out[CE_LOGC_LINES * CE_LOGC_LINE];
     size_t n;
-    int ok;
+    int i;
 
-    ce_con_init(&c, cmds, 1, 0);
-    strcpy(line, "echo 239");
-    ce_con_exec(&c, line);
-    strcpy(line, "echo  240");
-    ce_con_exec(&c, line);
-    strcpy(line, "set_x");                             /* wrong number of parameters */
-    ce_con_exec(&c, line);
-    strcpy(line, "   ");
-    ce_con_exec(&c, line);
-    strcpy(line, "echo 1 2");
-    ce_con_exec(&c, line);
-    strcpy(line, "echo \"abc");                        /* an open quote is invalid input */
-    ce_con_exec(&c, line);
-    n = ce_con_read(&c, out, sizeof(out));
-    out[n] = 0;
+    ce_logc_init(&l);
+    ce_con_init(&c, &l, 0, 0);
+    ce_con_add_standard(&c);
+    CHECK(ce_con_add_i(&c, "set_x", cmd_setx));
+    EQ(ce_con_line(&c, "echo 239"), 0);
+    EQ(ce_con_line(&c, "echo  240"), 0);
+    EQ(ce_con_line(&c, "set_x"), -1);                  /* wrong number of parameters */
+    EQ(ce_con_line(&c, "   "), -1);
+    EQ(ce_con_line(&c, "echo 1 2"), -1);
+    EQ(ce_con_line(&c, "echo \"abc"), -1);             /* an open quote is invalid input */
+    n = con_read(&l, out, sizeof(out));
     CHECK(strcmp((const char *)out,
-                 "got value: 239\r\nconfirmation_echo 239:8\r\n"
-                 "got value: 240\r\nconfirmation_echo  240:9\r\n"
-                 "Incorrect argument count 0, expected 1\r\nfailed to handle command [set_x]\r\n"
-                 "invalid input\r\nfailed to handle command [   ]\r\n"
-                 "Incorrect argument count 2, expected 1\r\nfailed to handle command [echo 1 2]\r\n"
-                 "invalid input\r\nfailed to handle command [echo \"abc]\r\n") == 0);
-    EQ(c.handled, 2);
-    EQ(c.failed, 4);
+                 MSG("got value: 239") MSG("confirmation_echo 239:8")
+                 MSG("got value: 240") MSG("confirmation_echo  240:9")
+                 MSG("Incorrect argument count 0, expected 1") MSG("failed to handle command [set_x]")
+                 MSG("invalid input") MSG("failed to handle command [   ]")
+                 MSG("Incorrect argument count 2, expected 1") MSG("failed to handle command [echo 1 2]")
+                 MSG("invalid input") MSG("failed to handle command [echo \"abc]")) == 0);
     t_mix(out, n);
-    strcpy(line, "help");
-    ce_con_exec(&c, line);
-    n = ce_con_read(&c, out, sizeof(out));
-    out[n] = 0;
-    CHECK(strstr((const char *)out, "5 actions available\r\n") == (const char *)out);
-    CHECK(strstr((const char *)out, "  set_x: 1 parameters\r\n") != 0);
+    EQ(ce_con_line(&c, "help"), 0);
+    (void)con_read(&l, out, sizeof(out));
+    CHECK(strstr((const char *)out, MSG("14 actions available")) == (const char *)out);
+    while (strstr((const char *)out, "wiki.rusefi.com") == 0 && ce_logc_pending(&l) > 0u) {
+        CHECK(strstr((const char *)out, "confirmation_") == 0);       /* the last line */
+        (void)con_read(&l, out, sizeof(out));                         /* 16 lines a packet */
+    }
+    CHECK(strstr((const char *)out, MSG("  set_x: 1 parameters")) != 0);
     CHECK(strstr((const char *)out, "wiki.rusefi.com") != 0);
-    strcpy(line, "hello");
-    ce_con_exec(&c, line);
-    n = ce_con_read(&c, out, sizeof(out));
-    CHECK(n > 10 && memcmp(out, "*** ", 4) == 0);
-    EQ(ce_con_atoi("-12", &ok), -12);
-    EQ(ok, 1);
-    ce_con_atoi("12x", &ok);
-    EQ(ok, 0);
-    ce_con_atoi("", &ok);
-    EQ(ok, 0);
-    /* the queue drops what does not fit and counts it */
-    for (n = 0; n < 100u; n++)
-        ce_con_puts(&c, "0123456789012345678901234567890123456789012345678901234567890123456789");
-    CHECK(c.dropped > 0u);
-    EQ(ce_con_read(&c, out, 100) , 100);
+    while (ce_logc_pending(&l) > 0u)
+        (void)con_read(&l, out, sizeof(out));
+    EQ(ce_con_line(&c, "hello"), 0);
+    n = con_read(&l, out, sizeof(out));
+    CHECK(n > 10 && memcmp(out, "msg`*** ", 8) == 0);
+    /* the pool drops what does not fit and counts it */
+    for (i = 0; i < 100; i++)
+        ce_logc_printf(&l, "0123456789012345678901234567890123456789012345678901234567890123456789");
+    CHECK(l.dropped > 0u);
+    EQ(ce_logc_drain(&l, out, 100, 100), 75);          /* whole lines only */
 }
 
 /* ---------------------------------------------------------------- SD logging options */

@@ -1,6 +1,7 @@
 /* ce_p2_sys.c - tune page 2, area "system": defaults, checks, output channels. */
 #include "ce_cfg.h"
 #include "ce_engine.h"
+#include "ce_err.h"
 
 void ce_p2_sys_defaults(ce_cfg *c)
 {
@@ -33,4 +34,10 @@ void ce_p2_sys_och(const ce_engine *e, unsigned char *b)
     put16(b, 1138, e->dtc_last);
     for (i = 0; i < 8; i++)
         put16(b, 1140 + 2 * i, e->dtc_recent[i]);
+    if (e->err != 0) {
+        b[1156] = (unsigned char)((e->err->has_critical ? CE_ERRF_CRITICAL : 0u) |
+                                  (ce_err_last_was_crash(e->err) ? CE_ERRF_CRASHED : 0u));
+        b[1157] = (unsigned char)e->err->reset_cause;
+        put16(b, 1158, e->err->boot_count > 65535u ? 65535u : e->err->boot_count);
+    }
 }

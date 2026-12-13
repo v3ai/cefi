@@ -57,6 +57,9 @@ CWARN="$WARN -Wfloat-equal -Wdouble-promotion"
 # no fused multiply-add anywhere: the host and the Cortex-M4 must round alike (docs/PORTING.md)
 FPFLAGS="-ffp-contract=off"
 BOARD=${BOARD:-miata-ecus}
+# the F4's console (ce_con.h, ce_logc.h): a pool of 32 text lines (rusEFI 64) and 48 commands. Every file that
+# sees the structures gets them: the core and the platform
+CONDEF="-DCE_LOGC_LINES=32 -DCE_CON_MAX_ACTIONS=48"
 # cam inputs the board wires (CE_BOARD_CAM_INPUTS): 1 (the cam channel) plus one per PIN_CAM2..4
 cam_inputs() {
     n=1
@@ -300,7 +303,7 @@ firmware() {
         exit 1
     }
     NCAM=$(cam_inputs "$BOARD") || exit 1
-    CHIPSDEF=$(chips_defs "$BOARD")
+    CHIPSDEF="$(chips_defs "$BOARD") $CONDEF"
     FW=build/fw/$BOARD
     PLAT=src/plat/stm32f4
     PLATSRC=$(ls $PLAT/*.c | grep -v /shared.c$)
@@ -407,14 +410,13 @@ unsigned char sa_drvio[3492];
 unsigned char sa_drvsens[1208];
 unsigned char sa_gdi[450];
 unsigned char sa_trigio[592 + 5076];        /* with the engine sniffer (WAVE_LOGGING_SIZE 5000) */
-unsigned char sa_console[6664];             /* CE_LOG_LINES 32 */
 unsigned char sa_conn[2064];
 unsigned char sa_och[152];                  /* the output channels grown to rusEFI's 2252: the plan's 2048 less the 1896 of the TunerStudio and USB
                                                  transmit buffers (1100 to 2048 each), which are real since the tslog merge */
 unsigned char sa_caches[3000];              /* the libraries' derived caches */
 EOF
     KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb
-    KEEP=$KEEP,sa_act,sa_chips,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_console,sa_conn,sa_och,sa_caches
+    KEEP=$KEEP,sa_act,sa_chips,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_conn,sa_och,sa_caches
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core $CHIPSDEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
     U=
@@ -436,10 +438,11 @@ EOF
     # startup.c gives these handlers weak defaults (the stim firmware needs none of
     # them); the engine firmware must define each, or an edge would hang it there
     dh=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "Default_Handler" { print $1 }')
-    for h in EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 CAN1_RX0 CAN2_RX0; do
-        a=$(${CROSS}nm "$FW/cefi.elf" | awk -v n="${h}_IRQHandler" '$3 == n { print $1 }')
+    for h in EXTI0_IRQ EXTI1_IRQ EXTI2_IRQ EXTI3_IRQ EXTI4_IRQ EXTI9_5_IRQ EXTI15_10_IRQ TIM2_IRQ CAN1_RX0_IRQ \
+             CAN2_RX0_IRQ HardFault_; do
+        a=$(${CROSS}nm "$FW/cefi.elf" | awk -v n="${h}Handler" '$3 == n { print $1 }')
         if [ -z "$a" ] || [ "$a" = "$dh" ]; then
-            echo "build.sh: ${h}_IRQHandler is not defined in the engine firmware" >&2
+            echo "build.sh: ${h}Handler is not defined in the engine firmware" >&2
             exit 1
         fi
     done

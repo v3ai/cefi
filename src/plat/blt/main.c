@@ -330,6 +330,8 @@ static void start_app(void *ctx)
 
 /* ---- reset cause (stm32_reset_cause.cpp) ---- */
 
+/* The flags stay set: the application reads them for its own report and clears them
+   (hw_fault_init); clearing them here would hide every watchdog reset from it. */
 static int reset_cause(void)
 {
     uint32_t csr = RCC_CSR;
@@ -339,7 +341,6 @@ static int reset_cause(void)
         c = CE_BLT_RST_WDG;                       /* WWDGRSTF, IWDGRSTF */
     else if (csr & (1u << 28))
         c = CE_BLT_RST_SOFT;                      /* SFTRSTF */
-    RCC_CSR |= 1u << 24;                          /* RMVF: clear the flags for next time */
     return c;
 }
 

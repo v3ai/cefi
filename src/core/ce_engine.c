@@ -6,6 +6,8 @@
 #include "ce_trigrf.h"
 #include "p_util.h"
 #include "ce_fmath.h"
+#include "ce_dyno.h"
+#include "ce_err.h"
 
 /* Cylinders are indexed 0..n-1 (cylinder 1 is index 0). Injector and coil channel k
    belong to cylinder k; the platform maps channels to pins. The firing order gives
@@ -375,7 +377,7 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
 {
     const ce_cfg *c = e->cfg;
     ce_targets *g = &e->next;
-    int i, first = e->ms == 0u && e->vbat == 0, clutch, cut_fuel, cut_spark;
+    int i, first = e->ms == 0u && e->vbat == 0, clutch, cut_fuel, cut_spark, fatal;
     p_s32 fuel, adv, rate, limit, stoich, amt, load;
     p_u32 rpm, rev_us, dt = first ? 1u : ce_time_since(ms, e->ms);
     p_u64 air;
@@ -580,9 +582,10 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     if (e->lam_cut && e->tps10 < (p_s32)c->lamp_restore_tps)
         e->lam_cut = 0;
 
+    fatal = e->err != 0 && e->err->has_critical;      /* rusEFI: a critical error stops the engine until a reset */
     cut_fuel = (e->revlim && c->rev_cut != CE_CUT_SPARK) || !e->tune_ok || e->ob_cut ||
-               e->lam_cut || e->dfco || !e->key_on;
-    cut_spark = (e->revlim && c->rev_cut != CE_CUT_FUEL) || !e->key_on ||
+               e->lam_cut || e->dfco || !e->key_on || fatal;
+    cut_spark = (e->revlim && c->rev_cut != CE_CUT_FUEL) || !e->key_on || fatal ||
                 (e->launch && (p_s32)rpm > (p_s32)c->launch_rpm) ||
                 (c->nls_rpm > 0u && clutch && e->speed10 >= (p_s32)c->launch_speed &&
                  e->tps10 >= (p_s32)c->launch_tps && rpm > (p_u32)c->nls_rpm);
@@ -592,9 +595,11 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     ce_fx_cycle(e, dt, cut_fuel, e->dfco);
 
     /* everything else: idle, VVT, boost, alternator, fans, relays, PWM outputs */
-    e->drivers = e->tune_ok && ms >= (p_u32)c->drv_delay * 10u;
+    e->drivers = e->tune_ok && !fatal && ms >= (p_u32)c->drv_delay * 10u;
     ce_aux_slow(e, dt);
     ce_knock_slow(e, dt);
+    if (e->dyno != 0)
+        ce_dyno_slow(e->dyno, c, ms, (float)rpm, (float)e->tps10 * 0.1f);
     diag_slow(e, ms, now_us);
     if (g->cranking)
         e->status |= CE_ST_CRANKING;

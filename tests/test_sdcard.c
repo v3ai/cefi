@@ -1901,12 +1901,12 @@ static void test_tune_fields(void)
     o.sd_active_wr = 1;
     o.sd_status = CE_SDST_MOUNTED;
     e.sd = &o;
-    e.sd_wb_status = CE_WBO_RE_BUSY;
+    e.sd_wb_status = CE_WBC_BUSY;
     ce_engine_och(&e, b);
     EQ(b[480], 7);
     EQ(b[481], CE_SDMODE_ECU);
     EQ(b[482], CE_SD_FL_PRESENT | CE_SD_FL_ACTIVE_WR);
-    EQ(b[483], CE_WBO_RE_BUSY);
+    EQ(b[483], CE_WBC_BUSY);
     EQ(b[484], CE_SDST_MOUNTED);
 }
 

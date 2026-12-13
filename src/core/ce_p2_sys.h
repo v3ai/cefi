@@ -29,12 +29,15 @@ P_BEGIN_DECLS
    Bytes 8064-8091 held the demo_* fields of the first page-2 firmware (rusefi-port): the fields are
    deleted, the bytes stay unused for good, since an older firmware reads them as the old fields
    (docs/TUNE_LAYOUT.md, "Revisions"). */
+/* rethrowHardFault (console, tune revision 23): rusEFI's; a hard fault of the last run is a critical error of
+   this one (ce_err). Read once, at the start. */
 /* The two-stroke engine and the no-sync shapes (twostroke, tune revision 5): rusEFI's twoStroke (bit), and
    allow_no_sync, cefi's own opt-in for the shapes with no single sync tooth (rusEFI always runs them: its
    first edge is the sync point). Both rebuild the trigger: restart BITs, each in a byte of its own. */
 #define CE_P2_SYS_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
  X(twoStroke, 8092, 0, "Four Stroke", "Two Stroke", 5) \
- X(allow_no_sync, 8093, 0, "refuse", "allow", 5)
+ X(allow_no_sync, 8093, 0, "refuse", "allow", 5) \
+ X(rethrowHardFault, 8104, 0, "no", "yes", 23)
 #define CE_P2_SYS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
  X(twoStroke) X(allow_no_sync)
 #define CE_P2_SYS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
@@ -63,7 +66,12 @@ P_BEGIN_DECLS
  X(recentErrorCode1, U16, 1140, "error", "1", 0) X(recentErrorCode2, U16, 1142, "error", "1", 0) \
  X(recentErrorCode3, U16, 1144, "error", "1", 0) X(recentErrorCode4, U16, 1146, "error", "1", 0) \
  X(recentErrorCode5, U16, 1148, "error", "1", 0) X(recentErrorCode6, U16, 1150, "error", "1", 0) \
- X(recentErrorCode7, U16, 1152, "error", "1", 0) X(recentErrorCode8, U16, 1154, "error", "1", 0)
+ X(recentErrorCode7, U16, 1152, "error", "1", 0) X(recentErrorCode8, U16, 1154, "error", "1", 0) \
+ X(errorFlags, U08, 1156, "", "1", 0) X(resetCause, U08, 1157, "", "1", 0) X(bootCount, U16, 1158, "count", "1", 0)
+/* errorFlags (ce_err, 0 without it): hasCriticalError is rusEFI's; lastRunCrashed, resetCause (CE_RESET_*) and
+   bootCount are cefi's (rusEFI prints them to its console) */
+#define CE_ERRF_CRITICAL 0x01u
+#define CE_ERRF_CRASHED  0x02u
 
 struct ce_cfg;
 struct ce_engine;

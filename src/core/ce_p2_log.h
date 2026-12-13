@@ -66,13 +66,14 @@ P_BEGIN_DECLS
 #define CE_P2_LOG_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_LOG_ARRAYS(X)
 /* the SD manager's channels (rusEFI output_channels.txt sd_error, sdCardMode, canReWidebandCmdStatus and the sd_* bits; sdStatus is
-   cefi's console number): the platform points ce_engine.sd at what ce_sdm_outputs fills (0: no manager, all zero) */
+   cefi's console number; sdLoggingState is the log trigger's CE_SDL_* state, rusEFI's sd_log_state_e): the platform points ce_engine.sd at what ce_sdm_outputs fills (0: no manager, all zero) */
 #define CE_P2_LOG_OCH(X) \
  X(sd_error, U08, 480, "", "1", 0) \
  X(sdCardMode, U08, 481, "", "1", 0) \
  X(sdFlags, U08, 482, "", "1", 0) \
  X(canReWidebandCmdStatus, U08, 483, "", "1", 0) \
- X(sd_status, U08, 484, "", "1", 0)
+ X(sd_status, U08, 484, "", "1", 0) \
+ X(sdLoggingState, U08, 485, "code", "1", 0)
 #define CE_SD_FL_PRESENT   0x01u
 #define CE_SD_FL_FORMATING 0x02u
 #define CE_SD_FL_ACTIVE_WR 0x04u

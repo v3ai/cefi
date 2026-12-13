@@ -210,7 +210,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   | ignidle 2160, fuel2 + LTFT trims 2636, etb 1428, can 4556, candash 528 (diag is real since step 7, in `eng`; tslog is real since step 6: `con` 2080, `logger`, `tlog` 136, the transmit buffers) | 11308 | measured |
   | smart chips (a conservative upper bound, not a real board: the real `ce_chips` object of step 9c sized to a TLE8888, an MC33810 and a TLE6240, at least as big as any single real F4 board's set - microRusEFI TLE8888 472, four TLE9104 808, an L9779 832; the superset of every chip is 2432 on the ARM build) 848, drv-io 3492, drv-sens 1208, gdi 450 | 5998 | measured |
   | trigio 592 + engine sniffer 5076 (rusEFI `WAVE_LOGGING_SIZE` 5000) | 5668 | measured |
-  | blt 0 since step 10b (the bootloader has its own RAM; TunerStudio over CAN, `BOARD_TS_CAN`, is off on these boards: 1232 planned), console 6664 (`CE_LOG_LINES` 32; rusEFI 64), conn 2064 | 8728 | measured |
+  | blt 0 since step 10b (the bootloader has its own RAM; TunerStudio over CAN, `BOARD_TS_CAN`, is off on these boards: 1232 planned), console 6664 (`CE_LOGC_LINES` 32; rusEFI 64; real since step 10b), conn 2064 | 8728 | measured |
   | output channels growth to rusEFI's 2252 (the plan's 2048 included the transmit buffers, 1896 of them real since step 6) | 152 | estimate |
   | derived caches of all the libraries | 3000 | estimate |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
@@ -695,6 +695,13 @@ curves about 2 KB, the Lua script 8000 bytes.
 - **Step 10b (blt2)**: no tune fields, no RAM in the F4 firmware (`ce_bltgeom` and `ce_bltflash` are linked by no build yet). The
   bootloader geometry holds the store of each MCU: F4 0x080C0000 (256 KB, also on 2 MB parts), F7 and H7 the last two sectors, AT32 the
   last 128 KB; `ce_bltgeom.c` and the platform's `TUNE_ADDR` have to agree.
+- **Step 10b (console)**: tune revision 23 (`tests/tune_fields_rev23.txt`), 18 fields. The misc area has rusEFI's 14 `dyno*` settings and the
+  torque table generator's three references (7976 - 8022, 47 bytes; 213 of the area's 224 are used), the sys area the BIT
+  `rethrowHardFault` (8104 bit 0). `dynoRpmStep`, the gears, the masses and the drag are read in place, the rest at the start. Channels: `hp` 500, `torque`
+  502, `sdLoggingState` 485, `errorFlags` 1156, `resetCause` 1157, `bootCount` 1158. RAM: the text log pool (`CE_LOGC_LINES` 32) and the command
+  table (`CE_CON_MAX_ACTIONS` 48) are SRAM statics, with the dyno and the fault state 7064 bytes (`conlog` 4928, `con` 808, `dyno` 280, `g_err` 1048;
+  planned 6664). Measured: the firmware's Lua heap is 79216 + 3560 bytes, with the stand-ins for the branches still to come 55496 + 2272 (least 55296); the sizes are compile-time defines that the core and the platform must share
+  (`CONDEF` in build.sh).
 
 ## Adding a field
 

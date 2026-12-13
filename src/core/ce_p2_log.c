@@ -28,6 +28,7 @@ void ce_p2_log_och(const ce_engine *e, unsigned char *b)
 {
     const ce_sdm_out *o = e->sd;
 
+    b[485] = e->sd_logging_state;
     if (o == 0)
         return;
     b[480] = o->sd_error;

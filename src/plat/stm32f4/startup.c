@@ -44,8 +44,12 @@ void Default_Handler(void)
         ;
 }
 
-/* the engine firmware defines these (hw.c, periph.c); the stim firmware leaves them default */
+/* the engine firmware defines these (hw.c, periph.c, fault.c); the stim firmware leaves them default */
 void SysTick_Handler(void) __attribute__((weak, alias("Default_Handler")));
+void HardFault_Handler(void) __attribute__((weak, alias("Default_Handler")));
+void MemManage_Handler(void) __attribute__((weak, alias("Default_Handler")));
+void BusFault_Handler(void) __attribute__((weak, alias("Default_Handler")));
+void UsageFault_Handler(void) __attribute__((weak, alias("Default_Handler")));
 void EXTI0_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void EXTI1_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void EXTI2_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
@@ -64,7 +68,7 @@ void DMA2_Stream0_IRQHandler(void) __attribute__((weak, alias("Default_Handler")
 __attribute__((section(".isr_vector"), used))
 static void (*const vectors[16 + 82])(void) = {
     (void (*)(void))&_estack, Reset_Handler,
-    D, D, D, D, D, 0, 0, 0, 0, D, D, 0, D, SysTick_Handler,
+    D, HardFault_Handler, MemManage_Handler, BusFault_Handler, UsageFault_Handler, 0, 0, 0, 0, D, D, 0, D, SysTick_Handler,
     /* 0..5 */ D, D, D, D, D, D,
     /* 6..10 EXTI0..4 */
     EXTI0_IRQHandler, EXTI1_IRQHandler, EXTI2_IRQHandler, EXTI3_IRQHandler, EXTI4_IRQHandler,
