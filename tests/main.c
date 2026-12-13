@@ -94,6 +94,9 @@ int main(void)
     test_pt2001();
     test_cancore();
     test_slcan();
+    test_cdash();
+    test_cdev();
+    test_cdash_engine();
     test_stim();
     test_board_miata();
     test_board_proteus();
