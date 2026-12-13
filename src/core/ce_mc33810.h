@@ -11,7 +11,7 @@
  * active low) may be wired to an MCU input: the platform then calls ce_mc33810_on_spkdur()
  * on each edge, which measures the spark time of the coil just fired.
  *
- * Use: ce_mc33810_defaults, set the fields, ce_mc33810_add + ce_mc33810_start, then
+ * Use: ce_mc33810_defaults, set the wiring, ce_mc33810_add + ce_mc33810_start, then
  * ce_mc33810_step() from the 1 kHz loop. ce_mc33810_write(pin, value) is rusEFI's
  * writePad() (call it from the ignition/injection output code, task or interrupt),
  * ce_mc33810_diag(pin) its getDiag().
@@ -21,8 +21,9 @@
  * runs the ignition part of writePad() in a critical section against the SPKDUR EXTI.
  * Here the platform must either run ce_mc33810_write() and ce_mc33810_on_spkdur() at the
  * same interrupt priority (neither can preempt the other), or mask the SPKDUR interrupt
- * around ce_mc33810_write(). The o_state read-modify-write itself is bracketed by the
- * optional hw->lock hook (ce_chip.h); set it if write() is called from several priorities.
+ * around ce_mc33810_write(). The ignition bookkeeping and the o_state read-modify-write are bracketed by the
+ * optional hw->lock hook (ce_chip.h): set it if write() is called from several priorities, and let it mask
+ * the SPKDUR interrupt when has_spkdur is set.
  * (The step clears the two spark masks once per chip_init,
  * before any spark is expected.) */
 #ifndef CE_MC33810_H
@@ -45,27 +46,24 @@ P_BEGIN_DECLS
 #define CE_MC33810_DWELL_32MS  4
 #define CE_MC33810_DWELL_64MS  5
 
-/* the mc33810_config of rusEFI without the bus, plus the five tune fields the driver reads
- * from engineConfiguration (mc33810maxDwellTimer, mc33810Nomi, mc33810Maxi,
- * mc33810Gpgd0..3Mode, mc33810DisableRecoveryMode) */
+/* the mc33810_config of rusEFI without the bus: board wiring only. The five settings the driver reads from
+ * engineConfiguration (mc33810maxDwellTimer, mc33810Nomi, mc33810Maxi, mc33810Gpgd0..3Mode,
+ * mc33810DisableRecoveryMode) are fields of the tune (ce_p2_chips.h), read in place when the chip is initialised. */
 typedef struct ce_mc33810_cfg {
     p_u8 direct_present;    /* bit i: direct_io[i] is wired to an MCU pin (hw->pin(i, ..)) */
     p_u8 has_en;            /* EN pin (CE_CHIP_PIN_EN, active low) is wired */
     p_u8 has_spkdur;        /* SPKDUR is wired to an MCU input; platform calls on_spkdur */
-    p_u8 max_dwell;         /* mc33810maxDwellTimer: CE_MC33810_DWELL_*, default 8 ms */
-    float nomi;             /* mc33810Nomi, A, 3 .. 10.75 in 0.25 steps, default 5.5 */
-    float maxi;             /* mc33810Maxi, A, 6 .. 21 in 1 steps, default 14 */
-    p_u8 gpgd_mode;         /* bit n: mc33810Gpgd<n>Mode, GD<n> used as general purpose
-                             * gate driver instead of ignition */
-    p_u8 disable_recovery;  /* mc33810DisableRecoveryMode */
 } ce_mc33810_cfg;
 
 #define CE_MC33810_COIL_IDLE            0
 #define CE_MC33810_COIL_WAIT_SPARK_START 1
 #define CE_MC33810_COIL_WAIT_SPARK_END   2
 
+struct ce_cfg;
+
 typedef struct ce_mc33810 {
     ce_mc33810_cfg cfg;
+    const struct ce_cfg *tune;      /* the tune: the chip settings are read from it at every chip_init() */
     int drv_state;                  /* CE_CHIP_* */
     int need_init;
     int had_successful_init;
@@ -75,6 +73,7 @@ typedef struct ce_mc33810 {
 
     volatile p_u8 o_state;                 /* state to be sent to the chip */
     p_u8 o_state_cached;
+    p_u8 out_sent;                  /* what build_update put on the wire */
     p_u8 o_direct_mask;             /* directly driven channels */
     p_u8 o_gpgd_mask;               /* IGN/GPGD mode bits: [7:4] = GP3..GP0 */
 
@@ -108,7 +107,7 @@ typedef struct ce_mc33810 {
 
 void ce_mc33810_defaults(ce_mc33810_cfg *cfg);
 /* mc33810_add(): 0, or -13 when the chip was added already */
-int ce_mc33810_add(ce_mc33810 *c, const ce_mc33810_cfg *cfg);
+int ce_mc33810_add(ce_mc33810 *c, const ce_mc33810_cfg *cfg, const struct ce_cfg *tune);
 /* Init(): -1 when called twice. EN is driven high, direct pins low; chip_init runs from
  * the first steps and repeats (ce_mc33810_req_init, or every cycle until it passes). */
 int ce_mc33810_start(ce_mc33810 *c, const ce_chip_hw *hw, p_u32 now_ms);

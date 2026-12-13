@@ -872,8 +872,12 @@ static void test_rusefi_startup_output_failure(void)
     EQ(bt.c.init_attempts, 1);
     EQ(cnt_tx(&bt.m, bt.n0, F_RESET), 1);
     EQ(cnt_tx(&bt.m, bt.n0, F_INIT), 1);
-    /* the update script is sent (and retried by the SPI layer, which rusEFI's fake has not) */
-    CHECK(cnt_addr(&bt.m, bt.n0, A_CONTR0) >= 1);
+    /* rusEFI's outputCalls == 1: one CONTR0 frame. The chip answers one frame late, so the bad reply to
+     * CONTR0 arrives with CONTR1, where the update fails; CONTR2 and CONTR3 are not sent and nothing
+     * retries the script while the chip is not ready */
+    EQ(cnt_addr(&bt.m, bt.n0, A_CONTR0), 1);
+    EQ(cnt_addr(&bt.m, bt.n0, 0x0au), 0);
+    EQ(cnt_addr(&bt.m, bt.n0, 0x0bu), 0);
     EQ(bt.m.wd_stops - bt.stops0, 1);
 }
 

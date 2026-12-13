@@ -120,17 +120,6 @@ const p_u8 ce_l9779_wda_responses[16][4] = {
 
 /* ---- l9779_spi.h ------------------------------------------------------ */
 
-int ce_l9779_odd_parity(p_u16 word)
-{
-    unsigned w = word;
-
-    w ^= w >> 8;
-    w ^= w >> 4;
-    w ^= w >> 2;
-    w ^= w >> 1;
-    return (w & 1u) != 0;
-}
-
 /* bit 0 makes the complete frame odd parity */
 p_u16 ce_l9779_prepare_word(p_u16 word)
 {

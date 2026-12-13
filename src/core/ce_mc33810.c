@@ -17,6 +17,7 @@
  *  - writePad's `BIT(pin)` was computed before the range check (undefined for pin >= 32);
  *    here the range is checked first. */
 #include "ce_mc33810.h"
+#include "ce_cfg.h"
 
 #define MC_INVALID     0xf000u
 #define SPI_CHECK_ACK  0x0d0au
@@ -72,11 +73,6 @@ void ce_mc33810_defaults(ce_mc33810_cfg *cfg)
     cfg->direct_present = 0;
     cfg->has_en = 0;
     cfg->has_spkdur = 0;
-    cfg->max_dwell = CE_MC33810_DWELL_8MS;      /* default_base_engine.cpp mc33810defaults() */
-    cfg->nomi = 5.5f;
-    cfg->maxi = 14.0f;
-    cfg->gpgd_mode = 0;
-    cfg->disable_recovery = 0;
 }
 
 int ce_mc33810_max_dwell_ms(int dwell)
@@ -93,13 +89,14 @@ int ce_mc33810_max_dwell_ms(int dwell)
     return 0;
 }
 
-int ce_mc33810_add(ce_mc33810 *c, const ce_mc33810_cfg *cfg)
+int ce_mc33810_add(ce_mc33810 *c, const ce_mc33810_cfg *cfg, const ce_cfg *tune)
 {
     unsigned i;
 
     if (c->drv_state != CE_CHIP_DISABLED)
         return -13;
     c->cfg = *cfg;
+    c->tune = tune;
     c->o_state = 0;
     c->o_state_cached = 0;
     c->o_direct_mask = cfg->direct_present;
@@ -213,6 +210,7 @@ static void build_update(ce_mc33810 *c)
      * sets it again and is not lost (deviation: rusEFI signals a semaphore) */
     c->dirty = 0;
     out_data = (unsigned)c->o_state & ~(unsigned)c->o_direct_mask & 0xffu;
+    c->out_sent = (p_u8)out_data;
     /* we need to get an updated status */
     c->all_status_updated = 0;
     ce_seq_clear(&c->seq);
@@ -233,8 +231,8 @@ static void finish_update(ce_mc33810 *c)
     c->ign_fault = c->seq.rx[4 + 1];
     c->alive_cnt++;
     /* deviation: rusEFI only clears o_state_cached (in add); cefi records the SPI-driven state
-     * as of the finished cycle (diagnostic only, nothing reads it back) */
-    c->o_state_cached = (p_u8)((unsigned)c->o_state & ~(unsigned)c->o_direct_mask);
+     * that went out in the finished cycle (diagnostic only, nothing reads it back) */
+    c->o_state_cached = c->out_sent;
     ce_seq_clear(&c->seq);
 }
 
@@ -263,17 +261,22 @@ static void init_fail(ce_mc33810 *c, int err)
 static void init_c(ce_mc33810 *c)
 {
     unsigned spark_cmd, nomi_current, maxi_current, dac_cmd, mode_select_cmd;
+    const ce_cfg *t = c->tune;
+    float nomi = CE_F_mc33810Nomi(t);
+    float maxi = (float)t->mc33810Maxi;
+    unsigned gpgd = (unsigned)(CE_B(t, mc33810Gpgd0Mode) ? 1u : 0u) | (unsigned)(CE_B(t, mc33810Gpgd1Mode) ? 2u : 0u) |
+                    (unsigned)(CE_B(t, mc33810Gpgd2Mode) ? 4u : 0u) | (unsigned)(CE_B(t, mc33810Gpgd3Mode) ? 8u : 0u);
 
     /* Table 11. Maximum Dwell Timer; bit 8 enables max dwell control; Open Secondary
      * OSFLT = 100 uS (default); End Spark Threshold VPWR + 5.5 V (default) */
-    spark_cmd = ((unsigned)c->cfg.max_dwell << 9) | (1u << 8) | (3u << 2) | (1u << 0);
+    spark_cmd = ((unsigned)t->mc33810maxDwellTimer << 9) | (1u << 8) | (3u << 2) | (1u << 0);
 
     nomi_current = 0x0au;       /* default = 5.5 A */
-    if (c->cfg.nomi >= 3.0f && c->cfg.nomi <= 10.75f)
-        nomi_current = (unsigned)((c->cfg.nomi - 3.0f) / 0.25f);
+    if (nomi >= 3.0f && nomi <= 10.75f)
+        nomi_current = (unsigned)((nomi - 3.0f) / 0.25f);
     maxi_current = 0x08u;       /* default = 14.0 A */
-    if (c->cfg.maxi >= 6.0f && c->cfg.maxi <= 21.0f)
-        maxi_current = (unsigned)(c->cfg.maxi - 6.0f);
+    if (maxi >= 6.0f && maxi <= 21.0f)
+        maxi_current = (unsigned)(maxi - 6.0f);
     dac_cmd =
         /* Table 12. Nominal Current DAC Select */
         ((nomi_current & 0x1fu) << 0) |
@@ -283,13 +286,13 @@ static void init_c(ce_mc33810 *c)
         ((maxi_current & 0xfu) << 8);
 
     /* update the local configuration mask */
-    c->o_gpgd_mask = (p_u8)(((unsigned)c->cfg.gpgd_mode & 0x0fu) << 4);
+    c->o_gpgd_mask = (p_u8)((gpgd & 0x0fu) << 4);
     /* TODO in rusEFI: check o_direct_mask against o_gpgd_mask */
     mode_select_cmd =
         /* IGN/GP mode for GPx outputs: [7:4] to [11:8] */
         (((unsigned)c->o_gpgd_mask & 0xf0u) << 4) |
         /* disable/enable retry after recovering from under/overvoltage */
-        ((c->cfg.disable_recovery ? 1u : 0u) << 6);
+        ((CE_B(t, mc33810DisableRecoveryMode) ? 1u : 0u) << 6);
 
     ce_seq_clear(&c->seq);
     ce_seq_add(&c->seq, ce_mc33810_cmd_spark(spark_cmd));
@@ -417,10 +420,11 @@ int ce_mc33810_write(ce_mc33810 *c, const ce_chip_hw *hw, unsigned pin, int valu
         return -12;
     pin_mask = 1u << pin;
 
+    /* as rusEFI, the ignition bookkeeping and the state update are one critical section (the lock must
+     * also mask the SPKDUR interrupt when the chip has one) */
+    CE_CHIP_LOCK(hw, 1);
     if (pin_mask & 0xf0u)
         ign_event(c, pin, value);
-
-    CE_CHIP_LOCK(hw, 1);
     if (value)
         c->o_state = (p_u8)(c->o_state | pin_mask);
     else

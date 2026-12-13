@@ -14,6 +14,7 @@
 
 #include "ce_can.h"
 #include "ce_cbus.h"
+#include "ce_chipdiag.h"
 
 P_BEGIN_DECLS
 
@@ -123,10 +124,7 @@ int  ce_imu_rx(ce_imu *s, int imu_type, const ce_can_frame *f);
 #define CE_IOBOX_READY       3
 #define CE_IOBOX_FAILED      4
 
-/* brain_pin_diag_e values the driver reports */
-#define CE_PIN_OK         0
-#define CE_PIN_UNKNOWN    (-1)
-#define CE_PIN_DRIVER_OFF 1
+/* brain_pin_diag_e values the driver reports: CE_PIN_OK, CE_PIN_UNKNOWN, CE_PIN_DRIVER_OFF (ce_chipdiag.h) */
 
 /* the bus the box is on and its broadcast period: rusEFI hard-codes bus 0 and 20 ms */
 #define CE_IOBOX_BUS 0

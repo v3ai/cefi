@@ -70,7 +70,7 @@ typedef struct ce_l9779 {
     int drv_state;                  /* CE_CHIP_* */
     int start_err;
 
-    p_u32 o_state;                  /* state to be sent to the chip */
+    volatile p_u32 o_state;         /* state to be sent to the chip (volatile: write() may run in an interrupt) */
     p_u32 o_oe_mask;                /* output enabled mask */
     p_u32 o_data_cached;            /* value last sent to the output registers */
     volatile int o_dirty;           /* volatile: written by write(), maybe from an interrupt */
@@ -171,7 +171,7 @@ int ce_l9779_track_consume(ce_l9779 *c, unsigned sub);
 void ce_l9779_log_frame(ce_l9779 *c, p_u16 tx, p_u16 rx, int result);
 
 /* l9779_spi.h */
-int ce_l9779_odd_parity(p_u16 word);
+#define ce_l9779_odd_parity ce_chip_odd_parity /* one parity helper for the chips (ce_chip.h) */
 p_u16 ce_l9779_prepare_word(p_u16 word);
 typedef struct ce_l9779_regs {
     p_u32 enabled_state;

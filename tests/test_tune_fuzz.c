@@ -39,6 +39,7 @@
 #include "ce_hpfp.h"
 #include "ce_gdi.h"
 #include "ce_canio.h"
+#include "ce_chips.h"
 #include "ce_p2_can.h"
 #include "ce_p2_candash.h"
 #ifdef CE_LUA
@@ -955,6 +956,88 @@ static p_u32 fz_can_run(const ce_cfg *c, p_u32 seed)
     return acc;
 }
 
+/* the smart driver chips on the tune (chips): every chip added on a random tune, the SPI answering random words, the 1 kHz step
+   for 150 ms with writes, the MC33810's settings (dwell timer, currents, gate driver modes) read at its init, and the channels */
+static ce_chips fz_chips;
+static ce_engine fz_chips_eng;
+static p_u32 fz_chips_seed;
+static unsigned char fz_chipsb[CE_OCH_SIZE];
+
+static int fz_chip_xfer(void *ctx, unsigned kind, unsigned inst, p_u16 tx)
+{
+    (void)ctx;
+    (void)kind;
+    (void)inst;
+    (void)tx;
+    return 0;
+}
+
+static int fz_chip_done(void *ctx, unsigned kind, unsigned inst, p_u16 *rx)
+{
+    (void)ctx;
+    (void)kind;
+    (void)inst;
+    fz_chips_seed = (p_u32)(fz_chips_seed * 1664525UL + 1013904223UL);
+    *rx = (fz_chips_seed & 0x300u) == 0u ? (p_u16)0xFFFFu : (p_u16)(fz_chips_seed >> 12);
+    return 1;
+}
+
+static void fz_chip_pin(void *ctx, unsigned kind, unsigned inst, unsigned which, int level)
+{
+    (void)ctx;
+    (void)kind;
+    (void)inst;
+    (void)which;
+    (void)level;
+}
+
+static p_u32 fz_chips_run(const ce_cfg *c, p_u32 seed)
+{
+    static const ce_chips_io io = { 0, fz_chip_xfer, fz_chip_done, fz_chip_pin, 0, 0, 0, 0, 0, 0, 0, 0 };
+    static const unsigned kinds[] = { CE_CHIPS_TLE8888, CE_CHIPS_MC33810, CE_CHIPS_L9779, CE_CHIPS_TLE6240 };
+    ce_chip_wire w;
+    p_u32 acc = 0, t;
+    int i, k;
+
+    fz_chips_seed = seed;
+    memset(&fz_chips_eng, 0, sizeof(fz_chips_eng));
+    ce_engine_init(&fz_chips_eng, &fz_cfg);
+    fz_chips_eng.chips = &fz_chips;
+    ce_chips_init(&fz_chips, c, &io);
+    memset(&w, 0, sizeof(w));
+    w.en = 1;
+    w.rst = 1;
+    w.aux = 1;
+    w.io = 0x0fffu;
+    w.spkdur = 1;
+    for (i = 0; i < 4; i++) {
+        w.kind = (p_u8)kinds[i];
+        acc += (p_u32)ce_chips_add(&fz_chips, &w, 0u);
+    }
+    w.kind = CE_CHIPS_TLE9104;
+    for (i = 0; i < 4; i++) {
+        w.inst = (p_u8)i;
+        acc += (p_u32)ce_chips_add(&fz_chips, &w, 0u);
+    }
+    for (t = 0; t < 150u; t++) {
+        seed = (p_u32)(seed * 1664525UL + 1013904223UL);
+        ce_chips_step(&fz_chips, t * 1000u, (int)((seed >> 3) & 1u), (int)((seed >> 4) & 1u));
+        acc += (p_u32)ce_chips_write(&fz_chips, kinds[(seed >> 5) & 3u], (seed >> 7) & 3u, (seed >> 9) & 31u, (int)((seed >> 14) & 1u));
+        acc += (p_u32)ce_chips_write(&fz_chips, CE_CHIPS_TLE9104, (seed >> 15) & 3u, (seed >> 17) & 3u, (int)((seed >> 19) & 1u));
+        acc += (p_u32)ce_chips_diag(&fz_chips, kinds[(seed >> 21) & 3u], 0u, (seed >> 23) & 31u, t * 1000u);
+        ce_chips_spkdur(&fz_chips, t * 1000u, (int)((seed >> 28) & 1u));
+        if ((t & 31u) == 0u) {
+            ce_chips_reinit(&fz_chips, CE_CHIPS_TLE8888);
+            ce_chips_reinit(&fz_chips, CE_CHIPS_MC33810);
+        }
+    }
+    memset(fz_chipsb, 0, sizeof(fz_chipsb));
+    ce_p2_chips_och(&fz_chips_eng, fz_chipsb);
+    for (k = 0; k < CE_OCH_SIZE; k++)
+        acc += fz_chipsb[k];
+    return acc + (p_u32)(ce_p2_chips_check(c) != 0 ? 1 : 0);
+}
+
 /* one simulated engine speed per tune: stopped, cranking, idle, running, high */
 static const p_u32 fz_rev[] = { 0u, 400000u, 120000u, 40000u, 15000u, 6000u, 4000u };
 #define FZ_NREV ((int)(sizeof(fz_rev) / sizeof(fz_rev[0])))
@@ -1055,7 +1138,7 @@ void test_tune_fuzz(void)
             sum += tr;
         }
         {
-            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed) + fz_gdi_run(&fz_cfg, seed) + fz_can_run(&fz_cfg, seed);
+            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed) + fz_gdi_run(&fz_cfg, seed) + fz_can_run(&fz_cfg, seed) + fz_chips_run(&fz_cfg, seed);
 
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(dr);

@@ -25,14 +25,76 @@ P_BEGIN_DECLS
 #define CE_P2_CHIPS_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
 #define CE_P2_CHIPS_OCH2_SIZE 0
 
-#define CE_P2_CHIPS_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
+/* The smart driver chips' tune fields (tune revision 20), rusEFI's names, storage types, limits and defaults (rusefi_config.txt
+   at 4185dc5): the TLE8888 mode and its three flags, the MC33810 dwell timer, coil currents, gate driver modes and recovery bit,
+   and the chip select pins, pin modes and SPI devices of the TLE8888, MC33810, L9779 and TLE6240 (19 of the area's 40 bytes; the
+   rest is drv-io's: MC33972 and the I/O chips). The TLE9104 has no tune field in rusEFI: its pins are the board's
+   (ce_chips.h). The pins are cefi's plain numbers (0: none, as the other pins of page 2). Restart fields: the chip selects, their
+   pin modes, the SPI devices and the TLE8888's trigger input mode (the hardware the chips sit on). The other settings (the
+   dwell timer, the currents, the flags) are read when a chip is initialised, whenever that is (a chip retries a failed init,
+   rusEFI's dialogs have a Reinitialize button): they are live, every value in range is safe, and one edited with the chip
+   running takes effect at its next init. A bit that is a restart field needs a byte of its own (lint L-BIT2) and none of these is
+   one. */
+#define CE_P2_CHIPS_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
+ X(useTLE8888_cranking_hack, 11538, 0, "no", "yes", 20) \
+ X(verboseTLE8888, 11538, 1, "no", "yes", 20) \
+ X(useTLE8888_stepper, 11538, 2, "no", "yes", 20) \
+ X(mc33810Gpgd0Mode, 11538, 3, "no", "yes", 20) \
+ X(mc33810Gpgd1Mode, 11538, 4, "no", "yes", 20) \
+ X(mc33810Gpgd2Mode, 11538, 5, "no", "yes", 20) \
+ X(mc33810Gpgd3Mode, 11538, 6, "no", "yes", 20) \
+ X(mc33810DisableRecoveryMode, 11538, 7, "no", "yes", 20)
 #define CE_P2_CHIPS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
-#define CE_P2_CHIPS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */
-#define CE_P2_CHIPS_SCALARS(X)
-#define CE_P2_CHIPS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
-#define CE_P2_CHIPS_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
+#define CE_P2_CHIPS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
+ X(tle8888mode, 20) X(mc33810maxDwellTimer, 20) X(mc33810Nomi, 20) X(mc33810Maxi, 20) \
+ X(tle8888_cs, 20) X(mc33810_cs, 20) X(l9779_cs, 20) X(tle6240_cs, 20) \
+ X(tle8888_csPinMode, 20) X(mc33810_csPinMode, 20) X(tle6240_csPinMode, 20) \
+ X(tle8888spiDevice, 20) X(l9779spiDevice, 20) X(tle6240spiDevice, 20)
+#define CE_P2_CHIPS_SCALARS(X) \
+ X(tle8888mode, U08, 11520, "", "1", "0", "3", 0, "\"Auto\", \"SemiAuto\", \"Manual\", \"Hall\"") \
+ X(mc33810maxDwellTimer, U08, 11521, "", "1", "0", "5", 0, "\"2 mS\", \"4 mS\", \"8 mS\", \"16 mS\", \"32 mS\", \"64 mS\"") \
+ X(mc33810Nomi, U08, 11522, "A", "0.25", "3", "10.75", 2, "") \
+ X(mc33810Maxi, U08, 11523, "A", "1", "6", "21", 0, "") \
+ X(tle8888_cs, U16, 11524, "", "1", "0", "32", 0, "") \
+ X(mc33810_cs, U16, 11526, "", "1", "0", "32", 0, "") \
+ X(l9779_cs, U16, 11528, "", "1", "0", "32", 0, "") \
+ X(tle6240_cs, U16, 11530, "", "1", "0", "32", 0, "") \
+ X(tle8888_csPinMode, U08, 11532, "", "1", "0", "3", 0, "\"default\", \"default inverted\", \"open collector\", \"open collector inverted\"") \
+ X(mc33810_csPinMode, U08, 11533, "", "1", "0", "3", 0, "\"default\", \"default inverted\", \"open collector\", \"open collector inverted\"") \
+ X(tle6240_csPinMode, U08, 11534, "", "1", "0", "3", 0, "\"default\", \"default inverted\", \"open collector\", \"open collector inverted\"") \
+ X(tle8888spiDevice, U08, 11535, "", "1", "0", "6", 0, "\"Off\", \"SPI1\", \"SPI2\", \"SPI3\", \"SPI4\", \"SPI5\", \"SPI6\"") \
+ X(l9779spiDevice, U08, 11536, "", "1", "0", "6", 0, "\"Off\", \"SPI1\", \"SPI2\", \"SPI3\", \"SPI4\", \"SPI5\", \"SPI6\"") \
+ X(tle6240spiDevice, U08, 11537, "", "1", "0", "6", 0, "\"Off\", \"SPI1\", \"SPI2\", \"SPI3\", \"SPI4\", \"SPI5\", \"SPI6\"")
+#define CE_P2_CHIPS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
+ X(tle8888mode) X(tle8888_cs) X(mc33810_cs) X(l9779_cs) X(tle6240_cs) \
+ X(tle8888_csPinMode) X(mc33810_csPinMode) X(tle6240_csPinMode) X(tle8888spiDevice) X(l9779spiDevice) X(tle6240spiDevice)
+#define CE_P2_CHIPS_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
+ X(mc33810Nomi, 0.25f)
 #define CE_P2_CHIPS_ARRAYS(X)
-#define CE_P2_CHIPS_OCH(X)
+#define CE_F_mc33810Nomi(c) ((float)(c)->mc33810Nomi * 0.25f)
+
+/* The channels: smartChipRestartCounter and smartChipAliveCounter (engine_state.txt, int8_t: the init and alive counts of the
+   last chip that reported, as rusEFI's MC33810 thread publishes them, here the chip with the most restarts), mc33810spiErrorCounter
+   (output_channels.txt) and sparkDuration1..4 (mc33810_state_s, ms) are rusEFI's. The rest is cefi's: a per-chip state and error
+   counters for the TLE8888, TLE9104 (the first one), MC33810, L9779 and TLE6240, with the chip's driver state (CE_CHIP_*), and
+   each chip's pin diagnostics as a mask, published from the ce_chips the platform points ce_engine.chips at (zero without one) */
+#define CE_P2_CHIPS_OCH(X) \
+ X(smartChipRestartCounter, S08, 736, "", "1", 0) \
+ X(smartChipAliveCounter, S08, 737, "", "1", 0) \
+ X(mc33810spiErrorCounter, U16, 738, "", "1", 0) \
+ X(sparkDuration1, F32, 740, "ms", "1", 3) \
+ X(sparkDuration2, F32, 744, "ms", "1", 3) \
+ X(sparkDuration3, F32, 748, "ms", "1", 3) \
+ X(sparkDuration4, F32, 752, "ms", "1", 3) \
+ X(chipState, U16, 756, "", "1", 0) \
+ X(tle8888Resets, U16, 758, "", "1", 0) \
+ X(tle8888Errors, U16, 760, "", "1", 0) \
+ X(tle9104Resets, U16, 762, "", "1", 0) \
+ X(tle9104Errors, U16, 764, "", "1", 0) \
+ X(mc33810Faults, U16, 766, "", "1", 0) \
+ X(l9779Errors, U16, 768, "", "1", 0) \
+ X(l9779WdaFail, U16, 770, "", "1", 0) \
+ X(tle6240Updates, U16, 772, "", "1", 0)
 
 struct ce_cfg;
 struct ce_engine;

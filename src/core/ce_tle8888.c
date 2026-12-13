@@ -5,6 +5,8 @@
  * sequences, their order and the watchdog periods are rusEFI's. Deviations are marked
  * "deviation" below. See ce_tle8888.h. */
 #include "ce_tle8888.h"
+#include "ce_cfg.h"
+#include "ce_chip.h"
 #include "ce_chipdiag.h"
 
 /* ---- SPI command encoding (tle8888.cpp "SPI communication helpers") ---- */
@@ -107,11 +109,8 @@ static p_u8 data_of(p_u16 x)
     return (p_u8)((x >> 8) & 0xffu);
 }
 
-/* a deadline reached; wrap safe for spans below 2^31 us */
-static int due(p_u32 now, p_u32 ts)
-{
-    return (p_u32)(now - ts) < (p_u32)0x80000000u;
-}
+/* a deadline reached; wrap safe for spans below 2^31 us (ce_chip.h) */
+#define due(now, ts) ce_chip_due((now), (ts))
 
 static void lock(ce_tle8888 *c)
 {
@@ -131,10 +130,6 @@ void ce_tle8888_defaults(ce_tle8888_cfg *cfg)
 {
     int i;
 
-    cfg->mode = CE_TLE8888_MODE_AUTO;
-    cfg->stepper = 0;
-    cfg->cranking_hack = 0;
-    cfg->verbose = 0;
     cfg->reset_used = 0;
     cfg->ign_en_used = 1;
     cfg->inj_en_used = 1;
@@ -275,7 +270,7 @@ static void queue_init(ce_tle8888 *c)
         add(c, cmd_w(A_DDCONFIG + i, c->o_direct_mask >> (8u * i)));
     }
     /* VR mode: VRS/Hall */
-    add(c, cmd_w(A_VRSCONFIG + 1u, (p_u32)c->cfg->mode << 2));
+    add(c, cmd_w(A_VRSCONFIG + 1u, (p_u32)c->tune->tle8888mode << 2));
     /* enable outputs */
     add(c, cmd_w(A_OE, 0x02));
 }
@@ -385,7 +380,7 @@ static int chip_init_data(ce_tle8888 *c)
             continue;
         }
         /* TODO in rusEFI: PP pin driving through direct gpio */
-        if (cfg->stepper && out >= 20 && out <= 23) {
+        if (CE_B(c->tune, useTLE8888_stepper) && out >= 20 && out <= 23) {
             continue;
         }
         /* deviation: rusEFI does BIT(out) for any uint8 map value, which is undefined
@@ -411,7 +406,7 @@ static int chip_init_data(ce_tle8888 *c)
     }
 
     /* push-pull mode for OUT21..OUT24 */
-    if (cfg->stepper) {
+    if (CE_B(c->tune, useTLE8888_stepper)) {
         c->o_pp_mask |= bit(20) | bit(21) | bit(22) | bit(23);
     }
     /* enable all direct driven, and all outputs (TODO in rusEFI: API to enable/disable) */
@@ -421,12 +416,12 @@ static int chip_init_data(ce_tle8888 *c)
 }
 
 int ce_tle8888_init(ce_tle8888 *c, const ce_tle8888_cfg *cfg, const ce_tle8888_hw *hw,
-                    p_u32 now_us)
+                    const ce_cfg *tune, p_u32 now_us)
 {
     int i;
     unsigned char *p = (unsigned char *)c;
 
-    if (c == 0 || cfg == 0 || hw == 0 || hw->spi == 0 || hw->gpio_out == 0 ||
+    if (c == 0 || cfg == 0 || hw == 0 || tune == 0 || hw->spi == 0 || hw->gpio_out == 0 ||
         hw->gpio_set == 0) {
         return -1;
     }
@@ -437,6 +432,7 @@ int ce_tle8888_init(ce_tle8888 *c, const ce_tle8888_cfg *cfg, const ce_tle8888_h
         p[i] = 0;
     }
     c->cfg = cfg;
+    c->tune = tune;
     c->hw = hw;
     c->drv = CE_TLE8888_WAIT_INIT;
     c->now = now_us;
@@ -574,7 +570,7 @@ static void finish_job(ce_tle8888 *c)
                 c->hw->gpio_set(c->hw->ctx, CE_TLE8888_GPIO_INJ_EN, 1);
             }
         }
-        if (c->cfg->verbose) {
+        if (CE_B(c->tune, verboseTLE8888)) {
             c->dump_req = 1;
         }
         break;
@@ -782,7 +778,7 @@ void ce_tle8888_step(ce_tle8888 *c, p_u32 now_us)
         if (c->stage == ST_ITER && due(now_us, c->wwd_ts) &&
             ((c->job == J_NONE && c->it != IT_OUT && c->it != IT_WWD) || mid_dump)) {
             wwd_preempt(c);
-            if (mid_dump) {
+            if (mid_dump && c->dump_pos > 0) {
                 /* the answer chain is broken by the extra frame: ask the last register
                  * again and drop its answer (it is the WWD frame's) */
                 c->dump_pos--;
@@ -1018,7 +1014,7 @@ void ce_tle8888_req_init(ce_tle8888 *c)
 
 void ce_tle8888_cranking_hack(ce_tle8888 *c, p_u32 now_us, int cranking)
 {
-    if (c->cfg == 0 || !c->cfg->cranking_hack || !cranking) {
+    if (c->cfg == 0 || !CE_B(c->tune, useTLE8888_cranking_hack) || !cranking) {
         return;
     }
     /* Reset the chip every 300 ms while cranking: the best rusEFI can do against the

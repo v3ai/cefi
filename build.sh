@@ -316,6 +316,7 @@ firmware() {
     cat > "$FW/budget/standin.c" <<'EOF'
 #include "ce_cfg.h"
 #include "ce_cfg2.h"
+#include "ce_chips.h"
 #define CCM __attribute__((section(".ccm"), aligned(8)))
 /* the one tune (cfg, in the CCM) grown to CE_CFG_RAM_MAX (the worst case a tune may declare) */
 unsigned char sa_cfg_growth[CE_CFG_RAM_MAX - sizeof(ce_cfg)] __attribute__((section(".ccm"), aligned(4)));
@@ -324,7 +325,7 @@ unsigned char sa_ignidle[2160];
 unsigned char sa_fuel2[524];                /* the protection, launch, trim, fuel and accel states (588 less what is real): the LTFT trims (2048, wire page 0x0200, CEF5) and ce_ltft are the platform's since step 8 */
 unsigned char sa_transient[1200];          /* the libraries not yet instanced by the platform (ARM sizeof): ce_accel 636, ce_fuelout 228, ce_pmap 60 and the views ce_accel_cfg 72, ce_crank_cfg 44, ce_inj_cfg 160 */
 unsigned char sa_etb[1428];
-unsigned char sa_chips[1600];               /* the worst board's smart chips */
+ce_chips sa_chips;                          /* the worst board's smart chips, the real object: a TLE8888, four TLE9104, an MC33810, an L9779 and a TLE6240 (no firmware board declares chips yet) */
 unsigned char sa_drvio[3492];
 unsigned char sa_drvsens[1208];
 unsigned char sa_gdi[450];

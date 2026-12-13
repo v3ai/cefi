@@ -33,22 +33,13 @@
 #define CE_CHIP_H
 
 #include "port.h"
+#include "ce_chipdiag.h" /* CE_PIN_*: brain_pin_diag_e of rusEFI */
 
 P_BEGIN_DECLS
 
 /* the optional lock hook of ce_chip_hw */
 #define CE_CHIP_LOCK(hw, begin) \
     do { if ((hw)->lock != 0) (hw)->lock((hw)->ctx, (begin)); } while (0)
-
-/* brain_pin_diag_e of rusEFI (rusefi_enums.h): a bit mask, 0 = fine */
-#define CE_PIN_OK              0x00
-#define CE_PIN_OPEN            0x01
-#define CE_PIN_SHORT_TO_GND    0x02
-#define CE_PIN_SHORT_TO_BAT    0x04
-#define CE_PIN_OVERLOAD        0x08
-#define CE_PIN_DRIVER_OVERTEMP 0x10
-#define CE_PIN_DRIVER_OFF      0x20
-#define CE_PIN_UNKNOWN         0x80
 
 /* pin numbers for hw->pin(): direct outputs are 0 .. 15 (the index into rusEFI's
  * direct_io[] / direct_gpio[] arrays), then the chip's enable and reset lines */
@@ -118,6 +109,9 @@ int ce_seq_done(const ce_seq *s);           /* n > 0 and every frame answered */
 
 /* wrap-safe "t has been reached" for 32 bit millisecond or microsecond counters */
 int ce_chip_due(p_u32 now, p_u32 t);
+
+/* 1 when the 16-bit word has an odd number of bits set (the L9779 and TLE9104 frames carry odd parity) */
+int ce_chip_odd_parity(p_u16 word);
 
 P_END_DECLS
 

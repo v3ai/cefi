@@ -6,6 +6,10 @@
 #include "chip_mock.h"
 #include "chip_gold.h"
 #include "ce_mc33810.h"
+#include "ce_cfg.h"
+
+/* the tune the driver reads its settings from: the factory tune (rusEFI's defaults) */
+static ce_cfg T;
 
 typedef struct mcchip {
     p_u16 prev;
@@ -54,7 +58,7 @@ static void setup(mcchip *k, mock *m, ce_mc33810 *c, const ce_mc33810_cfg *cfg)
     k->dead = 0;
     mock_init(m, mc_chip, k);
     c->drv_state = CE_CHIP_DISABLED;
-    EQ(ce_mc33810_add(c, cfg), 0);
+    EQ(ce_mc33810_add(c, cfg, &T), 0);
 }
 
 static void mix_frames(const mock *m)
@@ -103,10 +107,11 @@ static void test_init_frames(void)
     };
 
     ce_mc33810_defaults(&cfg);
+    ce_cfg_defaults(&T);
     cfg.direct_present = 0xff;
     cfg.has_en = 1;
     setup(&k, &m, &c, &cfg);
-    EQ(ce_mc33810_add(&c, &cfg), -13);
+    EQ(ce_mc33810_add(&c, &cfg, &T), -13);
     EQ(ce_mc33810_start(&c, &m.hw, 0), 0);
     EQ(ce_mc33810_start(&c, &m.hw, 0), -1);
     /* EN high (disabled) and the 8 direct inputs low, before any frame */
@@ -163,11 +168,13 @@ static void test_init_settings(void)
     p_u32 ms = 0;
 
     ce_mc33810_defaults(&cfg);
-    cfg.max_dwell = CE_MC33810_DWELL_64MS;      /* 5 */
-    cfg.nomi = 10.75f;                          /* (10.75 - 3) / 0.25 = 31 */
-    cfg.maxi = 21.0f;                           /* 15 */
-    cfg.gpgd_mode = 0x05;                       /* GD0 and GD2 */
-    cfg.disable_recovery = 1;
+    ce_cfg_defaults(&T);
+    T.mc33810maxDwellTimer = CE_MC33810_DWELL_64MS;      /* 5 */
+    T.mc33810Nomi = 43;                         /* 10.75 A: (10.75 - 3) / 0.25 = 31 */
+    T.mc33810Maxi = 21;                         /* 15 */
+    ce_cfg_bit_set(&T, CE_BI_mc33810Gpgd0Mode, 1);                     /* GD0 and GD2 */
+    ce_cfg_bit_set(&T, CE_BI_mc33810Gpgd2Mode, 1);
+    ce_cfg_bit_set(&T, CE_BI_mc33810DisableRecoveryMode, 1);
     setup(&k, &m, &c, &cfg);
     EQ(ce_mc33810_start(&c, &m.hw, 0), 0);
     steps(&c, &m, &ms, 30);
@@ -182,15 +189,15 @@ static void test_init_settings(void)
 
     /* out of range currents fall back to the defaults (5.5 A and 14 A) */
     ms = 0;
-    cfg.nomi = 2.0f;
-    cfg.maxi = 22.0f;
+    T.mc33810Nomi = 8;                          /* 2.0 A: raw values the tune would refuse */
+    T.mc33810Maxi = 22;
     c.drv_state = CE_CHIP_DISABLED;
     setup(&k, &m, &c, &cfg);
     EQ(ce_mc33810_start(&c, &m.hw, 0), 0);
     steps(&c, &m, &ms, 30);
     EQ(m.tx[4], 0x688a);
-    cfg.nomi = 3.0f;
-    cfg.maxi = 6.0f;
+    T.mc33810Nomi = 12;                         /* 3.0 A */
+    T.mc33810Maxi = 6;
     ms = 0;
     c.drv_state = CE_CHIP_DISABLED;
     setup(&k, &m, &c, &cfg);
@@ -210,6 +217,7 @@ static void test_failures(void)
     unsigned n0;
 
     ce_mc33810_defaults(&cfg);
+    ce_cfg_defaults(&T);
     cfg.has_en = 1;
 
     /* no power: every reply is 0xffff */
@@ -272,6 +280,7 @@ static void test_statistics(void)
     p_u32 ms = 0;
 
     ce_mc33810_defaults(&cfg);
+    ce_cfg_defaults(&T);
     setup(&k, &m, &c, &cfg);
     /* status response with reset, and SOR (bit 13) */
     k.status = 0x8000u | 0x2000u;
@@ -307,7 +316,8 @@ static void test_diag(void)
     p_u32 ms = 0;
 
     ce_mc33810_defaults(&cfg);
-    cfg.gpgd_mode = 0x08;       /* GD3 as general purpose: no IGN mode checks */
+    ce_cfg_defaults(&T);
+    ce_cfg_bit_set(&T, CE_BI_mc33810Gpgd3Mode, 1);     /* GD3 as general purpose: no IGN mode checks */
     setup(&k, &m, &c, &cfg);
     k.regs[1] = 0x0045u;        /* OUT1: ON open, short to bat; OUT2: short to bat? see below */
     k.regs[2] = 0x0008u;        /* OUT3: overtemp */
@@ -341,6 +351,7 @@ static void test_spkdur(void)
     p_u32 ms = 0;
 
     ce_mc33810_defaults(&cfg);
+    ce_cfg_defaults(&T);
     cfg.direct_present = 0xff;
     cfg.has_spkdur = 1;
     setup(&k, &m, &c, &cfg);
@@ -439,6 +450,7 @@ static void test_spi_outputs(void)
 
     /* injectors 0, 1 on direct inputs; 2 and 3 over SPI (DRIVER_EN) */
     ce_mc33810_defaults(&cfg);
+    ce_cfg_defaults(&T);
     cfg.direct_present = 0x03;
     setup(&k, &m, &c, &cfg);
     EQ(ce_mc33810_start(&c, &m.hw, 0), 0);

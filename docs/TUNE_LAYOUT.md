@@ -208,7 +208,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   | core and platform statics (today `end` is 20564 with the big buffer; the rest of the row is the branches below) | 12352 | measured |
   | big buffer `bb` (`ce_bigbuf.c`: tooth log 2 x 4024, trigger scope, Lua edit buffer, trigger-check scratch) | 8192 | design |
   | ignidle 2160, fuel2 + LTFT trims 2636, etb 1428, can 4556, candash 528 (diag is real since step 7, in `eng`; tslog is real since step 6: `con` 2080, `logger`, `tlog` 136, the transmit buffers) | 11308 | measured |
-  | smart chips (worst board; miata-ecus 0) 1600, drv-io 3492, drv-sens 1208, gdi 450 | 6750 | measured |
+  | smart chips (worst board; miata-ecus 0: the real `ce_chips` object of step 9c, 2420 on the ARM build) 2420, drv-io 3492, drv-sens 1208, gdi 450 | 7570 | measured |
   | trigio 592 + engine sniffer 5076 (rusEFI `WAVE_LOGGING_SIZE` 5000) | 5668 | measured |
   | blt 1232, console 6664 (`CE_LOG_LINES` 32; rusEFI 64), conn 2064 | 9960 | measured |
   | output channels growth to rusEFI's 2252 (the plan's 2048 included the transmit buffers, 1896 of them real since step 6) | 152 | estimate |
@@ -600,6 +600,28 @@ curves about 2 KB, the Lua script 8000 bytes.
 - A bigger page 2 is a one-number change (`CE_PAGE2_SIZE`) and needs no layout bump: a stored page
   2 that is shorter reads with the rest zero. The `spare` area is the headroom: 1024 bytes
   unassigned. Another 4096 bytes beyond it costs 4 KB of RAM.
+
+- **Step 9c (chips-a, chips-b)**: tune revision 20 (`tests/tune_fields_rev20.txt`), 22 page-2 fields in the chips area (11520 - 11538, 19 of its 40 bytes) in
+  rusEFI's names, storage types and limits: `tle8888mode` (U08 0..3), `mc33810maxDwellTimer` (U08 0..5), `mc33810Nomi` (U08 x0.25, 3..10.75, default 5.5),
+  `mc33810Maxi` (U08 6..21, default 14), the chip selects `tle8888_cs`, `mc33810_cs`, `l9779_cs`, `tle6240_cs` (U16, cefi's plain pin numbers), their pin modes
+  `tle8888_csPinMode`, `mc33810_csPinMode`, `tle6240_csPinMode` (U08 0..3), the SPI devices `tle8888spiDevice`, `l9779spiDevice`, `tle6240spiDevice` (U08 0..6) and
+  eight bits in one byte: `useTLE8888_cranking_hack` (default on, as rusEFI's default_cranking.cpp), `verboseTLE8888`, `useTLE8888_stepper`,
+  `mc33810Gpgd0..3Mode`, `mc33810DisableRecoveryMode`. Restart fields (11): the mode, the chip selects, the pin modes and the SPI devices; the rest is read at the chip's
+  (re)init and is live (lint L-BIT2 would need a byte per restart bit). The TLE9104 has no tune field in rusEFI. `ce_tle8888_cfg` and `ce_mc33810_cfg` keep only the
+  board's wiring; the drivers take the `ce_cfg` and read their settings in place. **Duplicates**: `CE_PIN_*` (brain_pin_diag_e) is `ce_chipdiag.h` only, `ce_chip.h` and
+  `ce_cdev.h` include it (the I/O box's -1 and 1 became rusEFI's 0x80 and 0x20); the odd parity of the L9779 and TLE9104 frames is `ce_chip_odd_parity`; the wrap-safe time
+  compare is `ce_chip_due`. **`ce_chips`** is the one platform interface for all five chips (`ce_chip_wire` board data, `ce_chips_io` four hardware calls naming the chip,
+  `ce_chips_add` / `ce_chips_step` / `ce_chips_write`), 2420 bytes on the ARM build with a TLE8888, four TLE9104, an MC33810, an L9779 and a TLE6240; `build.sh` links the
+  real object as `sa_chips` (no firmware board declares chips yet). **Chip enables as data**: a wire's `en`, `rst`, `aux` say which of EN, RESN or reset and INJ_EN are
+  wired; the drivers drive them (low while the chip resets and is configured, high when it is ready); of several TLE9104 listing the same pins (4K-GDI, Gold) the first owns them,
+  so a later chip's reset pulse never resets one that is configured. **Channels** 736 - 773: `smartChipRestartCounter`, `smartChipAliveCounter`, `mc33810spiErrorCounter`,
+  `sparkDuration1..4` (rusEFI's) and cefi's `chipState`, `tle8888Resets/Errors`, `tle9104Resets/Errors`, `mc33810Faults`, `l9779Errors`, `l9779WdaFail`, `tle6240Updates`,
+  published from `ce_engine.chips`; a Chips menu with the TLE8888, L9779, MC33810 and TLE6240 dialogs and a gauge category. **Review fixes taken**: the TLE8888 dump that
+  starts as the window watchdog falls due, the MC33810 ignition bookkeeping inside the lock, `o_state_cached` from what was sent, the L9779 `o_state` volatile, the TLE6240
+  direct inputs back to the written state before the OR mode, the L9779 output-failure test asserts exactly one CONTR0 and no CONTR2 and CONTR3. **Not wired**: the
+  platform SPI, pin and timer glue and the boards' tables (the boards step), the TS "Reinitialize" buttons (`ce_chips_reinit`), the MC33810's dwell check and spark hooks
+  in the engine, MC33972 and MC33816 (drv-io, gdi). Firmware (miata-ecus) text 451000, data 12, bss 90584; proteus-f4 text 423984; Lua heap SRAM 52968 + CCM 2496 = 55464,
+  +168 over `CE_LUA_HEAP_MIN`.
 
 ## Adding a field
 

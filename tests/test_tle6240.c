@@ -163,12 +163,16 @@ static void test_init_and_update(void)
     for (i = 0; i < 10 && i < m.n; i++)
         EQ(m.tx[i], want[i]);
     EQ(m.overlap, 0);
-    /* the direct pins: low before the AND frames, high before the last short diag */
-    EQ(mock_pin_count(&m, 0), 2);
+    /* the direct pins: low before the AND frames, high before the last short diag, then (a deviation from
+       rusEFI, which relies on its OutputPins starting low: test #2 leaves the inputs high and the OR mode would
+       switch the outputs on) back to the state written so far, low, before the OR mode starts */
+    EQ(mock_pin_count(&m, 0), 3);
     EQ(m.pins[2].level, 0);
     EQ(m.pins[2].at_frame, 2);
-    EQ(m.pins[m.npins - 1].level, 1);
-    EQ(m.pins[m.npins - 1].at_frame, 6);
+    EQ(m.pins[m.npins - 5].level, 1);
+    EQ(m.pins[m.npins - 5].at_frame, 6);
+    EQ(m.pins[m.npins - 1].level, 0);
+    EQ(m.pins[m.npins - 1].at_frame, 7);
     EQ(c.diag_8_requested, 1);
     EQ(c.update_cnt, 1);
     mix_frames(&m);

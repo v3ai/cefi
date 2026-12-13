@@ -45,3 +45,14 @@ int ce_chip_due(p_u32 now, p_u32 t)
 {
     return (p_u32)(now - t) < 0x80000000UL;
 }
+
+int ce_chip_odd_parity(p_u16 word)
+{
+    unsigned w = word;
+
+    w ^= w >> 8;
+    w ^= w >> 4;
+    w ^= w >> 2;
+    w ^= w >> 1;
+    return (w & 1u) != 0;
+}

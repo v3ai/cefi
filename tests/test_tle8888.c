@@ -4,8 +4,10 @@
  * tle8888.cpp at 4185dc5: the register map of its "SPI communication helpers", the
  * sequences of chip_init(), update_output(), update_status_and_diag(), wd_feed(), and the
  * data bytes computed from the microRusEFI board config (smart_gpio.cpp tle8888_cfg). */
+#include <string.h>
 #include "t.h"
 #include "ce_tle8888.h"
+#include "ce_cfg.h"
 #include "ce_chipdiag.h"
 
 #define LOGMAX 8192
@@ -150,6 +152,14 @@ static void emu_gpio_set(void *ctx, int id, int level)
     E.gpio_sets++;
 }
 
+/* the tune the driver reads its four settings from: the factory tune (rusEFI's defaults) */
+static ce_cfg T;
+
+static void tune_reset(void)
+{
+    ce_cfg_defaults(&T);
+}
+
 static const ce_tle8888_hw hw = { 0, emu_spi, emu_gpio_out, emu_gpio_set, 0, 0 };
 
 static void emu_reset(void)
@@ -250,9 +260,10 @@ static void test_frames(void)
 
     emu_reset();
     ce_tle8888_defaults(&cfg);
+    tune_reset();
     cfg.burst = 64;
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), -1);   /* second init refused */
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), -1);   /* second init refused */
     EQ(c.drv, CE_TLE8888_WAIT_INIT);
 
     /* nothing before the first step; then exactly the reset frame */
@@ -308,8 +319,9 @@ static void test_burst(void)
 
     emu_reset();
     ce_tle8888_defaults(&cfg1);
+    tune_reset();
     cfg1.burst = 8;
-    EQ(ce_tle8888_init(&c1, &cfg1, &hw, 0), 0);
+    EQ(ce_tle8888_init(&c1, &cfg1, &hw, &T, 0), 0);
     run(&c1, 200000, 1000);
     EQ(c1.drv, CE_TLE8888_READY);
     n1 = E.nlog;
@@ -320,9 +332,10 @@ static void test_burst(void)
     for (b = 0; b < 5; b++) {
         emu_reset();
         ce_tle8888_defaults(&cfg2);
+    tune_reset();
         cfg2.burst = (p_u8)bursts[b];
         c2.drv = CE_TLE8888_DISABLED;
-        EQ(ce_tle8888_init(&c2, &cfg2, &hw, 0), 0);
+        EQ(ce_tle8888_init(&c2, &cfg2, &hw, &T, 0), 0);
         run(&c2, 200000, 1000);
         /* bursts 1..8 all run as 8: the whole 200 ms log is identical. Larger bursts fit
          * more iterations in the same time (more diag frames), so only the init prefix
@@ -359,9 +372,10 @@ static void jitter_run(p_u32 period, int burst)
 
     emu_reset();
     ce_tle8888_defaults(&cfg);
+    tune_reset();
     cfg.burst = (p_u8)burst;
     c.drv = CE_TLE8888_DISABLED;
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
     end = 5000000u;
     while (E.now < end) {
         E.now += period;
@@ -392,10 +406,11 @@ static void jitter_adversarial(int burst, int verbose, p_u32 seed)
 
     emu_reset();
     ce_tle8888_defaults(&cfg);
+    tune_reset();
     cfg.burst = (p_u8)burst;
-    cfg.verbose = (p_u8)verbose;
+    ce_cfg_bit_set(&T, CE_BI_verboseTLE8888, (verbose != 0));
     c.drv = CE_TLE8888_DISABLED;
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
     while (E.now < end) {
         p_u32 ahead;
 
@@ -468,7 +483,8 @@ static void test_watchdog(void)
     /* 1 kHz loop, 2 s */
     emu_reset();
     ce_tle8888_defaults(&cfg);
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    tune_reset();
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
     run(&c, 2000000, 1000);
     EQ(E.wwd_err, 0);
     EQ(E.fwd_err, 0);
@@ -496,7 +512,7 @@ static void test_watchdog(void)
     ce_tle8888_deinit(&c);
     EQ(c.drv, CE_TLE8888_DISABLED);
     cfg.burst = 64;                 /* a slow loop needs the whole iteration at once */
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
     run(&c, 2000000, 5000);
     EQ(E.wwd_err, 0);
     EQ(E.fwd_err, 0);
@@ -507,7 +523,7 @@ static void test_watchdog(void)
      * counts it, the driver sees the watchdog unhappy */
     emu_reset();
     ce_tle8888_deinit(&c);
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
     run(&c, 538000, 1000);          /* services were at 4, 111, ..., 432, 539 ms */
     EQ(c.wd_happy, 1);
     E.now += 40000;                 /* nothing runs: the 539 ms service is late */
@@ -531,7 +547,8 @@ static void test_wd_reset(void)
 
     emu_reset();
     ce_tle8888_defaults(&cfg);
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    tune_reset();
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
     run(&c, 300000, 1000);
     E.regs[0x2e] = 0x10;            /* reset caused by WWD */
     run(&c, 150000, 1000);
@@ -566,8 +583,9 @@ static void test_outputs(void)
 
     emu_reset();
     ce_tle8888_defaults(&cfg);
+    tune_reset();
     cfg.burst = 64;
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
     run(&c, 100000, 1000);
     n0 = E.nlog;
 
@@ -645,9 +663,10 @@ static void test_stepper(void)
 
     emu_reset();
     ce_tle8888_defaults(&cfg);
-    cfg.stepper = 1;
+    tune_reset();
+    ce_cfg_bit_set(&T, CE_BI_useTLE8888_stepper, 1);
     cfg.burst = 64;
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
     run(&c, 100000, 1000);
     /* OUT21, OUT22 stay on SPI: no direct drive for them; DD = 0x3f only, OE all */
     EQ(E.regs[0x59], 0x00);
@@ -679,6 +698,7 @@ static void test_diag(void)
 
     emu_reset();
     ce_tle8888_defaults(&cfg);
+    tune_reset();
     E.regs[0x25] = 0xe4;        /* OUT1 ok, OUT2 short to bat, OUT3 open, OUT4 short to gnd */
     E.regs[0x26] = 0x41;        /* OUT5 short to bat; OUT8 (bits 7:6) short to bat */
     E.regs[0x27] = 0x08;        /* OUT10 open */
@@ -689,7 +709,7 @@ static void test_diag(void)
     E.regs[0x2c] = 0x11;        /* OUT21 overcurrent, OUT21/22 overtemp */
     E.regs[0x2d] = 0xc9;        /* IGN1 short bat, IGN2 ok... */
     E.regs[0x34] = 0x0b;        /* MR, WAKE, KEY */
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
     /* no diagnostics yet: driver off */
     EQ(ce_tle8888_get_diag(&c, 0, E.now), CE_PIN_DRIVER_OFF);
     run(&c, 100000, 1000);
@@ -740,7 +760,8 @@ static void test_reinit(void)
 
     emu_reset();
     ce_tle8888_defaults(&cfg);
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    tune_reset();
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
     run(&c, 100000, 1000);
     EQ(c.init_cnt, 1);
 
@@ -766,10 +787,11 @@ static void test_reinit(void)
     run(&c, 20000, 1000);
     EQ(c.init_cnt, 5);
 
-    /* the cranking hack: off by default */
+    /* the cranking hack: on in rusEFI's defaults (default_cranking.cpp), the tune's flag turns it off */
+    ce_cfg_bit_set(&T, CE_BI_useTLE8888_cranking_hack, 0);
     ce_tle8888_cranking_hack(&c, E.now, 1);
     EQ(c.init_req_cnt, 1);
-    cfg.cranking_hack = 1;
+    ce_cfg_bit_set(&T, CE_BI_useTLE8888_cranking_hack, 1);
     ce_tle8888_cranking_hack(&c, E.now, 0);
     EQ(c.init_req_cnt, 1);
     ce_tle8888_cranking_hack(&c, E.now, 1);
@@ -791,8 +813,9 @@ static void test_cfg_errors(void)
     /* two inputs on the same output */
     emu_reset();
     ce_tle8888_defaults(&cfg);
+    tune_reset();
     cfg.direct_map[1] = 5;
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
     run(&c, 10000, 1000);
     EQ(c.drv, CE_TLE8888_FAILED);
     EQ(E.nlog, 1);                  /* only the reset frame: no init, nothing enabled */
@@ -801,8 +824,9 @@ static void test_cfg_errors(void)
     emu_reset();
     zero(&c, sizeof(c));
     ce_tle8888_defaults(&cfg);
+    tune_reset();
     cfg.direct_map[0] = 200;
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
     run(&c, 10000, 1000);
     EQ(c.drv, CE_TLE8888_FAILED);
 
@@ -810,8 +834,9 @@ static void test_cfg_errors(void)
     emu_reset();
     zero(&c, sizeof(c));
     ce_tle8888_defaults(&cfg);
+    tune_reset();
     cfg.direct_map[0] = 2;
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
     run(&c, 10000, 1000);
     EQ(c.drv, CE_TLE8888_FAILED);
 
@@ -819,13 +844,14 @@ static void test_cfg_errors(void)
     emu_reset();
     zero(&c, sizeof(c));
     ce_tle8888_defaults(&cfg);
+    tune_reset();
     cfg.direct_map[0] = 0;
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
     run(&c, 10000, 1000);
     EQ(c.drv, CE_TLE8888_READY);
     EQ(c.InConfig[0], 20);          /* the non-existent default, 25 - 1 - 4 */
 
-    EQ(ce_tle8888_init(0, &cfg, &hw, 0), -1);
+    EQ(ce_tle8888_init(0, &cfg, &hw, &T, 0), -1);
 }
 
 static void test_dump(void)
@@ -836,12 +862,13 @@ static void test_dump(void)
 
     emu_reset();
     ce_tle8888_defaults(&cfg);
-    cfg.verbose = 1;
+    tune_reset();
+    ce_cfg_bit_set(&T, CE_BI_verboseTLE8888, 1);
     for (i = 0; i < 128; i++) {
         E.regs[i] = (p_u8)(i ^ 0x5a);
     }
     E.regs[0x2e] = 0;               /* WDDiag: no watchdog reset flags */
-    EQ(ce_tle8888_init(&c, &cfg, &hw, 0), 0);
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
     run(&c, 100000, 1000);
     EQ(c.dumped, 1);
     EQ(c.reg_dump[0x31], 0x31 ^ 0x5a);
@@ -878,6 +905,52 @@ static void test_dump(void)
     EQ(c.dumped, 1);
 }
 
+/* review fix (chips-a): a dump that starts in the step where the window watchdog falls due is not dropped (dump_pos was
+   decremented from 0 and the dump reported done with no frame sent) */
+static void test_dump_at_wwd(void)
+{
+    static ce_tle8888 c;
+    ce_tle8888_cfg cfg;
+    int i, bad = 0, k;
+
+    emu_reset();
+    ce_tle8888_defaults(&cfg);
+    tune_reset();
+    for (i = 0; i < 128; i++)
+        E.regs[i] = (p_u8)(i ^ 0x5a);
+    E.regs[0x2e] = 0;
+    EQ(ce_tle8888_init(&c, &cfg, &hw, &T, 0), 0);
+    run(&c, 100000, 1000);
+    EQ(c.drv, CE_TLE8888_READY);
+    for (k = 0; k < 3; k++) {
+        /* walk to one step before the WWD is due, ask for the dump there, then step at the deadline */
+        while ((p_u32)(c.wwd_ts - E.now) > 1500u) {
+            E.now += 500;
+            ce_tle8888_step(&c, E.now);
+        }
+        c.dumped = 0;
+        memset(c.reg_dump, 0, sizeof(c.reg_dump));
+        E.now = c.wwd_ts - 700u;
+        ce_tle8888_request_dump(&c);
+        ce_tle8888_step(&c, E.now);
+        E.now = c.wwd_ts;
+        ce_tle8888_step(&c, E.now);
+        run(&c, 60000, 1000);
+        EQ(c.dumped, 1);
+        EQ(c.dump_pos, 129);
+        for (i = 0; i < 0x7e; i++) {
+            /* the chip's volatile registers (status, counters) are not compared */
+            if (i == 0x2e || (i >= 0x30 && i <= 0x3b))
+                continue;
+            if (c.reg_dump[i] != E.regs[i])
+                bad++;
+        }
+        EQ(bad, 0);
+        EQ(c.wwd_window_viol, 0);
+        EQ(c.wwd_err_cnt, 0);
+    }
+}
+
 void test_tle8888(void)
 {
     test_frames();
@@ -893,4 +966,5 @@ void test_tle8888(void)
     test_reinit();
     test_cfg_errors();
     test_dump();
+    test_dump_at_wwd();
 }

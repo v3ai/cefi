@@ -108,6 +108,18 @@ static void direct_all(const ce_tle6240 *c, const ce_chip_hw *hw, int level)
     }
 }
 
+/* the direct inputs to the state written so far */
+static void direct_state(const ce_tle6240 *c, const ce_chip_hw *hw)
+{
+    unsigned n;
+
+    for (n = 0; n < CE_TLE6240_DIRECT_OUTPUTS; n++) {
+        unsigned i = (n < 4u) ? n : (n + 4u);
+        if (c->o_direct_mask & (1u << i))
+            hw->pin(hw->ctx, n, (c->o_state >> i) & 1u ? 1 : 0);
+    }
+}
+
 static void fail(ce_tle6240 *c, int err)
 {
     c->init_err = err;
@@ -242,6 +254,10 @@ void ce_tle6240_step(ce_tle6240 *c, const ce_chip_hw *hw, p_u32 now_ms)
                 fail(c, -4);
                 break;
             }
+            /* DEVIATION: test #2 leaves every direct input high, and in OR mode that switches the
+             * outputs on; rusEFI relies on its OutputPins starting low. Here the direct inputs are put
+             * to the state the engine has written (low until a write), before the OR mode starts. */
+            direct_state(c, hw);
             /* 7. all pins to OR mode and upload the pin states */
             build_update(c);
             c->stage = TLE_UPD;

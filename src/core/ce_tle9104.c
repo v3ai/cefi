@@ -4,6 +4,7 @@
  * The thread became the non-blocking state machine ce_tle9104_step(); registers, frame
  * format and sequences are rusEFI's. See ce_tle9104.h. */
 #include "ce_tle9104.h"
+#include "ce_chip.h"
 #include "ce_chipdiag.h"
 
 #define FAULT_GLOBAL    0x1000u
@@ -38,21 +39,12 @@ static p_u16 rd_reg(unsigned addr)
     return (p_u16)((addr & 0x0fu) << 8);
 }
 
-static int due(p_u32 now, p_u32 ts)
-{
-    return (p_u32)(now - ts) < (p_u32)0x80000000u;
-}
+#define due(now, ts) ce_chip_due((now), (ts))
 
-/* parityBit(): (1 + number of bits set) mod 2; rusEFI uses __builtin_popcount */
+/* parityBit(): (1 + number of bits set) mod 2, so the complete frame has odd parity (ce_chip_odd_parity, ce_chip.h) */
 static unsigned parity_bit(p_u16 val)
 {
-    unsigned count = 1;
-
-    while (val != 0) {
-        count += (unsigned)(val & 1u);
-        val = (p_u16)(val >> 1);
-    }
-    return count & 1u;
+    return ce_chip_odd_parity(val) ? 0u : 1u;
 }
 
 void ce_tle9104_defaults(ce_tle9104_cfg *cfg)

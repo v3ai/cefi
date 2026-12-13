@@ -59,14 +59,11 @@
 #define CE_TLE8888_GPIO_INJ_EN      2
 #define CE_TLE8888_GPIO_DIRECT(i)   (3 + (i))  /* i = 0..CE_TLE8888_DIRECT_OUTPUTS-1 */
 
-/* Settings: in rusEFI the board file's tle8888_config plus four tune fields (tle8888mode,
- * useTLE8888_stepper, useTLE8888_cranking_hack, verboseTLE8888). The pins themselves are
+/* Settings: in rusEFI the board file's tle8888_config plus four tune fields (tle8888mode, useTLE8888_stepper,
+ * useTLE8888_cranking_hack, verboseTLE8888). Those four are fields of the tune (ce_p2_chips.h), read in place
+ * from the ce_cfg given to ce_tle8888_init; this struct is the board's wiring only. The pins themselves are
  * the platform's; here only whether each is wired. */
 typedef struct {
-    p_u8 mode;                  /* tle8888mode: CE_TLE8888_MODE_* */
-    p_u8 stepper;               /* useTLE8888_stepper: OUT21..24 push-pull */
-    p_u8 cranking_hack;         /* useTLE8888_cranking_hack: re-init every 300 ms cranking */
-    p_u8 verbose;               /* verboseTLE8888: dump all registers after each init */
     p_u8 reset_used;            /* board: reset.port != NULL */
     p_u8 ign_en_used;
     p_u8 inj_en_used;
@@ -87,8 +84,11 @@ typedef struct {
     void (*unlock)(void *ctx);
 } ce_tle8888_hw;
 
+struct ce_cfg;
+
 typedef struct {
     const ce_tle8888_cfg *cfg;
+    const struct ce_cfg *tune;  /* the tune: mode, stepper, cranking hack and verbose */
     const ce_tle8888_hw *hw;
     p_u8 drv;                   /* CE_TLE8888_DISABLED.. */
     p_u8 stage, it, job, wake, upd, need_init, wd_happy, wd_prev, mr_manual;
@@ -125,8 +125,8 @@ typedef struct {
 #define CE_TLE8888_FAILED    3
 
 /* rusEFI's defaults for the microRusEFI board: no reset pin, IGN_EN and INJ_EN wired,
- * INJ1..4 on IN1..4, IN9..12 on OUT5 (LS2), OUT6 (LS1), OUT21, OUT22, mode Auto,
- * stepper off, no hack, not verbose. */
+ * INJ1..4 on IN1..4, IN9..12 on OUT5 (LS2), OUT6 (LS1), OUT21, OUT22 (the tune's
+ * tle8888mode is Auto, stepper off, hack on as in rusEFI's defaults, not verbose). */
 void ce_tle8888_defaults(ce_tle8888_cfg *cfg);
 
 /* tle8888_add() + Tle8888::init(): returns 0, or -1 for a null argument or a second init.
@@ -134,7 +134,7 @@ void ce_tle8888_defaults(ce_tle8888_cfg *cfg);
  * initialisation (gpio, direct drive map) runs 3 ms later. A bad direct drive map ends in
  * state CE_TLE8888_FAILED. The struct must be zeroed before the first call. */
 int ce_tle8888_init(ce_tle8888 *c, const ce_tle8888_cfg *cfg, const ce_tle8888_hw *hw,
-                    p_u32 now_us);
+                    const struct ce_cfg *tune, p_u32 now_us);
 void ce_tle8888_deinit(ce_tle8888 *c);
 
 /* the driver thread, one slice: call from the loop; never blocks */
