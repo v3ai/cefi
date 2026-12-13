@@ -1,7 +1,7 @@
 /* hw.h - board hardware for the engine core (STM32H7 boards). The same interface as
- * ../stm32f4/hw.h (and main.c is the F4's, unchanged): the platform directories are
- * separate because the include path must pick this directory's board_cfg.h. The board
- * itself is described by src/boards/<name>/board.h, see board_cfg.h. Platform code. */
+ * ../stm32f4/hw.h (main.c, src/plat/stm32common/main.c, is shared by both): the platform
+ * directories are separate because the include path must pick this directory's board_cfg.h.
+ * The board itself is described by src/boards/<name>/board.h, see board_cfg.h. Platform code. */
 #ifndef HW_H
 #define HW_H
 
@@ -28,6 +28,8 @@ void     hw_timer_arm(void);          /* re-arm the output timer for the queue h
 void     hw_drivers(int on);           /* the low-side drivers' shared enable */
 void     hw_leds(int run, int comm, int warn, int err);
 void     hw_wdg_start(void);
+void     hw_systick_start(void (*cb)(void));   /* cb every ms (nominal, 400 MHz), lowest priority, from the interrupt */
+void     hw_alarm(uint32_t at_us);        /* pend the SysTick callback when hw_us() reaches at_us; replaces the last */
 void     hw_wdg_feed(void);
 void     hw_wdg_long(int on);         /* 8 s watchdog (1) or the normal 250 ms (0), around a stalling flash erase */
 #define HW_HAS_WDG_LONG 1
@@ -39,9 +41,13 @@ void     hw_pwm_irq(void);
 uint32_t hw_din(uint32_t idle);       /* CE_DIN_* levels; inputs the board lacks read as `idle` */
 void     hw_knock_window(int pos, int on);
 void     hw_knock_poll(void);
-int      hw_can_init(void);
+void     hw_map_adc(int on);          /* the MAP averaging fast ADC callback (end of each scan) on or off */
+/* start the controller: baud is the tune's can_baudrate_e (ce_cbus.h; the FDCAN bit timing is rusEFI's
+   table for the 80 MHz kernel clock, ce_h7_fdcan_nbtp), silent the listen-only mode; 0: no bus */
+int      hw_can_init(int baud, int silent);
 int      hw_can_rx(ce_can_frame *f);
-void     hw_can_tx(const ce_can_frame *f);
+/* queue a frame for the TX FIFO: 1 if queued, 0 if the controller is off or the queue is full */
+int      hw_can_tx(const ce_can_frame *f);
 void     hw_can_poll(void);
 /* The SD card is never waited for: each of these does at most the SPI work the tick's
    budget allows (hw_sd_tick opens it, about 100 us) and keeps its place.
@@ -58,8 +64,16 @@ void     hw_wbo_putc(int c);
 void     hw_wbo_pins(int boot0, int nrst);
 void     hw_reboot(int dfu);
 void     hw_dfu_check(void);
-/* tune storage: load returns 1 if a valid tune was found */
-int      hw_tune_load(uint8_t *page, size_t n);
-int      hw_tune_save(const uint8_t *page, size_t n);
+void     hw_mpu_guard(void);     /* a no-access MPU region under the stack reserve (hw.c) */
+/* The stored tune pages (internal page ids, ce_store.h), in two flash sectors (A/B, ce_store.h "two
+   sectors", with 256-bit flash words: ce_store2_map.fw 32). flash.c. hw_tune_map: the newest valid
+   record of a page as mapped flash (no copy; valid until the next burn), *len its length, NULL if
+   there is none. hw_tune_save writes page `id` from `src` (only page `id` is asked for; a full sector
+   is compacted into the other one from flash). */
+const uint8_t *hw_tune_map(int pg, size_t *len);
+struct ce_store_src;
+struct ce_store2_index;
+int      hw_tune_save(int id, const struct ce_store_src *src);
+void     hw_tune_index(struct ce_store2_index *x);   /* the records, for ce_page3.h; rebuild after a save */
 
 #endif

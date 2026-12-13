@@ -616,7 +616,7 @@ static int can_send(void *ctx, int bus, const ce_can_frame *f)
 static int can_start(void)
 {
     can_tried = 1;
-    can_up = hw_can_init(ce_cb_btr_f4((int)canio.cb.baud[0]), ce_canio_listen_only(&eng, 0));
+    can_up = hw_can_init((int)canio.cb.baud[0], ce_canio_listen_only(&eng, 0));
     return can_up;
 }
 

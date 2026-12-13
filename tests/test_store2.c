@@ -48,8 +48,8 @@ static int s_word(void *ctx, int s, size_t off, p_u32 v)
     return 1;
 }
 
-static const ce_store2_io io = { 0, 0, 0, s_erase, s_word };
-static const ce_store2_map map = { { sec[0], sec[1] }, SSZ };
+static const ce_store2_io io = { 0, 0, 0, s_erase, s_word, 0 };
+static const ce_store2_map map = { { sec[0], sec[1] }, SSZ, 4 };
 
 /* the pages: their lengths and contents (a seed per page, changed to make a new version) */
 static unsigned char pg[NP][4096];
@@ -157,7 +157,7 @@ static void t_basic(void)
     CHECK(erases > 0);
     /* pages that cannot all fit in a sector: refused before anything is erased */
     {
-        static const ce_store2_map small = { { sec[0], sec[1] }, 8192 };
+        static const ce_store2_map small = { { sec[0], sec[1] }, 8192, 4 };
         unsigned char a[SSZ], b[SSZ];
         int e;
 

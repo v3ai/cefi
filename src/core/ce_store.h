@@ -120,9 +120,23 @@ int ce_store_save(const unsigned char *img, size_t size, const ce_store_io *io, 
  * not asked for). */
 #define CE_STORE2_MARK 0xCE5E0000UL
 
+/* Flash programmed in wider words (the STM32H7: 256-bit flash words, each programmed exactly once
+ * after an erase, its ECC covering the whole word). With ce_store2_map.fw > 4 every record starts
+ * on a flash word and takes whole flash words (the same record, padded with blank bytes: a
+ * 4096-byte page 1 takes 4128 bytes, settings-2 26656), the sequence word has a flash word of its
+ * own (the records start at offset fw) and every flash word is programmed once, through
+ * ce_store2_io.fword. A record's first flash word (magic, length, the first bytes) is still
+ * programmed last, so a record cut short reads blank at its start and the walk steps over it a
+ * flash word at a time. An append that fails (a flash word that cannot be programmed: a torn one
+ * from an earlier power cut that reads blank) compacts into the other sector instead. Reading a
+ * torn flash word is the platform's business (the H7 reads the store with bus faults ignored and
+ * gets garbage, which no CRC accepts). */
+#define CE_STORE_FWMAX 32               /* the widest flash word */
+
 typedef struct ce_store2_map {
     const unsigned char *sec[2];     /* the two sectors, read as memory */
     size_t size;                     /* the size of each */
+    size_t fw;                       /* the flash word: 0 or 4 (word-programmable, the F4), up to CE_STORE_FWMAX */
 } ce_store2_map;
 
 typedef struct ce_store2_io {
@@ -130,7 +144,9 @@ typedef struct ce_store2_io {
     void (*begin)(void *ctx);        /* optional: unlock / lock */
     void (*end)(void *ctx);
     int (*erase)(void *ctx, int sec);                         /* sector sec becomes 0xFF */
-    int (*word)(void *ctx, int sec, size_t off, p_u32 v);     /* program the word at off of sector sec */
+    int (*word)(void *ctx, int sec, size_t off, p_u32 v);     /* program the word at off of sector sec (fw <= 4) */
+    /* fw > 4: program the flash word at off (a multiple of fw) of sector sec from w[0 .. fw/4) */
+    int (*fword)(void *ctx, int sec, size_t off, const p_u32 *w);
 } ce_store2_io;
 
 /* the active sector (0 or 1), or -1 when neither has a log */

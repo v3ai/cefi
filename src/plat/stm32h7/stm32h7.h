@@ -25,6 +25,12 @@
 #define SCB_ICIALLU     REG(0xE000EF50u)
 #define SCB_DCIMVAC     REG(0xE000EF5Cu)
 #define SCB_DCISW       REG(0xE000EF60u)
+#define SCB_ICSR        REG(0xE000ED04u)
+#define SCB_SHPR3       REG(0xE000ED20u)
+#define SYST_CSR        REG(0xE000E010u)
+#define SYST_RVR        REG(0xE000E014u)
+#define SYST_CVR        REG(0xE000E018u)
+#define MPU_TYPE        REG(0xE000ED90u)
 #define MPU_CTRL        REG(0xE000ED94u)
 #define MPU_RNR         REG(0xE000ED98u)
 #define MPU_RBAR        REG(0xE000ED9Cu)
@@ -50,6 +56,7 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define IRQ_EXTI9_5     23u
 #define IRQ_TIM2        28u
 #define IRQ_EXTI15_10   40u
+#define IRQ_DMA2_S0     56u
 #define IRQ_OTG_FS     101u    /* polled, not enabled (H723: OTG_HS is 77) */
 #define N_IRQ          150u    /* 0..149 */
 
@@ -151,6 +158,7 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define TIM2_ARR        REG(TIM2_BASE + 0x2Cu)
 #define TIM2_CCR1       REG(TIM2_BASE + 0x34u)
 #define TIM2_CCR2       REG(TIM2_BASE + 0x38u)
+#define TIM2_CCR3       REG(TIM2_BASE + 0x3Cu)
 
 /* ---- TIM17: input 1 can be the HSE 1 MHz clock (HSE / RTCPRE), to measure the crystal ---- */
 #define TIM17_BASE      0x40014800u
