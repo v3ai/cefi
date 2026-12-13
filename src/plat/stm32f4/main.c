@@ -236,11 +236,11 @@ static int ts_page_write(void *ctx, int pg, size_t off, const unsigned char *in,
     if (pg == CE_PG_LTFT) {
         int w = ce_ltft_page_write(&ltft_st, off, in, n);
 
-        if (w > 0) {
+        if (w & CE_LTFT_W_CHANGED) {
             ltft_dirty = 1;                /* stored by the firmware when the engine has stopped (no burn command) */
             ltft_dirty_ms = ms_now;
         }
-        return w < 0 ? CE_TS_RANGE : CE_TS_OK;     /* a refused value is an error, not a silent CRC mismatch */
+        return (w & CE_LTFT_W_REFUSED) ? CE_TS_RANGE : CE_TS_OK;     /* a refused value is an error, not a silent CRC mismatch */
     }
     return ce_tune_write(&tune, pg, off, in, n, ms_now);
 }

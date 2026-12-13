@@ -103,7 +103,7 @@ static void constants(FILE *o, int page)
                 fputs(", \"INVALID\"", o);
             fputc('\n', o);
         } else {
-            int tr = CE_FIELD_TRANSLATE(f->name);
+            int tr = CE_FIELD_TRANSLATE(f);
 
             if (tr) {                   /* limits of a translated field are the user's (raw limits + translate) */
                 fprintf(o, "   %-16s = scalar, %s, %4d, \"%s\", %s, %d, %d, %d, %d\n", f->name,

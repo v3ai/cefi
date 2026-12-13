@@ -606,12 +606,12 @@ static int opt_get(const char *s, int idx, char *out, size_t cap)
 
 static double field_lo(const ce_field *f)
 {
-    return f->opts[0] ? 0.0 : strtod(f->lo, NULL) + (double)CE_FIELD_TRANSLATE(f->name);
+    return f->opts[0] ? 0.0 : strtod(f->lo, NULL) + (double)CE_FIELD_TRANSLATE(f);
 }
 
 static double field_hi(const ce_field *f)
 {
-    return f->opts[0] ? (double)(opt_count(f->opts) - 1) : strtod(f->hi, NULL) + (double)CE_FIELD_TRANSLATE(f->name);
+    return f->opts[0] ? (double)(opt_count(f->opts) - 1) : strtod(f->hi, NULL) + (double)CE_FIELD_TRANSLATE(f);
 }
 
 static double field_scale(const ce_field *f)
@@ -689,7 +689,7 @@ static void f32_put(const ce_field *f, int idx, double user)
 /* user-unit value of element idx of a field of the tune built so far */
 static double user_get(const ce_field *f, int idx)
 {
-    return f->ty == CE_T_F32 ? f32_get(f, idx) : (double)(raw_get(f, idx) + CE_FIELD_TRANSLATE(f->name)) * field_scale(f);
+    return f->ty == CE_T_F32 ? f32_get(f, idx) : (double)(raw_get(f, idx) + CE_FIELD_TRANSLATE(f)) * field_scale(f);
 }
 
 /* user-unit value of a field of the tune built so far */
@@ -727,7 +727,7 @@ static void note_clamp(const ce_field *f, int idx, double from, double to)
         char slo[32], shi[32];
         const char *lo = f->lo, *hi = f->hi;
 
-        if (CE_FIELD_TRANSLATE(f->name)) {              /* the limits as the user sees them */
+        if (CE_FIELD_TRANSLATE(f)) {              /* the limits as the user sees them */
             sprintf(slo, "%g", field_lo(f));
             sprintf(shi, "%g", field_hi(f));
             lo = slo;
@@ -755,7 +755,7 @@ static long to_raw(const ce_field *f, int idx, double user)
         v = hi;
     if (v != user)
         note_clamp(f, idx, user, v);
-    r = (long)floor(v / sc + 0.5) - CE_FIELD_TRANSLATE(f->name);
+    r = (long)floor(v / sc + 0.5) - CE_FIELD_TRANSLATE(f);
     if (r < rlo)
         r = rlo;
     if (r > rhi)

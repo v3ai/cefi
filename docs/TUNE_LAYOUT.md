@@ -459,7 +459,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   **fuel2** (rev 11, 72 fields): fuel2 area (753 of 1072 declared bytes with LTFT): `enableStagedInjection`, `injectorStaging*`,
   `injectionTimingMode`, `injectionPhase` 16x16 (factory -400), `injPhase*Bins`, the short-term trim settings (`fuelClosedLoopCorrectionEnabled`,
   `stftIgnoreErrorMagnitude`, `useEngineStateMachine`, `stateBasedStft`, `noFuelTrimAfter*`, `stft_*`, `stft_cellCfgs1..4_*`,
-  `cylinderBankSelect1..12`: stored 0 or 1, shown as bank 1 or 2 by the .ini's translate 1 and limits 1..2, as rusEFI; `msq2cefi` and `mkini` add the translate, `CE_FIELD_TRANSLATE`), `injectorSecondary_*`, `injectorFlowAsMassFlow`, `secondaryInjectorCompensationMode` and
+  `cylinderBankSelect1..12`: stored 0 or 1, shown as bank 1 or 2 by the .ini's translate 1 and limits 1..2, as rusEFI; `msq2cefi`, `mkini` and the fx_put test helper add the translate from `ce_translate_tab` (ce_cfg.c, the field names with their translate, read through `CE_FIELD_TRANSLATE(field)`); a further translated field is one more row of that table, rusEFI's generator would carry it as field data in the X-macros), `injectorSecondary_*`, `injectorFlowAsMassFlow`, `secondaryInjectorCompensationMode` and
   reference pressure; prot area (19): `lambdaProtection*`, `lambdaMaxDeviation*`, `rollingLaunch*`. The second VE table is page 4's, the
   blends the blend area's (`ce_blend` is ignidle's; fuel2 adds `ce_second_ve`, `ce_ve_blends`, `ce_target_lambda_blends`). The injector model keeps a
   160-byte view of one injector (`ce_inj_configure_secondary`; the primary's rusEFI fields arrive with gdi).

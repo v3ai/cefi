@@ -55,8 +55,11 @@ void ce_ltft_page_read(const ce_ltft_state *s, size_t off, unsigned char *out, s
 /* a write into the page: whole and partial elements; a value that is not finite or is outside the page's limits (-0.35 .. 0.35, the .ini shows percent)
    is not taken (the element keeps its value). A chunk that ends inside an element is merged over the element's bytes: when that is a value the page
    takes it is taken at once; when it is not, the merged bytes are held until the rest of the element comes (one element at a time), and an element all
-   four bytes of which have been written without forming a value the page takes is refused. Returns 1 when any element changed, 0 when none did,
-   -1 when a value was refused (the platform answers the write with an error code, so TunerStudio's CRC check does not pass silently). */
+   four bytes of which have been written without forming a value the page takes is refused. Returns a mask: CE_LTFT_W_CHANGED when any element changed (the
+   platform stores the trims), CE_LTFT_W_REFUSED when a value was refused (the platform answers the write with an error code, so TunerStudio's
+   CRC check does not pass silently). A chunk can carry both: the accepted elements are live and are stored. */
+#define CE_LTFT_W_CHANGED 1
+#define CE_LTFT_W_REFUSED 2
 int ce_ltft_page_write(ce_ltft_state *s, size_t off, const unsigned char *in, size_t n);
 /* the stored record (CEF5: the page's bytes, trailing zero words trimmed) into the state; a record that is too long or has a bad
    element is refused (0), the state is then reset */

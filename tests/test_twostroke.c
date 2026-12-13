@@ -383,6 +383,13 @@ static int analyze(sim *s, p_s32 shift, const char *what)
         }
         got = ce_wrap(s->la[i], s->cyc);
         d = ce_wrap(got - want + s->cyc / 2, s->cyc) - s->cyc / 2;
+        if (CE_IS_IGN(o) && s->c.ign_mode == CE_IGN_TWO && s->c.cylinders == 4) {
+            /* two coils on four cylinders: a coil serves the cylinders 180 degrees apart */
+            p_s32 d2 = ce_wrap(got - want, s->cyc) - s->cyc / 2;
+
+            if (d2 <= 15 && d2 >= -15)
+                d = d2;
+        }
         if (d > 15 || d < -15) {
             if (!bad)
                 printf("  %s: out %d at %ld cdeg, want %ld\n", what, o, (long)got, (long)want);
@@ -520,7 +527,7 @@ static void engine_two_stroke(void)
         NEAR(ign_count(s, CE_OUT_IGN1), 12, 1);
         NEAR(ign_count(s, CE_OUT_IGN2), 12, 1);
     }
-    /* two coils on a two-stroke run as coil on plug (the cycle is one turn); with odd fire, too */
+    /* a twin on two coils: the same outputs as coil on plug; with odd fire, too */
     sim_init(s, CE_TT_TOOTHED_WHEEL_36_1, 0, -900L, 2, "12");
     s->c.ign_mode = CE_IGN_TWO;
     s->c.timing_offset_cylinder1 = -10.0f;
@@ -529,6 +536,19 @@ static void engine_two_stroke(void)
         (void)analyze(s, 0, "two-stroke 36-1 twin, two coils");
         NEAR(ign_count(s, CE_OUT_IGN1), 12, 1);
         NEAR(ign_count(s, CE_OUT_IGN2), 12, 1);
+    }
+    /* two coils on four cylinders, order 1342 (rusEFI getIgnitionPinForIndex: firing position
+       index % 2): only the outputs of fire[0] = cylinder 1 and fire[1] = cylinder 3 spark, two
+       sparks per turn each (24 in 12 turns), the other two outputs stay silent */
+    sim_init(s, CE_TT_TOOTHED_WHEEL_36_1, 0, -900L, 4, "1342");
+    s->c.ign_mode = CE_IGN_TWO;
+    if (sim_start(s, &k, 0, 3000u)) {
+        steady(s, 3000u, "two-stroke 36-1 four cylinders, two coils");
+        (void)analyze(s, 0, "two-stroke 36-1 four cylinders, two coils");
+        NEAR(ign_count(s, CE_OUT_IGN(0)), 24, 2);
+        NEAR(ign_count(s, CE_OUT_IGN(2)), 24, 2);
+        EQ(ign_count(s, CE_OUT_IGN(1)), 0);
+        EQ(ign_count(s, CE_OUT_IGN(3)), 0);
     }
     /* the same shape on one coil with odd fire (per-event path on the 360 degree cycle) */
     sim_init(s, CE_TT_TOOTHED_WHEEL_36_1, 0, -900L, 2, "12");

@@ -316,7 +316,7 @@ int ce_ltft_page_write(ce_ltft_state *s, size_t off, const unsigned char *in, si
             s->hold_mask = (p_u8)mask;
         }
     }
-    return refused ? -1 : changed;
+    return (changed ? CE_LTFT_W_CHANGED : 0) | (refused ? CE_LTFT_W_REFUSED : 0);
 }
 
 int ce_ltft_load_record(ce_ltft_state *s, const unsigned char *p, size_t n)

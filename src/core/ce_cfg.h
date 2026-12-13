@@ -608,11 +608,13 @@ typedef struct ce_field {
 
 /* The ini translate of a field: the user's value is (raw + translate) * scale. rusEFI shows
    cylinderBankSelect as bank 1 or 2 over a stored 0 or 1 (translate 1, limits 1..2); the
-   field table keeps the raw limits (0, 1), and mkini and msq2cefi add the translate. */
-#define CE_FIELD_TRANSLATE(name) \
-    ((name)[0] == 'c' && (name)[1] == 'y' && (name)[2] == 'l' && (name)[3] == 'i' && \
-     (name)[4] == 'n' && (name)[5] == 'd' && (name)[6] == 'e' && (name)[7] == 'r' && \
-     (name)[8] == 'B' && (name)[9] == 'a' && (name)[10] == 'n' && (name)[11] == 'k' ? 1 : 0)
+   field table keeps the raw limits (0, 1), and mkini, msq2cefi and fx_put add the translate.
+   The value is data (ce_translate_tab in ce_cfg.c, by exact field name), not a name pattern. */
+typedef struct { const char *name; int translate; } ce_translate_row;
+extern const ce_translate_row ce_translate_tab[];
+/* the translate of a field of ce_cfg_fields, 0 for the fields that have none */
+int ce_field_translate(const ce_field *f);
+#define CE_FIELD_TRANSLATE(f) ce_field_translate(f)
 
 /* every field: page 1's first, then page 2's, each in declaration order */
 extern const ce_field ce_cfg_fields[];

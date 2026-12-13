@@ -2547,7 +2547,7 @@ static void ltft_ref_tests(void)
 static void ltft_page_tests(void)
 {
     static ce_ltft_state a, b;
-    unsigned char buf[CE_LTFT_PAGE_SIZE], w[4];
+    unsigned char buf[CE_LTFT_PAGE_SIZE], w[8];
     ce_ltft_src src;
     size_t i;
     p_u32 u;
@@ -2576,12 +2576,12 @@ static void ltft_page_tests(void)
     u = 0x3F000000UL;                                              /* 0.5 */
     w[0] = (unsigned char)(u & 0xFFu); w[1] = (unsigned char)((u >> 8) & 0xFFu);
     w[2] = (unsigned char)((u >> 16) & 0xFFu); w[3] = (unsigned char)(u >> 24);
-    EQ(ce_ltft_page_write(&a, 0, w, 4), -1);                       /* refused: the caller answers with an error */
+    EQ(ce_ltft_page_write(&a, 0, w, 4), CE_LTFT_W_REFUSED);                       /* refused: the caller answers with an error */
     FEQ(a.trims[0][0][0], 0.0f);
     w[0] = 0; w[1] = 0; w[2] = 0xC0; w[3] = 0x7F;                  /* NaN */
-    EQ(ce_ltft_page_write(&a, 4, w, 4), -1);
+    EQ(ce_ltft_page_write(&a, 4, w, 4), CE_LTFT_W_REFUSED);
     w[0] = 0; w[1] = 0; w[2] = 0x80; w[3] = 0x7F;                  /* +Inf */
-    EQ(ce_ltft_page_write(&a, 8, w, 4), -1);
+    EQ(ce_ltft_page_write(&a, 8, w, 4), CE_LTFT_W_REFUSED);
     FEQ(a.trims[0][0][1], 0.0f);
     /* an element split by a chunk boundary: the first half alone makes a value the page refuses (0x3EB3FFFF is above 0.35), so it
        is held; the second half completes 0x3EB33333 (0.35, the limit), which is taken. The element held 0x3E99FFFF (0.3). */
@@ -2599,9 +2599,15 @@ static void ltft_page_tests(void)
     /* a split element that never forms a value: refused when its last byte is written, and nothing is held afterwards */
     w[0] = 0; w[1] = 0; w[2] = 0x80; w[3] = 0x7F;                  /* +Inf in two halves */
     EQ(ce_ltft_page_write(&a, 24u * 4u + 2u, w + 2, 2), 0);        /* 0x7F80 with the old low bytes 0 is +Inf: held */
-    EQ(ce_ltft_page_write(&a, 24u * 4u, w, 2), -1);
+    EQ(ce_ltft_page_write(&a, 24u * 4u, w, 2), CE_LTFT_W_REFUSED);
     FEQ(a.trims[0][1][8], 0.0f);
     EQ(a.hold_mask, 0);
+    /* a mixed chunk: element 30 valid (0.125), element 31 NaN: the valid one is taken and reported as changed, the NaN refused */
+    w[0] = 0; w[1] = 0; w[2] = 0; w[3] = 0x3E;                     /* 0x3E000000 = 0.125 */
+    w[4] = 0; w[5] = 0; w[6] = 0xC0; w[7] = 0x7F;                  /* NaN */
+    EQ(ce_ltft_page_write(&a, 30u * 4u, w, 8), CE_LTFT_W_CHANGED | CE_LTFT_W_REFUSED);
+    FEQ(a.trims[0][1][14], 0.125f);
+    FEQ(a.trims[0][1][15], 0.0f);
     /* past the page: ignored */
     EQ(ce_ltft_page_write(&a, (size_t)CE_LTFT_PAGE_SIZE, w, 4), 0);
     /* the record and its source */

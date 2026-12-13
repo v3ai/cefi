@@ -91,11 +91,10 @@ void ce_cyl_slow(ce_engine *e)
 
     /* ignition per event: two coils, odd fire on one or shared coils, odd-count wasted spark */
     if (g->cyc != CE_CYCLE) {
-        /* two-stroke: the cycle is one turn and every cylinder has its own coil (two coils
-           run as coil on plug, ce_engine.c); only odd fire needs the per-event paths, and an
-           odd count is no wasted-spark case */
+        /* two-stroke: the cycle is one turn; coil on plug needs no per-event path, two coils
+           (fire[index % 2]) and odd fire on one coil do. An odd count is no wasted-spark case */
         g->ev_odd = ce_cyl_is_odd_fire(y, n);
-        g->ev_ign = mode == CE_IGN_SINGLE && g->ev_odd;
+        g->ev_ign = mode == CE_IGN_TWO || (mode == CE_IGN_SINGLE && g->ev_odd);
     } else {
         g->ev_odd = ce_cyl_is_odd_fire(y, n) || (n & 1);
         g->ev_ign = mode == CE_IGN_TWO || (mode == CE_IGN_SINGLE && ce_cyl_is_odd_fire(y, n));

@@ -474,7 +474,7 @@ void fx_put(ce_cfg *c, const char *name, int k, float v)
 
         for (i = 0; i < r.dd; i++)
             step /= 10.0f;
-        x = v / step - (float)CE_FIELD_TRANSLATE(f->name);   /* the ini translate (cylinderBankSelect) */
+        x = v / step - (float)CE_FIELD_TRANSLATE(f);   /* the ini translate (cylinderBankSelect) */
         raw = ce_f2i_round(x);
         if (f->ty == CE_T_U08) { lo = 0; hi = 255; }
         else if (f->ty == CE_T_S08) { lo = -128; hi = 127; }

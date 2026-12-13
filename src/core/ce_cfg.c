@@ -348,6 +348,24 @@ const ce_since_row ce_since_tab[] = {
     { 0, 0 }
 };
 
+const ce_translate_row ce_translate_tab[] = {
+    { "cylinderBankSelect1", 1 }, { "cylinderBankSelect2", 1 }, { "cylinderBankSelect3", 1 },
+    { "cylinderBankSelect4", 1 }, { "cylinderBankSelect5", 1 }, { "cylinderBankSelect6", 1 },
+    { "cylinderBankSelect7", 1 }, { "cylinderBankSelect8", 1 }, { "cylinderBankSelect9", 1 },
+    { "cylinderBankSelect10", 1 }, { "cylinderBankSelect11", 1 }, { "cylinderBankSelect12", 1 },
+    { 0, 0 }
+};
+
+int ce_field_translate(const ce_field *f)
+{
+    int i;
+
+    for (i = 0; ce_translate_tab[i].name != 0; i++)
+        if (strcmp(ce_translate_tab[i].name, f->name) == 0)
+            return ce_translate_tab[i].translate;
+    return 0;
+}
+
 int ce_field_since(int field)
 {
     const ce_field *f;

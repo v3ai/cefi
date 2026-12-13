@@ -876,10 +876,11 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
     p_s32 evp, a, trim, dwa = us_ang(g->dwell_us, sc), dwm, cyc = ecyc(e);
 
     /* two-stroke: the cycle is one crank turn, so each cylinder's own coil fires once per
-       turn: coil on plug. ce_cfg_check_tsk refuses wasted spark (rusEFI shares a coil
-       between cylinders n/2 apart; cefi's wiring has no such pairs), batch and simultaneous
-       injection on a two-stroke, so only the distributor mode differs here */
-    if (cyc != CE_CYCLE && mode != CE_IGN_SINGLE)
+       turn: coil on plug. Two coils stay two coils (rusEFI fire[index % 2] over the 360
+       degree cycle, per event below). ce_cfg_check_tsk refuses wasted spark (rusEFI shares a
+       coil between cylinders n/2 apart; cefi's wiring has no such pairs), batch and
+       simultaneous injection on a two-stroke */
+    if (cyc != CE_CYCLE && mode != CE_IGN_SINGLE && mode != CE_IGN_TWO)
         mode = CE_IGN_COP;
     if (mode == CE_IGN_COP && !full)
         mode = CE_IGN_WASTED;             /* until the cam has been seen */
