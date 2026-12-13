@@ -44,6 +44,7 @@ typedef struct ce_canio {
     int obds_on, vss_on;        /* registered with the bus layer and the registry */
     ce_sreg *reg;               /* the sensor registry the consumers publish to (NULL: none) */
     p_u32 baud_applied[CE_CB_BUSES];   /* bit rates the controllers were last asked for (bps) */
+    int listen_applied[CE_CB_BUSES];   /* listen-only modes they were last started with (-1: not yet) */
     p_u32 now_ms;
     ce_cdash dash;              /* the dash protocols' counters (canNbcType) */
     int dash_err;               /* the last ce_cdash_update refused: an unsupported dash, or Haltech off 1 Mbit/s (rusEFI: a fatal error) */

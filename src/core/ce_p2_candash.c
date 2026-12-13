@@ -63,7 +63,7 @@ void ce_p2_candash_och(const ce_engine *e, unsigned char *b)
         float v;
 
         if (ce_aem_egt_get(&io->egt, i, now, &v))
-            p16(b, 682 + 2 * i, ce_clamp(ce_f2i_round(v * 5.0f), -32768L, 32767L));
+            p16(b, 682 + 2 * i, ce_clamp(ce_f2i_round(v * 4.0f), -32768L, 32767L));
     }
     p16(b, 694, ce_clamp(ce_f2i_round(io->imu.lat * 1000.0f), -32768L, 32767L));
     p16(b, 696, ce_clamp(ce_f2i_round(io->imu.lon * 1000.0f), -32768L, 32767L));

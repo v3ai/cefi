@@ -537,7 +537,13 @@ curves about 2 KB, the Lua script 8000 bytes.
   `canSnifferIncludeBus` (default on), `canSnifferTxBus`; `listenOurs` defaults to 1 on every bus (setDefaultCanSettings). **candash** (rev 19, 14 fields; 12 of 16
   bytes): `canNbcType`, `canBroadcastUseChannel`, `canWbo1_*` and `canWbo2_*` (type, reId, aemId), `imuType`, `msIoBox0_id` and `_vss`, and the bits
   `enableAemXSeriesEgt`, `useSpiImu`, `widebandOnSecondBus`; the MS broadcast id (1512), the I/O box period (20 ms) and bus (0) are rusEFI's constants, the AEM smoothing is the sens
-  area's `afrExpAverageAlpha`, `canBaudRate` is the can area's. **One CAN stack, `ce_canio`** (4116 bytes on the ARM build, SRAM: the CCM has 5280 free and the
+  area's `afrExpAverageAlpha`, `canBaudRate` is the can area's. Placement: `msIoBox0_id` and `msIoBox0_vss` are in the candash area (11017 - 11018), not the chips area amendment A planned for them (chips: candash 4); they fit the
+  16-byte candash budget, and the chips area keeps its 4 bytes for chips-a/b (move them there only if candash ever needs the room). The rusEFI wideband id is
+  `canWbo1_reId` (the id of `ce_can_rx`, 0x190 + 2 * id: rusEFI's list labels ID9 - ID16 as 0x200 - 0x20F, but AemXSeriesLambda::getReCanId decodes 0x1A0 - 0x1AF; the ini
+  lists the ids that are decoded). The page-1 byte `wbo_idx` (1700, 0 - 7) is retired at revision 19: read-only, out of the ini and the .msq, and a page 1 stored before
+  rev 19 moves its value to `canWbo1_reId` on load (unless the stored settings page is already rev 19: its value wins); the byte reads 0 and is never reused. Downgrade
+  after a burn: older firmware sees id 0 (re-import the .msq). `egt1..6` are x0.25 deg C (PACK_MULT_EGTEMPERATURE 4). The platform restarts a CAN controller whose bit
+  rate or listen mode changed (`ce_canio_configure` returns 1). **One CAN stack, `ce_canio`** (4116 bytes on the ARM build, SRAM: the CCM has 5280 free and the
   Lua heap region 0 is what it takes from): the bus layer (`ce_cbus`, queues for `CE_CB_BUSES` buses: 2 in the firmware, 3 in the tests: 896 bytes each), the wideband and
   broadcast, OBD-II, CAN VSS and sensors, the dashes, the AEM receivers, the IMU, the I/O box, the ECU control packets and the SLCAN session; `build.sh` drops the `sa_can` and `sa_candash` stand-ins.
   The STM32F4 platform runs it (`can_service`: receive, `ce_canio_service` every loop, the controller's bit timing and listen-only mode from the tune; a changed rate restarts the controller). The

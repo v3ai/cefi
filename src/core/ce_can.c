@@ -43,7 +43,7 @@ static void w16(unsigned char *p, p_s32 v, int is_signed)
 int ce_can_rx(ce_can *s, ce_engine *e, const ce_can_frame *f)
 {
     const ce_cfg *c = e->cfg;
-    p_u32 base = CE_CAN_WBO_DATA + 2u * (p_u32)c->wbo_idx;
+    p_u32 base = CE_CAN_WBO_DATA + 2u * (p_u32)c->canWbo1_reId;   /* canWbo[0].reId: 0x190 + 2 * id (AemXSeriesLambda::getReCanId) */
 
     s->rx++;
     if (!f->ext && f->id == base && f->len >= 6 && f->d[0] == 0xA0u) {

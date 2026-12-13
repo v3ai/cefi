@@ -96,6 +96,7 @@ static void random_tune(ce_cfg *c)
         }
     }
     c->tune1_rev = CE_TUNE_REV;          /* the revision stamps are the firmware's, not a tune's */
+    c->wbo_idx = 0;                      /* retired at rev 19: the byte is a gap */
     c->tune2_rev = CE_TUNE_REV;
     c->tune4_layout = CE_P4_LAYOUT;
     c->tune4_rev = CE_TUNE_REV;

@@ -415,12 +415,13 @@ int ce_since_fill(p_u8 *out)
     return CE_FI_COUNT;
 }
 
-/* the revision stamps (members), written only by the loader and the defaults */
+/* the revision stamps (members), written only by the loader and the defaults, and the retired page-1 byte wbo_idx */
 static const p_u16 readonly_members[] = {
     (p_u16)offsetof(ce_cfg, tune1_rev),
     (p_u16)offsetof(ce_cfg, tune2_rev),
     (p_u16)offsetof(ce_cfg, tune4_layout),
     (p_u16)offsetof(ce_cfg, tune4_rev),
+    (p_u16)offsetof(ce_cfg, wbo_idx),         /* retired at rev 19 (canWbo1_reId): read by the loader's migration only */
     0xFFFFu
 };
 

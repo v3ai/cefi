@@ -43,10 +43,10 @@ P_BEGIN_DECLS
  X(canNbcType, U08, 11008, "", "1", "0", "13", 0, "\"None\", \"FIAT\", \"VAG\", \"MAZDA RX8\", \"BMW E46\", \"W202\", \"BMW E90\", \"Haltech\", \"VAG MQB\", \"Nissan VQ35\", \"Genesis Coupe\", \"Honda K\", \"AiM\", \"MS Simplified Broadcast\"") \
  X(canBroadcastUseChannel, U08, 11009, "", "1", "0", "2", 0, "\"CAN1\", \"CAN2\", \"CAN3\"") \
  X(canWbo1_type, U08, 11010, "", "1", "0", "2", 0, "\"RusEFI\", \"AEM X-series\", \"Disabled/Analog\"") \
- X(canWbo1_reId, U08, 11011, "", "1", "0", "15", 0, "\"ID1 0x190/191\", \"ID2 0x192/193\", \"ID3 0x194/195\", \"ID4 0x196/197\", \"ID5 0x198/199\", \"ID6 0x19A/19B\", \"ID7 0x19C/19D\", \"ID8 0x19E/19F\", \"ID9 0x200/201\", \"ID10 0x202/203\", \"ID11 0x204/205\", \"ID12 0x206/207\", \"ID13 0x208/209\", \"ID14 0x20A/20B\", \"ID15 0x20C/20D\", \"ID16 0x20E/20F\"") \
+ X(canWbo1_reId, U08, 11011, "", "1", "0", "15", 0, "\"ID1 0x190/191\", \"ID2 0x192/193\", \"ID3 0x194/195\", \"ID4 0x196/197\", \"ID5 0x198/199\", \"ID6 0x19A/19B\", \"ID7 0x19C/19D\", \"ID8 0x19E/19F\", \"ID9 0x1A0/1A1\", \"ID10 0x1A2/1A3\", \"ID11 0x1A4/1A5\", \"ID12 0x1A6/1A7\", \"ID13 0x1A8/1A9\", \"ID14 0x1AA/1AB\", \"ID15 0x1AC/1AD\", \"ID16 0x1AE/1AF\"") \
  X(canWbo1_aemId, U08, 11012, "", "1", "0", "15", 0, "\"ID1 0x0000180\", \"ID2 0x0000181\", \"ID3 0x0000182\", \"ID4 0x0000183\", \"ID5 0x0000184\", \"ID6 0x0000185\", \"ID7 0x0000186\", \"ID8 0x0000187\", \"ID9 0x0000188\", \"ID10 0x0000189\", \"ID11 0x000018A\", \"ID12 0x000018B\", \"ID13 0x000018C\", \"ID14 0x000018D\", \"ID15 0x000018E\", \"ID16 0x000018F\"") \
  X(canWbo2_type, U08, 11013, "", "1", "0", "2", 0, "\"RusEFI\", \"AEM X-series\", \"Disabled/Analog\"") \
- X(canWbo2_reId, U08, 11014, "", "1", "0", "15", 0, "\"ID1 0x190/191\", \"ID2 0x192/193\", \"ID3 0x194/195\", \"ID4 0x196/197\", \"ID5 0x198/199\", \"ID6 0x19A/19B\", \"ID7 0x19C/19D\", \"ID8 0x19E/19F\", \"ID9 0x200/201\", \"ID10 0x202/203\", \"ID11 0x204/205\", \"ID12 0x206/207\", \"ID13 0x208/209\", \"ID14 0x20A/20B\", \"ID15 0x20C/20D\", \"ID16 0x20E/20F\"") \
+ X(canWbo2_reId, U08, 11014, "", "1", "0", "15", 0, "\"ID1 0x190/191\", \"ID2 0x192/193\", \"ID3 0x194/195\", \"ID4 0x196/197\", \"ID5 0x198/199\", \"ID6 0x19A/19B\", \"ID7 0x19C/19D\", \"ID8 0x19E/19F\", \"ID9 0x1A0/1A1\", \"ID10 0x1A2/1A3\", \"ID11 0x1A4/1A5\", \"ID12 0x1A6/1A7\", \"ID13 0x1A8/1A9\", \"ID14 0x1AA/1AB\", \"ID15 0x1AC/1AD\", \"ID16 0x1AE/1AF\"") \
  X(canWbo2_aemId, U08, 11015, "", "1", "0", "15", 0, "\"ID1 0x0000180\", \"ID2 0x0000181\", \"ID3 0x0000182\", \"ID4 0x0000183\", \"ID5 0x0000184\", \"ID6 0x0000185\", \"ID7 0x0000186\", \"ID8 0x0000187\", \"ID9 0x0000188\", \"ID10 0x0000189\", \"ID11 0x000018A\", \"ID12 0x000018B\", \"ID13 0x000018C\", \"ID14 0x000018D\", \"ID15 0x000018E\", \"ID16 0x000018F\"") \
  X(imuType, U08, 11016, "", "1", "0", "5", 0, "\"None\", \"VAG\", \"MM5.10\", \"INVALID\", \"INVALID\", \"Mercedes A0065422618\"") \
  X(msIoBox0_id, U08, 11017, "", "1", "0", "3", 0, "\"Off\", \"ID1 (0x200)\", \"ID2 (0x220)\", \"ID3 (0x240)\"") \
@@ -55,8 +55,8 @@ P_BEGIN_DECLS
 #define CE_P2_CANDASH_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
 #define CE_P2_CANDASH_ARRAYS(X)
 /* The channels (cefi's names, except egt and the four acceleration channels, which are rusEFI's output_channels.txt names): the AEM
-   X-series wideband entries (lambda, smoothed lambda x0.0001 and the state code of wbo::Status), the six AEM EGT channels (x0.2 deg C,
-   rusEFI's PACK_MULT_EGTEMPERATURE 5), the CAN IMU (x0.001 G and deg/s) and the MS I/O box (the state, its seven ADC inputs and the
+   X-series wideband entries (lambda, smoothed lambda x0.0001 and the state code of wbo::Status), the six AEM EGT channels (x0.25 deg C,
+   rusEFI's PACK_MULT_EGTEMPERATURE 4), the CAN IMU (x0.001 G and deg/s) and the MS I/O box (the state, its seven ADC inputs and the
    tooth counts of the four tach inputs), published from the ce_canio the platform points the engine at (zero without one) */
 #define CE_P2_CANDASH_OCH(X) \
  X(aemLambda1, U16, 672, "", "0.0001", 4) \
@@ -65,12 +65,12 @@ P_BEGIN_DECLS
  X(aemSmoothedLambda2, U16, 678, "", "0.0001", 4) \
  X(aemState1, U08, 680, "", "1", 0) \
  X(aemState2, U08, 681, "", "1", 0) \
- X(egt1, S16, 682, "deg C", "0.2", 1) \
- X(egt2, S16, 684, "deg C", "0.2", 1) \
- X(egt3, S16, 686, "deg C", "0.2", 1) \
- X(egt4, S16, 688, "deg C", "0.2", 1) \
- X(egt5, S16, 690, "deg C", "0.2", 1) \
- X(egt6, S16, 692, "deg C", "0.2", 1) \
+ X(egt1, S16, 682, "deg C", "0.25", 2) \
+ X(egt2, S16, 684, "deg C", "0.25", 2) \
+ X(egt3, S16, 686, "deg C", "0.25", 2) \
+ X(egt4, S16, 688, "deg C", "0.25", 2) \
+ X(egt5, S16, 690, "deg C", "0.25", 2) \
+ X(egt6, S16, 692, "deg C", "0.25", 2) \
  X(accelerationLat, S16, 694, "G", "0.001", 3) \
  X(accelerationLon, S16, 696, "G", "0.001", 3) \
  X(accelerationVert, S16, 698, "G", "0.001", 3) \

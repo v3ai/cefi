@@ -20,8 +20,10 @@ void ce_canio_init(ce_canio *io, ce_engine *e, int nbuses, const char *cal_id)
     io->vss_on = 0;
     io->reg = NULL;
     io->now_ms = 0;
-    for (i = 0; i < CE_CB_BUSES; i++)
+    for (i = 0; i < CE_CB_BUSES; i++) {
         io->baud_applied[i] = 0;
+        io->listen_applied[i] = -1;
+    }
     for (i = 0; i < CE_OBD_NDTC; i++)
         io->obd_in.dtc[i] = 0;
     ce_obd2_in_from_engine(&io->obd_in, e);
@@ -154,9 +156,12 @@ int ce_canio_configure(ce_canio *io, ce_engine *e, ce_sreg *reg)
     for (bus = 0; bus < (int)io->cb.nbuses; bus++) {
         p_u32 bps = ce_cb_bps(io->cb.baud[bus]);
 
-        if (bps != io->baud_applied[bus])
-            changed = 1;
+        int lo = ce_cb_listen_mode(c, bus) ? 1 : 0;
+
+        if (bps != io->baud_applied[bus] || lo != io->listen_applied[bus])
+            changed = 1;                                /* the controller restarts on a new rate or listen mode */
         io->baud_applied[bus] = bps;
+        io->listen_applied[bus] = lo;
     }
 
     /* take everything off the registry and the listener table, then put back what the tune asks for */
@@ -231,8 +236,9 @@ int ce_canio_rx(ce_canio *io, ce_engine *e, int bus, const ce_can_frame *f, p_u3
                     (void)ce_cb_tx(&io->cb, CE_IOBOX_BUS, CE_CB_CAT_IOBOX, &out[k]);
             }
         }
-        /* canWbo[0] is the rusEFI wideband (the default) or an AEM X-series (above) or the analog one: only the first takes these frames */
-        return ce_aem_type(cfg, 0) == CE_WBO_RUSEFI ? ce_can_rx(&io->can, e, f) : 0;
+        /* canWbo[0] is the rusEFI wideband (the default) or an AEM X-series (above) or the analog one: only the first takes
+           these frames, from the wideband bus, and (as every receiver here) only with canReadEnabled */
+        return bus == wbus && CE_B(cfg, canReadEnabled) && ce_aem_type(cfg, 0) == CE_WBO_RUSEFI ? ce_can_rx(&io->can, e, f) : 0;
     }
 }
 

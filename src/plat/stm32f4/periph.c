@@ -198,6 +198,7 @@ int hw_can_init(uint32_t btr, int silent)
     static const pin rx = PIN_CAN_RX, tx = PIN_CAN_TX;
     uint32_t t;
 
+    can_ok = 0;                               /* set again only when the controller left init mode */
     pin_af(rx, 9u, 2u);
     pin_af(tx, 9u, 2u);
     RCC_APB1ENR |= CAN_RCC;

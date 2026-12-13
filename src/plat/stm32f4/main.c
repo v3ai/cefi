@@ -621,7 +621,7 @@ static void can_configure(void)
     if (!canio_ready || !eng.tune_ok)         /* (the first restart_engine runs before ce_canio_init) */
         return;
     if (ce_canio_configure(&canio, &eng, &sens_rt.S.reg) && can_up)
-        (void)can_start();                    /* the bit rate changed: the controller restarts */
+        (void)can_start();                    /* the bit rate or listen mode changed: the controller restarts */
 }
 
 static void can_service(void)

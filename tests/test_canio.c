@@ -261,6 +261,42 @@ static void test_dash_and_wideband(void)
     EQ(ce_canio_rx(&io, &eng, 0, &f, 10), 0);
 }
 
+/* the rusEFI wideband: canWbo1_reId picks the ids (0x190 + 2 * id), from the wideband bus, with canReadEnabled */
+static void test_re_wideband(void)
+{
+    ce_can_frame f;
+    static const unsigned char w[8] = { 0xA0, 0x01, 0x04, 0x29, 0x0C, 0x03, 0, 0 };
+
+    setup();
+    CE_SETB(&cfg, canReadEnabled, 1);
+    cfg.canWbo1_type = CE_WBO_RUSEFI;
+    cfg.canWbo1_reId = 1;
+    ce_canio_configure(&io, &eng, &reg);
+    frame(&f, 0x190, 0, 8, w);
+    EQ(ce_canio_rx(&io, &eng, 0, &f, 10), 0);          /* ID1's id: not this sensor */
+    EQ(eng.wbo_seen, 0);
+    frame(&f, 0x192, 0, 8, w);
+    EQ(ce_canio_rx(&io, &eng, 1, &f, 11), 0);          /* not the wideband bus */
+    EQ(eng.wbo_seen, 0);
+    EQ(ce_canio_rx(&io, &eng, 0, &f, 12), 1);
+    EQ(eng.wbo_seen, 1);
+    EQ(eng.wbo_lam, 1050);
+    cfg.canWbo1_reId = 8;                              /* ID9: 0x190 + 2 * 8 */
+    eng.wbo_seen = 0;
+    EQ(ce_canio_rx(&io, &eng, 0, &f, 13), 0);
+    frame(&f, 0x1A0, 0, 8, w);
+    EQ(ce_canio_rx(&io, &eng, 0, &f, 14), 1);
+    CE_SETB(&cfg, canReadEnabled, 0);
+    eng.wbo_seen = 0;
+    EQ(ce_canio_rx(&io, &eng, 0, &f, 15), 0);          /* reading off */
+    EQ(eng.wbo_seen, 0);
+    /* a new listen mode restarts the controller (configure reports a change), the same mode does not */
+    EQ(ce_canio_configure(&io, &eng, &reg), 0);
+    CE_SETB(&cfg, can1ListenMode, 1);
+    EQ(ce_canio_configure(&io, &eng, &reg), 1);
+    EQ(ce_canio_configure(&io, &eng, &reg), 0);
+}
+
 static void test_devices_and_channels(void)
 {
     ce_can_frame f;
@@ -276,7 +312,7 @@ static void test_devices_and_channels(void)
     (void)ce_canio_rx(&io, &eng, 0, &f, 10);
     memset(b, 0, sizeof(b));
     ce_p2_candash_och(&eng, b);
-    EQ(ce_rd16le(b + 682), 5000);                 /* 1000 deg C in 0.2 */
+    EQ(ce_rd16le(b + 682), 4000);                 /* 1000 deg C in 0.25 (PACK_MULT_EGTEMPERATURE 4) */
     /* the I/O box pings (DLC 1: rusEFI sends sizeof(the empty packet)) */
     nsent = 0;
     run(11, 40);
@@ -381,6 +417,7 @@ void test_canio(void)
     test_obd_sensors();
     test_vss();
     test_dash_and_wideband();
+    test_re_wideband();
     test_devices_and_channels();
     test_ecu_and_slcan();
 }

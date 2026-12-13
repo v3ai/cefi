@@ -38,6 +38,9 @@
 #include "ce_thrm.h"
 #include "ce_hpfp.h"
 #include "ce_gdi.h"
+#include "ce_canio.h"
+#include "ce_p2_can.h"
+#include "ce_p2_candash.h"
 #ifdef CE_LUA
 #include "ce_lua.h"
 #include "ce_lua_eng.h"
@@ -896,6 +899,62 @@ static p_u32 fz_gdi_run(const ce_cfg *c, p_u32 seed)
     return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
 }
 
+/* the CAN stack on the tune (can, candash): ce_canio_configure on a random tune (bit rates, listen modes, dash type, wideband entries,
+   IMU, I/O box and VSS settings), random frames on both buses (the wideband, AEM, IMU, I/O box, OBD-II, ECU control and CAN VSS ids
+   among them), the periodic service and the channels */
+static ce_canio fz_canio;
+static ce_engine fz_can_eng;
+static ce_sreg fz_can_reg;
+static unsigned char fz_canb[CE_OCH_SIZE];
+
+static int fz_can_send(void *ctx, int bus, const ce_can_frame *f)
+{
+    (void)ctx;
+    (void)bus;
+    return f->len >= 0 ? 1 : 0;
+}
+
+static p_u32 fz_can_run(const ce_cfg *c, p_u32 seed)
+{
+    static const p_u32 ids[] = { 0x190u, 0x191u, 0x192u, 0x1A0u, 0x180u, 0x181u, 0x0A0305UL, 0x200u, 0x201u, 0x7DFu, 0x7E8u, 0x100u,
+                                 0x620u, 0x360u, 0x1C0u, 0x0EF50000UL, 0x180u, 0x727573UL };
+    ce_can_frame f;
+    p_u32 acc = 0, t;
+    int i, k;
+
+    (void)c;
+    memset(&fz_can_eng, 0, sizeof(fz_can_eng));
+    ce_engine_init(&fz_can_eng, &fz_cfg);
+    fz_can_eng.tune_ok = 1;
+    fz_can_eng.canio = &fz_canio;
+    memset(&fz_can_reg, 0, sizeof(fz_can_reg));
+    ce_sreg_init(&fz_can_reg);
+    ce_canio_init(&fz_canio, &fz_can_eng, 2, "CEFI-FUZZ");
+    acc += (p_u32)ce_canio_configure(&fz_canio, &fz_can_eng, &fz_can_reg);
+    for (t = 0; t < 40u; t++) {
+        seed = (p_u32)(seed * 1664525UL + 1013904223UL);
+        f.id = ids[(seed >> 8) % (sizeof(ids) / sizeof(ids[0]))] + ((seed >> 4) & 3u);
+        f.ext = (int)((seed >> 3) & 1u);
+        f.len = (int)((seed >> 16) % 9u);
+        for (i = 0; i < 8; i++) {
+            seed = (p_u32)(seed * 1664525UL + 1013904223UL);
+            f.d[i] = (unsigned char)(seed >> 17);
+        }
+        acc += (p_u32)ce_canio_rx(&fz_canio, &fz_can_eng, (int)((seed >> 2) & 1u), &f, t * 3u);
+        ce_canio_service(&fz_canio, &fz_can_eng, t * 3u, fz_can_send, 0);
+        if ((t & 15u) == 0u)
+            acc += (p_u32)ce_canio_configure(&fz_canio, &fz_can_eng, &fz_can_reg);
+    }
+    for (t = 0; t < 400u; t++)
+        ce_canio_service(&fz_canio, &fz_can_eng, 200u + t, fz_can_send, 0);
+    memset(fz_canb, 0, sizeof(fz_canb));
+    ce_p2_can_och(&fz_can_eng, fz_canb);
+    ce_p2_candash_och(&fz_can_eng, fz_canb);
+    for (k = 0; k < CE_OCH_SIZE; k++)
+        acc += fz_canb[k];
+    return acc;
+}
+
 /* one simulated engine speed per tune: stopped, cranking, idle, running, high */
 static const p_u32 fz_rev[] = { 0u, 400000u, 120000u, 40000u, 15000u, 6000u, 4000u };
 #define FZ_NREV ((int)(sizeof(fz_rev) / sizeof(fz_rev[0])))
@@ -996,7 +1055,7 @@ void test_tune_fuzz(void)
             sum += tr;
         }
         {
-            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed) + fz_gdi_run(&fz_cfg, seed);
+            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed) + fz_gdi_run(&fz_cfg, seed) + fz_can_run(&fz_cfg, seed);
 
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(dr);

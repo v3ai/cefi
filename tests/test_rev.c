@@ -175,9 +175,37 @@ static void old_records(void)
     ce_cfg_encode(&d, r1);
 }
 
+/* the retired page-1 byte wbo_idx (rev 19) moves to canWbo1_reId on load, unless the settings page is of this revision */
+static void wbo_migration(void)
+{
+    ce_cfg_defaults(&def);
+    ce_cfg_encode(&def, r1);
+    ce_cfg2_encode(&def, r2);
+    r1[1700] = 3;
+    r1[CE_TUNE1_REV_OFF] = 18;                         /* a tune stored before the rusEFI id field */
+    r1[CE_TUNE1_REV_OFF + 1] = 0;
+    r2[CE_TUNE2_REV_OFF] = 18;
+    r2[CE_TUNE2_REV_OFF + 1] = 0;
+    (void)load2(&c, sizeof(r2));
+    EQ(c.canWbo1_reId, 3);
+    EQ(c.wbo_idx, 0);
+    r2[CE_TUNE2_REV_OFF] = CE_TUNE_REV;                /* settings page already migrated: its id wins */
+    (void)load2(&c, sizeof(r2));
+    EQ(c.canWbo1_reId, 0);
+    r1[CE_TUNE1_REV_OFF] = CE_TUNE_REV;                /* a page 1 of this revision: the byte is a gap */
+    r2[CE_TUNE2_REV_OFF] = 18;
+    (void)load2(&c, sizeof(r2));
+    EQ(c.canWbo1_reId, 0);
+    EQ(ce_field_readonly(ce_tune_find("wbo_idx")), 1);
+    ce_cfg_defaults(&def);
+    ce_cfg_encode(&def, r1);
+    ce_cfg2_encode(&def, r2);
+}
+
 void test_rev(void)
 {
     since_lists();
     stamps();
     old_records();
+    wbo_migration();
 }
