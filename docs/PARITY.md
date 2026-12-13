@@ -100,6 +100,9 @@ What changed in cefi's behaviour or status when these three ports were merged (d
   **Behaviour changes**: the CAN peripheral runs while `can_on` is off in a firmware that has the bootloader or TunerStudio over CAN (only
   those frames are then sent, nothing of the engine's, the dashes' or Lua's); cefi's broadcast frames are sent five times slower while a TunerStudio session over CAN is
   open (rusEFI can_tx.cpp; the port stopped them altogether).
+- **Bootloaders of the F7, H7 and AT32F435** (blt2): host-tested geometry and flash code, and the files a platform needs to add its
+  bootloader (docs/BOOTLOADER.md, "The other MCUs"). The tune regions they protect follow the two-sector store: the last two sectors on
+  the F7 and H7 (the port protected only the last one), the last 128 KB on the AT32. No firmware changes.
 - **Wideband update over CAN**: one implementation, `ce_wbc`. The SD card updater (`ce_wbsd`) is a file reader for it; the last block of
   an image is padded with 0xFF (it was 0x00). The bus is `widebandOnSecondBus`, the result is the channel `canReWidebandCmdStatus`.
 
@@ -674,7 +677,7 @@ cefi status per row below. Lua is built into every firmware (src/lua: the interp
 
 | # | Feature | rusEFI source (lines) | cefi | Note |
 |---|---|---|---|---|
-| 1 | OpenBLT bootloader on ChibiOS (USB and CAN transports, flash, NVM) | `bootloader` (1257) | Partial | step 10b (blt): cefi's own bootloader with OpenBLT's protocol (BootCommander and rusEFI's console speak to it): `ce_blt` (XCP over USB and CAN, sector erase, vector table checksum, the shared RAM parameters), `src/plat/blt` for the STM32F405/407, 32 KB, `./build.sh blt`; the same image checksum as hex2dfu -c; docs/BOOTLOADER.md. cefi still flashes with ST DFU too. Not run on a board yet |
+| 1 | OpenBLT bootloader on ChibiOS (USB and CAN transports, flash, NVM) | `bootloader` (1257) | Partial | step 10b (blt): cefi's own bootloader with OpenBLT's protocol (BootCommander and rusEFI's console speak to it): `ce_blt` (XCP over USB and CAN, sector erase, vector table checksum, the shared RAM parameters), `src/plat/blt` for the STM32F405/407, 32 KB, `./build.sh blt`; the same image checksum as hex2dfu -c; docs/BOOTLOADER.md. cefi still flashes with ST DFU too. Step 10b (blt2): the F7, H7 and AT32F435 bootloaders, as flash geometry and flash operations tested on the host (`ce_bltgeom`, `ce_bltflash`) and platform files (`src/plat/blt/{f7,h7,at32}`) that no build uses before those platforms are in. F405 parts with 512 KB are not supported. Not run on a board yet |
 | 2 | OpenBLT glue in the firmware (hooks, shared params, USB bulk, netdev, LEDs) | `hw_layer/openblt` (3510) | Partial | step 10b (blt): the hooks, the shared RAM parameters, the LED, the watchdog and reset loop counters and the USB bulk transport are there; not the netdev (Ethernet) transport |
 | 3 | Reboot to DFU from TS / console | `controllers/engine_controller_misc.cpp` (92) | Done | CE_SYS_DFU |
 | 4 | Reboot to OpenBLT, TS bootloader query | `integration/ts_protocol.txt` (197) | Done | step 10b (blt): system command CE_SYS_BLT (16) and the TunerStudio 'L' query; the button does nothing in a firmware built without `BLT=1` |

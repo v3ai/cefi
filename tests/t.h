@@ -82,6 +82,7 @@ void test_mc33810(void);
 void test_l9779(void);
 void test_tcu(void);
 void test_blt(void);
+void test_bltmcu(void);
 void test_board_miata(void);
 void test_board_proteus(void);
 void test_sens(void);

@@ -692,6 +692,10 @@ curves about 2 KB, the Lua script 8000 bytes.
   (`BOARD_TS_CAN*`, `BOARD_BLT_*`), `widebandOnSecondBus` was declared in step 9b. **The store stays where step 4d put it**: the bootloader's application ends
   at 0x080C0000 (`TUNE_ADDR_A`), both sectors are refused for erase and write (tests/test_blt.c). System command ids: 16 bootloader, 17 wideband update over CAN.
 
+- **Step 10b (blt2)**: no tune fields, no RAM in the F4 firmware (`ce_bltgeom` and `ce_bltflash` are linked by no build yet). The
+  bootloader geometry holds the store of each MCU: F4 0x080C0000 (256 KB, also on 2 MB parts), F7 and H7 the last two sectors, AT32 the
+  last 128 KB; `ce_bltgeom.c` and the platform's `TUNE_ADDR` have to agree.
+
 ## Adding a field
 
 **Page 2** (use this): pick your area (the table below), open `src/core/ce_p2_<area>.h`, and add

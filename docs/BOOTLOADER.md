@@ -87,6 +87,68 @@ runs next to the USB port, on the same tune.
 
 ## Limits
 
-Seed/key protection and memory upload are off, as in rusEFI's build. No STM32F7 bootloader yet (the
-f7 platform branch is not in this tree); the core code is the same, `ce_blt_cfg.unit` selects the
-flash programming unit (32 bytes for H7).
+Seed/key protection and memory upload are off, as in rusEFI's build. The STM32F7, STM32H7 and AT32F435
+bootloaders are in `src/plat/blt/{f7,h7,at32}` (next section); the F4 one is `src/plat/blt/main.c`.
+
+## The other MCUs (STM32F7, STM32H7, AT32F435)
+
+The bootloader files of these MCUs are written against the platform directories
+`src/plat/stm32f7`, `src/plat/stm32h7` and `src/plat/at32f435`; no build command uses them until a
+platform adds its own (the list below). What is shared and tested on the host:
+
+| Part | Where |
+|---|---|
+| Flash geometry per MCU as data: sector maps, bootloader size, application start and end (the tune), programming unit, RAM for the stack check, VTOR alignment | `src/core/ce_bltgeom.[ch]` |
+| The flash operations behind the protocol for any MCU (range limits, erase only what is not blank, read-back, watchdog, vector table check, the jump) | `src/core/ce_bltflash.[ch]` |
+| Tests: geometry tables, the update protocol over CAN and USB against a flash model of each MCU, protection of the bootloader and the tune, rusEFI's H743 layout checks | `tests/test_bltmcu.c` |
+
+Flash layout (rusEFI: `FlashGetUserProgOffset()`, `STM32F4.ld`, `STM32F7.ld`; the AT32 has no
+rusEFI bootloader and takes the F4/F7 layout):
+
+| MCU | Bootloader | Application | Tune (not touched) | Flash unit | Sectors |
+|---|---|---|---|---|---|
+| STM32F7 | 32 KB: `0x08000000` | `0x08008000` | the last two sectors (from `0x08080000` on 1 MB single bank, `0x08180000` on 2 MB, 256 KB each; on dual bank from `0x080C0000` / `0x081C0000`, 128 KB each) | 4 bytes | single bank: 4 x 32 KB, 128 KB, 256 KB; dual bank (F76x/F77x, nDBANK cleared): two banks of 4 x 16 KB, 64 KB, 128 KB, bank 2 numbered `0x10 \| n` |
+| STM32H7 (H743) | 128 KB (sector 0): `0x08000000` | `0x08020000` | the last two sectors: 6 and 7 of bank 2, `0x081C0000` | 32 bytes (256-bit flash word, ECC) | two banks of 8 x 128 KB, bank relative numbers; 1 MB parts one bank |
+| AT32F435/437 | 32 KB | `0x08008000` | the last 128 KB | 4 bytes | 4 KB sectors (2 KB on the 256 KB and 1024 KB parts), bank 2 from 2048 KB (4032 KB part) / 512 KB (1024 KB part) |
+
+Per MCU, `src/plat/blt/<mcu>/`:
+
+- `flash.c`: erase, program and the geometry of the device read from its registers (the
+  `ce_bltf_ops` of `ce_bltflash.h`);
+- `blt_mcu.c`: reset cause, timer, watchdog, the jump to the application (clocks, peripherals
+  and, on the H7, the caches and the MPU back to the reset state; VTOR; MSP), the ROM
+  bootloader (DFU) hand-over (not on the AT32), the CAN bit timing and pins;
+- `blt.ld`: the bootloader's linker script;
+- `h7/blt_fdcan.c`; `../blt_bxcan.c` for the F7 and AT32: polled CAN.
+
+Shared: `blt_loop.c` (the main loop, with the same behaviour as the F4's `main.c`),
+`blt_port.h` (what a port provides), `blt_gpio.h`, `blt_shared.[ch]` (the RAM parameters, and
+`blt_app_request()` for the application's reboot request).
+
+What the integrator changes in each platform directory when it takes these files:
+
+1. `startup.c`: `SCB_VTOR = (uint32_t)(uintptr_t)&_isr_vector;` instead of `0x08000000u`
+   (and `_isr_vector` in the `extern` list), as the F4's `startup.c` does.
+2. The application linker script, as `stm32f405vg.ld` has it, without effect when `HAS_BOOTLOADER`
+   is not defined: `flash_off = DEFINED(HAS_BOOTLOADER) ? 32K : 0` (128K on the H7) added to the
+   origin of FLASH and taken off its length; a region `SHARED` of 32 bytes at the start of the data
+   RAM (0x20020000 on the F76x, 0x20010000 on the F74x, 0x20000000 on the H7 and AT32), the RAM
+   region starting after it; `_isr_vector = .;` in `.isr_vector`; `.shared (NOLOAD)` into SHARED,
+   before the section that sets `end`. A `.noinit` that has to survive a pass through the bootloader
+   must start 16 KB or more above the start of the RAM and end 4 KB below `_estack` (the
+   bootloader's data and stack; its linker script asserts its side).
+3. `hw_reboot()` in the application: with `CE_BLT_APP` call `blt_app_request(boot, dfu)`
+   before the reset (as the F4's `periph.c`), and `blt_app_ok()` after 3 s of running (as the
+   F4's `main.c`); the CAN receive path drops remote frames and the main loop reboots into the
+   bootloader on `ce_blt_can_is_connect()` and on `CE_SYS_BLT`, as in the F4's `main.c`.
+4. `build.sh`: the `blt` and `fw` commands with the platform's directory, the CPU flags and
+   `-DCE_BLT_APP=1 -Wl,--defsym=HAS_BOOTLOADER=1`, the bootloader linked from `startup.c`, `clock.c`,
+   `usb.c`, `blt_loop.c`, `blt_shared.c`, `<mcu>/blt_mcu.c`, `<mcu>/flash.c` (and the CAN file),
+   `-I src/plat/blt -I src/plat/blt/<mcu>`.
+5. The application base in `tools/bltsum.c` and the hex address in `build.sh` (0x08020000 on the H7).
+
+Differences between the MCUs the host tests cannot show, and that were not run on hardware:
+the H7 programs a flash word of 256 bits exactly once (the protocol layer buffers the host's
+packets into whole words, `ce_blt_nvm_*`); the F7's ART cache is flushed after every erase and
+program; the H7's data cache is invalidated over what was erased or programmed; the H7
+bootloader leaves the power-on reset flag for the application's own start-up check.
