@@ -1,8 +1,7 @@
 /* ce_dcm.h - DC motor / H-bridge layer for the electronic throttle (universal C).
  * Translated from rusEFI firmware/controllers/system/dc_motor.h/.cpp (TwoPinDcMotor),
- * firmware/controllers/actuators/dc_motors.h/.cpp (DcHardware, initDcMotor) and
- * firmware/hw_layer/drivers/gpio/tle9201.cpp (the SPI diagnosis protocol) at 4185dc5,
- * (C) rusEFI contributors, GPL v3.
+ * firmware/controllers/actuators/dc_motors.h/.cpp (DcHardware, initDcMotor) at 4185dc5,
+ * (C) rusEFI contributors, GPL v3. The TLE9201's SPI diagnosis protocol is ce_tle9201.h.
  *
  * The motor object computes what the three H-bridge pins (enable/control, direction 1,
  * direction 2) and the disable pin must do. It does not touch hardware: the platform
@@ -70,42 +69,6 @@ p_bool ce_dcm_disable_pin(const ce_dcm *m);
 /* Set three ce_pwm channels from the motor (hz 0 on plain pins). Not the disable pin. */
 void   ce_dcm_apply_pwm(const ce_dcm *m, ce_pwm *pwm, int ch_enable, int ch_dir1,
                         int ch_dir2, p_u32 now);
-
-/* ---- TLE9201 H-bridge (SPI) diagnosis ---- */
-#define CE_TLE9201_REG_RD_DIA  0x00u
-#define CE_TLE9201_REG_RES_DIA 0x80u
-#define CE_TLE9201_REG_RD_REV  0x20u
-#define CE_TLE9201_DIAG_CL     0x10u   /* 0 = over current */
-#define CE_TLE9201_DIAG_TV     0x20u   /* transmission validation: must be 0 */
-#define CE_TLE9201_DIAG_OT     0x40u   /* 0 = over temperature */
-#define CE_TLE9201_DIAG_EN     0x80u   /* 0 = outputs disabled */
-#define CE_TLE9201_DIAG_OUT    0x0Fu   /* output states, 0xF = no failure */
-
-/* events of ce_tle9201_poll (bit mask) */
-#define CE_TLE_EV_SPI_FAIL     1u
-#define CE_TLE_EV_REV_OK       2u   /* a TLE9201 was detected (new revision) */
-#define CE_TLE_EV_REV_BAD      4u   /* unknown revision */
-#define CE_TLE_EV_DIAG_NEW     8u   /* the diagnosis byte changed */
-
-typedef struct ce_tle9201 {
-    /* one 16 bit SPI exchange (chip select handled by the platform); returns 0 on success */
-    int (*xfer)(void *ctx, p_u16 tx, p_u16 *rx);
-    void *ctx;
-    p_u8 detected_rev;
-    p_u8 saved_diag;
-    p_u8 diag, rev;             /* last read */
-    p_u32 diag_ok_counter;
-    p_bool failed;              /* the last poll had an SPI failure */
-} ce_tle9201;
-
-void ce_tle9201_init(ce_tle9201 *t, int (*xfer)(void *, p_u16, p_u16 *), void *ctx);
-/* Tle9201::read_reg: two exchanges, the second returns the value */
-int  ce_tle9201_read_reg(ce_tle9201 *t, p_u8 addr, p_u8 *val);
-/* one poll: diagnosis + revision read and processed; returns CE_TLE_EV_* */
-p_u32 ce_tle9201_poll(ce_tle9201 *t);
-int  ce_tle9201_reset_diag(ce_tle9201 *t);   /* the "reset_9201" console command */
-/* text of the output state of a diagnosis byte (rusEFI's diagDiaOut) */
-const char *ce_tle9201_out_text(p_u8 diag);
 
 P_END_DECLS
 
