@@ -35,6 +35,7 @@
 #include "ce_fuelout.h"
 #include "ce_blend.h"
 #include "ce_etb.h"
+#include "ce_thrm.h"
 #ifdef CE_LUA
 #include "ce_lua.h"
 #include "ce_lua_eng.h"
@@ -727,6 +728,13 @@ static ce_limp fz_etb_limp;
 static ce_engine fz_etb_eng;
 static unsigned char fz_etbb[CE_OCH_SIZE];
 
+static float fz_thr_flow(const void *ctx, float map)
+{
+    return map * *(const float *)ctx;
+}
+
+static ce_thr fz_thr;
+
 static p_u32 fz_etb_run(const ce_cfg *c, p_u32 seed)
 {
     ce_etb_env env;
@@ -777,10 +785,26 @@ static p_u32 fz_etb_run(const ce_cfg *c, p_u32 seed)
                  fz_etbs.e[1].m_adjustedTarget + fz_etbs.e[0].etbFeedForward + fz_etbs.e[1].etbFeedForward;
         acc += (p_u32)fz_etbs.e[0].state + (p_u32)fz_etbs.e[1].etbErrorCode;
     }
+    /* the throttle model on the random area table, with an engine that flows 0 to 8 g/s per kPa */
+    {
+        float k = (float)((seed >> 6) & 7u);
+
+        ce_thr_init(&fz_thr, c);
+        fz_thr.max_flow = fz_thr_flow;
+        fz_thr.max_ctx = &k;
+        for (i = 0; i < 40; i++) {
+            seed = (p_u32)(seed * 1664525UL + 1013904223UL);
+            acc_f += ce_thr_estimate(&fz_thr, (float)((seed >> 4) & 255u), (float)((seed >> 12) & 127u),
+                                     (float)((seed >> 3) & 255u), (float)((seed >> 20) & 127u) - 40.0f);
+            acc_f += ce_thr_position_for_flow(&fz_thr, (float)((seed >> 5) & 1023u), (float)((seed >> 14) & 127u) * 0.01f,
+                                              (float)((seed >> 9) & 255u), 20.0f);
+        }
+    }
     acc_f += ce_etb_pedal_table(c, (float)(seed & 9999u), (float)((seed >> 4) & 127u));
     acc_f += ce_etb_trim_table(c, (float)((seed >> 3) & 9999u), (float)((seed >> 4) & 127u));
     memset(&fz_etb_eng, 0, sizeof(fz_etb_eng));
     fz_etb_eng.etb = &fz_etbs;
+    fz_etb_eng.thr = &fz_thr;
     memset(fz_etbb, 0, sizeof(fz_etbb));
     ce_p2_etb_och(&fz_etb_eng, fz_etbb);
     for (i = 0; i < CE_OCH_SIZE; i++)

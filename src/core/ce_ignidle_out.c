@@ -49,6 +49,8 @@ void ce_ignidle_publish(ce_ignidle_out *o, const ce_igx *g, const ce_ix *x, cons
         o->idle_exit = x->idle_exit;
         o->target_rpm_by_clt = x->target_rpm_by_clt;
         o->target_rpm_ac = x->target_rpm_ac;
+        o->idle_target_airmass = (int)x->mfi.target_airmass;
+        o->idle_target_flow = x->mfi.target_flow;
         o->idle_flags = FL(x->is_cranking, CE_IDF_CRANKING) | FL(x->is_iac_table_for_coasting, CE_IDF_IAC_COAST_TABLE) |
                         FL(x->need_reset, CE_IDF_NEED_RESET) | FL(x->in_dead_zone, CE_IDF_DEAD_ZONE) |
                         FL(x->bad_tps, CE_IDF_BAD_TPS) | FL(x->looks_like_running, CE_IDF_LOOKS_RUNNING) |
@@ -157,6 +159,8 @@ void ce_ignidle_och_idle(const ce_ignidle_out *o, unsigned char *b)
     p32(b, 1268, (p_u32)o->target_rpm_by_clt);
     p32(b, 1272, (p_u32)o->target_rpm_ac);
     p16(b, 1276, (p_s32)o->idle_flags);
+    p16(b, 1280, o->idle_target_airmass);
+    p16(b, 1282, sc16(o->idle_target_flow, 0.01f));
 }
 
 void ce_ignidle_och_boost(const ce_ignidle_out *o, unsigned char *b)

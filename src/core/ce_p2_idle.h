@@ -169,7 +169,9 @@ P_BEGIN_DECLS
  X(idleExitRpm, U16, 1264, "rpm", "1", 0) \
  X(targetRpmByClt, S32, 1268, "rpm", "1", 0) \
  X(targetRpmAc, S32, 1272, "rpm", "1", 0) \
- X(idleFlags, U16, 1276, "", "1", 0)
+ X(idleFlags, U16, 1276, "", "1", 0) \
+ X(idleTargetAirmass, U16, 1280, "mg", "1", 0) \
+ X(idleTargetFlow, U16, 1282, "kg/h", "0.01", 2)
 
 struct ce_cfg;
 struct ce_engine;

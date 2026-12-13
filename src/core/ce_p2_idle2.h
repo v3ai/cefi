@@ -1,5 +1,6 @@
 /* ce_p2_idle2.h - tune page 2, area "idle2": declarations.
- * More idle tables (extends idle).
+ * More idle tables (extends idle): rusEFI's modeled-flow idle (modeledFlowIdle, the idle flow estimate, the airmass to timing
+ * table, idleMaximumAirmass; the library is ce_thrm.h, run by ce_idlex). Tune revision 15.
  *
  * Page-2 bytes [17920, 17920 + 512) are reserved for this
  * area, with no output channels (docs/TUNE_LAYOUT.md). Add fields to the lists below in the same X-macro form as
@@ -25,13 +26,28 @@ P_BEGIN_DECLS
 #define CE_P2_IDLE2_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
 #define CE_P2_IDLE2_OCH2_SIZE 0
 
-#define CE_P2_IDLE2_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
+#define CE_P2_IDLE2_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
+ X(modeledFlowIdle, 17961, 0, "no", "yes", 15)
 #define CE_P2_IDLE2_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
-#define CE_P2_IDLE2_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */
-#define CE_P2_IDLE2_SCALARS(X)
+#define CE_P2_IDLE2_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
+ X(idleMaximumAirmass, 15) X(idleFlowEstimateFlow, 15) X(idleFlowEstimatePosition, 15) X(airmassToTimingBins, 15) \
+ X(airmassToTimingValues, 15)
+#define CE_P2_IDLE2_SCALARS(X) \
+ X(idleMaximumAirmass, U08, 17960, "mg", "2", "0", "500", 1, "")
 #define CE_P2_IDLE2_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
-#define CE_P2_IDLE2_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */
-#define CE_P2_IDLE2_ARRAYS(X)
+#define CE_P2_IDLE2_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
+ X(idleMaximumAirmass, 2.0f)
+#define CE_F_idleMaximumAirmass(c) ((float)(c)->idleMaximumAirmass * 2.0f)
+#define CE_P2_IDLE2_ARRAYS(X) \
+ X(idleFlowEstimateFlow, U16, 17920, 8, 1, "kg/h", "0.01", "0", "200", 2) \
+ X(idleFlowEstimatePosition, U08, 17936, 8, 1, "%", "0.5", "0", "100", 1) \
+ X(airmassToTimingBins, S08, 17944, 8, 1, "mg", "1", "-100", "100", 0) \
+ X(airmassToTimingValues, S08, 17952, 8, 1, "deg", "1", "-30", "30", 0)
+/* rusEFI's scaled_channel reads (ce_tab.h): a value is raw * CE_S_, a bin is compared as value * CE_BM_ */
+#define CE_S_idleFlowEstimateFlow (1.0f / 100.0f)
+#define CE_BM_idleFlowEstimateFlow 100.0f
+#define CE_S_idleFlowEstimatePosition (1.0f / 2.0f)
+#define CE_BM_idleFlowEstimatePosition 2.0f
 #define CE_P2_IDLE2_OCH(X)
 
 struct ce_cfg;

@@ -230,6 +230,7 @@ typedef struct ce_bench {
 struct ce_sdm_out;
 struct ce_ignidle_out;
 struct ce_etbs;
+struct ce_thr;
 struct ce_fuelout;
 
 typedef struct ce_engine {
@@ -321,6 +322,7 @@ typedef struct ce_engine {
     ce_mil mil;
     const struct ce_fuelout *fo;       /* what the protection, launch, trim, fuel and transient libraries publish for the channels (0: none); set by the platform */
     const struct ce_ignidle_out *ig;   /* what the ignition, idle, boost and VVT libraries publish for the channels (0: none); set by the platform */
+    const struct ce_thr *thr;          /* the throttle airflow model (0: none); set by the platform */
     const struct ce_etbs *etb;         /* what the electronic throttle controllers publish for the channels (0: none); set by the platform */
     const struct ce_sdm_out *sd;   /* what the SD manager publishes for the channels (0: no manager); set by the platform */
     unsigned char sd_wb_status;    /* canReWidebandCmdStatus (ce_wbsd): CE_WBO_RE_* */

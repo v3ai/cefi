@@ -1124,6 +1124,26 @@
       xBins = etbBiasBins, tps
       yBins = etbBiasValues
       gauge = tpsGauge
+   ; rusEFI's throttle airflow model and modeled-flow idle (thrmodel)
+   curve = throttleEstimateCurve, "Throttle effective area"
+      columnLabel = "Throttle position", "Effective area"
+      xAxis = 0, 100, 6
+      yAxis = 0, 650, 6
+      xBins = throttleEstimateEffectiveAreaBins, tps
+      yBins = throttleEstimateEffectiveAreaValues
+      gauge = tpsGauge
+   curve = idleFlowEstimateCurve, "Idle flow estimate"
+      columnLabel = "Flow", "Valve position"
+      xAxis = 0, 200, 6
+      yAxis = 0, 100, 6
+      xBins = idleFlowEstimateFlow
+      yBins = idleFlowEstimatePosition
+   curve = idleAirmassTimingCurve, "Idle airmass/timing equivalence"
+      columnLabel = "Airmass", "Timing"
+      xAxis = -100, 100, 6
+      yAxis = -30, 30, 6
+      xBins = airmassToTimingBins
+      yBins = airmassToTimingValues
    curve = dcWastegateBiasCurve, "DC wastegate duty cycle bias"
       columnLabel = "Target position", "Duty cycle bias"
       xAxis = 0, 100, 6
@@ -1197,6 +1217,7 @@
       subMenu = idleCrankCurve, "Idle valve while cranking"
       subMenu = idleTgtCurve,   "Idle target speed"
       subMenu = coastCurve,     "Idle valve when coasting"
+      subMenu = modeledFlowIdleDialog, "Modeled flow idle"
       subMenu = boostDutyTbl,   "Boost duty"
       subMenu = boostTgtTbl,    "Boost target"
       subMenu = vvtTbl,         "VVT target"
@@ -1208,6 +1229,7 @@
       subMenu = throttle2TrimTbl,  "Throttle 2 trim"
       subMenu = etbBiasCurve,      "ETB duty cycle bias"
       subMenu = ewgDialog,         "Electronic wastegate actuator"
+      subMenu = throttleEstimateCurve, "Throttle airflow model: effective area"
       subMenu = dcWastegateBiasCurve, "DC wastegate duty cycle bias"
    menu = "&Protection"
       subMenu = cltRevCurve,  "Rev limit vs coolant"
@@ -1870,6 +1892,11 @@
    dialog = etbDialogJam, "ETB Jam detection settings"
       field = "Jam detection error max", etbJamDetectThreshold, { etbJamDetectThreshold == 0 || etbJamTimeout != 0 }
       field = "Jam detection timeout period", etbJamTimeout, { etbJamDetectThreshold != 0 }
+   dialog = modeledFlowIdleDialog, "Modeled flow idle"
+      field = "Modeled flow idle", modeledFlowIdle
+      field = "Maximum commanded airmass", idleMaximumAirmass, { modeledFlowIdle }
+      panel = idleFlowEstimateCurve, South, { modeledFlowIdle }
+      panel = idleAirmassTimingCurve, South, { modeledFlowIdle && useIdleTimingPidControl }
    dialog = etbAntilag, "Antilag"
       field = "Throttle added by the antilag", ALSEtbAdd
    dialog = etbDialogLeft

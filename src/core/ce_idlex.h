@@ -6,7 +6,7 @@
  * A/C, fans, Lua, park/neutral, iacByTpsTaper hold+decay dashpot, airByRpmTaper, coasting
  * table), the closed-loop rpm PID (industrial or CIC) with dead zone, low-rpm boost,
  * damped restart, PID multiplier table and TPS taper, and the idle timing PID with soft
- * entry. Not translated: modeled-flow idle, LTIT, and the stepper/DC hardware drivers.
+ * entry, and the modeled-flow idle of ce_thrm.h (modeledFlowIdle, step 9a). Not translated: LTIT and the stepper/DC hardware drivers.
  * The settings are the tune's, read in place on every call (step 7, tune revision 9, area idle: idleMode,
  * cltIdleRpm, the cranking curves, the closed-loop PID idleRpmPid, the timing PID, the multiplier table and the
  * rest of rusEFI's idle fields); ce_p2_idle_defaults has rusEFI's values (setDefaultEngineConfiguration,
@@ -18,6 +18,7 @@
 
 #include "ce_cfg.h"
 #include "ce_fpid.h"
+#include "ce_thrm.h"
 
 P_BEGIN_DECLS
 
@@ -67,6 +68,7 @@ typedef struct ce_ix {
     ce_ix_env env;
     ce_fpid_cfg pid_cfg, timing_cfg;   /* the views of idleRpmPid and idleTimingPid the PIDs read (CE_FPID_VIEW, every call) */
     ce_fpid pid, timing_pid;
+    ce_mfi mfi;                        /* the modeled-flow idle (modeledFlowIdle), ce_thrm.h */
     int park_neutral;
     int last_phase;
     p_u64 restore_after_reset_us, last_time_running_us, time_in_idle_us;

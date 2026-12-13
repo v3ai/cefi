@@ -5837,6 +5837,13 @@
 #define CE_HI_burstKnockDecayTime (100)
 #define CE_RESTART_burstKnockDecayTime (0)
 
+#define CE_N_idleMaximumAirmass (1)
+#define CE_ROWS_idleMaximumAirmass (1)
+#define CE_COLS_idleMaximumAirmass (1)
+#define CE_LO_idleMaximumAirmass (0)
+#define CE_HI_idleMaximumAirmass (250)
+#define CE_RESTART_idleMaximumAirmass (0)
+
 #define CE_N_ignBlends1_blendParameter (1)
 #define CE_ROWS_ignBlends1_blendParameter (1)
 #define CE_COLS_ignBlends1_blendParameter (1)
@@ -7139,6 +7146,20 @@
 #define CE_HI_dcWastegateBiasValues (10000)
 #define CE_RESTART_dcWastegateBiasValues (0)
 
+#define CE_N_throttleEstimateEffectiveAreaBins (12)
+#define CE_ROWS_throttleEstimateEffectiveAreaBins (12)
+#define CE_COLS_throttleEstimateEffectiveAreaBins (1)
+#define CE_LO_throttleEstimateEffectiveAreaBins (0)
+#define CE_HI_throttleEstimateEffectiveAreaBins (1000)
+#define CE_RESTART_throttleEstimateEffectiveAreaBins (0)
+
+#define CE_N_throttleEstimateEffectiveAreaValues (12)
+#define CE_ROWS_throttleEstimateEffectiveAreaValues (12)
+#define CE_COLS_throttleEstimateEffectiveAreaValues (1)
+#define CE_LO_throttleEstimateEffectiveAreaValues (0)
+#define CE_HI_throttleEstimateEffectiveAreaValues (65000L)
+#define CE_RESTART_throttleEstimateEffectiveAreaValues (0)
+
 #define CE_N_dcWastegateBiasBins (8)
 #define CE_ROWS_dcWastegateBiasBins (8)
 #define CE_COLS_dcWastegateBiasBins (1)
@@ -7537,6 +7558,34 @@
 #define CE_LO_burstKnockRetardTable (0.0f)
 #define CE_HI_burstKnockRetardTable (30.0f)
 #define CE_RESTART_burstKnockRetardTable (0)
+
+#define CE_N_idleFlowEstimateFlow (8)
+#define CE_ROWS_idleFlowEstimateFlow (8)
+#define CE_COLS_idleFlowEstimateFlow (1)
+#define CE_LO_idleFlowEstimateFlow (0)
+#define CE_HI_idleFlowEstimateFlow (20000)
+#define CE_RESTART_idleFlowEstimateFlow (0)
+
+#define CE_N_idleFlowEstimatePosition (8)
+#define CE_ROWS_idleFlowEstimatePosition (8)
+#define CE_COLS_idleFlowEstimatePosition (1)
+#define CE_LO_idleFlowEstimatePosition (0)
+#define CE_HI_idleFlowEstimatePosition (200)
+#define CE_RESTART_idleFlowEstimatePosition (0)
+
+#define CE_N_airmassToTimingBins (8)
+#define CE_ROWS_airmassToTimingBins (8)
+#define CE_COLS_airmassToTimingBins (1)
+#define CE_LO_airmassToTimingBins (-100)
+#define CE_HI_airmassToTimingBins (100)
+#define CE_RESTART_airmassToTimingBins (0)
+
+#define CE_N_airmassToTimingValues (8)
+#define CE_ROWS_airmassToTimingValues (8)
+#define CE_COLS_airmassToTimingValues (1)
+#define CE_LO_airmassToTimingValues (-30)
+#define CE_HI_airmassToTimingValues (30)
+#define CE_RESTART_airmassToTimingValues (0)
 
 #define CE_N_ignBlends1_table (64)
 #define CE_ROWS_ignBlends1_table (8)
@@ -8986,6 +9035,13 @@
 #define CE_LO_burstKnockEnabled (0)
 #define CE_HI_burstKnockEnabled (1)
 #define CE_RESTART_burstKnockEnabled (0)
+
+#define CE_N_modeledFlowIdle (1)
+#define CE_ROWS_modeledFlowIdle (1)
+#define CE_COLS_modeledFlowIdle (1)
+#define CE_LO_modeledFlowIdle (0)
+#define CE_HI_modeledFlowIdle (1)
+#define CE_RESTART_modeledFlowIdle (0)
 
 #define CE_N_flexFuelTransientComp (1)
 #define CE_ROWS_flexFuelTransientComp (1)

@@ -1,5 +1,6 @@
 /* ce_p2_etb.h - tune page 2, area "etb": declarations.
- * Electronic throttle: two throttles, pedal map, PID, bias tables. The library is ce_etb.h. The traction control tables
+ * Electronic throttle: two throttles, pedal map, PID, bias tables, and the throttle airflow model's effective area table.
+ * The libraries are ce_etb.h and ce_thrm.h. The traction control tables
  * (tractionControlSlipBins, tractionControlSpeedBins, tractionControlEtbDrop) are the ign and prot areas'.
  *
  * Page-2 bytes [8192, 8192 + 2048) and output-channel bytes [512, 512 + 96) are reserved for this
@@ -47,7 +48,8 @@ P_BEGIN_DECLS
  X(etbMaximumPosition, 14) X(etbJamDetectThreshold, 14) X(etbJamTimeout, 14) \
  X(etbBiasBins, 14) X(etbBiasValues, 14) X(dcWastegateBiasBins, 14) X(dcWastegateBiasValues, 14) \
  X(pedalToTpsTable, 14) X(pedalToTpsPedalBins, 14) X(pedalToTpsRpmBins, 14) X(throttle2TrimTable, 14) \
- X(throttle2TrimTpsBins, 14) X(throttle2TrimRpmBins, 14)
+ X(throttle2TrimTpsBins, 14) X(throttle2TrimRpmBins, 14) \
+ X(throttleEstimateEffectiveAreaBins, 15) X(throttleEstimateEffectiveAreaValues, 15)
 #define CE_P2_ETB_SCALARS(X) \
  X(etb_pFactor, F32, 8192, "", "1", "-10000", "10000", 4, "") \
  X(etb_iFactor, F32, 8196, "", "1", "-10000", "10000", 4, "") \
@@ -85,6 +87,8 @@ P_BEGIN_DECLS
  X(etbBiasBins, F32, 8232, 8, 1, "target TPS position", "1", "0", "100", 0) \
  X(etbBiasValues, F32, 8264, 8, 1, "ETB duty cycle bias", "1", "-100", "100", 2) \
  X(dcWastegateBiasValues, S16, 8314, 8, 1, "DC wastegate duty cycle bias", "0.01", "-100", "100", 2) \
+ X(throttleEstimateEffectiveAreaBins, U16, 8342, 12, 1, "%", "0.1", "0", "100", 1) \
+ X(throttleEstimateEffectiveAreaValues, U16, 8366, 12, 1, "g/s", "0.1", "0", "6500", 1) \
  X(dcWastegateBiasBins, S08, 8396, 8, 1, "target DC position", "1", "0", "100", 0) \
  X(pedalToTpsTable, U08, 8404, 8, 8, "%", "1", "0", "100", 0) \
  X(pedalToTpsPedalBins, U08, 8468, 8, 1, "%", "1", "0", "120", 0) \
@@ -97,6 +101,9 @@ P_BEGIN_DECLS
 #define CE_F_etbMinimumPosition(c) ((float)(c)->etbMinimumPosition * (1.0f / 10.0f))
 #define CE_F_etbJamTimeout(c) ((float)(c)->etbJamTimeout * (1.0f / 50.0f))
 #define CE_S_dcWastegateBiasValues (1.0f / 100.0f)
+#define CE_S_throttleEstimateEffectiveAreaBins (1.0f / 10.0f)
+#define CE_BM_throttleEstimateEffectiveAreaBins 10.0f
+#define CE_S_throttleEstimateEffectiveAreaValues (1.0f / 10.0f)
 #define CE_S_pedalToTpsRpmBins 100.0f
 #define CE_BM_pedalToTpsRpmBins (1.0f / 100.0f)
 #define CE_S_throttle2TrimTable (1.0f / 10.0f)
@@ -164,7 +171,10 @@ P_BEGIN_DECLS
  X(etb2etbErrorCodeBlinker, S08, 1505, "", "1", 0) \
  X(etb2tcEtbDrop, S08, 1506, "%", "1", 0) \
  X(etb2jamTimer, U16, 1508, "sec", "0.01", 2) \
- X(etb2state, U08, 1510, "", "1", 0)
+ X(etb2state, U08, 1510, "", "1", 0) \
+ X(AirthrottleUseWotModel, U08, 1512, "", "1", 0) \
+ X(AirthrottleModelCrossoverAngle, S16, 1514, "%", "0.01", 2) \
+ X(AirthrottleEstimatedFlow, F32, 1516, "g/s", "1", 2)
 
 struct ce_cfg;
 struct ce_engine;

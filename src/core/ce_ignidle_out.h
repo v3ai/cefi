@@ -27,6 +27,8 @@ typedef struct ce_ignidle_out {
     float base_position, iac_by_rpm_taper, closed_loop, current_position;
     int idle_target, idle_entry, idle_exit, target_rpm_by_clt, target_rpm_ac;
     unsigned idle_flags;
+    int idle_target_airmass;                         /* mg, the modeled-flow idle (ce_mfi) */
+    float idle_target_flow;                          /* kg/h */
     /* boost_control_s */
     float boost_target, boost_output, open_loop_part, lua_target_mult, lua_open_add, lua_target_add, open_loop_y;
     float closed_loop_part;

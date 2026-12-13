@@ -6,6 +6,7 @@
 #include "ce_cfg.h"
 #include "ce_engine.h"
 #include "ce_etb.h"
+#include "ce_thrm.h"
 #include "ce_fmath.h"
 
 static p_s8 f2s8(float x)
@@ -63,6 +64,10 @@ static void rpm_bins_x100(p_u8 *array, int size)
     }
     array[size - 1] = (p_u8)ce_f2u((float)ce_f2i_round(top / 100.0f));
 }
+
+/* setLinearCurve(bins, 0, 100) on twelve scaled_channel<uint16_t, 10, 1> cells: efiRound to 0.01, then roundf of the
+   product with 10 (checked against rusEFI's own interpolation.h and scaled_channel.h) */
+static const p_u16 area_bins_default[12] = { 0, 91, 182, 273, 364, 455, 546, 636, 727, 818, 909, 1000 };
 
 static const float default_bias_bins[CE_ETB_BIAS_LEN] = {
     0.0f, 1.0f, 2.0f, 4.0f, 7.0f, 98.0f, 99.0f, 100.0f
@@ -130,6 +135,10 @@ void ce_etb_defaults(ce_cfg *c)
         c->tractionControlSpeedBins[k] = (p_u8)ce_f2u(lin_curve(k, CE_TC_SPEED_SIZE, 10.0f, 120.0f, 5.0f));
     }
     /* rusEFI leaves the throttle 2 trim axes and the table at zero (the trim is then 0 everywhere) */
+    /* the throttle model: setLinearCurve(throttleEstimateEffectiveAreaBins, 0, 100) in 12 points (rounded to 0.1 %), the
+       values 0 */
+    for (k = 0; k < 12; k++)
+        c->throttleEstimateEffectiveAreaBins[k] = area_bins_default[k];
 }
 
 /* ---- presets ---- */
@@ -282,6 +291,11 @@ void ce_p2_etb_och(const ce_engine *e, unsigned char *b)
     const ce_etbs *s = e->etb;
     int i;
 
+    if (e->thr != 0) {                   /* throttle_model_s */
+        b[1512] = flag(e->thr->use_wot_model);
+        p16(b, 1514, sc16(e->thr->crossover_angle, 0.01f));
+        pf(b, 1516, e->thr->estimated_flow);
+    }
     if (s == 0)
         return;
     put_etb(b, 512, &s->e[0]);

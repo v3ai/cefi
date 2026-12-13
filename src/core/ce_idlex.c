@@ -3,7 +3,7 @@
  * idle_state.txt at 4185dc5, (C) rusEFI contributors, GPL v3. Deviations from rusEFI:
  * the class and its Mockable interface are a struct and functions; sensors, the engine
  * state (ce_ix_env) and time (p_u64 microseconds) are arguments; the fan relays arrive as
- * "pin valid and on" flags; modeled-flow idle (needs rusEFI's Biquad), LTIT, the
+ * "pin valid and on" flags; the modeled-flow idle is ce_mfi (ce_thrm.h); LTIT, the
  * hardware CI shortcut and the stepper/DC output (applyIACposition) are not translated;
  * TunerStudio output channels are the ce_ix fields; the PID kind is selected at
  * init(): rusEFI re-selects it per call from useCicPidForIdle, here a change of that
@@ -85,6 +85,7 @@ void ce_ix_init(ce_ix *x, const ce_cfg *c)
     views(x, c);
     ce_fpid_init(&x->pid, &x->pid_cfg, CE_B(c, useCicPidForIdle) ? CE_FPID_CIC : CE_FPID_INDUSTRIAL);
     ce_fpid_init(&x->timing_pid, &x->timing_cfg, CE_FPID_PARALLEL);
+    ce_mfi_init(&x->mfi, c);
 }
 
 void ce_ix_config_changed(ce_ix *x, const ce_cfg *c, const ce_fpid_cfg *previous_pid)
@@ -226,7 +227,7 @@ float ce_ix_open_loop(ce_ix *x, const ce_cfg *c, int phase, float rpm, float clt
     float running;
 
     x->is_cranking = phase == CE_IX_CRANKING;
-    x->is_idle_coasting = phase == CE_IX_COASTING;
+    x->is_idle_coasting = phase == CE_IX_COASTING || (phase == CE_IX_RUNNING && CE_B(c, modeledFlowIdle));
     if (x->is_cranking)
         return cranking;
     x->is_iac_table_for_coasting = CE_B(c, useIacTableForCoasting) && x->is_idle_coasting;
@@ -254,6 +255,8 @@ float ce_ix_timing_adjust(ce_ix *x, const ce_cfg *c, float rpm, float target_rpm
         ce_fpid_set_err_amp(&x->timing_pid,
             iclamp(x->crank_taper_end_time, 0.0f, x->timing_soft_entry_end_time, 1.0f,
                                  x->env.secs_since_cranking));
+    if (CE_B(c, modeledFlowIdle))
+        return ce_mfi_timing(&x->mfi);
     return ce_fpid_out(&x->timing_pid, target_rpm, rpm, CE_IX_FAST_DT);
 }
 
@@ -336,13 +339,15 @@ float ce_ix_position(ce_ix *x, const ce_cfg *c, float rpm, float clt, int tps_ok
     ce_ix_target t;
     float taper, pos, upper;
     int phase;
+    int modeled = CE_B(c, modeledFlowIdle);
 
     views(x, c);
     x->pid.i_term_min = (float)c->idlerpmpid_iTermMin;
     x->pid.i_term_max = (float)c->idlerpmpid_iTermMax;
     t = ce_ix_get_target(x, c, clt);
     x->last_target_rpm = ce_f2i(t.closed_loop);
-    taper = ce_ix_taper_fraction(x, c, clt);
+    /* modeled flow does no taper of the open loop */
+    taper = modeled ? 1.0f : ce_ix_taper_fraction(x, c, clt);
     phase = ce_ix_phase(x, c, rpm, t, tps_ok, tps, vss, taper);
     x->is_idling = phase == CE_IX_IDLING || phase == CE_IX_TAPER_PH;
     if (phase != x->last_phase && phase == CE_IX_IDLING) {
@@ -361,14 +366,21 @@ float ce_ix_position(ce_ix *x, const ce_cfg *c, float rpm, float clt, int tps_ok
     x->last_phase = phase;
     pos = ce_ix_open_loop(x, c, phase, rpm, clt, tps_ok, tps, taper);
     x->base_position = pos;
-    if (tps_ok && !CE_B(c, idleMode)) {            /* idleMode bit: 0 = IM_AUTO (open + closed loop), 1 = IM_MANUAL */
-        float cl = ce_ix_closed_loop(x, c, phase, tps, rpm, t.closed_loop, load);
+    /* modeled flow forces closed loop (IM_AUTO); idleMode bit: 0 = IM_AUTO (open + closed loop), 1 = IM_MANUAL */
+    if (tps_ok && (modeled || !CE_B(c, idleMode))) {
+        float cl;
+
+        if (modeled && phase != CE_IX_IDLING)
+            ce_fpid_reset(&x->pid);
+        cl = ce_ix_closed_loop(x, c, phase, tps, rpm, t.closed_loop, load);
         x->closed_loop_out = cl;
         pos += cl;
     } else {
         x->is_closed_loop = 0;
     }
     pos = clamp_percent(pos);
+    if (modeled && phase != CE_IX_CRANKING)
+        pos = ce_mfi_position(&x->mfi, pos, phase == CE_IX_IDLING, rpm);   /* airmass -> timing and valve position */
     x->current_position = pos;
     return pos;
 }
