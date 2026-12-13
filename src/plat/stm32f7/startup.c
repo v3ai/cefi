@@ -37,7 +37,8 @@ void Reset_Handler(void)
     __asm__ volatile ("dsb\n\tisb" ::: "memory");
     SCB_CCR |= 1u << 17;            /* IC */
     __asm__ volatile ("dsb\n\tisb" ::: "memory");
-    SCB_VTOR = 0x08000000u;         /* flash on the AXIM bus (the reset default is the same) */
+    SCB_VTOR = 0x08000000u;         /* flash on the AXIM bus: the reset value is BOOT_ADD0's address (rusEFI's
+                                       option bytes give 0x00200000, the ITCM alias of the same table) */
     main();
     for (;;)
         ;
@@ -54,6 +55,7 @@ void Default_Handler(void)
 }
 
 /* the engine firmware defines these (hw.c, periph.c); the stim firmware leaves them default */
+void SysTick_Handler(void) __attribute__((weak, alias("Default_Handler")));
 void EXTI0_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void EXTI1_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void EXTI2_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
@@ -64,6 +66,7 @@ void EXTI9_5_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void TIM2_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void EXTI15_10_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void CAN2_RX0_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
+void DMA2_Stream0_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 
 #define D Default_Handler
 /* 16 core vectors + 110 interrupts (RM0410 table 46: the F76x/F77x have 110, the F74x/F75x
@@ -71,7 +74,7 @@ void CAN2_RX0_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 __attribute__((section(".isr_vector"), used))
 static void (*const vectors[16 + 110])(void) = {
     (void (*)(void))&_estack, Reset_Handler,
-    D, D, D, D, D, 0, 0, 0, 0, D, D, 0, D, D,
+    D, D, D, D, D, 0, 0, 0, 0, D, D, 0, D, SysTick_Handler,
     /* 0..5 */ D, D, D, D, D, D,
     /* 6..10 EXTI0..4 */
     EXTI0_IRQHandler, EXTI1_IRQHandler, EXTI2_IRQHandler, EXTI3_IRQHandler, EXTI4_IRQHandler,
@@ -83,8 +86,9 @@ static void (*const vectors[16 + 110])(void) = {
     /* 28 TIM2 */ TIM2_IRQHandler,
     /* 29..39 */ D, D, D, D, D, D, D, D, D, D, D,
     /* 40 EXTI15_10 */ EXTI15_10_IRQHandler,
-    /* 41..63 */
-    D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D,
+    /* 41..55 */ D, D, D, D, D, D, D, D, D, D, D, D, D, D, D,
+    /* 56 DMA2_Stream0 */ DMA2_Stream0_IRQHandler,
+    /* 57..63 */ D, D, D, D, D, D, D,
     /* 64 CAN2_RX0 */ CAN2_RX0_IRQHandler,
     /* 65..81 */
     D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D, D,

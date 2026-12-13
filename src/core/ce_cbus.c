@@ -82,6 +82,24 @@ p_u32 ce_cb_btr_f4(int baud)
     }
 }
 
+/* the F7's table: its APB1 is 54 MHz (rusEFI stm32_can.cpp, STM32F7XX; sample point 88.9 % but
+   for 666 kbit/s) */
+p_u32 ce_cb_btr_f7(int baud)
+{
+    switch (baud) {
+    case CE_CB_B33K:  return btr(179u, 6u, 0u);
+    case CE_CB_B50K:  return btr(59u, 14u, 1u);
+    case CE_CB_B83K:  return btr(35u, 14u, 1u);
+    case CE_CB_B100K: return btr(29u, 14u, 1u);
+    case CE_CB_B125K: return btr(23u, 14u, 1u);
+    case CE_CB_B250K: return btr(11u, 14u, 1u);
+    case CE_CB_B666K: return btr(8u, 6u, 0u);
+    case CE_CB_B1M:   return btr(2u, 14u, 1u);
+    case CE_CB_B500K:
+    default:          return btr(5u, 14u, 1u);
+    }
+}
+
 int ce_cb_baud_from_bps(p_u32 bps)
 {
     switch (bps) {

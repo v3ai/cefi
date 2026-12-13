@@ -26,6 +26,11 @@
 #include "ce_lua_eng.h"
 #include "ce_version.h"
 
+/* the bxCAN bit-timing table of the platform's CAN clock (hw.h may name another; the F4's APB1 is 42 MHz) */
+#ifndef HW_CAN_BTR
+#define HW_CAN_BTR ce_cb_btr_f4
+#endif
+
 /* the wideband controller's firmware, built in when WBO_IMAGE is given to build.sh */
 extern const unsigned char wbo_image[];
 extern const unsigned long wbo_image_len;
@@ -616,7 +621,7 @@ static int can_send(void *ctx, int bus, const ce_can_frame *f)
 static int can_start(void)
 {
     can_tried = 1;
-    can_up = hw_can_init(ce_cb_btr_f4((int)canio.cb.baud[0]), ce_canio_listen_only(&eng, 0));
+    can_up = hw_can_init(HW_CAN_BTR((int)canio.cb.baud[0]), ce_canio_listen_only(&eng, 0));
     return can_up;
 }
 

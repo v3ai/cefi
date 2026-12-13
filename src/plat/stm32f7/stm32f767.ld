@@ -1,12 +1,23 @@
-/* stm32f767.ld - STM32F765/767/769 (and F777/779): 2 MB flash, 512 KB SRAM of which DTCM 128 KB
- * (0x20000000, not reachable by DMA, unused here), SRAM1 368 KB (0x20020000) and SRAM2 16 KB
- * (0x2007C000). Everything lives in SRAM1, where DMA2 (ADC1/ADC3) can reach it. The code may
- * use the first 768 KB; the tune is in the last flash sector (see hw.c tune_geometry), which
- * is at 0x081C0000 or above on a 2 MB part and 0x080C0000 or above on a 1 MB one. */
+/* stm32f767.ld - STM32F765/767/769 (and F777/779): 2 MB flash, 512 KB SRAM: DTCM 128 KB
+ * (0x20000000), SRAM1 368 KB (0x20020000) and SRAM2 16 KB (0x2007C000, right above SRAM1).
+ * The code may use the first 768 KB; the tune is in the last two flash sectors (flash_geom.h),
+ * at 0x080C0000 or above.
+ *
+ * Placement (board_ram.h; docs/TUNE_LAYOUT.md "RAM"), as the F405's but in the F7's memories:
+ *   DTCM  section .ccm: the CPU-only objects (CE_RAM_CPU: the tune, its edit state, the engine,
+ *         the sensor layer, the Lua runtime; rusEFI's F7 keeps its persistent state, engine and
+ *         Lua there too), then the DTCM leftover as Lua heap region 1. Zero wait states; DMA
+ *         never touches these objects.
+ *   SRAM1+SRAM2 (one 384 KB range): data, .bss (every DMA buffer: the D-cache is off, so no
+ *         non-cacheable region is needed), the leftover as Lua heap region 0, then the margin,
+ *         the stack reserve and the stack at the top.
+ * Translated from rusEFI firmware/hw_layer/ports/stm32/stm32f7/STM32F7.ld at 4185dc5 (memory map),
+ * (C) rusEFI contributors, GPL v3. */
 MEMORY
 {
     FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 768K
-    RAM   (rwx) : ORIGIN = 0x20020000, LENGTH = 368K
+    RAM   (rwx) : ORIGIN = 0x20020000, LENGTH = 384K
+    CCM   (rwx) : ORIGIN = 0x20000000, LENGTH = 128K    /* the DTCM: the CPU's own RAM */
 }
 ENTRY(Reset_Handler)
 SECTIONS
@@ -18,13 +29,32 @@ SECTIONS
         KEEP(*(.init)) KEEP(*(.fini))
         . = ALIGN(4);
     } > FLASH
-    .ARM.exidx : { *(.ARM.exidx*) } > FLASH
+    .ARM.exidx : { __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; } > FLASH   /* libm (Lua) pulls in the unwinder */
+    .ccm (NOLOAD) : { *(.ccm*) . = ALIGN(8); __ccm_end = .; } > CCM
     _sidata = LOADADDR(.data);
     .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
+    __text_end = _sidata + SIZEOF(.data);          /* the end of the image in flash (hw.c: the tune sectors lie above it) */
     .bss (NOLOAD) : { _sbss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > RAM
     .noinit (NOLOAD) : { *(.noinit*) . = ALIGN(4); } > RAM      /* kept across a reset */
     end = .;
     _end = .;
     _estack = ORIGIN(RAM) + LENGTH(RAM);
-    ASSERT(end + 4096 <= _estack, "less than 4 KB left for the stack")
+
+    /* What is left is the Lua heap, in two regions as on the F405 (rusEFI lua_heap.cpp):
+         region 0, SRAM: from `end` up to the margin and the stack reserve;
+         region 1, DTCM: from the end of .ccm to the end of the DTCM. */
+    PROVIDE(ce_stack_min = 16384);       /* the stack reserve of the F7/H7/AT32 (RAM_PLAN step 11): Lua's
+                                            worst C stack at LUAI_MAXCCALLS 32 measured 8380 B on the M4,
+                                            the main loop and the interrupts' frames, and spare */
+    PROVIDE(ce_ram_margin = 4096);       /* never allocated: a stack that overruns its reserve meets
+                                            this, then the MPU guard (hw_mpu_guard) at its bottom */
+    PROVIDE(ce_lua_heap_min = 0);        /* --defsym from build.sh: the least the two regions must add up to */
+    __lua_ram_base = ALIGN(end, 8);
+    __lua_ram_end = (_estack - ce_stack_min - ce_ram_margin) & ~31;   /* 32-aligned: the guard sits here */
+    __lua_ccm_base = __ccm_end;
+    __lua_ccm_end = ORIGIN(CCM) + LENGTH(CCM);
+    ASSERT(__lua_ram_end >= __lua_ram_base, "less than the stack reserve and the margin left for the stack")
+    ASSERT(((__lua_ram_end - __lua_ram_base) + (__lua_ccm_end - __lua_ccm_base)) >= ce_lua_heap_min,
+           "less than ce_lua_heap_min left for the Lua heap")
+    ASSERT(__text_end <= ORIGIN(FLASH) + LENGTH(FLASH), "the image is over the code area")
 }

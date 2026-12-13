@@ -35,6 +35,7 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define IRQ_EXTI9_5   23u
 #define IRQ_TIM2      28u
 #define IRQ_EXTI15_10 40u
+#define IRQ_DMA2_S0   56u
 #define IRQ_DMA2_S1   57u
 #define IRQ_CAN2_RX0  64u
 
@@ -110,6 +111,7 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define TIM2_ARR        REG(TIM2_BASE + 0x2Cu)
 #define TIM2_CCR1       REG(TIM2_BASE + 0x34u)
 #define TIM2_CCR2       REG(TIM2_BASE + 0x38u)
+#define TIM2_CCR3       REG(TIM2_BASE + 0x3Cu)
 
 /* ---- ADC1 + DMA2 ---- */
 #define ADC1_BASE       0x40012000u
@@ -178,9 +180,9 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define DMA2_S1FCR      REG(DMA2_BASE + 0x3Cu)
 
 /* ---- SPI (SD card) ---- */
-#define SPI1_BASE       0x40013000u     /* APB2, 84 MHz */
-#define SPI2_BASE       0x40003800u     /* APB1, 42 MHz */
-#define SPI3_BASE       0x40003C00u     /* APB1, 42 MHz */
+#define SPI1_BASE       0x40013000u     /* APB2, 108 MHz */
+#define SPI2_BASE       0x40003800u     /* APB1, 54 MHz */
+#define SPI3_BASE       0x40003C00u     /* APB1, 54 MHz */
 #define SPI_CR1(b)      REG((b) + 0x00u)
 #define SPI_CR2(b)      REG((b) + 0x04u)
 #define SPI_SR(b)       REG((b) + 0x08u)

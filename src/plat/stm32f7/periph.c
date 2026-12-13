@@ -93,7 +93,7 @@ uint32_t hw_din(uint32_t idle)
 
 /* ================================================================ knock (ADC3, DMA2 S1) */
 
-#define KN_MAX 1024u
+#define KN_MAX 1320u       /* 4.69 ms at KN_FS, the window the F4's 1024 at 218750 Hz covers */
 #define KN_FS  281250u      /* 108 MHz (APB2) / 4 / (84 + 12) cycles */
 static uint16_t kn_buf[2][KN_MAX];
 static volatile int kn_cur, kn_active, kn_pos;
@@ -192,12 +192,13 @@ static volatile uint32_t crx_h, crx_t;
 static uint32_t ctx_h, ctx_t;
 static int can_ok;
 
-int hw_can_init(void)
+int hw_can_init(uint32_t btr, int silent)
 {
 #if BOARD_CAN
     static const pin rx = PIN_CAN_RX, tx = PIN_CAN_TX;
     uint32_t t;
 
+    can_ok = 0;                               /* set again only when the controller left init mode */
     pin_af(rx, 9u, 2u);
     pin_af(tx, 9u, 2u);
     RCC_APB1ENR |= CAN_RCC;
@@ -206,8 +207,10 @@ int hw_can_init(void)
     for (t = 0; !(CAN_MSR(CANX) & 1u); t++)
         if (t > 100000u)
             return 0;
-    /* 54 MHz / 6 = 9 MHz, 18 quanta (1 + 14 + 3): 500 kbit/s, sample point 83 % */
-    CAN_BTR(CANX) = (0u << 24) | (2u << 20) | (13u << 16) | 5u;
+    /* the bit timing of the tune's rate (ce_cb_btr_f7, rusEFI's table for the 54 MHz APB1 of the F7: 500 kbit/s
+       is 54 MHz / 6 = 9 MHz, 18 quanta (1 + 15 + 2), sample point 88.9 %); listen-only mode (can1ListenMode)
+       is the silent bit */
+    CAN_BTR(CANX) = btr | (silent ? (1u << 31) : 0u);
     CAN_MCR(CANX) = 1u | (1u << 6) | (1u << 2);   /* + ABOM, TXFP */
     /* one filter (bank 0 for CAN1, 14 for CAN2): accept everything into FIFO 0 */
     CAN_FMR = (CAN_FMR & ~(0x3Fu << 8)) | (14u << 8) | 1u;
@@ -268,13 +271,14 @@ int hw_can_rx(ce_can_frame *f)
     return 1;
 }
 
-void hw_can_tx(const ce_can_frame *f)
+int hw_can_tx(const ce_can_frame *f)
 {
     uint32_t n = (ctx_h + 1u) % CTX;
     if (!can_ok || n == ctx_t)
-        return;
+        return 0;
     ctx_q[ctx_h] = *f;
     ctx_h = n;
+    return 1;
 }
 
 /* main loop: move queued frames into free mailboxes */
@@ -814,6 +818,10 @@ void hw_dfu_check(void)
     dfu_magic = 0;
     {
         uint32_t sp = *(volatile uint32_t *)0x1FF00000u, pc = *(volatile uint32_t *)0x1FF00004u;
+        /* the ROM bootloader's vector table, as rusEFI's stm32f7/dfu_init.h sets it: the VTOR at reset
+           is BOOT_ADD0's, so without this its USB interrupts would land in cefi's table */
+        SCB_VTOR = 0x1FF00000u;
+        __asm__ volatile ("dsb\n\tisb" ::: "memory");
         __asm__ volatile ("msr msp, %0\n\tbx %1" :: "r"(sp), "r"(pc));
     }
 }

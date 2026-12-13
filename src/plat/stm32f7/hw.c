@@ -6,8 +6,11 @@
 #include "hw.h"
 #include "flash_geom.h"
 #include "ce_engine.h"
+#include "ce_store.h"
+#include "ce_tlog.h"
 
 extern ce_engine eng;      /* main.c */
+extern ce_tlog tlog;       /* main.c: the tooth / composite logger, fed from the interrupts below */
 
 static const pin outs[] = BOARD_OUTS;               /* board outputs 1..n */
 #define N_OUTS ((int)(sizeof(outs) / sizeof(outs[0])))
@@ -18,6 +21,8 @@ static const pin p_pwr = PIN_PWR_EN;
 static const pin p_drv = PIN_DRV_EN;
 static const pin p_led[4] = { PIN_LED_RUN, PIN_LED_COMM, PIN_LED_WARN, PIN_LED_ERR };
 static const pin p_crank = PIN_CRANK, p_cam = PIN_CAM, p_vss = PIN_VSS, p_flex = PIN_FLEX;
+/* cam inputs 2-4 (rusEFI camInputs[1..3]): a board that wires them defines PIN_CAM2..4 */
+static const pin p_cams[3] = { PIN_CAM2, PIN_CAM3, PIN_CAM4 };
 static const uint8_t adc_ch[CE_NAN] = BOARD_ADC_CH;
 static volatile uint16_t adc_buf[CE_NAN];
 
@@ -26,6 +31,7 @@ static volatile uint8_t chan_out[CE_NPIN];          /* CE_OUT_INJ/IGN channels a
 static volatile uint8_t aux_out[CE_NAUX];
 /* EXTI line masks of the inputs (0 = not fitted or line already taken) */
 static uint32_t m_crank, m_cam, m_vss, m_flex;
+static uint32_t m_cams[3];
 
 /* a pin with port 0 is "not fitted": every helper ignores it */
 static void pin_write(pin p, int on)
@@ -101,6 +107,8 @@ void hw_init(void)
     /* trigger and frequency inputs: plain inputs (the board conditions them) */
     pin_mode(p_crank, 0u, 0u, 0u);
     pin_mode(p_cam, 0u, 0u, 0u);
+    for (i = 0; i < 3u; i++)
+        pin_mode(p_cams[i], 0u, 0u, 0u);
     pin_mode(p_vss, 0u, 0u, 0u);
     pin_mode(p_flex, 0u, 0u, 0u);
 
@@ -217,6 +225,33 @@ void hw_aux_write(uint32_t mask)
     }
 }
 
+/* MAP averaging (ce_p2_sens.c): rusEFI's fast ADC callback runs after every scan of the fast
+   ADC; here the ADC1 scan DMA's transfer-complete interrupt does, once per scan of the ten
+   inputs (about 17 kHz: 10 x (144 + 12) cycles at 27 MHz). It is on only while MAP averaging
+   runs (hw_map_adc, from the main loop), and has the priority of the trigger and output timer
+   interrupts, so none preempts another and the core needs no lock (CE_MAPAVG_LOCK stays empty). */
+void hw_map_adc(int on)
+{
+    if (on) {
+        DMA2_LIFCR = 1u << 5;                      /* CTCIF0 */
+        DMA2_S0CR |= 1u << 4;                      /* TCIE */
+        nvic_enable(IRQ_DMA2_S0, 2u);
+    } else {
+        DMA2_S0CR &= ~(1u << 4);
+    }
+}
+
+void DMA2_Stream0_IRQHandler(void);
+void DMA2_Stream0_IRQHandler(void)
+{
+    int ch;
+
+    DMA2_LIFCR = 1u << 5;
+    ch = ce_p2_sens_map_ch(&eng);
+    if (ch > 0 && ch <= CE_NAN)
+        ce_p2_sens_map_adc(&eng, adc_buf[ch - 1]);
+}
+
 void hw_out(int idx, int on)
 {
     if (idx >= 0 && idx < CE_NPIN) {
@@ -225,6 +260,8 @@ void hw_out(int idx, int on)
             pin_write(outs[o - 1u], on);
     } else if (CE_IS_KNOCK(idx)) {
         hw_knock_window(idx - CE_OUT_KNOCK(0), on);   /* not a pin: a sampling window */
+    } else if (CE_IS_MAPW(idx)) {
+        ce_p2_sens_mapw(&eng, idx - CE_OUT_MAPW(0), on, TIM2_CNT);   /* not a pin: a MAP window */
     }
 }
 
@@ -257,6 +294,44 @@ void hw_timer_arm(void)
         TIM2_EGR = 1u << 1;
 }
 
+/* One-shot compare on TIM2 CC3 for the Lua time slice: hw_alarm(t) makes SysTick (priority
+   15, the callback of hw_systick_start) run when hw_us() reaches t, so a poll ends at its
+   limit and not at the next periodic SysTick (up to a tick late). The
+   TIM2 interrupt only clears its flag and pends SysTick, so Lua work never delays the
+   trigger or the output queue. */
+#define SCB_ICSR REG(0xE000ED04u)
+
+static uint32_t irq_save(void)
+{
+    uint32_t pm;
+
+    __asm__ volatile ("mrs %0, primask\n\tcpsid i" : "=r" (pm) :: "memory");
+    return pm;
+}
+
+static void irq_restore(uint32_t pm)
+{
+    __asm__ volatile ("msr primask, %0" :: "r" (pm) : "memory");
+}
+
+void hw_alarm(uint32_t at)
+{
+    /* TIM2_DIER is also read-modify-written by the priority-2 interrupts (hw_timer_arm sets
+       and clears CC1IE, pwm_apply CC2IE): this thread-mode update must not be interrupted
+       between its load and store, or a CC1IE set by a crank edge in between would be
+       written back as 0 and the output-queue compare lost. PRIMASK is saved and restored
+       (not a plain cpsie), so a caller that already has interrupts off stays safe. */
+    uint32_t pm = irq_save();
+
+    TIM2_DIER &= ~(1u << 3);
+    TIM2_CCR3 = at;
+    TIM2_SR = ~(1u << 3);
+    TIM2_DIER |= 1u << 3;                          /* CC3IE */
+    if (!ce_time_before(TIM2_CNT, at))             /* already due: fire now */
+        TIM2_EGR = 1u << 3;
+    irq_restore(pm);
+}
+
 void TIM2_IRQHandler(void);
 void TIM2_IRQHandler(void)
 {
@@ -267,10 +342,17 @@ void TIM2_IRQHandler(void)
         TIM2_SR = ~(1u << 2);
         hw_pwm_irq();
     }
+    if (sr & (1u << 3)) {                          /* CC3: the Lua slice alarm (one shot) */
+        TIM2_SR = ~(1u << 3);
+        TIM2_DIER &= ~(1u << 3);
+        SCB_ICSR = 1u << 26;                       /* PENDSTSET: ce_lua_timer_isr runs at priority 15 */
+    }
     if (sr & (1u << 1)) {                          /* CC1: the engine output queue */
         TIM2_SR = ~(1u << 1);
-        while (ce_q_pop_due(&eng.q, TIM2_CNT, &a))
+        while (ce_q_pop_due(&eng.q, TIM2_CNT, &a)) {
             hw_out(a.out, a.on);
+            ce_tlog_out(&tlog, a.out, a.on, TIM2_CNT);   /* when it changed, as rusEFI's getTimeNowNt() */
+        }
         hw_timer_arm();
     }
 }
@@ -279,17 +361,27 @@ void TIM2_IRQHandler(void)
 static void exti_dispatch(void)
 {
     uint32_t now = TIM2_CNT;
-    uint32_t pr = EXTI_PR & (m_crank | m_cam | m_vss | m_flex);
+    uint32_t pr = EXTI_PR & (m_crank | m_cam | m_vss | m_flex | m_cams[0] | m_cams[1] | m_cams[2]);
+    int k;
 
     EXTI_PR = pr;
-    if (pr & m_vss)                                /* vehicle speed (rising edges) */
+    if (pr & m_vss) {                              /* vehicle speed (rising edges) */
         ce_freq_edge(&eng.vss, now);
+        ce_p2_sens_vss_edge(&eng, now);
+    }
     if (pr & m_flex)                               /* flex fuel sensor */
         ce_freq_edge(&eng.flex, now);
-    if (pr & m_cam)                                /* cam first: its level qualifies crank edges */
-        ce_engine_edge(&eng, 1, pin_read(p_cam), now);
-    if (pr & m_crank)
-        ce_engine_edge(&eng, 0, pin_read(p_crank), now);
+    if (pr & m_cam) {                              /* cam first: its level qualifies crank edges */
+        int lv = pin_read(p_cam);
+        ce_tlog_edge(&tlog, &eng.trig, 1, lv, ce_engine_edge(&eng, 1, lv, now), now);
+    }
+    if (pr & m_crank) {
+        int lv = pin_read(p_crank);
+        ce_tlog_edge(&tlog, &eng.trig, 0, lv, ce_engine_edge(&eng, 0, lv, now), now);
+    }
+    for (k = 0; k < 3; k++)                        /* cam inputs 2-4: engine phase, VVT position */
+        if (pr & m_cams[k])
+            ce_engine_cam_edge(&eng, k + 1, pin_read(p_cams[k]), now);
     if (pr & (m_cam | m_crank))
         hw_timer_arm();
 }
@@ -334,6 +426,7 @@ static uint32_t exti_route(pin p, int both_edges, uint32_t taken)
 void hw_trigger_start(void)
 {
     uint32_t a, b, c, d;
+    int k;
 
     RCC_APB2ENR |= 1u << 14;                       /* SYSCFG */
     (void)RCC_APB2ENR;
@@ -348,6 +441,11 @@ void hw_trigger_start(void)
     m_cam = b;
     m_vss = c;
     m_flex = d;
+    d = a | b | c | d;
+    for (k = 0; k < 3; k++) {                      /* cam inputs 2-4, if the board has them */
+        m_cams[k] = exti_route(p_cams[k], 1, d);
+        d |= m_cams[k];
+    }
     irq_enable();
     nvic_enable(IRQ_TIM2, 2u);
 }
@@ -390,66 +488,60 @@ void hw_wdg_feed(void)
     IWDG_KR = 0xAAAAu;
 }
 
-/* --- tune storage: records appended in the last flash sector, the last valid one wins ---
-   record: u32 magic, u32 length, page, u32 CRC-32 of the page */
-#define TUNE_MAGIC 0x43454649u            /* "CEFI" */
+/* --- tune storage: ce_store.c's record log in two sectors, read as memory ---
+   record: u32 magic (names the page), u32 length, page, u32 CRC-32 of the page; each sector starts
+   with its sequence word (ce_store.h, "two sectors, A/B"). The two sectors are the last two of the
+   part, whose layout depends on the flash size and the dual-bank option bit: flash_geom.h, worked
+   out once at the first use. A part with no room for them (an unknown flash size, or a 1 MB F76x
+   in single-bank mode under the 768 KB image) has no tune storage: the factory tune every boot,
+   and a burn fails, as rusEFI stops with a critical error there. */
+extern const char __text_end[];          /* the linker script: the end of the image in flash */
+static ce_store2_map tune_map;
+static uint32_t tune_snb[2];
+static int tune_known;
 
-/* The tune goes in the last flash sector of the part, whose layout depends on the part
-   and its dual-bank option bit: see flash_geom.h. The code linker script keeps the image
-   below 768 KB, which is below any of the places that gives. */
-static uint32_t tg_addr, tg_size, tg_snb;
-
-static void tune_geometry(void)
+static int tune_geometry(void)
 {
-    f7_tune_geom g;
-
-    if (tg_size)
-        return;
-    f7_tune_geometry(&g, FLASHSIZE_KB, REG(0xE0042000u) & 0xFFFu, FLASH_OPTCR);
-    tg_addr = (uint32_t)g.addr;
-    tg_size = (uint32_t)g.size;
-    tg_snb = (uint32_t)g.snb;
-}
-
-static uint32_t rd32(uint32_t a) { return *(volatile const uint32_t *)(uintptr_t)a; }
-
-static uint32_t crc_of(uint32_t addr, size_t n)
-{
-    return ce_crc32(0, (const unsigned char *)(uintptr_t)addr, n);
-}
-
-/* address of the first free record slot, and of the last valid record (0 if none) */
-static uint32_t tune_scan(size_t n, uint32_t *last)
-{
-    uint32_t a, rec = (uint32_t)(12u + n);
-
-    tune_geometry();
-    a = tg_addr;
-
-    *last = 0;
-    while (a + rec <= tg_addr + tg_size) {
-        if (rd32(a) == 0xFFFFFFFFu && rd32(a + 4u) == 0xFFFFFFFFu)
-            break;                                 /* blank slot (a torn record is skipped) */
-        if (rd32(a) == TUNE_MAGIC && rd32(a + 4u) == n && rd32(a + 8u + n) == crc_of(a + 8u, n))
-            *last = a;
-        a += rec;
+    if (!tune_known) {
+        f7_tune_geom g;
+#ifdef STM32F746xx
+        const int ndbank_part = 0;                 /* F74x/F75x: no nDBANK bit */
+#else
+        const int ndbank_part = 1;                 /* F76x/F77x */
+#endif
+        f7_tune_geometry(&g, FLASHSIZE_KB, ndbank_part, FLASH_OPTCR, (uint32_t)(uintptr_t)__text_end);
+        tune_map.sec[0] = (const unsigned char *)(uintptr_t)g.addr[0];
+        tune_map.sec[1] = (const unsigned char *)(uintptr_t)g.addr[1];
+        tune_map.size = (size_t)g.size;
+        tune_snb[0] = (uint32_t)g.snb[0];
+        tune_snb[1] = (uint32_t)g.snb[1];
+        tune_known = 1;
     }
-    return a;
+    return tune_map.size != 0u;
 }
 
-int hw_tune_load(uint8_t *page, size_t n)
+/* the newest valid record of page pg, as mapped flash (no copy; valid until the next burn),
+   NULL if none */
+const uint8_t *hw_tune_map(int pg, size_t *len)
 {
-    uint32_t last;
-    size_t i;
+    if (!tune_geometry())
+        return NULL;
+    return ce_store2_find(&tune_map, pg, len);
+}
 
-    if (n % 4u)
-        return 0;
-    tune_scan(n, &last);
-    if (!last)
-        return 0;
-    for (i = 0; i < n; i++)
-        page[i] = *(volatile const uint8_t *)(uintptr_t)(last + 8u + i);
-    return 1;
+/* where the records are, for ce_page3.h: built at boot and after every hw_tune_save */
+void hw_tune_index(ce_store2_index *x)
+{
+    int k;
+
+    if (tune_geometry()) {
+        ce_store2_index_build(&tune_map, x);
+        return;
+    }
+    for (k = 0; k < CE_STORE_NPAGES; k++) {
+        x->p[k] = NULL;
+        x->len[k] = 0;
+    }
 }
 
 /* the I-cache and the ART accelerator may hold stale flash contents after an erase or
@@ -485,44 +577,107 @@ static int flash_word(uint32_t a, uint32_t v)
     return flash_wait();
 }
 
-int hw_tune_save(const uint8_t *page, size_t n)
+static void tune_begin(void *ctx)
 {
-    uint32_t a, last, i, w, rec = (uint32_t)(12u + n);
-    int ok = 1;
-
-    if (n % 4u)
-        return 0;
-    a = tune_scan(n, &last);
+    (void)ctx;
     FLASH_KEYR = 0x45670123u;
     FLASH_KEYR = 0xCDEF89ABu;
     FLASH_SR = 0xF3u;
-    if (a + rec > tg_addr + tg_size) {
-        /* sector full: erase it (about 1-2 s with the CPU stalled; the caller only
-           burns with the engine stopped). Stretch the watchdog for it. */
-        wdg_set(6u, 1000u);                        /* /256 -> 125 Hz, 8 s */
-        FLASH_CR = (2u << 8) | (tg_snb << 3) | (1u << 1);   /* PSIZE x32, SNB, SER */
-        FLASH_CR |= 1u << 16;                      /* STRT */
-        ok = flash_wait();
-        wdg_set(3u, 250u);
-        a = tg_addr;
-    }
-    if (ok) {
-        ok = flash_word(a + 4u, (uint32_t)n);
-        for (i = 0; ok && i < n; i += 4u) {
-            w = (uint32_t)page[i] | ((uint32_t)page[i + 1u] << 8) |
-                ((uint32_t)page[i + 2u] << 16) | ((uint32_t)page[i + 3u] << 24);
-            ok = flash_word(a + 8u + i, w);
-        }
-        if (ok)
-            ok = flash_word(a + 8u + n, ce_crc32(0, page, n));
-        if (ok)                                    /* magic last: a torn write stays invalid */
-            ok = flash_word(a, TUNE_MAGIC);
-    }
+}
+
+static void tune_end(void *ctx)
+{
+    (void)ctx;
     FLASH_CR = 1u << 31;                           /* LOCK */
     flush_caches();
-    if (ok) {
-        tune_scan(n, &last);
-        ok = last == a;                            /* read back: this record is the valid one */
-    }
+}
+
+/* a sector full: erase the other one (256 KB single bank: typically 1-2 s, at most 4 s with the
+   CPU stalled, RM0410 table 7 for x32; the caller only burns with the engine stopped). Stretch the
+   watchdog for it. SNB is 5 bits from bit 3 (bit 7: the bank-2 bit of dual-bank mode). */
+static int tune_erase(void *ctx, int sec)
+{
+    int ok;
+
+    (void)ctx;
+    wdg_set(6u, 1000u);                            /* /256 -> 125 Hz, 8 s */
+    FLASH_CR = (2u << 8) | (tune_snb[sec ? 1 : 0] << 3) | (1u << 1);   /* PSIZE x32, SNB, SER */
+    FLASH_CR |= 1u << 16;                          /* STRT */
+    ok = flash_wait();
+    wdg_set(3u, 250u);
     return ok;
+}
+
+static int tune_word(void *ctx, int sec, size_t off, p_u32 v)
+{
+    (void)ctx;
+    return flash_word((uint32_t)(uintptr_t)tune_map.sec[sec ? 1 : 0] + (uint32_t)off, (uint32_t)v);
+}
+
+int hw_tune_save(int id, const ce_store_src *src)
+{
+    ce_store2_io io;
+
+    io.ctx = 0;
+    io.begin = tune_begin;
+    io.end = tune_end;
+    io.erase = tune_erase;
+    io.word = tune_word;
+    if (!tune_geometry())
+        return 0;
+    return ce_store2_save(&tune_map, &io, id, src);
+}
+
+/* The stack guard: a 32-byte MPU region with no access at __lua_ram_end (stm32f767.ld), the
+   bottom of the never-allocated margin that lies below the stack reserve. A stack that overruns its
+   reserve (Lua's recursion is the one deep user) and then the margin touches it, and that is a
+   fault instead of a silent overwrite of the Lua heap or the data. It is a late and blunt one:
+   MemManage is not enabled, so the access escalates to HardFault, whose exception entry stacks
+   into the same no-access region (thread code, interrupts and handlers share one stack), and the
+   core locks up. Default_Handler and hw_outputs_safe never run; the outputs keep their state until
+   the watchdog resets the chip (about 250 ms). A frame larger than 32 bytes could also step over
+   the guard (the 4 KB margin below it is the second line). A separate handler stack (the main
+   loop on PSP, MEMFAULTENA) would make the fault clean; that is for the step that sizes the
+   stacks. The default memory map stays on for privileged code (PRIVDEFENA). */
+extern uint32_t __lua_ram_end;
+
+void hw_mpu_guard(void)
+{
+    volatile uint32_t *mpu = (volatile uint32_t *)(uintptr_t)0xE000ED90u;   /* TYPE CTRL RNR RBAR RASR */
+    uint32_t a = (uint32_t)(uintptr_t)&__lua_ram_end;
+
+    if (((mpu[0] >> 8) & 0xFFu) == 0u)             /* no MPU regions */
+        return;
+    mpu[1] = 0;                                     /* off while it is set up */
+    mpu[2] = 7u;                                    /* region 7 */
+    mpu[3] = a & ~31u;
+    mpu[4] = (1u << 28) | (4u << 1) | 1u;           /* XN, AP 000 (no access), SIZE 4 = 32 B, enable */
+    mpu[1] = 5u;                                    /* ENABLE | PRIVDEFENA */
+    __asm__ volatile ("dsb\n\tisb" ::: "memory");
+}
+
+/* A 1 ms interrupt for the Lua time slice (ce_lua_timer_isr): SysTick at the lowest
+   priority, so it never delays the trigger or the output timers. Without the crystal the PLL
+   runs from the 16 MHz HSI at the same 216 MHz, so the tick stays 1 ms; it is only the fallback
+   of the CC3 alarm (hw_alarm). */
+#define SYST_CSR  REG(0xE000E010u)
+#define SYST_RVR  REG(0xE000E014u)
+#define SYST_CVR  REG(0xE000E018u)
+#define SCB_SHPR3 REG(0xE000ED20u)
+static void (*systick_cb)(void);
+
+void SysTick_Handler(void);
+void SysTick_Handler(void)
+{
+    if (systick_cb != NULL)
+        systick_cb();
+}
+
+void hw_systick_start(void (*cb)(void))
+{
+    systick_cb = cb;
+    SCB_SHPR3 |= 0xF0000000u;                      /* SysTick: priority 15 */
+    SYST_RVR = 216000u - 1u;
+    SYST_CVR = 0u;
+    SYST_CSR = 7u;                                 /* core clock, interrupt, enable */
 }

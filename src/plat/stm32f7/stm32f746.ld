@@ -1,11 +1,15 @@
-/* stm32f746.ld - STM32F745/746/756: 1 MB flash, 320 KB SRAM: DTCM 64 KB (0x20000000, not
- * reachable by DMA, unused here), SRAM1 240 KB (0x20010000), SRAM2 16 KB. Everything lives in
- * SRAM1, where DMA2 can reach it. The code may use the first 768 KB; the tune is in the last
- * 256 KB sector (0x080C0000, see hw.c tune_geometry). */
+/* stm32f746.ld - STM32F745/746/756: 1 MB flash (single bank), 320 KB SRAM: DTCM 64 KB
+ * (0x20000000), SRAM1 240 KB (0x20010000) and SRAM2 16 KB (0x2004C000, right above SRAM1).
+ * The code may use the first 512 KB: the tune takes the last two 256 KB sectors, 6 and 7 at
+ * 0x08080000 and 0x080C0000 (flash_geom.h). Placement as stm32f767.ld: CPU-only objects and Lua
+ * heap region 1 in the DTCM, everything else in SRAM1+SRAM2, Lua heap region 0 above it.
+ * Translated from rusEFI firmware/hw_layer/ports/stm32/stm32f7/STM32F7.ld at 4185dc5 (memory map),
+ * (C) rusEFI contributors, GPL v3. */
 MEMORY
 {
-    FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 768K
-    RAM   (rwx) : ORIGIN = 0x20010000, LENGTH = 240K
+    FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 512K
+    RAM   (rwx) : ORIGIN = 0x20010000, LENGTH = 256K
+    CCM   (rwx) : ORIGIN = 0x20000000, LENGTH = 64K     /* the DTCM: the CPU's own RAM */
 }
 ENTRY(Reset_Handler)
 SECTIONS
@@ -17,13 +21,26 @@ SECTIONS
         KEEP(*(.init)) KEEP(*(.fini))
         . = ALIGN(4);
     } > FLASH
-    .ARM.exidx : { *(.ARM.exidx*) } > FLASH
+    .ARM.exidx : { __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; } > FLASH   /* libm (Lua) pulls in the unwinder */
+    .ccm (NOLOAD) : { *(.ccm*) . = ALIGN(8); __ccm_end = .; } > CCM
     _sidata = LOADADDR(.data);
     .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
+    __text_end = _sidata + SIZEOF(.data);          /* the end of the image in flash (hw.c: the tune sectors lie above it) */
     .bss (NOLOAD) : { _sbss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > RAM
     .noinit (NOLOAD) : { *(.noinit*) . = ALIGN(4); } > RAM      /* kept across a reset */
     end = .;
     _end = .;
     _estack = ORIGIN(RAM) + LENGTH(RAM);
-    ASSERT(end + 4096 <= _estack, "less than 4 KB left for the stack")
+
+    PROVIDE(ce_stack_min = 16384);       /* as stm32f767.ld */
+    PROVIDE(ce_ram_margin = 4096);
+    PROVIDE(ce_lua_heap_min = 0);        /* --defsym from build.sh */
+    __lua_ram_base = ALIGN(end, 8);
+    __lua_ram_end = (_estack - ce_stack_min - ce_ram_margin) & ~31;
+    __lua_ccm_base = __ccm_end;
+    __lua_ccm_end = ORIGIN(CCM) + LENGTH(CCM);
+    ASSERT(__lua_ram_end >= __lua_ram_base, "less than the stack reserve and the margin left for the stack")
+    ASSERT(((__lua_ram_end - __lua_ram_base) + (__lua_ccm_end - __lua_ccm_base)) >= ce_lua_heap_min,
+           "less than ce_lua_heap_min left for the Lua heap")
+    ASSERT(__text_end <= ORIGIN(FLASH) + LENGTH(FLASH), "the image is over the code area")
 }
