@@ -1,11 +1,12 @@
 /* ce_sflash.h - external SPI NOR flash: Winbond W25Q (MRE, premium 176 module) and
- * Microchip SST26VF (subaru_eg33), plain single-line SPI (universal C). It is a
+ * Microchip SST26VF (subaru_eg33), single-line SPI or quad SPI (WSPI) (universal C). It is a
  * storage backend: read, program (page by page), erase by sector or chip, with the
  * geometry found from the chip's JEDEC ID (W25Q) or SFDP table (SST26F) as rusEFI's
  * hal_flash_device.c files do. */
 #ifndef CE_SFLASH_H
 #define CE_SFLASH_H
 
+#include "ce_hwio.h"
 #include "ce_spi.h"
 
 P_BEGIN_DECLS
@@ -36,10 +37,23 @@ typedef struct ce_sflash_cfg {
     p_u32 program_ms;           /* page program busy limit (rusEFI: 100 ms) */
     p_u32 sector_erase_ms;      /* blocking sector erase limit (W25Q max 400 ms, SST26 25 ms) */
     p_u32 chip_erase_ms;        /* blocking chip erase limit (W25Q128 max 200 s, SST26 50 ms) */
+    /* WSPI mode only (ce_sflash_init_wspi) */
+    p_u8 wspi_lines;            /* 1, 2 or 4: W25Q_BUS_MODE / JEDEC_BUS_MODE (rusEFI: 4) */
+    p_u8 read_dummy;            /* W25Q_READ_DUMMY_CYCLES 1..15 (rusEFI: 2) */
+    p_u8 sst_sfdp_read;         /* SST26F: use the SFDP advertised read (rusEFI: 0, see .c) */
 } ce_sflash_cfg;
+
+/* the WSPI read command in use */
+typedef struct ce_sflash_rd {
+    p_u8 cmd, cmd_lines, addr_lines, data_lines, alt_lines, alt_bytes, dummy;
+} ce_sflash_rd;
 
 typedef struct ce_sflash {
     const ce_spi_ops *bus;
+    ce_wspi wbus;
+    int use_wspi;
+    p_u8 lines;                 /* line count of commands in WSPI mode */
+    ce_sflash_rd rd;
     ce_sflash_cfg cfg;
     p_u32 size;                 /* bytes; 0 = chip missing or not recognised */
     p_u32 sector_size;
@@ -64,6 +78,11 @@ void ce_sflash_set_type(ce_sflash_cfg *cfg, p_u8 type);
  * Calling context: main loop / one thread only; nothing here is interrupt safe. */
 int ce_sflash_init(ce_sflash *f, const ce_spi_ops *bus, const ce_sflash_cfg *cfg,
                    void (*wait_ms)(unsigned ms));
+/* The same for a quad-SPI (WSPI) bus: the command sequences of rusEFI's WSPI build
+ * (W25Q in QPI with 4 lines, SST26F with its 4 line reset). Everything else (read,
+ * program, erase, busy, verify) works as in SPI mode. */
+int ce_sflash_init_wspi(ce_sflash *f, const ce_wspi *bus, const ce_sflash_cfg *cfg,
+                        void (*wait_ms)(unsigned ms));
 int ce_sflash_read(ce_sflash *f, p_u32 offset, p_u8 *buf, size_t n);
 int ce_sflash_program(ce_sflash *f, p_u32 offset, const p_u8 *buf, size_t n);
 /* Blocking erase: start, then poll every 1 ms up to sector_erase_ms / chip_erase_ms

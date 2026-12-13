@@ -79,6 +79,8 @@ void test_cdash_engine(void);
 void test_sent(void);
 void test_drv_a(void);
 void test_drv_b(void);
+void test_accel2(void);
+void test_sflash_wspi(void);
 void test_stim(void);
 void test_tle6240(void);
 void test_mc33810(void);

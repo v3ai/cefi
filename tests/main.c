@@ -101,6 +101,8 @@ int main(void)
     test_sent();
     test_drv_a();
     test_drv_b();
+    test_accel2();
+    test_sflash_wspi();
     test_stim();
     test_tle6240();
     test_mc33810();
