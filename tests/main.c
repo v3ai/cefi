@@ -99,6 +99,9 @@ int main(void)
     test_cdev();
     test_cdash_engine();
     test_stim();
+    test_tle6240();
+    test_mc33810();
+    test_l9779();
     test_board_miata();
     test_board_proteus();
     test_sens();
