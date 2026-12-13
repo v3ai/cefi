@@ -123,5 +123,8 @@ void test_tle9104(void);
 void test_chips(void);
 void test_act(void);
 void test_tinymt(void);
+void test_msc(void);
+void test_bt(void);
+void test_net(void);
 
 #endif

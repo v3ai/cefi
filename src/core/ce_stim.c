@@ -421,7 +421,7 @@ int ce_stim_putc(ce_stim *s, int c, char *reply, size_t cap, p_u32 now)
         return 0;                                    /* would end the line early */
     if (c != '\n' && c != '\r') {
         if (s->nline < (int)sizeof(s->line) - 1)
-            s->line[s->nline++] = (char)c;
+            s->line[s->nline++] = (char)(c & 0x7F);   /* ASCII protocol: a byte of 128..255 would make (char) implementation-defined */
         else
             s->nline = (int)sizeof(s->line);        /* too long: refused at the newline */
         return 0;

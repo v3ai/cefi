@@ -22,11 +22,20 @@
 #include "ce_tlog.h"
 #include "ce_wbf.h"
 #include "ce_lua_eng.h"
+#include "ce_msc.h"
+#include "ce_rdisk.h"
+#ifdef BOARD_ETH
+#include "ce_net.h"
+#include "eth.h"
+#endif
 #include "ce_version.h"
 
 /* the wideband controller's firmware, built in when WBO_IMAGE is given to build.sh */
 extern const unsigned char wbo_image[];
 extern const unsigned long wbo_image_len;
+/* the TunerStudio .ini (ini/cefi.ini), built in by build.sh for the USB drive */
+extern const unsigned char ini_image[];
+extern const unsigned long ini_image_len;
 
 ce_engine eng CE_RAM_CPU;           /* shared with the interrupt handlers in hw.c (they run on the CPU:
                                        the CCM is fine; rusEFI keeps its Engine there too) */
@@ -62,6 +71,18 @@ static uint32_t sys_at;
 static uint32_t ms_now, us_last;
 static unsigned comm_blink;
 static int usb_on;
+static ce_rdisk rdisk;              /* USB drive 0: the .ini, read only */
+/* USB drive 1: the SD card, on request (CE_SYS_MSC_SD). 0 off, 1 wait for the log to
+   close, 2 start the card, 3 read its size, 4 on */
+static int msc_sd;                    /* 0 off, 1 log closing, 2 card start, 3 size, 4 host owns it, 5 handing back */
+static int msc_s0_pend;               /* the sector 0 read answered busy and is not finished */
+static unsigned char msc_sec[512];
+
+static const unsigned char readme_txt[] =
+    "cefi engine controller\r\n"
+    "Open cefi.ini in TunerStudio (File, Project, Create project, or copy it into the\r\n"
+    "project's projectCfg folder). The SD card appears as the second drive when the\r\n"
+    "\"SD card as a USB drive\" button is on (Controller menu).\r\n";
 
 /* Lua scripting (src/lua). The runtime is in the CCM (rusEFI keeps its Lua state there too); the heap is what
    the linker script leaves: region 0 in the SRAM above the data, region 1 in the CCM above .ccm
@@ -446,6 +467,88 @@ static void tune_service(uint32_t ms)
         eng.ext_status |= CE_ST_TUNE_BAD;
 }
 
+/* Give the SD card back to the logger. The card is not handed over at once: the host's
+   running request (or the sector 0 read below) has to finish first, because the SD driver
+   keeps its one request until it is called again with the same arguments, and refuses
+   everything else meanwhile. State 5 waits for that (msc_sd_service). */
+static void msc_sd_stop(void)
+{
+    if (msc_sd == 5)
+        return;
+    if (msc_sd == 4)
+        usb_msc_attach(1, 0, 0, 0, 0u);
+    msc_sd = 5;
+}
+
+/* The SD card as USB drive 1: the log closes, the card is brought up if it was not, its
+   size comes from the CSD (read at card start-up; the first sector's partition table is
+   only the fallback), then the host owns it until the command is given again or the
+   engine starts. Steps through the 1 ms loop, never waits.
+   rusEFI does this differently: its sdModeSelector hands the card to the PC whenever USB
+   is connected, unless alwaysWriteSdCard is set (then the PC never gets it), and the
+   hand-over waits for the host's running command. Here the host has to ask for it (the
+   TunerStudio command) and the card goes back to the logger when the engine starts, as
+   the log must not be lost. That detach does not wait for the host to eject: a host that
+   has cached writes of its own can leave the card's file system inconsistent, which is why
+   rusEFI's option exists. */
+static void msc_sd_service(void)
+{
+    int r;
+    p_u32 blocks;
+
+    if (msc_sd == 0)
+        return;
+    if (msc_sd == 5) {
+        if (msc_s0_pend) {            /* finish the sector 0 read with its own arguments */
+            msc_s0_pend = hw_sd_read(0, 0u, msc_sec) == CE_FAT_BUSY;
+            if (msc_s0_pend)
+                return;
+        }
+        if (!usb_msc_lun_quiet(1))
+            return;
+        msc_sd = 0;
+        log_tried = 0;                /* a new log file starts */
+        return;
+    }
+    if (!engine_stopped()) {
+        msc_sd_stop();
+        return;
+    }
+    switch (msc_sd) {
+    case 1:
+        if (ce_log_idle(&logger))
+            msc_sd = sd_card ? 3 : 2;
+        break;
+    case 2:
+        r = hw_sd_init_step();
+        if (r < 0) {
+            msc_sd_stop();
+        } else if (r > 0) {
+            sd_card = 1;
+            msc_sd = 3;
+        }
+        break;
+    case 3:
+        blocks = hw_sd_blocks();
+        if (blocks == 0u) {           /* the CSD did not say: the partition table */
+            r = hw_sd_read(0, 0u, msc_sec);
+            msc_s0_pend = r == CE_FAT_BUSY;
+            if (msc_s0_pend)
+                break;                /* busy: again next tick */
+            blocks = r == 0 ? ce_msc_card_blocks(msc_sec) : 0u;
+        }
+        if (blocks == 0u) {
+            msc_sd_stop();
+            break;
+        }
+        usb_msc_attach(1, hw_sd_read, hw_sd_write, 0, blocks);
+        msc_sd = 4;
+        break;
+    default:
+        break;
+    }
+}
+
 /* 'Z' sub idx from TunerStudio's buttons */
 static int ts_command(void *ctx, unsigned sub, unsigned idx)
 {
@@ -491,11 +594,24 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
             wbf_on = 1;
             return CE_TS_OK;
         case CE_SYS_LOG_NEW:
+            if (msc_sd)
+                return CE_TS_BUSY;        /* the card is the host's (or on its way back) */
             ce_log_stop(&logger, &eng);
             log_tried = 0;
             return CE_TS_OK;
         case CE_SYS_LUA_RESET:
             ce_lua_reset(&lua.rt);        /* rusEFI "luareset": reload at the next pass (at rpm 0) */
+            return CE_TS_OK;
+        case CE_SYS_MSC_SD:
+            if (msc_sd) {
+                msc_sd_stop();
+                return CE_TS_OK;
+            }
+            if (!usb_on || !usb_configured() || !engine_stopped() || wbf_on)
+                return CE_TS_BUSY;
+            ce_log_stop(&logger, &eng);   /* the card is the host's now: no log meanwhile */
+            log_tried = 1;
+            msc_sd = 1;
             return CE_TS_OK;
         default:
             return CE_TS_RANGE;
@@ -629,6 +745,33 @@ static void can_configure(void)
                                                  that failed to start (no transceiver, a stuck bus) is tried again */
 }
 
+#ifdef BOARD_ETH
+/* TunerStudio over Ethernet, TCP port 29001 (rusEFI's ethernet_console): its own protocol
+   instance on the same tune page, as rusEFI gives each link its own channel */
+static ce_net net;
+static ce_ts ts_net;
+
+static void net_init(const ce_ts_hooks *h)
+{
+    ce_net_io io;
+    ce_net_cfg nc;
+
+    ce_net_cfg_defaults(&nc);
+    io.ctx = 0;
+    io.rx = eth_rx;
+    io.tx = eth_tx;
+    (void)eth_init(nc.mac);                /* on failure the link just never comes up */
+    ce_net_init(&net, &io, &nc);
+    ce_ts_init(&ts_net, h);
+}
+
+static void net_service(void)
+{
+    ce_net_poll(&net, ms_now);
+    ce_net_ts_service(&net, &ts_net, ms_now);
+}
+#endif
+
 static void can_service(void)
 {
     ce_can_frame f, out[16];
@@ -672,6 +815,7 @@ static void log_service(void)
     int r;
 
     hw_sd_tick();
+    msc_sd_service();
     /* one attempt per power-up (or per "new log"), once the supply has settled and the
        last log is closed */
     if (!log_tried && ms_now > 1000u && ce_log_idle(&logger)) {
@@ -745,6 +889,9 @@ static void tick_1ms(void)
     hw_knock_poll();
     tune_service(ms_now);
     tl_resume_service();
+#ifdef BOARD_ETH
+    eth_poll();
+#endif
     ce_ts_tick(&ts, ms_now);
     if (can_up && cfg.can_on)
         can_service();
@@ -752,6 +899,10 @@ static void tick_1ms(void)
         wbf_service();
     else
         log_service();
+    if (wbf_on && msc_sd) {           /* log_service does not run: the host's card access still needs */
+        hw_sd_tick();                 /* its budget, and a hand-back its steps */
+        msc_sd_service();
+    }
 
     st = eng.status;
     hw_leds(eng.rpm ? 1 : (int)((ms_now / 500u) & 1u),
@@ -861,9 +1012,23 @@ int main(void)
     ce_log_tooth(&logger, &tlog);
     ce_logtrig_init(&logtrig);
     ce_ts_init(&ts, &h);
-    usb_on = hse;                         /* USB needs the crystal's accurate 48 MHz */
-    if (usb_on)
+#ifdef BOARD_ETH
+    net_init(&h);
+#endif
+    usb_on = hse;                        /* USB needs the crystal's accurate 48 MHz */
+    if (usb_on) {
         usb_init();
+        /* drive 0: the .ini and a short note, read only; drive 1 stays empty until the SD
+           card is given to the host (CE_SYS_MSC_SD) */
+        ce_rdisk_init(&rdisk, "CEFI", 2026u, 1u, 1u);
+        if (ini_image_len != 0u)
+            (void)ce_rdisk_add(&rdisk, "cefi.ini", ini_image, (p_u32)ini_image_len);
+        (void)ce_rdisk_add(&rdisk, "readme.txt", readme_txt, (p_u32)(sizeof(readme_txt) - 1u));
+        ce_rdisk_close(&rdisk);
+        usb_msc_describe(0, "INI Drive", "0000001");
+        usb_msc_describe(1, "SD Card", "0000002");
+        usb_msc_attach(0, ce_rdisk_read, 0, &rdisk, ce_rdisk_blocks(&rdisk));
+    }
 
     hw_trigger_start();
     hw_wdg_start();
@@ -881,6 +1046,9 @@ int main(void)
             usb_poll();
             ts_service();
         }
+#ifdef BOARD_ETH
+        net_service();
+#endif
     }
 }
 

@@ -467,12 +467,35 @@ static int sdc_step(void)
 
 /* ---- start-up: pins, clock, reset, voltage check, ACMD41 until ready ---- */
 
-enum { I_PINS, I_CLK, I_CMD0, I_CMD8, I_R7, I_ACMD41, I_CMD58, I_OCR, I_CMD16, I_DONE };
+enum { I_PINS, I_CLK, I_CMD0, I_CMD8, I_R7, I_ACMD41, I_CMD58, I_OCR, I_CMD16, I_CMD9, I_CSDTOK, I_CSD, I_DONE };
 
 static struct {
-    uint8_t st, i, v2, ocr[4];
+    uint8_t st, i, v2, ocr[4], csd[16];
     uint32_t t0;
 } sdi;
+static p_u32 sd_nblocks;       /* capacity in 512-byte blocks from the CSD, 0 if unknown */
+
+p_u32 hw_sd_blocks(void)
+{
+    return sd_nblocks;
+}
+
+/* blocks from the 16 CSD bytes (SD Physical Layer 5.3): v2 (SDHC/SDXC) C_SIZE is 22 bits,
+   (C_SIZE+1) * 512 KiB; v1 is (C_SIZE+1) << (C_SIZE_MULT+2) blocks of 2^READ_BL_LEN bytes */
+static p_u32 csd_blocks(const uint8_t *c)
+{
+    uint32_t cs, shift;
+
+    if ((c[0] >> 6) == 1u) {
+        cs = ((uint32_t)(c[7] & 0x3Fu) << 16) | ((uint32_t)c[8] << 8) | c[9];
+        return (cs + 1u) * 1024u;
+    }
+    if ((c[0] >> 6) != 0u || (c[5] & 0x0Fu) < 9u || (c[5] & 0x0Fu) > 12u)
+        return 0u;
+    cs = ((uint32_t)(c[6] & 3u) << 10) | ((uint32_t)c[7] << 2) | (c[8] >> 6);
+    shift = (((uint32_t)(c[9] & 3u) << 1) | (c[10] >> 7)) + 2u + (uint32_t)(c[5] & 0x0Fu) - 9u;
+    return (cs + 1u) << shift;
+}
 
 /* 1: card ready, -1: no card (or not a usable one), 0: not finished; call every tick */
 int hw_sd_init_step(void)
@@ -582,7 +605,8 @@ int hw_sd_init_step(void)
             }
             sd_hc = (sdi.ocr[0] & 0x40u) != 0u;
             if (sd_hc) {
-                sdi.st = I_DONE;
+                sdc_begin(9u, 0);                          /* the card's size */
+                sdi.st = I_CMD9;
             } else {
                 sdc_begin(16u, 512u);
                 sdi.st = I_CMD16;
@@ -591,6 +615,54 @@ int hw_sd_init_step(void)
         case I_CMD16:
             if (!sdc_step())
                 return 0;
+            sdc_begin(9u, 0);
+            sdi.st = I_CMD9;
+            break;
+        case I_CMD9:                                       /* CSD: R1, then a data block of 16 bytes */
+            if (!sdc_step())
+                return 0;
+            sd_nblocks = 0u;                               /* unknown unless the read below works */
+            if (sdc.r != 0u) {
+                sdi.st = I_DONE;
+            } else {
+                sdi.t0 = hw_us();
+                sdi.st = I_CSDTOK;
+            }
+            break;
+        case I_CSDTOK:
+            for (sdi.i = 0; sdi.i < 8u; sdi.i++) {
+                uint8_t tok = spi(0xFF);
+
+                if (tok == 0xFEu) {
+                    sdi.i = 0;
+                    sdi.st = I_CSD;
+                    break;
+                }
+                if (tok != 0xFFu) {
+                    sdi.st = I_DONE;
+                    break;
+                }
+            }
+            if (sdi.st == I_CSDTOK) {
+                if (hw_us() - sdi.t0 > 200000u)
+                    sdi.st = I_DONE;
+                else
+                    return 0;
+            }
+            sdi.i = 0;
+            break;
+        case I_CSD:                                        /* 16 bytes and the CRC */
+            while (sdi.i < 18u) {
+                uint8_t b;
+
+                if (!sd_time_left())
+                    return 0;
+                b = spi(0xFF);
+                if (sdi.i < 16u)
+                    sdi.csd[sdi.i] = b;
+                sdi.i++;
+            }
+            sd_nblocks = csd_blocks(sdi.csd);
             sdi.st = I_DONE;
             break;
         case I_DONE:
