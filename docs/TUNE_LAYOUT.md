@@ -696,8 +696,8 @@ curves about 2 KB, the Lua script 8000 bytes.
   bootloader geometry holds the store of each MCU: F4 0x080C0000 (256 KB, also on 2 MB parts), F7 and H7 the last two sectors, AT32 the
   last 128 KB; `ce_bltgeom.c` and the platform's `TUNE_ADDR` have to agree.
 - **Step 10b (console)**: tune revision 23 (`tests/tune_fields_rev23.txt`), 18 fields. The misc area has rusEFI's 14 `dyno*` settings and the
-  torque table generator's three references (7976 - 8022, 47 bytes; 213 of the area's 224 are used), the sys area the BIT
-  `rethrowHardFault` (8104 bit 0). `dynoRpmStep`, the gears, the masses and the drag are read in place, the rest at the start. Channels: `hp` 500, `torque`
+  torque table generator's three references (7984 - 8030, 47 bytes), the sys area the BIT
+  `rethrowHardFault` (8107 bit 0); 7976 - 7983 and 8104 - 8106 are left for step 10a's fields. `dynoRpmStep`, the gears, the masses and the drag are read in place, the rest at the start. Channels: `hp` 500, `torque`
   502, `sdLoggingState` 485, `errorFlags` 1156, `resetCause` 1157, `bootCount` 1158. RAM: the text log pool (`CE_LOGC_LINES` 32) and the command
   table (`CE_CON_MAX_ACTIONS` 48) are SRAM statics, with the dyno and the fault state 7064 bytes (`conlog` 4928, `con` 808, `dyno` 280, `g_err` 1048;
   planned 6664). Measured: the firmware's Lua heap is 79216 + 3560 bytes, with the stand-ins for the branches still to come 55496 + 2272 (least 55296); the sizes are compile-time defines that the core and the platform must share

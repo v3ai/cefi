@@ -37,7 +37,7 @@ P_BEGIN_DECLS
 #define CE_P2_SYS_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
  X(twoStroke, 8092, 0, "Four Stroke", "Two Stroke", 5) \
  X(allow_no_sync, 8093, 0, "refuse", "allow", 5) \
- X(rethrowHardFault, 8104, 0, "no", "yes", 23)
+ X(rethrowHardFault, 8107, 0, "no", "yes", 23)
 #define CE_P2_SYS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
  X(twoStroke) X(allow_no_sync)
 #define CE_P2_SYS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \

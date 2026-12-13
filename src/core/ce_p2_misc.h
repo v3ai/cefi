@@ -50,23 +50,23 @@ P_BEGIN_DECLS
 #define CE_P2_MISC_SCALARS(X) \
  X(gapTrackingLengthOverride, S08, 7829, "count", "1", "0", "18", 0, "") \
  X(primingDelay, U08, 7830, "sec", "0.01", "0", "1", 2, "") \
- X(dynoSaeBaro, F32, 7976, "KPa", "1", "30", "110", 3, "") \
- X(dynoCarGearPrimaryReduction, F32, 7980, "Units", "1", "0", "10", 3, "") \
- X(dynoCarGearRatio, F32, 7984, "Units", "1", "0", "10", 3, "") \
- X(dynoCarGearFinalDrive, F32, 7988, "Units", "1", "0", "10", 3, "") \
- X(dynoCarCoeffOfDrag, F32, 7992, "Coeff", "1", "0", "1", 3, "") \
- X(dynoCarFrontalAreaM2, F32, 7996, "m2", "1", "0", "100", 2, "") \
- X(referenceTorqueForGenerator, F32, 8000, "Nm", "1", "0", "1000", 0, "") \
- X(referenceMapForGenerator, F32, 8004, "kPa", "1", "0", "650", 0, "") \
- X(referenceVeForGenerator, F32, 8008, "%", "1", "0", "200", 0, "") \
- X(dynoCarWheelTireWidthMm, S16, 8012, "mm", "1", "0", "400", 0, "") \
- X(dynoCarCarMassKg, S16, 8014, "Kg", "1", "0", "5000", 0, "") \
- X(dynoCarCargoMassKg, S16, 8016, "Kg", "1", "0", "1000", 0, "") \
- X(dynoRpmStep, U08, 8018, "Rpm", "1", "1", "250", 0, "") \
- X(dynoSaeTemperatureC, S08, 8019, "C", "1", "-80", "80", 0, "") \
- X(dynoSaeRelativeHumidity, U08, 8020, "%", "1", "0", "100", 0, "") \
- X(dynoCarWheelDiaInch, S08, 8021, "Inch", "1", "0", "24", 0, "") \
- X(dynoCarWheelAspectRatio, S08, 8022, "%", "1", "0", "100", 0, "")
+ X(dynoSaeBaro, F32, 7984, "KPa", "1", "30", "110", 3, "") \
+ X(dynoCarGearPrimaryReduction, F32, 7988, "Units", "1", "0", "10", 3, "") \
+ X(dynoCarGearRatio, F32, 7992, "Units", "1", "0", "10", 3, "") \
+ X(dynoCarGearFinalDrive, F32, 7996, "Units", "1", "0", "10", 3, "") \
+ X(dynoCarCoeffOfDrag, F32, 8000, "Coeff", "1", "0", "1", 3, "") \
+ X(dynoCarFrontalAreaM2, F32, 8004, "m2", "1", "0", "100", 2, "") \
+ X(referenceTorqueForGenerator, F32, 8008, "Nm", "1", "0", "1000", 0, "") \
+ X(referenceMapForGenerator, F32, 8012, "kPa", "1", "0", "650", 0, "") \
+ X(referenceVeForGenerator, F32, 8016, "%", "1", "0", "200", 0, "") \
+ X(dynoCarWheelTireWidthMm, S16, 8020, "mm", "1", "0", "400", 0, "") \
+ X(dynoCarCarMassKg, S16, 8022, "Kg", "1", "0", "5000", 0, "") \
+ X(dynoCarCargoMassKg, S16, 8024, "Kg", "1", "0", "1000", 0, "") \
+ X(dynoRpmStep, U08, 8026, "Rpm", "1", "1", "250", 0, "") \
+ X(dynoSaeTemperatureC, S08, 8027, "C", "1", "-80", "80", 0, "") \
+ X(dynoSaeRelativeHumidity, U08, 8028, "%", "1", "0", "100", 0, "") \
+ X(dynoCarWheelDiaInch, S08, 8029, "Inch", "1", "0", "24", 0, "") \
+ X(dynoCarWheelAspectRatio, S08, 8030, "%", "1", "0", "100", 0, "")
 #define CE_P2_MISC_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
  X(gapTrackingLengthOverride) X(triggerGapOverrideFrom) X(triggerGapOverrideTo)
 #define CE_P2_MISC_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
