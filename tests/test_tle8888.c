@@ -654,7 +654,7 @@ static void test_outputs(void)
     CHECK(log_is(want, 6, n0));
 }
 
-static void test_stepper(void)
+static void test_t88_stepper(void)
 {
     static ce_tle8888 c;
     ce_tle8888_cfg cfg;
@@ -961,7 +961,7 @@ void test_tle8888(void)
     test_watchdog();
     test_wd_reset();
     test_outputs();
-    test_stepper();
+    test_t88_stepper();
     test_diag();
     test_reinit();
     test_cfg_errors();

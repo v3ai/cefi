@@ -1,5 +1,5 @@
 /* test_etb.c - the electronic throttle library: ETB controller (ce_etb), DC motor and
- * TLE9201 (ce_dcm), the float PID (ce_fpid), and the ETB's reading of the sensor registry (ce_etb_env_read).
+ * (ce_dcm; the TLE9201 diagnosis is drv-io's ce_tle9201, tested in test_spichips.c), the float PID (ce_fpid), and the ETB's reading of the sensor registry (ce_etb_env_read).
  * Translated from rusEFI unit_tests/tests/actuators/test_etb.cpp, test_etb_integrated.cpp,
  * test_dc_motor.cpp, test_dc_hardware_pool.cpp (TooHighEtbFrequencyIsFatal) and
  * at 4185dc5, (C) rusEFI contributors, GPL v3. The expected values are
@@ -14,7 +14,7 @@
  * call (macros below), and the auto calibration's limits are read back. tests/fx_etb.c holds the old defaults, which
  * t_defaults compares with the tune's.
  * Tests after "own tests" are not rusEFI's (autotune, auto calibration, bench test,
- * limp state, defaults, TLE9201 protocol). */
+ * limp state, defaults). */
 #include <string.h>
 #include "t.h"
 #include "ce_etb.h"
@@ -1884,77 +1884,6 @@ static void t_first_dt(void)
     FN(E.m_lastPidDtMs, 2.0f, 1e-3f);
 }
 
-/* TLE9201 H-bridge diagnosis over a fake SPI */
-static p_u8 g_tle_diag, g_tle_rev;
-static p_u16 g_tle_last_tx;
-static int g_tle_fail;
-static int g_tle_n;
-
-static int tle_xfer(void *ctx, p_u16 tx, p_u16 *rx)
-{
-    (void)ctx;
-    g_tle_n++;
-    if (g_tle_fail) {
-        return -1;
-    }
-    /* the reply to a read arrives in the next exchange, as in the real chip */
-    if (rx != NULL) {
-        if (tx == CE_TLE9201_REG_RD_DIA) {
-            *rx = g_tle_diag;
-        } else if (tx == CE_TLE9201_REG_RD_REV) {
-            *rx = g_tle_rev;
-        } else {
-            *rx = 0;
-        }
-    }
-    g_tle_last_tx = tx;
-    return 0;
-}
-
-static void t_tle9201(void)
-{
-    ce_tle9201 t;
-    p_u32 ev;
-    p_u8 v = 0;
-
-    ce_tle9201_init(&t, tle_xfer, NULL);
-    g_tle_diag = 0xFF;                                /* all fine: outputs enabled, no failure */
-    g_tle_rev = 0x25;
-    g_tle_fail = 0;
-    g_tle_n = 0;
-    EQ(ce_tle9201_read_reg(&t, CE_TLE9201_REG_RD_REV, &v), 0);
-    EQ(v, 0x25);
-    EQ(g_tle_n, 2);
-
-    ev = ce_tle9201_poll(&t);
-    CHECK((ev & CE_TLE_EV_REV_OK) != 0);
-    CHECK((ev & CE_TLE_EV_DIAG_NEW) != 0);
-    EQ(t.diag_ok_counter, 1);
-    CHECK(strcmp(ce_tle9201_out_text(t.diag), "No failure") == 0);
-    ev = ce_tle9201_poll(&t);                         /* nothing changed */
-    EQ(ev, 0);
-
-    g_tle_diag = (p_u8)(CE_TLE9201_DIAG_EN | CE_TLE9201_DIAG_OT | 0x0Eu);   /* over current, short to GND at OUT1 */
-    ev = ce_tle9201_poll(&t);
-    CHECK((ev & CE_TLE_EV_DIAG_NEW) != 0);
-    EQ(t.diag_ok_counter, 1);
-    CHECK((t.diag & CE_TLE9201_DIAG_CL) == 0);
-    CHECK(strcmp(ce_tle9201_out_text(t.diag), "Short to GND at OUT1") == 0);
-
-    g_tle_rev = 0x55;
-    ev = ce_tle9201_poll(&t);
-    CHECK((ev & CE_TLE_EV_REV_BAD) != 0);
-
-    g_tle_fail = 1;
-    ev = ce_tle9201_poll(&t);
-    CHECK((ev & CE_TLE_EV_SPI_FAIL) != 0);
-    ev = ce_tle9201_poll(&t);                         /* reported once */
-    CHECK((ev & CE_TLE_EV_SPI_FAIL) == 0);
-    g_tle_fail = 0;
-    EQ(ce_tle9201_reset_diag(&t), 0);
-    EQ(g_tle_last_tx, CE_TLE9201_REG_RES_DIA);
-}
-
 /* the motor outputs into the software PWM */
 static void t_dcm_pwm(void)
 {
@@ -2069,6 +1998,5 @@ void test_etb(void)
     t_status_reasons();
     t_blink();
     t_config_change();
-    t_tle9201();
     t_dcm_pwm();
 }

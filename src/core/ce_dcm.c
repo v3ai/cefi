@@ -1,12 +1,10 @@
 /* ce_dcm.c - DC motor / H-bridge layer for the electronic throttle (universal C).
  * Translated from rusEFI firmware/controllers/system/dc_motor.cpp (TwoPinDcMotor),
- * firmware/controllers/actuators/dc_motors.cpp (DcHardware::start) and
- * firmware/hw_layer/drivers/gpio/tle9201.cpp at 4185dc5, (C) rusEFI contributors, GPL v3.
+ * firmware/controllers/actuators/dc_motors.cpp (DcHardware::start) at 4185dc5,
+ * (C) rusEFI contributors, GPL v3. The TLE9201's SPI diagnosis is ce_tle9201 (drv-io's driver).
  * Changes: the motor computes pin outputs instead of calling pin and PWM objects (see
  * ce_dcm.h); the battery voltage is passed in; a NaN duty or a battery voltage of 0 or
- * less cannot produce a NaN/infinite duty (rusEFI divides by the sensor value); the
- * TLE9201 is a poll function with an SPI callback instead of an RTOS thread, and its
- * console text is returned instead of printed. */
+ * less cannot produce a NaN/infinite duty (rusEFI divides by the sensor value). */
 #include "ce_dcm.h"
 #include "ce_fmath.h"
 
@@ -196,109 +194,4 @@ void ce_dcm_apply_pwm(const ce_dcm *m, ce_pwm *pwm, int ch_enable, int ch_dir1,
         p_s32 d10 = ce_f2i_round(ce_dcm_out(m, i) * 1000.0f);
         ce_pwm_set(pwm, chs[i], m->pwm_pin[i] ? m->hz : 0u, d10, now);
     }
-}
-
-/* ------------------------------------------------------------------ TLE9201 */
-
-#define TLE9201_REV_MAJOR_MASK 0xF0u
-#define TLE9201_REV_MAJOR      0x20u
-#define TLE9201_DIAG_OK        0xFu
-
-/* rusEFI diagDiaOut[] */
-static const char *const diag_out[16] = {
-    "?", "?", "?",
-    "VS Undervoltage",
-    "?",
-    "Short to Bat at OUT1 and OUT2",
-    "Short to GND at OUT1, short to Bat at OUT2",
-    "Short to Bat at OUT2",
-    "?",
-    "Short to Bat at OUT1, short to GND at OUT2",
-    "Short to GND at OUT1 and OUT2",
-    "Short to GND at OUT2",
-    "tle9201 Open Load",
-    "Short to Bat at OUT1",
-    "Short to GND at OUT1",
-    "No failure"
-};
-
-void ce_tle9201_init(ce_tle9201 *t, int (*xfer)(void *, p_u16, p_u16 *), void *ctx)
-{
-    t->xfer = xfer;
-    t->ctx = ctx;
-    t->detected_rev = 0;
-    t->saved_diag = 0;
-    t->diag = 0;
-    t->rev = 0;
-    t->diag_ok_counter = 0;
-    t->failed = P_FALSE;
-}
-
-int ce_tle9201_read_reg(ce_tle9201 *t, p_u8 addr, p_u8 *val)
-{
-    int ret;
-    p_u16 rxd = 0;
-
-    ret = t->xfer(t->ctx, (p_u16)addr, NULL);
-    if (ret != 0) {
-        return ret;
-    }
-    ret = t->xfer(t->ctx, (p_u16)addr, &rxd);
-    if (ret != 0) {
-        return ret;
-    }
-    if (val != NULL) {
-        *val = (p_u8)(rxd & 0xFFu);   /* TLE9201_GET_VAL */
-    }
-    return 0;
-}
-
-int ce_tle9201_reset_diag(ce_tle9201 *t)
-{
-    return t->xfer(t->ctx, (p_u16)CE_TLE9201_REG_RES_DIA, NULL);
-}
-
-const char *ce_tle9201_out_text(p_u8 diag)
-{
-    return diag_out[diag & CE_TLE9201_DIAG_OUT];
-}
-
-p_u32 ce_tle9201_poll(ce_tle9201 *t)
-{
-    p_u32 ev = 0;
-    p_u8 diag = 0, rev = 0;
-    int r1, r2;
-
-    r1 = ce_tle9201_read_reg(t, (p_u8)CE_TLE9201_REG_RD_DIA, &diag);
-    r2 = ce_tle9201_read_reg(t, (p_u8)CE_TLE9201_REG_RD_REV, &rev);
-    if (r1 != 0 || r2 != 0) {
-        /* rusEFI reports the failure once and then processes whatever diag/rev hold */
-        if (!t->failed) {
-            ev |= CE_TLE_EV_SPI_FAIL;
-        }
-        t->failed = P_TRUE;
-    } else {
-        t->failed = P_FALSE;
-    }
-    t->diag = diag;
-    t->rev = rev;
-
-    /* react on revision change */
-    if (rev != t->detected_rev) {
-        if (((p_u32)rev & TLE9201_REV_MAJOR_MASK) == TLE9201_REV_MAJOR) {
-            ev |= CE_TLE_EV_REV_OK;
-        } else {
-            ev |= CE_TLE_EV_REV_BAD;
-        }
-        t->detected_rev = rev;
-    }
-    /* react on diagnosis byte change */
-    if (diag != t->saved_diag) {
-        ev |= CE_TLE_EV_DIAG_NEW;
-        if (((p_u32)diag & CE_TLE9201_DIAG_OUT) == TLE9201_DIAG_OK) {
-            t->diag_ok_counter++;
-        }
-        t->saved_diag = diag;
-    }
-    return ev;
 }
