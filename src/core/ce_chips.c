@@ -4,11 +4,20 @@
 
 /* a blocking frame (TLE8888, TLE9104): start it and wait for it. A platform whose frame is polled finishes it inside xfer
    and done answers at once. The wait is bounded (CE_CHIPS_WAIT_TRIES polls for xfer and again for done); a frame that
-   times out answers 0xFFFF (what a chip that does not answer reads) and ends the step's bursts: the rest of the step's
-   blocking frames answer 0xFFFF without touching the bus, so a stuck bus costs one bounded wait per step, not one per
-   frame. DEVIATION from rusEFI (whose SPI calls block in the thread, with a timeout of their own): the 1 kHz loop must
+   times out answers 0xFFFF (what a chip that does not answer reads) and ends the step's bursts, and the bus is left
+   alone for CE_CHIPS_BACKOFF_MS: every blocking frame answers 0xFFFF without touching it until then, so a stuck bus costs
+   one bounded wait per back-off period (the 1 kHz loop, and the TLE8888's window watchdog that needs a step at least every
+   6.6 ms, keep running), not one per step. DEVIATION from rusEFI (whose SPI calls block in the thread, with a timeout of their own): the 1 kHz loop must
    not stall. */
 #if CE_CHIPS_HAVE_TLE8888 || CE_CHIPS_N_TLE9104 > 0
+static void blk_timeout(ce_chips *s)
+{
+    s->blk_dead = 1;
+    s->blk_back = 1;
+    s->blk_until = s->ms + CE_CHIPS_BACKOFF_MS;
+    s->blk_timeouts++;
+}
+
 static p_u16 blocking_frame(const ce_chips_bind *b, p_u16 tx)
 {
     ce_chips *s = b->s;
@@ -22,13 +31,13 @@ static p_u16 blocking_frame(const ce_chips_bind *b, p_u16 tx)
         if (io->xfer(io->ctx, b->kind, b->inst, tx) == 0)
             break;
     if (i == CE_CHIPS_WAIT_TRIES) {
-        s->blk_dead = 1;
+        blk_timeout(s);
         return 0xFFFFu;
     }
     for (i = 0; i < CE_CHIPS_WAIT_TRIES; i++)
         if (io->done(io->ctx, b->kind, b->inst, &rx))
             return rx;
-    s->blk_dead = 1;
+    blk_timeout(s);
     return 0xFFFFu;
 }
 #endif
@@ -53,6 +62,14 @@ static p_u32 ms_now(ce_chips *s, p_u32 now_us)
     s->ms += d / 1000u;
     s->us_rem = (p_u16)(d % 1000u);
     return s->ms;
+}
+
+/* the start of a step (or an add): the bus is tried again once the back-off after a timeout is over */
+static void blk_begin(ce_chips *s, p_u32 ms)
+{
+    if (s->blk_back && (p_u32)(ms - s->blk_until) < 0x80000000u)
+        s->blk_back = 0;
+    s->blk_dead = s->blk_back;
 }
 
 #if CE_CHIPS_HAVE_TLE8888 || CE_CHIPS_N_TLE9104 > 0
@@ -343,7 +360,7 @@ int ce_chips_add(ce_chips *s, const ce_chip_wire *w, p_u32 now_us)
     if (s == 0 || w == 0 || s->tune == 0 || s->io == 0 || s->io->xfer == 0 || s->io->done == 0 || s->io->pin == 0)
         return -1;
     ms = ms_now(s, now_us);
-    s->blk_dead = 0;
+    blk_begin(s, ms);
     switch (w->kind) {
 #if CE_CHIPS_HAVE_TLE8888
     case CE_CHIPS_TLE8888:
@@ -428,7 +445,7 @@ void ce_chips_step(ce_chips *s, p_u32 now_us, int ign_voltage, int cranking)
 {
     p_u32 ms = ms_now(s, now_us);
 
-    s->blk_dead = 0;
+    blk_begin(s, ms);
 #if CE_CHIPS_HAVE_TLE8888
     if ((s->have & (1u << 0)) != 0) {
         ce_tle8888_cranking_hack(&s->tle8888, now_us, cranking);

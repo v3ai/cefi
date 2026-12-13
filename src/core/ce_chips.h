@@ -27,13 +27,21 @@
  * ms of its own (adding the elapsed microseconds across the wrap), which their wrap-safe deadlines need.
  *
  * Size: the objects are the platform's (R7 of the tune plan): one ce_chips instance in src/plat/<mcu>/main.c, in the SRAM,
- * on a board that declares chips, and only the chips that board has. The board header defines (before ce_chips.h):
+ * on a board that declares chips, and only the chips that board has. The board header (src/boards/<board>/board.h)
+ * defines, as plain digits:
  *   CE_CHIPS_N_TLE9104       0 .. 4 TLE9104 chips (default 4)
  *   CE_CHIPS_HAVE_TLE8888, CE_CHIPS_HAVE_MC33810, CE_CHIPS_HAVE_L9779, CE_CHIPS_HAVE_TLE6240    0 or 1 (default 1)
+ * build.sh reads those #define lines and passes them as -D to every firmware translation unit (the core, the platform
+ * files and the budget link), because only the platform files see the board's include path: one source of truth, so
+ * ce_chips.c, ce_p2_chips.c and the platform's `ce_chips chips;` agree on the layout. As a guard against any other
+ * way of compiling them differently, ce_chips_init is renamed by the configuration (ce_chips_init_c<N>_<8888><33810>
+ * <9779><6240>): a unit with another configuration references another symbol and the link fails.
  * A chip that is compiled out makes ce_chips_add return -1 for it. The defaults (every chip) are the superset the host
- * tests use: 2420 bytes on the ARM build. The budget link (build.sh) uses the worst real F405 board, the Subaru EG33's
- * TLE8888, MC33810 and TLE6240 (about 0.9 KB), docs/TUNE_LAYOUT.md has the row. ce_engine.chips points at it for the
- * output channels. */
+ * tests use: 2432 bytes on the ARM build. The budget link (build.sh) uses the board's set, or for a board that declares
+ * none a conservative upper bound: TLE8888 + MC33810 + TLE6240 (848 bytes), at least as big as any single real F4
+ * board's set (microRusEFI's TLE8888 472, four TLE9104 808, an L9779 832); it is not a real board (rusEFI's Subaru EG33
+ * is an F7 board with two MC33810, a TLE6240 and an MC33972, and cefi's ce_chips has one MC33810: step 10). docs/
+ * TUNE_LAYOUT.md has the row. ce_engine.chips points at it for the output channels. */
 #ifndef CE_CHIPS_H
 #define CE_CHIPS_H
 
@@ -65,6 +73,12 @@ struct ce_cfg;
 #define CE_CHIPS_HAVE_TLE6240 1
 #endif
 
+/* the configuration guard: ce_chips_init carries the configuration in its name (the values must be plain digits) */
+#define CE_CHIPS_INIT_NAME2(n, a, b, c, d) ce_chips_init_c##n##_##a##b##c##d
+#define CE_CHIPS_INIT_NAME(n, a, b, c, d) CE_CHIPS_INIT_NAME2(n, a, b, c, d)
+#define ce_chips_init CE_CHIPS_INIT_NAME(CE_CHIPS_N_TLE9104, CE_CHIPS_HAVE_TLE8888, CE_CHIPS_HAVE_MC33810, \
+                                         CE_CHIPS_HAVE_L9779, CE_CHIPS_HAVE_TLE6240)
+
 /* chip kinds (the numbers of the board header's CHIP_* where the board header has the chip; the boards' smart.h has
    CHIP_NKINDS at 7: when the boards merge (step 10) CHIP_L9779 7 is added there and CHIP_NKINDS becomes 8) */
 #define CE_CHIPS_TLE9104 1
@@ -74,6 +88,7 @@ struct ce_cfg;
 #define CE_CHIPS_L9779   7
 
 #define CE_CHIPS_WAIT_TRIES 20000    /* polls of done() a blocking frame waits for */
+#define CE_CHIPS_BACKOFF_MS 100     /* after a timeout the bus is left alone this long: a stuck bus costs one wait per period, not one per step */
 #define CE_CHIPS_TLE9104_MAX 4      /* the most a ce_chips_add accepts; CE_CHIPS_N_TLE9104 is how many this build holds */
 
 /* io->pin(which): the chip's own pins and its direct inputs */
@@ -133,7 +148,10 @@ typedef struct ce_chips {
     p_u16 have;                 /* bits: 0 TLE8888, 1 MC33810, 2 L9779, 3 TLE6240, 8 + n TLE9104 n */
     p_u8 tle9104_n;
     p_u8 en_owner, rst_owner;   /* the shared EN / RESN of the TLE9104s are driven (once) */
-    p_u8 blk_dead;              /* a blocking frame timed out in this step: the rest of the step's frames answer 0xFFFF at once */
+    p_u8 blk_dead;              /* a blocking frame timed out (or the bus is backing off): the rest of the step's frames answer 0xFFFF at once */
+    p_u8 blk_back;              /* the bus is stuck: no blocking frame touches it until blk_until */
+    p_u32 blk_until;            /* ms: when the next blocking frame may try the bus again (CE_CHIPS_BACKOFF_MS after a timeout) */
+    p_u32 blk_timeouts;         /* blocking frames that timed out (counted as SPI errors; the drivers also count the 0xFFFF answers) */
     p_u8 started;               /* the millisecond counter below has a first reading */
     p_u16 us_rem;               /* microseconds not yet counted in ms */
     p_u32 last_us;              /* the last now_us seen */

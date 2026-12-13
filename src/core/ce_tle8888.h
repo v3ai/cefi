@@ -21,10 +21,13 @@
  * it is sent at the next job boundary or between register dump frames, and a job in
  * progress is finished past the burst once the WWD is due (at most 21 frames). So its
  * lateness is at most one step period plus that. While the chip reports a watchdog reset
- * cause the status job polls every 7 ms instead of the normal period and a poll is a job of
- * its own,
- * so the bound holds only without that cause. The window leaves 6.6 ms, so steps must
- * come at least every 6.6 ms minus jitter and execution time (the 1 kHz loop does,
+ * cause the loop body ends after the status jobs and the next one starts 7 ms later (rusEFI
+ * does the same). The pre-emption above only applies inside an iteration (stage ST_ITER), not
+ * while the driver waits for that 7 ms poll, so in that state the WWD frame goes out at the
+ * first iteration after it falls due: its lateness is up to 7 ms plus the iteration, which can
+ * exceed the 6.6 ms the window leaves. This is rusEFI's behaviour and it is not covered by a
+ * test: the bound above holds only without the watchdog reset cause. Otherwise the window
+ * leaves 6.6 ms, so steps must come at least every 6.6 ms minus jitter and execution time (the 1 kHz loop does,
  * whatever the burst, re-init storms and verbose dumps included); ce_tle8888_next_us()
  * says when the next call is needed.
  * Deviation: rusEFI's wake semaphore starts at 10 and counts every write, giving 9 extra

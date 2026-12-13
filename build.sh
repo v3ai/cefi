@@ -84,6 +84,19 @@ cam_inputs() {
         }' "src/boards/$1/board.h" || exit 1
     echo $n
 }
+# the smart chips a board has (src/core/ce_chips.h): the board header's #define CE_CHIPS_N_TLE9104 / CE_CHIPS_HAVE_* lines
+# as -D options for every firmware translation unit, so the core, the platform and the budget link size struct ce_chips
+# alike (ce_chips.h also renames ce_chips_init by the configuration, so a mismatch fails to link). A board that defines
+# none gets no option: the headers' default (every chip) is then the layout everywhere. One that defines some gets all
+# five (the rest at the header's defaults).
+chips_defs() {
+    awk '
+    function val(name) { return (name in v) ? v[name] : d[name] }
+    BEGIN { d["CE_CHIPS_N_TLE9104"] = 4; d["CE_CHIPS_HAVE_TLE8888"] = 1; d["CE_CHIPS_HAVE_MC33810"] = 1
+            d["CE_CHIPS_HAVE_L9779"] = 1; d["CE_CHIPS_HAVE_TLE6240"] = 1 }
+    $1 == "#define" && ($2 in d) && $3 ~ /^[0-9]$/ { v[$2] = $3; any = 1 }
+    END { if (any) for (n in d) printf " -D%s=%s", n, val(n) }' "src/boards/$1/board.h"
+}
 CORE=$(ls src/core/*.c)
 # the host tests run with all four cam inputs wired (a board with PIN_CAM2..4); the one-input rule
 # is tested through ce_tcam_cfg.board_inputs and by the importer test (build/msq2cefi)
@@ -258,6 +271,7 @@ firmware() {
         exit 1
     }
     NCAM=$(cam_inputs "$BOARD") || exit 1
+    CHIPSDEF=$(chips_defs "$BOARD")
     FW=build/fw/$BOARD
     rm -rf "$FW"
     mkdir -p "$FW"
@@ -267,7 +281,7 @@ firmware() {
     # part (UNIVERSAL_C.md section 11) and are built as C99 for the register
     # access idioms, still with every warning an error.
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -I$PLAT -DCE_BOARD_RAM -DCE_CB_BUSES=2 -DCE_BOARD_CAM_INPUTS="$NCAM" -c $CORE
+    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -I$PLAT -DCE_BOARD_RAM -DCE_CB_BUSES=2 -DCE_BOARD_CAM_INPUTS="$NCAM" $CHIPSDEF -c $CORE
     # Lua scripting is part of every firmware (rusEFI's is): the runtime like the core, the
     # interpreter with its own warning set; its heap is what the linker script leaves over
     # (stm32f405vg.ld: two regions, as rusEFI's lua_heap.cpp), the script is page 3.
@@ -280,7 +294,7 @@ firmware() {
     LFW_LIB=$(ls "$FW"/lua/*.o)
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
-        -Isrc/core -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS -c $PLAT/*.c
+        -Isrc/core -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS $CHIPSDEF -c $PLAT/*.c
     mv ./*.o "$FW"/
     # No libm in the core, the Lua runtime or the platform (docs/UNIVERSAL_C.md): only the interpreter's
     # own objects (the Lua math library, $FW/lua) may use it, which is why -lm is on the link line.
@@ -316,13 +330,18 @@ firmware() {
     cat > "$FW/budget/standin.c" <<'EOF'
 #include "ce_cfg.h"
 #include "ce_cfg2.h"
-/* the smart chips of the worst real F405 board (rusEFI's Subaru EG33: a TLE8888, an MC33810 and a TLE6240; the boards that
-   have four TLE9104 or an L9779 are smaller): a board header defines these before ce_chips.h, ce_chips holds only them */
+/* the smart chips: the board's (CE_CHIPS_* from its board.h, passed as -D by build.sh like the core and platform get them)
+   or, for a board that declares none, a conservative upper bound: the largest reduced configuration, TLE8888 + MC33810 +
+   TLE6240 (848 bytes), is at least as big as any single real F4 board's set (microRusEFI's TLE8888 472, four TLE9104
+   808, an L9779 832). It is not a real board (rusEFI's Subaru EG33 is an F7 board with two MC33810, a TLE6240 and an
+   MC33972). */
+#ifndef CE_CHIPS_N_TLE9104
 #define CE_CHIPS_N_TLE9104 0
 #define CE_CHIPS_HAVE_TLE8888 1
 #define CE_CHIPS_HAVE_MC33810 1
 #define CE_CHIPS_HAVE_L9779 0
 #define CE_CHIPS_HAVE_TLE6240 1
+#endif
 #include "ce_chips.h"
 #define CCM __attribute__((section(".ccm"), aligned(8)))
 /* the one tune (cfg, in the CCM) grown to CE_CFG_RAM_MAX (the worst case a tune may declare) */
@@ -332,7 +351,7 @@ unsigned char sa_ignidle[2160];
 unsigned char sa_fuel2[524];                /* the protection, launch, trim, fuel and accel states (588 less what is real): the LTFT trims (2048, wire page 0x0200, CEF5) and ce_ltft are the platform's since step 8 */
 unsigned char sa_transient[1200];          /* the libraries not yet instanced by the platform (ARM sizeof): ce_accel 636, ce_fuelout 228, ce_pmap 60 and the views ce_accel_cfg 72, ce_crank_cfg 44, ce_inj_cfg 160 */
 unsigned char sa_etb[1428];
-ce_chips sa_chips;                          /* the worst real F405 board's smart chips, the real object sized by the macros above (no firmware board declares chips yet) */
+ce_chips sa_chips;                          /* the board's smart chips, or the conservative bound above: the real object sized by the macros above (no firmware board declares chips yet) */
 unsigned char sa_drvio[3492];
 unsigned char sa_drvsens[1208];
 unsigned char sa_gdi[450];
@@ -347,7 +366,7 @@ EOF
     KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb
     KEEP=$KEEP,sa_chips,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_blt,sa_console,sa_conn,sa_och,sa_caches
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
+    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core $CHIPSDEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
     U=
     for sym in $(echo "$KEEP" | tr , ' '); do U="$U -Wl,-u,$sym"; done
     # shellcheck disable=SC2086

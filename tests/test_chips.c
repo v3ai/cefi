@@ -543,7 +543,7 @@ static void test_us_wrap(void)
     }
 }
 
-/* a stuck bus (xfer always busy): the 1 kHz loop pays one bounded wait per step, not one per frame */
+/* a stuck bus (xfer always busy): the 1 kHz loop pays one bounded wait per back-off period, not one per step or frame */
 static void test_blocking_bound(void)
 {
     ce_chip_wire w;
@@ -566,13 +566,22 @@ static void test_blocking_bound(void)
     ce_chips_step(&S, 40000, 1, 0);
     /* one wait of CE_CHIPS_WAIT_TRIES polls, then every other blocking frame of the step answers at once */
     CHECK(L.xcalls <= CE_CHIPS_WAIT_TRIES + 8u);
+    EQ(S.blk_timeouts, 1);
+    /* the bus is left alone for CE_CHIPS_BACKOFF_MS: the next steps cost no polls at all */
     before = L.xcalls;
     ce_chips_step(&S, 41000, 1, 0);
-    CHECK(L.xcalls - before <= CE_CHIPS_WAIT_TRIES + 8u);
+    ce_chips_step(&S, 42000, 1, 0);
+    EQ(L.xcalls - before, 0);
     EQ(L.nxfer, 0);
+    /* a second of a stuck bus at 1 kHz: one wait per back-off period (10 or 11), not one per step (1000) */
+    L.xcalls = 0;
+    run(43000, 1043000, 1000);
+    CHECK(L.xcalls <= 11u * (CE_CHIPS_WAIT_TRIES + 8u));
+    CHECK(L.xcalls >= 9u * CE_CHIPS_WAIT_TRIES);
+    CHECK(S.blk_timeouts >= 10 && S.blk_timeouts <= 12);
     /* the bus frees up: the chips go on */
     L.busy = 0;
-    run(42000, 200000, 1000);
+    run(1044000, 1300000, 1000);
     CHECK(L.nxfer > 0);
 }
 

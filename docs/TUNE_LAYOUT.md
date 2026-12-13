@@ -208,7 +208,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   | core and platform statics (today `end` is 20564 with the big buffer; the rest of the row is the branches below) | 12352 | measured |
   | big buffer `bb` (`ce_bigbuf.c`: tooth log 2 x 4024, trigger scope, Lua edit buffer, trigger-check scratch) | 8192 | design |
   | ignidle 2160, fuel2 + LTFT trims 2636, etb 1428, can 4556, candash 528 (diag is real since step 7, in `eng`; tslog is real since step 6: `con` 2080, `logger`, `tlog` 136, the transmit buffers) | 11308 | measured |
-  | smart chips (worst real F405 board, the Subaru EG33: the real `ce_chips` object of step 9c sized to a TLE8888, an MC33810 and a TLE6240; the superset of every chip is 2420 on the ARM build) 848, drv-io 3492, drv-sens 1208, gdi 450 | 5998 | measured |
+  | smart chips (a conservative upper bound, not a real board: the real `ce_chips` object of step 9c sized to a TLE8888, an MC33810 and a TLE6240, at least as big as any single real F4 board's set - microRusEFI TLE8888 472, four TLE9104 808, an L9779 832; the superset of every chip is 2432 on the ARM build) 848, drv-io 3492, drv-sens 1208, gdi 450 | 5998 | measured |
   | trigio 592 + engine sniffer 5076 (rusEFI `WAVE_LOGGING_SIZE` 5000) | 5668 | measured |
   | blt 1232, console 6664 (`CE_LOG_LINES` 32; rusEFI 64), conn 2064 | 9960 | measured |
   | output channels growth to rusEFI's 2252 (the plan's 2048 included the transmit buffers, 1896 of them real since step 6) | 152 | estimate |
@@ -611,17 +611,21 @@ curves about 2 KB, the Lua script 8000 bytes.
   board's wiring; the drivers take the `ce_cfg` and read their settings in place. **Duplicates**: `CE_PIN_*` (brain_pin_diag_e) is `ce_chipdiag.h` only, `ce_chip.h` and
   `ce_cdev.h` include it (the I/O box's -1 and 1 became rusEFI's 0x80 and 0x20); the odd parity of the L9779 and TLE9104 frames is `ce_chip_odd_parity`; the wrap-safe time
   compare is `ce_chip_due`. **`ce_chips`** is the one platform interface for all five chips (`ce_chip_wire` board data, `ce_chips_io` four hardware calls naming the chip,
-  `ce_chips_add` / `ce_chips_step` / `ce_chips_write`), **sized per board**: the board header defines `CE_CHIPS_N_TLE9104` (0..4) and `CE_CHIPS_HAVE_TLE8888`,
-  `_MC33810`, `_L9779`, `_TLE6240` before `ce_chips.h` and the object holds only those (the default, every chip, is 2420 bytes on the ARM build and is what the host tests use);
-  `build.sh` links the real object as `sa_chips` for the worst real F405 board (rusEFI's Subaru EG33: TLE8888 + MC33810 + TLE6240, 848 bytes; the boards with four TLE9104
-  (808) or an L9779 (832) are smaller; no firmware board declares chips yet). **Chip enables as data**: a wire's `en`, `rst`, `aux` say which of EN, RESN or reset and INJ_EN are
+  `ce_chips_add` / `ce_chips_step` / `ce_chips_write`), **sized per board**: the board header (`src/boards/<board>/board.h`) defines `CE_CHIPS_N_TLE9104` (0..4) and `CE_CHIPS_HAVE_TLE8888`,
+  `_MC33810`, `_L9779`, `_TLE6240` as plain digits and the object holds only those (the default, every chip, is 2432 bytes on the ARM build and is what the host tests use).
+  Only the platform files see the board's include path, so `build.sh` reads those `#define` lines and passes them as `-D` to the core, the platform files and the budget
+  link alike (one source of truth; a board that defines some gets all five, the rest at the defaults); `ce_chips_init` is also renamed by the configuration
+  (`ce_chips_init_c<N>_<8888><33810><9779><6240>`), so a translation unit built with another configuration fails to link instead of zeroing a different size.
+  `build.sh` links the real object as `sa_chips`: the board's set, or for a board that declares none (all of them today) a conservative upper bound, TLE8888 + MC33810 +
+  TLE6240, 848 bytes, which is at least as big as any single real F4 board's set (microRusEFI's TLE8888 472, four TLE9104 808, an L9779 832). It is not a real board:
+  rusEFI's Subaru EG33 is an F7 board (TLE8888 count 0, MC33810 count 2, TLE6240 1, MC33972 1). Parity gap for step 10: `ce_chips` holds one MC33810, rusEFI allows two. **Chip enables as data**: a wire's `en`, `rst`, `aux` say which of EN, RESN or reset and INJ_EN are
   wired. The TLE8888's and MC33810's and TLE6240's are driven by their drivers with each chip's own polarity (the TLE8888 IGN_EN and INJ_EN low while the chip is configured
   and high when it is ready; the MC33810's EN is active low: 1 while off, 0 when ready). The TLE9104's EN and RESN are board pins as in rusEFI (the alphax boards leave the
   chips' own pins Unassigned and the board drives TleEn and TleReset high before the chips start, no reset pulse): the first TLE9104 wire that lists them makes
   `ce_chips_add` drive them high once as push-pull outputs, before that chip starts, and no TLE9104 driver touches them, so the four chips of a 4K-GDI or Gold all
   boot and a failed chip never holds EN low for the others. **Time**: the stepped chips (MC33810, L9779, TLE6240) count milliseconds, which `ce_chips` derives from the
   microsecond clock as a counter of its own wrapping at 2^32 ms (`now_us / 1000` would stall their deadlines at the 71.6 minute wrap); a blocking frame (TLE8888, TLE9104)
-  waits at most `CE_CHIPS_WAIT_TRIES` polls and a timeout ends the step's bursts. **Channels** 736 - 773: `smartChipRestartCounter`, `smartChipAliveCounter`, `mc33810spiErrorCounter`,
+  waits at most `CE_CHIPS_WAIT_TRIES` polls, a timeout ends the step's bursts and leaves the bus alone for `CE_CHIPS_BACKOFF_MS` (100 ms; the timeouts are counted in `blk_timeouts`), so a stuck bus costs one wait per period, not one per 1 kHz step. **Channels** 736 - 773: `smartChipRestartCounter`, `smartChipAliveCounter`, `mc33810spiErrorCounter`,
   `sparkDuration1..4` (rusEFI's) and cefi's `chipState`, `tle8888Resets/Errors`, `tle9104Resets/Errors`, `mc33810Faults`, `l9779Errors`, `l9779WdaFail`, `tle6240Updates`,
   published from `ce_engine.chips`; a Chips menu with the TLE8888, L9779, MC33810 and TLE6240 dialogs and a gauge category. **Review fixes taken**: the TLE8888 dump that
   starts as the window watchdog falls due, the MC33810 ignition bookkeeping inside the lock, `o_state_cached` from what was sent, the L9779 `o_state` volatile, the TLE6240
