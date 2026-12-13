@@ -20,10 +20,17 @@ typedef struct ce_spi_ops {
     p_u16 (*exchange)(void *ctx, p_u16 tx);
     /* release chip select and the bus */
     void (*unselect)(void *ctx);
+    /* optional: a whole transaction of bytes in one call (chip select low, n bytes both ways, chip select high), for a
+     * platform that moves blocks with DMA and for the chips that talk in bytes: tx NULL sends zeros, rx NULL drops the
+     * reply, the result is 0 or nonzero for a failed transfer. NULL: ce_spi_xfer8 uses the calls above */
+    int (*block)(void *ctx, const p_u8 *tx, p_u8 *rx, size_t n);
 } ce_spi_ops;
 
 /* select, n words, unselect (a rusEFI "transaction"): rx may be NULL */
 void ce_spi_xfer(const ce_spi_ops *s, const p_u16 *tx, p_u16 *rx, size_t n);
+/* the same in bytes (an 8 bit chip): tx and rx may be NULL; 0, or nonzero for a failed transfer or no bus (s NULL or
+ * without any call) */
+int ce_spi_xfer8(const ce_spi_ops *s, const p_u8 *tx, p_u8 *rx, size_t n);
 
 P_END_DECLS
 

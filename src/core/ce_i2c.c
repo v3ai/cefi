@@ -49,7 +49,15 @@ int ce_i2c_write_read(ce_i2c_bus *b, p_u8 addr, const p_u8 *wr, size_t wsize, p_
     int ret = bus_lock(b);
 
     if (ret == CE_I2C_OK) {
-        ret = b->op_write_read(b->ctx, addr, wr, wsize, rd, rsize);
+        if (b->op_write_read) {
+            ret = b->op_write_read(b->ctx, addr, wr, wsize, rd, rsize);
+        } else {
+            /* a bus without a combined transfer: write, then read */
+            ret = b->op_write(b->ctx, addr, wr, wsize);
+            if (ret == CE_I2C_OK) {
+                ret = b->op_read(b->ctx, addr, rd, rsize);
+            }
+        }
         bus_unlock(b);
     }
     return ret;

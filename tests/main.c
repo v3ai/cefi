@@ -98,6 +98,9 @@ int main(void)
     test_cdash();
     test_cdev();
     test_cdash_engine();
+    test_sent();
+    test_drv_a();
+    test_drv_b();
     test_stim();
     test_tle6240();
     test_mc33810();

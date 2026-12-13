@@ -40,7 +40,7 @@ typedef struct ce_i2c_bus {
     int (*op_write)(void *ctx, p_u8 addr, const p_u8 *data, size_t size);
     int (*op_read)(void *ctx, p_u8 addr, p_u8 *data, size_t size);
     int (*op_write_read)(void *ctx, p_u8 addr, const p_u8 *wr, size_t wsize, p_u8 *rd,
-                         size_t rsize);
+                         size_t rsize);     /* NULL: a write, then a read */
     int (*lock)(void *ctx);         /* may be NULL (no locking: single context) */
     int (*unlock)(void *ctx);
     void (*deinit)(void *ctx);
