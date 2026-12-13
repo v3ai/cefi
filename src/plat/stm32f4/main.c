@@ -9,6 +9,7 @@
 #include "ce_ltft.h"
 #include "ce_engine.h"
 #include "ce_can.h"
+#include "ce_canio.h"
 #include "ce_mlg.h"
 #include "ce_ts.h"
 #include "ce_store.h"
@@ -44,14 +45,14 @@ static uint32_t ltft_dirty_ms;
 static ce_cyl_cfg cyl_view CE_RAM_CPU;          /* the per-cylinder trims, odd fire, two coils, single point: a view of the tune (ce_cyl_view, 120 bytes on ARM) */
 static ce_sensrt sens_rt CE_RAM_CPU;             /* the rusEFI sensor layer (sens_en): about 8 KB, no DMA */
 static ce_ts ts;
-static ce_can can;
+static ce_canio canio;                         /* SRAM (the CCM is full with the tune, the Lua runtime and the sensor layer):  the CAN stack: the bus layer, OBD-II, CAN VSS and OBD sensors, the wideband and the broadcast (ce_canio.h) */
 static ce_log logger;
 ce_tlog tlog;                       /* tooth / composite logger; fed from the interrupts in hw.c */
 static ce_con con;                  /* the text console behind TunerStudio's G and E commands */
 static ce_logopt logopt;            /* SD logging options (rate, mode, conditional logging) */
 static ce_logtrig logtrig;
 static ce_wbf wbf;
-static int sd_card, log_tried, wbf_on, can_up;
+static int sd_card, log_tried, wbf_on, can_up, canio_ready;
 static p_u32 live_seen, ok_seen;   /* tune.live_ver / ok_ver as last acted on */
 static unsigned char wbf_status;    /* shown as benchStatus: 2 flashing, 3 done, 4 failed */
 static unsigned sys_cmd;            /* reboot / DFU, done once the reply has gone */
@@ -252,6 +253,8 @@ static int engine_stopped(void)
 }
 
 static void restart_engine(void);
+static void can_configure(void);
+static int can_start(void);
 static void tune_service(uint32_t ms);
 
 /* Writing flash stalls the CPU (an erase for a second or two), so only with the
@@ -307,6 +310,7 @@ static void restart_engine(void)
     hw_map_outputs(&cfg);
     ce_engine_reload(&eng, &cfg);     /* keeps the trigger emulator's self-stimulation across a tune change */
     eng.sr = &sens_rt;
+    eng.canio = &canio;
     ce_cyl_view(&cyl_view, &cfg);
     eng.cyl = &cyl_view;
     eng.lua = &lua.stat;                   /* the platform pointers: ce_engine_init cleared them */
@@ -315,8 +319,10 @@ static void restart_engine(void)
     ce_trig_level(&eng.trig, 1, hw_in(1));
     hw_timer_arm();
     irq_enable();
-    if (eng.tune_ok)                       /* the sensor channels are restart fields: applied here, from a checked tune */
+    if (eng.tune_ok) {                     /* the sensor channels are restart fields: applied here, from a checked tune */
         ce_p2_sens_configure(&eng, hw_us(), 1);
+        can_configure();
+    }
     ce_bigbuf_give(CE_BB_TRIGCHECK);
 }
 
@@ -406,6 +412,7 @@ static void tune_service(uint32_t ms)
         ce_log_options(&logger, &logopt);
         ce_p2_sens_configure(&eng, hw_us(), 0);   /* rebuilt from a checked tune; the library restarts only if what it uses changed
                                                      (and not again after the restart_engine of this pass: same settings) */
+        can_configure();
         if (!tune.bad)
             eng.ext_status &= ~(uint32_t)CE_ST_TUNE_BAD;
     }
@@ -507,23 +514,45 @@ static void ts_service(void)
         ts_sent = 1;
 }
 
+/* a frame from the bus layer's queue to the controller: 1 if it was queued for the mailboxes */
+static int can_send(void *ctx, int bus, const ce_can_frame *f)
+{
+    (void)ctx;
+    (void)bus;                                /* one controller */
+    return hw_can_tx(f);
+}
+
+/* the controller's bit rate and listen-only mode from the tune (canBaudRate, can1ListenMode); false: no bus */
+static int can_start(void)
+{
+    can_up = hw_can_init(ce_cb_btr_f4((int)canio.cb.baud[0]), ce_canio_listen_only(&eng, 0));
+    return can_up;
+}
+
+/* the CAN settings of the checked tune (restart fields included: this runs after a restart and when the tune changes):
+   the OBD-II and CAN VSS listeners, the sensors they publish to the sensor registry, the controller's bit rate */
+static void can_configure(void)
+{
+    if (!canio_ready || !eng.tune_ok)         /* (the first restart_engine runs before ce_canio_init) */
+        return;
+    if (ce_canio_configure(&canio, &eng, &sens_rt.S.reg) && can_up)
+        (void)can_start();                    /* the bit rate changed: the controller restarts */
+}
+
 static void can_service(void)
 {
-    ce_can_frame f, r, out[16];
+    ce_can_frame f, out[16];
     int i, n;
 
     while (hw_can_rx(&f)) {
         ce_lua_eng_can_rx(&lua, 0, &f);
-        if (ce_can_rx(&can, &eng, &f, &r))
-            hw_can_tx(&r);
+        (void)ce_canio_rx(&canio, &eng, 0, &f, ms_now);
     }
-    n = ce_can_tx(&can, &eng, ms_now, out, 16);
-    for (i = 0; i < n; i++)
-        hw_can_tx(&out[i]);
     /* frames the script queued (txCan); allowCanTx is the script's enableCanTx() */
     n = ce_lua_eng_can_tx(&lua, out, 16);
     for (i = 0; i < n; i++)
-        hw_can_tx(&out[i]);
+        (void)ce_canio_tx(&canio, 0, CE_CB_CAT_LUA, &out[i]);
+    ce_canio_service(&canio, &eng, ms_now, can_send, 0);
     hw_can_poll();
 }
 
@@ -696,7 +725,10 @@ int main(void)
         ext |= CE_ST_HSE_FAIL;
     eng.ext_status = ext;
     restart_engine();
-    ce_can_init(&can);
+    ce_canio_init(&canio, &eng, 1, "cefi " CE_VERSION);        /* one controller; the version string is OBD mode 09's calibration id */
+    eng.canio = &canio;
+    canio_ready = 1;
+    can_configure();
     {
         ce_lua_region reg[2];
 
@@ -712,7 +744,7 @@ int main(void)
     hw_systick_start(lua_tick_isr);
     ce_wbf_init(&wbf);
     if (cfg.can_on)
-        can_up = hw_can_init();       /* no transceiver or bus: CAN stays off */
+        (void)can_start();            /* no transceiver or bus: CAN stays off */
 
     memset(&h, 0, sizeof(h));
     for (sp = 0; sp < CE_TS_NPAGES; sp++)

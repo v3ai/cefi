@@ -1,12 +1,13 @@
 /* ce_can.h - CAN bus functions (universal C): the rusEFI wideband controller
- * (lambda in, ECU status out), a rusEFI-compatible data broadcast, and OBD-II
- * mode 01 for scan tools. The platform owns the controller; it hands every received
- * frame to ce_can_rx() and sends what ce_can_rx() / ce_can_tx() return.
+ * (lambda in, ECU status out) and a rusEFI-compatible data broadcast. The platform owns the controller
+ * and the bus layer (ce_cbus.h): it hands every received frame to ce_can_rx() and queues what
+ * ce_can_tx() returns with ce_cb_tx() (the wideband status frame CE_CB_CAT_WBO, the broadcast
+ * CE_CB_CAT_VERBOSE). OBD-II is ce_obd2.h, a listener of the bus layer.
  *
  * Wideband (rusEFI wideband firmware, MIT): data on 0x190 + 2 * idx,
  * diagnostics on 0x191 + 2 * idx; the ECU sends extended 0x0EF50000 with the battery
  * voltage and a "heater allowed" bit. Broadcast: rusEFI's "verbose" CAN set, 12
- * frames from can_base. OBD-II: requests on 0x7DF / 0x7E0, answers on 0x7E8.
+ * frames from can_base. Nothing is sent while canWriteEnabled is off.
  */
 #ifndef CE_CAN_H
 #define CE_CAN_H
@@ -37,8 +38,8 @@ typedef struct ce_can {
 #define CE_CAN_NBCAST     12
 
 void ce_can_init(ce_can *s);
-/* a received frame; returns 1 and fills *reply if it must be answered (OBD-II) */
-int  ce_can_rx(ce_can *s, ce_engine *e, const ce_can_frame *f, ce_can_frame *reply);
+/* a received frame; returns 1 if it was a wideband frame (taken), 0 otherwise */
+int  ce_can_rx(ce_can *s, ce_engine *e, const ce_can_frame *f);
 /* frames due at `ms`, at most `max` (16 covers everything); returns the count */
 int  ce_can_tx(ce_can *s, ce_engine *e, p_u32 ms, ce_can_frame *out, int max);
 /* the broadcast frame k (0 .. CE_CAN_NBCAST - 1) */

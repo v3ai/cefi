@@ -92,6 +92,7 @@ int main(void)
     test_hpfp();
     test_gdi();
     test_pt2001();
+    test_cancore();
     test_stim();
     test_board_miata();
     test_board_proteus();

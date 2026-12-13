@@ -4,6 +4,7 @@
 #include <string.h>
 #include "t.h"
 #include "ce_can.h"
+#include "ce_canio.h"
 #include "p_util.h"
 
 /* ---------------------------------------------------------------- blocks */
@@ -381,6 +382,22 @@ static void test_och(void)
     t_mix(b, 28);                                  /* not the uptime field */
 }
 
+/* the CAN stack of one test: the frames it sent that are answers of the OBD-II responder (0x7E8) */
+static struct {
+    ce_canio io;
+    ce_can_frame f[8];
+    int n;
+} CAN_IO;
+
+static int can_send(void *ctx, int bus, const ce_can_frame *f)
+{
+    (void)ctx;
+    (void)bus;
+    if (f->id == 0x7E8u && CAN_IO.n < 8)
+        CAN_IO.f[CAN_IO.n++] = *f;
+    return 1;
+}
+
 static void test_can(void)
 {
     rig *r = &R;
@@ -399,7 +416,7 @@ static void test_can(void)
     f.len = 8;
     for (i = 0; i < 8; i++)
         f.d[i] = wbo[i];
-    EQ(ce_can_rx(&s, &r->e, &f, &rep), 0);
+    EQ(ce_can_rx(&s, &r->e, &f), 1);
     rig_run(r, 2500u, 10u);
     CHECK(r->e.lam_ok);
     EQ(r->e.lam_meas, 1050);
@@ -407,22 +424,34 @@ static void test_can(void)
     rig_run(r, 2500u, 600u);                       /* stale after 500 ms */
     CHECK(!r->e.lam_ok);
 
-    /* OBD-II */
+    /* OBD-II mode 01 through the CAN stack (ce_canio: the bus layer, ce_obd2 as a listener) */
+    CAN_IO.n = 0;
+    ce_canio_init(&CAN_IO.io, &r->e, 1, "CEFI");
     f.id = 0x7DFu;
     f.len = 8;
     f.d[0] = 2;
     f.d[1] = 1;
     f.d[2] = 0x0C;
-    EQ(ce_can_rx(&s, &r->e, &f, &rep), 1);
+    f.d[3] = 0;
+    (void)ce_canio_rx(&CAN_IO.io, &r->e, 0, &f, 100u);
+    ce_canio_service(&CAN_IO.io, &r->e, 101u, can_send, &CAN_IO);
+    EQ(CAN_IO.n, 1);
+    rep = CAN_IO.f[0];
     EQ(rep.id, 0x7E8);
     EQ(rep.d[0], 4);
     EQ(rep.d[1], 0x41);
     EQ(ce_rd16be(rep.d + 3), 10000);               /* rpm x 4 */
+    CAN_IO.n = 0;
     f.d[2] = 0x00;
-    EQ(ce_can_rx(&s, &r->e, &f, &rep), 1);
-    EQ(p_load_u32be(rep.d + 3), 0x1C3E8001UL);
+    (void)ce_canio_rx(&CAN_IO.io, &r->e, 0, &f, 200u);
+    ce_canio_service(&CAN_IO.io, &r->e, 201u, can_send, &CAN_IO);
+    EQ(CAN_IO.n, 1);
+    EQ(p_load_u32be(CAN_IO.f[0].d + 3), 0xBD3F8001UL);   /* rusEFI's full mode 01 list, ce_obd2.c */
+    CAN_IO.n = 0;
     f.d[2] = 0x99;
-    EQ(ce_can_rx(&s, &r->e, &f, &rep), 0);
+    (void)ce_canio_rx(&CAN_IO.io, &r->e, 0, &f, 300u);
+    ce_canio_service(&CAN_IO.io, &r->e, 301u, can_send, &CAN_IO);
+    EQ(CAN_IO.n, 0);
 
     /* the wideband's ECU status at 10 Hz, the broadcast at 20 Hz */
     n = ce_can_tx(&s, &r->e, 1000u, out, 16);

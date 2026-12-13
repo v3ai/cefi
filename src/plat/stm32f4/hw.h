@@ -38,9 +38,11 @@ uint32_t hw_din(uint32_t idle);       /* CE_DIN_* levels; inputs the board lacks
 void     hw_knock_window(int pos, int on);
 void     hw_knock_poll(void);
 void     hw_map_adc(int on);          /* the MAP averaging fast ADC callback (end of each scan) on or off */
-int      hw_can_init(void);
+/* start the controller: btr is the bxCAN bit timing (ce_cb_btr_f4 for the 42 MHz APB1), silent the listen-only mode; 0: no bus */
+int      hw_can_init(uint32_t btr, int silent);
 int      hw_can_rx(ce_can_frame *f);
-void     hw_can_tx(const ce_can_frame *f);
+/* queue a frame for the mailboxes: 1 if queued, 0 if the controller is off or the queue is full */
+int      hw_can_tx(const ce_can_frame *f);
 void     hw_can_poll(void);
 /* The SD card is never waited for: each of these does at most the SPI work the tick's
    budget allows (hw_sd_tick opens it, about 100 us) and keeps its place.

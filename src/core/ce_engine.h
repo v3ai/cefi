@@ -233,6 +233,7 @@ struct ce_etbs;
 struct ce_thr;
 struct ce_gdi_out;
 struct ce_fuelout;
+struct ce_canio;
 
 typedef struct ce_engine {
     const ce_cfg *cfg;
@@ -325,6 +326,7 @@ typedef struct ce_engine {
     const struct ce_ignidle_out *ig;   /* what the ignition, idle, boost and VVT libraries publish for the channels (0: none); set by the platform */
     const struct ce_gdi_out *gdi;      /* what the high pressure pump and the GDI driver publish for the channels (0: none); set by the platform */
     const struct ce_thr *thr;          /* the throttle airflow model (0: none); set by the platform */
+    const struct ce_canio *canio;      /* the CAN stack: the bus counters for the channels (0: none); set by the platform */
     const struct ce_etbs *etb;         /* what the electronic throttle controllers publish for the channels (0: none); set by the platform */
     const struct ce_sdm_out *sd;   /* what the SD manager publishes for the channels (0: no manager); set by the platform */
     unsigned char sd_wb_status;    /* canReWidebandCmdStatus (ce_wbsd): CE_WBO_RE_* */

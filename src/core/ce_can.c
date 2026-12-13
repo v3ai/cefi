@@ -1,4 +1,4 @@
-/* ce_can.c - wideband, broadcast and OBD-II over CAN (universal C). See ce_can.h. */
+/* ce_can.c - wideband and broadcast over CAN (universal C). See ce_can.h. OBD-II is ce_obd2.c. */
 #include "ce_can.h"
 #include "p_util.h"
 
@@ -40,69 +40,10 @@ static void w16(unsigned char *p, p_s32 v, int is_signed)
 
 /* ---------------------------------------------------------------- receive */
 
-static int obd(const ce_engine *e, int pid, unsigned char *d)
-{
-    /* the PIDs answered; each table entry's support bitmap is built from this list */
-    static const unsigned char pids[] = { 0x04, 0x05, 0x06, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x11,
-                                          0x20, 0x40, 0x42, 0x52 };
-    p_u32 bits = 0, v;
-    int i, n = 1;
-
-    if (pid == 0x00 || pid == 0x20 || pid == 0x40) {
-        for (i = 0; i < (int)sizeof(pids); i++)
-            if (pids[i] > pid && pids[i] <= pid + 0x20)
-                bits |= 1UL << (31 - (pids[i] - pid - 1));
-        p_store_u32be(d, bits);
-        return 4;
-    }
-    switch (pid) {
-    case 0x04:                                   /* calculated load, % of 255 */
-        d[0] = u8c(ce_muldiv(e->map10, 255L, e->baro10 > 0 ? e->baro10 : 1013L));
-        break;
-    case 0x05:
-        d[0] = u8c(ce_muldiv(e->clt10, 1L, 10L) + 40L);
-        break;
-    case 0x06:                                   /* short-term trim: (A - 128) * 100 / 128 % */
-        d[0] = u8c(ce_muldiv(e->stft10, 128L, 1000L) + 128L);
-        break;
-    case 0x0B:
-        d[0] = u8c(ce_muldiv(e->map10, 1L, 10L));
-        break;
-    case 0x0C:
-        v = e->rpm * 4u;
-        ce_wr16be(d, v > 65535u ? 65535u : v);
-        n = 2;
-        break;
-    case 0x0D:
-        d[0] = u8c(ce_muldiv(e->speed10, 1L, 10L));
-        break;
-    case 0x0E:                                   /* timing advance: A / 2 - 64 deg */
-        d[0] = u8c(ce_muldiv(e->cur.adv, 2L, 100L) + 128L);
-        break;
-    case 0x0F:
-        d[0] = u8c(ce_muldiv(e->iat10, 1L, 10L) + 40L);
-        break;
-    case 0x11:
-        d[0] = u8c(ce_muldiv(e->tps10, 255L, 1000L));
-        break;
-    case 0x42:                                   /* control module voltage, mV */
-        ce_wr16be(d, (p_u32)ce_clamp(e->vbat, 0L, 65535L));
-        n = 2;
-        break;
-    case 0x52:
-        d[0] = u8c(ce_muldiv(e->eth, 255L, 100L));
-        break;
-    default:
-        return 0;
-    }
-    return n;
-}
-
-int ce_can_rx(ce_can *s, ce_engine *e, const ce_can_frame *f, ce_can_frame *reply)
+int ce_can_rx(ce_can *s, ce_engine *e, const ce_can_frame *f)
 {
     const ce_cfg *c = e->cfg;
     p_u32 base = CE_CAN_WBO_DATA + 2u * (p_u32)c->wbo_idx;
-    int n;
 
     s->rx++;
     if (!f->ext && f->id == base && f->len >= 6 && f->d[0] == 0xA0u) {
@@ -111,21 +52,10 @@ int ce_can_rx(ce_can *s, ce_engine *e, const ce_can_frame *f, ce_can_frame *repl
         e->wbo_temp = ce_rd16le_s(f->d + 4);
         e->wbo_ms = e->ms;
         e->wbo_seen = 1;
-        return 0;
+        return 1;
     }
     if (!f->ext && f->id == base + 1u && f->len >= 6) {
         e->wbo_status = f->d[5];
-        return 0;
-    }
-    if (!f->ext && (f->id == CE_CAN_OBD_REQ || f->id == CE_CAN_OBD_REQ1) && f->len >= 3 &&
-        f->d[0] >= 2u && f->d[1] == 0x01u) {
-        clear(reply, CE_CAN_OBD_RESP, 0, 8);
-        n = obd(e, f->d[2], reply->d + 3);
-        if (n == 0)
-            return 0;
-        reply->d[0] = (unsigned char)(2 + n);
-        reply->d[1] = 0x41u;
-        reply->d[2] = f->d[2];
         return 1;
     }
     return 0;
@@ -212,7 +142,7 @@ int ce_can_tx(ce_can *s, ce_engine *e, p_u32 ms, ce_can_frame *out, int max)
     const ce_cfg *c = e->cfg;
     int n = 0, k;
 
-    if (!c->can_on)
+    if (!c->can_on || !CE_B(c, canWriteEnabled))     /* canWriteEnabled: no periodic traffic */
         return 0;
     if (!s->started) {
         s->started = 1;

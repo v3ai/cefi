@@ -323,7 +323,6 @@ unsigned char sa_ignidle[2160];
 unsigned char sa_fuel2[524];                /* the protection, launch, trim, fuel and accel states (588 less what is real): the LTFT trims (2048, wire page 0x0200, CEF5) and ce_ltft are the platform's since step 8 */
 unsigned char sa_transient[1200];          /* the libraries not yet instanced by the platform (ARM sizeof): ce_accel 636, ce_fuelout 228, ce_pmap 60 and the views ce_accel_cfg 72, ce_crank_cfg 44, ce_inj_cfg 160 */
 unsigned char sa_etb[1428];
-unsigned char sa_can[4556];
 unsigned char sa_candash[528];
 unsigned char sa_chips[1600];               /* the worst board's smart chips */
 unsigned char sa_drvio[3492];
@@ -337,7 +336,7 @@ unsigned char sa_och[152];                  /* the output channels grown to rusE
                                                  transmit buffers (1100 to 2048 each), which are real since the tslog merge */
 unsigned char sa_caches[3000];              /* the libraries' derived caches */
 EOF
-    KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb,sa_can,sa_candash
+    KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb,sa_candash
     KEEP=$KEEP,sa_chips,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_blt,sa_console,sa_conn,sa_och,sa_caches
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"

@@ -192,7 +192,7 @@ static volatile uint32_t crx_h, crx_t;
 static uint32_t ctx_h, ctx_t;
 static int can_ok;
 
-int hw_can_init(void)
+int hw_can_init(uint32_t btr, int silent)
 {
 #if BOARD_CAN
     static const pin rx = PIN_CAN_RX, tx = PIN_CAN_TX;
@@ -206,8 +206,9 @@ int hw_can_init(void)
     for (t = 0; !(CAN_MSR(CANX) & 1u); t++)
         if (t > 100000u)
             return 0;
-    /* 42 MHz / 6 = 7 MHz, 14 quanta (1 + 11 + 2): 500 kbit/s, sample point 86 % */
-    CAN_BTR(CANX) = (0u << 24) | (1u << 20) | (10u << 16) | 5u;
+    /* the bit timing of the tune's rate (ce_cb_btr_f4, rusEFI's table for the 42 MHz APB1: 500 kbit/s is 42 MHz / 6 = 7 MHz,
+       14 quanta (1 + 11 + 2), sample point 86 %); listen-only mode (can1ListenMode) is the silent bit */
+    CAN_BTR(CANX) = btr | (silent ? (1u << 31) : 0u);
     CAN_MCR(CANX) = 1u | (1u << 6) | (1u << 2);   /* + ABOM, TXFP */
     /* one filter (bank 0 for CAN1, 14 for CAN2): accept everything into FIFO 0 */
     CAN_FMR = (CAN_FMR & ~(0x3Fu << 8)) | (14u << 8) | 1u;
@@ -268,13 +269,14 @@ int hw_can_rx(ce_can_frame *f)
     return 1;
 }
 
-void hw_can_tx(const ce_can_frame *f)
+int hw_can_tx(const ce_can_frame *f)
 {
     uint32_t n = (ctx_h + 1u) % CTX;
     if (!can_ok || n == ctx_t)
-        return;
+        return 0;
     ctx_q[ctx_h] = *f;
     ctx_h = n;
+    return 1;
 }
 
 /* main loop: move queued frames into free mailboxes */
