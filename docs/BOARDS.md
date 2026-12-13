@@ -2,7 +2,8 @@
 
 A board is one header, `src/boards/<name>/board.h`. Build it with
 `BOARD=<name> ./build.sh fw`. The output goes to `build/fw/<name>/`. All boards share the
-STM32F4 platform code in `src/plat/stm32f4/`. `board_cfg.h` lists what a header must
+STM32F4 platform code in `src/plat/stm32f4/`, except boards with a `plat` file naming
+another platform (`proteus-h7`: `src/plat/stm32h7/`, docs/STM32H7.md). `board_cfg.h` lists what a header must
 define and what it may leave out.
 
 As in rusEFI, outputs are assigned in the tune, not in the firmware. The board lists its
@@ -70,6 +71,14 @@ Peripherals: CAN1 (PD0/PD1) and SD on SPI3. The VR conditioners (PE7/PE8) are no
 yet. Sensor inputs follow rusEFI's defaults: MAP AV1, TPS AV2, CLT AT3, IAT AT2, AFR
 AV10, battery on its own divider (9.2).
 
+## Proteus pinout on an STM32H743 (`BOARD=proteus-h7`)
+
+rusEFI has no Proteus H7 (its H7 boards are the uaEFI H723 build and Atlas), so this is not
+hardware that exists: the Proteus F4 pin map with every function moved to the H743's
+channel numbers (ADC INPn instead of the F4's INn; knock on PF4 is ADC3 INP9). It is the
+reference board of the H7 platform (docs/STM32H7.md) and what a real Proteus H7 would
+need. The output table is the F4 Proteus's. **Not run on a chip.**
+
 ## Adding a board
 
 1. Copy a header to `src/boards/<name>/board.h` and fill it in from the board's own
@@ -80,5 +89,6 @@ AV10, battery on its own divider (9.2).
    listed twice.
 3. Run `./build.sh test` and `./build.sh boards`.
 
-Boards on other MCU families (STM32F7, H7) need their own `src/plat/` directory. See
+Boards on other MCU families (STM32F7) need their own `src/plat/` directory and a `plat` file
+in the board directory (see `src/boards/proteus-h7/plat`; the H743 is `src/plat/stm32h7`). See
 docs/ROADMAP.md.

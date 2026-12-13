@@ -129,6 +129,8 @@ int main(void)
     test_chips();
     test_act();
     test_tinymt();
+    test_board_proteus_h7();
+    test_h7();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);
     return t_fail ? 1 : 0;
