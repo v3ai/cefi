@@ -14,6 +14,7 @@ static const pin outs[] = BOARD_OUTS;               /* board outputs 1..n */
 #define N_OUTS ((int)(sizeof(outs) / sizeof(outs[0])))
 static const pin safe_low[] = BOARD_SAFE_LOW;
 static const pin p_drv = PIN_DRV_EN;
+static const pin p_pwr = PIN_PWR_EN;
 static const pin p_led[4] = { PIN_LED_RUN, PIN_LED_COMM, PIN_LED_WARN, PIN_LED_ERR };
 static const pin p_crank = PIN_CRANK, p_cam = PIN_CAM, p_vss = PIN_VSS, p_flex = PIN_FLEX;
 /* cam inputs 2-4 (rusEFI camInputs[1..3]): a board that wires them defines PIN_CAM2..4 */
@@ -74,14 +75,21 @@ void hw_outputs_safe(void)
         out_low(outs[i]);
     for (i = 0; i < sizeof(safe_low) / sizeof(safe_low[0]); i++)
         out_low(safe_low[i]);
-    for (i = 0; i < 4u; i++)
-        out_low(p_led[i]);
+    for (i = 0; i < 4u; i++) {
+        pin_write(p_led[i], BOARD_LEDS_INVERTED);   /* off */
+        pin_mode(p_led[i], 1u, 0u, 0u);
+    }
 }
 
 void hw_init(void)
 {
     unsigned i;
 
+    /* board power-management enable (rusEFI enableBoardOnStartUp): on from start-up */
+    if (p_pwr.port) {
+        pin_write(p_pwr, 1);
+        pin_mode(p_pwr, 1u, 0u, 0u);
+    }
     /* trigger and frequency inputs: plain inputs (the board conditions them) */
     pin_mode(p_crank, 0u, 0u, 0u);
     pin_mode(p_cam, 0u, 0u, 0u);
@@ -436,10 +444,11 @@ void hw_drivers(int on)
 
 void hw_leds(int run, int comm, int warn, int err)
 {
-    pin_write(p_led[0], run);
-    pin_write(p_led[1], comm);
-    pin_write(p_led[2], warn);
-    pin_write(p_led[3], err);
+    /* rusEFI's Hellen boards drive their LEDs low = on (LED_PIN_MODE OM_INVERTED) */
+    pin_write(p_led[0], BOARD_LEDS_INVERTED ? !run : run);
+    pin_write(p_led[1], BOARD_LEDS_INVERTED ? !comm : comm);
+    pin_write(p_led[2], BOARD_LEDS_INVERTED ? !warn : warn);
+    pin_write(p_led[3], BOARD_LEDS_INVERTED ? !err : err);
 }
 
 /* --- independent watchdog: LSI ~32 kHz --- */

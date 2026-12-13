@@ -32,7 +32,7 @@ static void pin_af(pin p, uint32_t af, uint32_t speed)
     pin_mode(p, 2u, 0u, 0u);
 }
 
-static void pin_write(pin p, int on)
+static inline void pin_write(pin p, int on)
 {
     if (p.port)
         GPIO_BSRR(p.port) = on ? (1u << p.bit) : (1u << (p.bit + 16u));
@@ -321,9 +321,6 @@ void hw_can_poll(void)
 
 #if BOARD_SD_SPI
 static const pin sd_cs = PIN_SD_CS;
-#else
-static const pin sd_cs = PIN_NONE;
-#endif
 static int sd_hc;              /* block addressing (SDHC/SDXC) */
 
 /* The card is never waited for in a loop. Everything below is a state machine that is
@@ -735,6 +732,21 @@ int hw_sd_write(void *ctx, p_u32 lba, const unsigned char *buf)
     (void)ctx;
     return sd_xfer(R_WR, lba, (void *)(uintptr_t)buf);
 }
+
+#else /* no card slot on this board (a board without BOARD_SD_SPI, e.g. the Frankenso) */
+void hw_sd_tick(void) { }
+int hw_sd_init_step(void) { return -1; }
+int hw_sd_read(void *ctx, p_u32 lba, unsigned char *buf)
+{
+    (void)ctx; (void)lba; (void)buf;
+    return -1;
+}
+int hw_sd_write(void *ctx, p_u32 lba, const unsigned char *buf)
+{
+    (void)ctx; (void)lba; (void)buf;
+    return -1;
+}
+#endif /* BOARD_SD_SPI */
 
 /* ================================================================ wideband UART + pins */
 

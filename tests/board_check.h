@@ -72,13 +72,28 @@ static void board_check(const char *name, const pin *outs, int nout, const pin *
         CHECK(adc[i] <= 15u);
 }
 
+/* the board's sensor calibration survived the car preset: the CLT and IAT tables equal
+   `ntc_mv` exactly (voltage at the pin for the board's pull-up), and the MAP line is
+   (v0 mV, p0 0.1 kPa) to (v1 mV, p1 0.1 kPa) */
+#define BOARD_CHECK_CAL(c, ntc_mv, v0, p0, v1, p1) do { \
+        int ci_; \
+        for (ci_ = 0; ci_ < 16; ci_++) { \
+            EQ((c)->clt_mv[ci_], (ntc_mv)[ci_]); \
+            EQ((c)->iat_mv[ci_], (ntc_mv)[ci_]); \
+        } \
+        EQ((c)->map_v0, (v0)); \
+        EQ((c)->map_p0, (p0)); \
+        EQ((c)->map_v1, (v1)); \
+        EQ((c)->map_p1, (p1)); \
+    } while (0)
+
 #define N_OF(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 /* expands in a function body after board.h */
 #define BOARD_CHECK() do { \
         static const pin outs_[] = BOARD_OUTS; \
         static const pin others_[] = { PIN_CRANK, PIN_CAM, PIN_VSS_ PIN_FLEX_ PIN_SW_AC_ \
-                                       PIN_SW_CLU_ PIN_N2O_ PIN_KNOCK_ PIN_DRV_EN_ \
+                                       PIN_SW_CLU_ PIN_N2O_ PIN_KNOCK_ PIN_DRV_EN_ PIN_PWR_EN_ \
                                        PIN_LEDS_ PIN_CAN_ PIN_SD_ PIN_NONE }; \
         static const unsigned char adc_[] = BOARD_ADC_CH; \
         static ce_cfg c_; \

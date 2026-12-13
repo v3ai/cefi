@@ -13,11 +13,18 @@
  *   BOARD_TUNE_DEFAULTS(c)  statements adjusting the factory tune (ce_cfg *c) to the
  *                       board: output numbers, dividers
  * Optional:
+ *   BOARD_NTC_PULLUP    the thermistor pull-up in ohm that rusEFI's board forces (see below)
+ *   BOARD_TUNE_BOARD(c) the board's part of the tune without a car preset (a board whose
+ *                       BOARD_TUNE_DEFAULTS applies a car: the Hellen Miata boards); default
+ *                       BOARD_TUNE_DEFAULTS
  *   BOARD_SAFE_LOW      { pin, ... }  more pins to drive low from reset (LEDs, enables)
  *   PIN_DRV_EN          open-drain driver enable, low = drivers on
+ *   PIN_PWR_EN          board power-management enable (rusEFI setHellenEnPin/MegaEnPin:
+ *                       PWR_EN, E10 on the Hellen mega modules): driven high in hw_init
  *   PIN_LED_RUN/COMM/WARN/ERR
  *   PIN_CAM2, PIN_CAM3, PIN_CAM4   cam inputs 2-4 (bank 1 exhaust, bank 2 intake, bank 2
  *                       exhaust; EXTI, both edges, each on its own line number)
+ *   BOARD_LEDS_INVERTED 1   the LEDs light when the pin is low (rusEFI's Hellen boards)
  *   PIN_VSS, PIN_FLEX   frequency inputs (EXTI, rising edges)
  *   PIN_SW_AC, PIN_SW_CLU, PIN_N2O  switch inputs
  *   PIN_KNOCK, BOARD_KNOCK_CH        knock input on ADC3
@@ -35,11 +42,36 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 
 #include "board.h"
 
+/* BOARD_TUNE_BOARD(c): the board's part of BOARD_TUNE_DEFAULTS alone, without a car (rusEFI's
+   setBoardDefaultConfiguration; ce_etype_apply runs it before an engine type's preset) */
+#ifndef BOARD_TUNE_BOARD
+#define BOARD_TUNE_BOARD(c) BOARD_TUNE_DEFAULTS(c)
+#endif
+/* BOARD_NTC_PULLUP: the CLT/IAT pull-up (ohm) rusEFI's board forces after every configuration
+   load (Hellen and uaEFI 4700, hellen88bmw/hellen128 and Proteus 2700); 0 = the board forces
+   none (ce_etype_apply then takes the preset's own pull-up) */
+#ifndef BOARD_NTC_PULLUP
+#define BOARD_NTC_PULLUP 0
+#endif
+/* BOARD_NTC_VSUP_MV: the open-circuit voltage (mV) that pull-up is fed from (default 5000):
+   with BOARD_NTC_PULLUP the Thevenin source of a loaded front end (see ce_etype.h) */
+#ifndef BOARD_NTC_VSUP_MV
+#define BOARD_NTC_VSUP_MV 5000
+#endif
+#if BOARD_NTC_VSUP_MV > 5000 || BOARD_NTC_PULLUP > 80000
+#error "BOARD_NTC_VSUP_MV must be <= 5000 and BOARD_NTC_PULLUP <= 80000"
+#endif
+#ifndef BOARD_LEDS_INVERTED
+#define BOARD_LEDS_INVERTED 0
+#endif
 #ifndef BOARD_SAFE_LOW
 #define BOARD_SAFE_LOW { PIN_NONE }
 #endif
 #ifndef PIN_DRV_EN
 #define PIN_DRV_EN PIN_NONE
+#endif
+#ifndef PIN_PWR_EN
+#define PIN_PWR_EN PIN_NONE
 #endif
 #ifndef PIN_LED_RUN
 #define PIN_LED_RUN PIN_NONE
