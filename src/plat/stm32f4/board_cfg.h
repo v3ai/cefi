@@ -24,6 +24,7 @@
  *   BOARD_CAN 1 or 2, PIN_CAN_RX, PIN_CAN_TX
  *   BOARD_SD_SPI 1, 2 or 3, PIN_SD_SCK/MISO/MOSI/CS
  *   BOARD_HAS_WBO 1, PIN_WBO_TX/RX/BOOT0/NRST   on-board wideband on USART3
+ *   BOARD_TS_CAN 1      TunerStudio over CAN too (needs BOARD_CAN), ids 0x710 / 0x720
  */
 #ifndef BOARD_CFG_H
 #define BOARD_CFG_H
@@ -89,6 +90,9 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #endif
 #ifndef BOARD_HAS_WBO
 #define BOARD_HAS_WBO 0
+#endif
+#ifndef BOARD_TS_CAN
+#define BOARD_TS_CAN 0          /* TunerStudio over CAN (rusEFI EFI_CAN_SERIAL, ISO-TP) */
 #endif
 
 /* the tune lives in flash sectors 10 and 11 (128 KB each at 0x080C0000 and 0x080E0000, in bank 1 on
