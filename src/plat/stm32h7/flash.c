@@ -1,5 +1,6 @@
-/* flash.c - the tune in flash on the STM32H743: records appended in the last sector (128
- * KB, sector 7 of bank 2), the last valid one wins. Platform code (C99). The record
+/* flash.c - the tune in flash on the STM32H743 / H723: records appended in the last sector
+ * (128 KB; sector 7 of bank 2 on the H743, sector 7 of the one bank on the H723), the last
+ * valid one wins. Platform code (C99). The record
  * logic is the core's ce_flash256.c (tested on the host against a model of this flash);
  * this file is its hardware operations, with the H7's flash rules from ST RM0433
  * chapter 4:
@@ -8,8 +9,14 @@
  *    ECC covers the whole word): the core pads a record to whole words and writes each
  *    once; here a word is eight 32-bit stores to consecutive addresses with PG set;
  *  - the sector is erased as a whole (the bank register set is picked by TUNE_BANK) and
- *    the code lives in bank 1, so a burn does not stall the CPU or the engine interrupts
- *    (the F4 stalls for its erase);
+ *    the H743's code lives in bank 1 and the tune in bank 2, so a burn does not stall the
+ *    CPU or the engine interrupts. The H723 has ONE bank: the tune sector is in the same
+ *    bank as the code, and any fetch (instruction, literal, vector) that misses the cache
+ *    stalls until the erase ends, so fl_wait cannot feed the watchdog in that time. As the
+ *    F4 does, the erase there runs with the IWDG stretched to 8 s (hw_wdg_long, only once the
+ *    watchdog runs: the boot-time recovery erase happens before hw_wdg_start, with no
+ *    watchdog to stretch); the
+ *    programming of a word is short and keeps the normal 250 ms;
  *  - the data cache sits in front of the flash: it is invalidated over the sector after
  *    every erase or program, or a read would return the old contents;
  *  - a power loss inside a word's programming can leave it with an ECC error that
@@ -29,6 +36,10 @@
 #include "ce_engine.h"
 #include "ce_flash256.h"
 #include "adc.h"                    /* h7_ram_kept */
+
+#if TUNE_BANK == 1u && !defined(HW_HAS_WDG_LONG)
+#error "a tune sector in the code's bank stalls the CPU during the erase: hw_wdg_long is required"
+#endif
 
 #if TUNE_BANK == 2u
 #define FL_KEYR FLASH_KEYR2
@@ -129,12 +140,21 @@ static int fl_wait(uint32_t timeout_us)
 
 static int fl_erase(void)
 {
+    int ok;
+
     if (!pvd_ok())
         return 0;
+#if TUNE_BANK == 1u
+    hw_wdg_long(1);                                /* the CPU stalls for the erase (see the top) */
+#endif
     FL_CR = CR_PSIZE | CR_SER | (TUNE_SECTOR << 8);
     FL_CR |= CR_START;
     dsb();
-    return fl_wait(8000000u);                      /* a 128 KB sector: up to a few seconds */
+    ok = fl_wait(7000000u);                        /* a 128 KB sector: up to a few seconds (under the 8 s watchdog) */
+#if TUNE_BANK == 1u
+    hw_wdg_long(0);
+#endif
+    return ok;
 }
 
 /* one flash word: eight 32-bit stores to consecutive addresses, with interrupts held

@@ -1,7 +1,13 @@
 /* stm32h7.h - the STM32H743 registers this firmware uses, from ST RM0433 (checked
  * against the CMSIS stm32h743xx.h that ChibiOS carries, the H7 device header ChibiOS
  * and rusEFI build with). Platform code (UNIVERSAL_C.md section 11): C99, not universal.
- * No vendor headers. Same shape as stm32f4.h. */
+ * No vendor headers. Same shape as stm32f4.h.
+ *
+ * STM32H723 (RM0468, CMSIS stm32h723xx.h): build with -DSTM32H723xx (build.sh does, for a
+ * board whose `plat` file names h723). The registers are the H743's except what is under
+ * #ifdef STM32H723xx below: one 1 MB flash bank (no bank 2 registers), one USB OTG (the
+ * OTG_HS1 core at 0x40040000 with its on-chip full-speed PHY on PA11/PA12: the H743's
+ * USB2 OTG_FS does not exist), SRAM1/SRAM2 only in the D2 domain (no SRAM3). */
 #ifndef STM32H7_H
 #define STM32H7_H
 
@@ -44,7 +50,7 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define IRQ_EXTI9_5     23u
 #define IRQ_TIM2        28u
 #define IRQ_EXTI15_10   40u
-#define IRQ_OTG_FS     101u    /* polled, not enabled */
+#define IRQ_OTG_FS     101u    /* polled, not enabled (H723: OTG_HS is 77) */
 #define N_IRQ          150u    /* 0..149 */
 
 /* ---- RCC (0x58024400) ---- */
@@ -74,17 +80,20 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define RCC_APB2ENR     REG(RCC_BASE + 0xF0u)
 #define RCC_APB4ENR     REG(RCC_BASE + 0xF4u)
 
-/* ---- FLASH interface (0x52002000): two banks of 8 x 128 KB sectors, 256-bit flash words ---- */
+/* ---- FLASH interface (0x52002000): two banks of 8 x 128 KB sectors, 256-bit flash words
+   (the H723 has one 1 MB bank: 8 sectors, no second register set) ---- */
 #define FLASH_BASE_R    0x52002000u
 #define FLASH_ACR       REG(FLASH_BASE_R + 0x00u)
 #define FLASH_KEYR1     REG(FLASH_BASE_R + 0x04u)
 #define FLASH_CR1       REG(FLASH_BASE_R + 0x0Cu)
 #define FLASH_SR1       REG(FLASH_BASE_R + 0x10u)
 #define FLASH_CCR1      REG(FLASH_BASE_R + 0x14u)
+#ifndef STM32H723xx
 #define FLASH_KEYR2     REG(FLASH_BASE_R + 0x104u)
 #define FLASH_CR2       REG(FLASH_BASE_R + 0x10Cu)
 #define FLASH_SR2       REG(FLASH_BASE_R + 0x110u)
 #define FLASH_CCR2      REG(FLASH_BASE_R + 0x114u)
+#endif
 
 /* ---- PWR (0x58024800) ---- */
 #define PWR_BASE        0x58024800u
@@ -192,8 +201,20 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define DMAREQ_ADC1     9u
 #define DMAREQ_ADC3     115u
 
-/* ---- USB OTG_FS (the H7's USB2 OTG FS, 0x40080000, 1.25 KB FIFO RAM like the F4's core) ---- */
+/* ---- USB OTG_FS (the H743's USB2 OTG FS, 0x40080000, 1.25 KB FIFO RAM like the F4's core;
+   on the H723 the one OTG, OTG_HS1 at 0x40040000, used with its full-speed PHY: the
+   registers used here are the same) ---- */
+#ifdef STM32H723xx
+#define OTG             0x40040000u
+#define RCC_USB_OTG_EN  (1u << 25)      /* AHB1ENR USB1OTGHSEN */
+#define RCC_USB_ALL_EN  (1u << 25)
+#define RCC_SRAM_EN     (3u << 29)      /* AHB2ENR SRAM1EN, SRAM2EN */
+#else
 #define OTG             0x40080000u
+#define RCC_USB_OTG_EN  (1u << 27)      /* AHB1ENR USB2OTGFSEN */
+#define RCC_USB_ALL_EN  ((1u << 25) | (1u << 27))   /* USB1OTGHSEN, USB2OTGFSEN */
+#define RCC_SRAM_EN     (7u << 29)      /* AHB2ENR SRAM1EN, SRAM2EN, SRAM3EN */
+#endif
 #define OTG_GOTGCTL     REG(OTG + 0x000u)
 #define OTG_GAHBCFG     REG(OTG + 0x008u)
 #define OTG_GUSBCFG     REG(OTG + 0x00Cu)

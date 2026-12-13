@@ -29,6 +29,17 @@
 #else
 #define PIN_KNOCK_
 #endif
+/* the pins held at a level from reset (board_cfg.h defaults them to none) */
+#ifdef BOARD_SAFE_HIGH
+#define SAFE_HIGH_ BOARD_SAFE_HIGH
+#else
+#define SAFE_HIGH_ { PIN_NONE }
+#endif
+#ifdef PIN_PWR_EN
+#define PWR_EN_ PIN_PWR_EN
+#else
+#define PWR_EN_ PIN_NONE
+#endif
 #ifdef PIN_DRV_EN
 #define PIN_DRV_EN_ PIN_DRV_EN,
 #else

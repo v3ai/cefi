@@ -14,8 +14,17 @@ extern ce_engine eng;      /* main.c */
 static const pin outs[] = BOARD_OUTS;               /* board outputs 1..n */
 #define N_OUTS ((int)(sizeof(outs) / sizeof(outs[0])))
 static const pin safe_low[] = BOARD_SAFE_LOW;
+static const pin safe_high[] = BOARD_SAFE_HIGH;   /* chip selects: released (high) from reset */
+static const pin p_pwren = PIN_PWR_EN;           /* board power enable: low from reset, high in hw_init */
 static const pin p_drv = PIN_DRV_EN;
 static const pin p_led[4] = { PIN_LED_RUN, PIN_LED_COMM, PIN_LED_WARN, PIN_LED_ERR };
+/* BOARD_LED_INVERT: the LEDs light when the pin is low (rusEFI's LED_PIN_MODE=OM_INVERTED, the
+   Hellen boards); the output latch of a dark LED is then high */
+#ifdef BOARD_LED_INVERT
+#define LED_LV(on) ((on) ? 0 : 1)
+#else
+#define LED_LV(on) ((on) ? 1 : 0)
+#endif
 static const pin p_crank = PIN_CRANK, p_cam = PIN_CAM, p_vss = PIN_VSS, p_flex = PIN_FLEX;
 static const uint8_t adc_ch[CE_NAN] = BOARD_ADC_CH;
 /* DMA target: in SRAM1, the non-cacheable window (startup.c), 32-byte aligned */
@@ -77,14 +86,25 @@ void hw_outputs_safe(void)
         out_low(outs[i]);
     for (i = 0; i < sizeof(safe_low) / sizeof(safe_low[0]); i++)
         out_low(safe_low[i]);
-    for (i = 0; i < 4u; i++)
-        out_low(p_led[i]);
+    for (i = 0; i < sizeof(safe_high) / sizeof(safe_high[0]); i++) {
+        pin_write(safe_high[i], 1);
+        pin_mode(safe_high[i], 1u, 0u, 0u);
+    }
+    out_low(p_pwren);                             /* the board's SD card and wideband power off */
+    for (i = 0; i < 4u; i++) {
+        pin_write(p_led[i], LED_LV(0));
+        pin_mode(p_led[i], 1u, 0u, 0u);
+    }
 }
 
 void hw_init(void)
 {
     unsigned i;
     uint32_t pcsel;
+
+    /* the board's peripheral power (Hellen modules: the MM100 PWR_EN pin, rusEFI's
+       setHellenMegaEnPin(true) at start-up) */
+    pin_write(p_pwren, 1);
 
     /* trigger and frequency inputs: plain inputs (the board conditions them) */
     pin_mode(p_crank, 0u, 0u, 0u);
@@ -350,29 +370,57 @@ void hw_drivers(int on)
 
 void hw_leds(int run, int comm, int warn, int err)
 {
-    pin_write(p_led[0], run);
-    pin_write(p_led[1], comm);
-    pin_write(p_led[2], warn);
-    pin_write(p_led[3], err);
+    pin_write(p_led[0], LED_LV(run));
+    pin_write(p_led[1], LED_LV(comm));
+    pin_write(p_led[2], LED_LV(warn));
+    pin_write(p_led[3], LED_LV(err));
 }
 
 /* --- independent watchdog: LSI ~32 kHz --- */
+static int wdg_on;                                 /* set once hw_wdg_start has run */
+
+/* wait for the PVU/RVU bits to clear, at most 5 ms. Deviation from the F4 (and a
+   defence): with the IWDG not started the LSI may be off and the update never completes,
+   so the wait must not spin forever */
+static void wdg_wait(void)
+{
+    uint32_t t0 = hw_us();
+
+    while ((IWDG_SR & 3u) && (uint32_t)(hw_us() - t0) < 5000u)
+        ;
+}
+
 static void wdg_set(uint32_t pr, uint32_t rlr)
 {
     IWDG_KR = 0x5555u;
-    while (IWDG_SR & 3u)
-        ;
+    wdg_wait();
     IWDG_PR = pr;
     IWDG_RLR = rlr;
-    while (IWDG_SR & 3u)
-        ;
+    wdg_wait();
     IWDG_KR = 0xAAAAu;
 }
 
 void hw_wdg_start(void)
 {
     IWDG_KR = 0xCCCCu;
+    wdg_on = 1;
     wdg_set(3u, 250u);                             /* /32 -> 1 kHz, 250 ms */
+}
+
+/* the long watchdog for a flash erase that stalls the CPU (the H723: one flash bank, as on
+   the F4): on = 8 s (/256, RLR 1000), off = the normal 250 ms. The F4 does the same around
+   its erase (not in rusEFI, which has no such guard). Deviation: does nothing before
+   hw_wdg_start. The torn-word recovery of ce_f256_boot erases at boot, before the IWDG
+   runs; writing PR/RLR then would wait on an LSI that is not running (and would not need
+   the stretch anyway: no watchdog is counting) */
+void hw_wdg_long(int on)
+{
+    if (!wdg_on)
+        return;
+    if (on)
+        wdg_set(6u, 1000u);
+    else
+        wdg_set(3u, 250u);
 }
 
 void hw_wdg_feed(void)

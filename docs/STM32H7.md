@@ -1,10 +1,11 @@
 # STM32H7 platform
 
 `src/plat/stm32h7/` runs the engine core on an STM32H743 (Cortex-M7, 2 MB flash, 1 MB
-RAM). It mirrors `src/plat/stm32f4/`: the same `hw.h` interface, the same `board.h`
+RAM) or an STM32H723 (1 MB flash, see "STM32H723"). It mirrors `src/plat/stm32f4/`: the same `hw.h` interface, the same `board.h`
 contract (`board_cfg.h`), the same structure of files. A board selects it with a file
-`src/boards/<name>/plat` containing `stm32h7`; `BOARD=proteus-h7 ./build.sh fw` builds the
-one board there is. **Nothing here has run on a chip yet** (see Verification).
+`src/boards/<name>/plat` containing `stm32h7` (and `h723` on a second line for the H723);
+`BOARD=proteus-h7 ./build.sh fw` builds the reference board, `atlas` and `uaefi-h7` are the
+other two (docs/BOARDS.md). **Nothing here has run on a chip yet** (see Verification).
 
 The registers are cefi's own (`stm32h7.h`, from ST RM0433); no ChibiOS or HAL is built.
 rusEFI's `firmware/hw_layer/ports/stm32/stm32h7` is not in the checkout the port reads
@@ -66,6 +67,28 @@ programmable voltage detector is armed (PLS level 5) and the supply is checked b
 erase and before every flash word: at low voltage the burn fails and nothing more is
 written.
 
+## STM32H723
+
+A board whose `plat` file has `h723` on its second line is built with `-DSTM32H723xx` and
+`stm32h723.ld` (uaEFI H7, rusEFI's `hellen/uaefi/board.mk`, linker script
+`STM32H723xG_ITCM64k_AXI_NC.ld`). What differs from the H743, from RM0468 and ST's
+`stm32h723xx.h` (checked by `tools/stm32h723_regcheck.c`, command in the file):
+
+| | H743 | H723 |
+|---|---|---|
+| Flash | two banks of 8 x 128 KB | one bank, 1 MB: the tune is sector 7 (0x080E0000), the code gets 896 KB (the linker asserts it) |
+| Burn | bank 2 is erased while bank 1 runs | **the CPU stalls for the erase** (engine interrupts too), as on the F4: burn with the engine stopped; the IWDG is stretched to 8 s around the erase (hw_wdg_long) when it is running (not for the boot-time recovery erase, before the watchdog starts); fl_wait times out at 7 s |
+| USB | OTG_FS (USB2) at 0x40080000, AHB1ENR bit 27 | the one OTG, OTG_HS1, at 0x40040000, AHB1ENR bit 25, used with its full-speed PHY on PA11/PA12 (same registers) |
+| D2 SRAM | SRAM1..3 (clock bits 29..31) | SRAM1 + SRAM2 (bits 29, 30), still the 32 KB DMA window at 0x30000000 |
+| ADC3 | knock input | another peripheral, no driver: **no knock** (a board that names PIN_KNOCK is refused at build time). rusEFI has no H723 knock either |
+| Crystal | measured against the HSI | a board can fix it (`BOARD_HSE_FIXED`): uaEFI's 20 MHz is not measured, as rusEFI's `ENABLE_AUTO_DETECT_HSE=FALSE` |
+| DFU | ROM at 0x1FF09800 | the same address is used; **not checked** (not in the rusEFI checkout), a wrong one resets the CPU |
+| Revision V knock rate | as rusEFI | not applicable (no knock) |
+
+Clock, ADC1/2, FDCAN1/2, SPI1..3, TIM2/TIM17, DMA2/DMAMUX1 and the GPIO registers are the
+H743's. Not used: the H723's VOS0 (550 MHz) and SMPS, ITCM code, FDCAN3 (listed as wiring data
+only).
+
 ## Verification
 
 QEMU has no STM32H7 machine (`qemu-system-arm -machine help` lists only the F4-class
@@ -93,6 +116,5 @@ program/erase sequence and the cache and MPU set-up.
 
 ## Limits
 
-STM32H743 only (the H723 has a single 1 MB flash bank, a different ADC3 and other RAM);
-LDO supply (not the SMPS option); no ITCM code, no I2C, ICU, hardware PWM, backup SRAM or
+STM32H743 and H723 only; LDO supply (not the SMPS option); no ITCM code, no I2C, ICU, hardware PWM, backup SRAM or
 option bytes (as on the F4 platform).

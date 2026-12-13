@@ -29,6 +29,7 @@ static void pin_mode(pin p, uint32_t mode, uint32_t otype, uint32_t pull)
     GPIO_MODER(p.port) = (GPIO_MODER(p.port) & ~(3u << s2)) | (mode << s2);
 }
 
+static void pin_af(pin p, uint32_t af, uint32_t speed) __attribute__((unused));   /* a board without CAN, SD or WBO has none */
 static void pin_af(pin p, uint32_t af, uint32_t speed)
 {
     uint32_t s2 = 2u * p.bit, s4 = 4u * (p.bit & 7u);
@@ -240,6 +241,7 @@ static volatile uint32_t crx_h, crx_t;
 static uint32_t ctx_h, ctx_t;
 static int can_ok;
 
+static int can_wait(uint32_t mask, uint32_t want) __attribute__((unused));
 static int can_wait(uint32_t mask, uint32_t want)
 {
     uint32_t t;
@@ -434,6 +436,7 @@ static uint8_t spi(uint8_t b)
 }
 
 /* br: the MBR code, 0 = /2 .. 7 = /256 */
+static void spi_speed(uint32_t br) __attribute__((unused));
 static void spi_speed(uint32_t br)
 {
     SPI_CR1(SPIB) = 1u << 12;                      /* SSI, disabled */
@@ -551,7 +554,7 @@ enum { I_PINS, I_CLK, I_CMD0, I_CMD8, I_R7, I_ACMD41, I_CMD58, I_OCR, I_CMD16, I
 static struct {
     uint8_t st, i, v2, ocr[4];
     uint32_t t0;
-} sdi;
+} sdi __attribute__((unused));
 
 /* 1: card ready, -1: no card (or not a usable one), 0: not finished; call every tick */
 int hw_sd_init_step(void)
@@ -885,7 +888,7 @@ void hw_reboot(int dfu)
     dfu_magic = dfu ? DFU_MAGIC : 0u;
     if (dfu)    /* as rusEFI's rebootNow (stm32_common.cpp): the ROM DFU does not enumerate
                    if the USB OTG clocks are left on over the reset */
-        RCC_AHB1ENR &= ~((1u << 25) | (1u << 27));   /* USB1OTGHSEN, USB2OTGFSEN */
+        RCC_AHB1ENR &= ~RCC_USB_ALL_EN;              /* USB1OTGHSEN, USB2OTGFSEN (H723: USB1OTGHSEN only, as rusEFI) */
     dsb();
     SCB_AIRCR = 0x05FA0004u;
     for (;;)

@@ -22,8 +22,22 @@
  *   BOARD_CAN 1 or 2 (FDCAN1/2), PIN_CAN_RX, PIN_CAN_TX
  *   BOARD_SD_SPI 1, 2 or 3, PIN_SD_SCK/MISO/MOSI/CS
  *   BOARD_HAS_WBO 1, PIN_WBO_TX/RX/BOOT0/NRST   on-board wideband on USART3
- * Only the STM32H743 (2 MB flash, LDO supply) is supported: the H723's flash is one
- * 1 MB bank, its ADC3 differs and it has other RAM maps (docs/PARITY.md).
+ *   BOARD_SAFE_HIGH     { pin, ... }  pins to drive high from reset (chip selects of devices that
+ *                       share a bus with the SD card, as rusEFI's hellenMegaAccelerometerPreInitCS2Pin)
+ *   PIN_PWR_EN          the board's peripheral power enable: low from reset (and in a fault),
+ *                       high once the hardware is set up (the Hellen MM100's PWR_EN pin)
+ *   BOARD_LED_INVERT    (defined) the LEDs light when their pin is low (rusEFI OM_INVERTED)
+ *   BOARD_HSE_FIXED     (defined, any value) the crystal is BOARD_HSE_HZ: it is not measured against the HSI (rusEFI's
+ *                       ENABLE_AUTO_DETECT_HSE=FALSE with STM32_HSECLK, uaEFI H7)
+ * Optional wiring data, not used by the platform yet (what a smart chip or peripheral
+ * driver needs, see docs/BOARDS.md): PIN_ETBn_PWM/DIR/DIS (TLE9201 bridges),
+ * PIN_CANn_RX/TX, PIN_SPIn_SCK/MISO/MOSI, PIN_I2C_SCL/SDA with BOARD_I2C n (the I2C
+ * instance of those two pins), PIN_KNOCK2, BOARD_WIRING_PINS
+ * (every such pin as a list, for the host pin-conflict test).
+ * The STM32H743 (2 MB flash in two banks, LDO supply) and, with -DSTM32H723xx (the `plat`
+ * file of the board names h723, build.sh), the STM32H723 (1 MB flash in one bank, one USB
+ * OTG, no SRAM3, its ADC3 is another peripheral: no knock input, a board that names
+ * PIN_KNOCK is refused below) are supported.
  */
 #ifndef BOARD_CFG_H
 #define BOARD_CFG_H
@@ -35,8 +49,18 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 
 #include "board.h"
 
+#if defined(STM32H723xx) && defined(PIN_KNOCK)
+#error "the H723's ADC3 is not the H743's (RM0468): the knock input is not supported there"
+#endif
+
 #ifndef BOARD_SAFE_LOW
 #define BOARD_SAFE_LOW { PIN_NONE }
+#endif
+#ifndef BOARD_SAFE_HIGH
+#define BOARD_SAFE_HIGH { PIN_NONE }
+#endif
+#ifndef PIN_PWR_EN
+#define PIN_PWR_EN PIN_NONE
 #endif
 #ifndef PIN_DRV_EN
 #define PIN_DRV_EN PIN_NONE
@@ -80,6 +104,21 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #endif
 #ifndef BOARD_HAS_WBO
 #define BOARD_HAS_WBO 0
+#endif
+
+
+#ifdef STM32H723xx
+/* The H723's 1 MB flash is one bank of eight 128 KB sectors: the tune is the last one,
+   0x080E0000, and the code gets the 896 KB below it (stm32h723.ld asserts it). There is no
+   second bank to read from while this one is erased, so a burn stalls the CPU (and with it
+   the engine interrupts) for the length of the erase, as on the F4: burn with the engine
+   stopped. */
+#ifndef TUNE_SECTOR
+#define TUNE_BANK       1u
+#define TUNE_SECTOR     7u
+#define TUNE_ADDR       0x080E0000u
+#define TUNE_SIZE       0x20000u
+#endif
 #endif
 
 /* The tune lives in the last flash sector, 128 KB at 0x081E0000: sector 7 of bank 2.

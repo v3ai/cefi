@@ -5,7 +5,8 @@
 #                        default miata-ecus; boards are src/boards/<name>/board.h
 #                        -> build/fw/<board>/cefi.elf .bin .hex. A board for another MCU
 #                        family has a file src/boards/<name>/plat (src/plat/stm32h7: the
-#                        STM32H743, Cortex-M7); the default platform is src/plat/stm32f4
+#                        STM32H743, Cortex-M7; a second line "h723" there: the STM32H723);
+#                        the default platform is src/plat/stm32f4
 #   ./build.sh boards    firmware for every board
 #   ./build.sh stim      the trigger stimulator firmware (STM32F407 Discovery), see
 #                        docs/BENCH.md -> build/fw/stim/stim.elf .bin .hex
@@ -290,6 +291,7 @@ firmware() {
     PLAT=src/plat/$PLATNAME
     [ -d "$PLAT" ] || { echo "fw: board $BOARD wants platform '$PLATNAME', no $PLAT" >&2; exit 1; }
     ARMFLAGS_KEEP=$ARMFLAGS
+    MCUDEF=
     LDSCRIPT=$PLAT/stm32f405vg.ld
     IRQS="EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 CAN1_RX0 CAN2_RX0"
     # the Lua heap the two linker regions must add up to (ce_lua_heap_min; docs/TUNE_LAYOUT.md, "RAM"):
@@ -299,6 +301,11 @@ firmware() {
     if [ "$PLATNAME" = stm32h7 ]; then
         ARMFLAGS=$ARMFLAGS_M7
         LDSCRIPT=$PLAT/stm32h743.ld
+        # the STM32H723 (one 1 MB flash bank, other USB and RAM): the second line of plat
+        if [ -f "src/boards/$BOARD/plat" ] && [ "$(sed -n '2p' "src/boards/$BOARD/plat")" = h723 ]; then
+            MCUDEF=-DSTM32H723xx
+            LDSCRIPT=$PLAT/stm32h723.ld
+        fi
         IRQS="EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 FDCAN1_IT0 FDCAN2_IT0"
         HEAPNAMES="AXI DTCM"
     fi
@@ -320,7 +327,7 @@ firmware() {
     LFW_LIB=$(ls "$FW"/lua/*.o)
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
-        -Isrc/core -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS $CHIPSDEF -c $PLAT/*.c src/plat/stm32common/main.c
+        $MCUDEF -Isrc/core -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS $CHIPSDEF -c $PLAT/*.c src/plat/stm32common/main.c
     mv ./*.o "$FW"/
     # No libm in the core, the Lua runtime or the platform (docs/UNIVERSAL_C.md): only the interpreter's
     # own objects (the Lua math library, $FW/lua) may use it, which is why -lm is on the link line.
@@ -398,7 +405,7 @@ EOF
     KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb
     KEEP=$KEEP,sa_act,sa_chips,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_blt,sa_console,sa_conn,sa_och,sa_caches
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core -I$PLAT $CHIPSDEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
+    ${CROSS}gcc -std=c99 $ARMFLAGS -Os $MCUDEF -Isrc/core -I$PLAT $CHIPSDEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
     U=
     for sym in $(echo "$KEEP" | tr , ' '); do U="$U -Wl,-u,$sym"; done
     # shellcheck disable=SC2086
@@ -642,5 +649,5 @@ case ${1:-fw} in
     tools)   tools ;;
     all)     host_test; tools_test; strict; all_boards; stim; stimboot; armtest; armtest7 ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,35p' "$0"; exit 1 ;;
+    *)       sed -n '2,36p' "$0"; exit 1 ;;
 esac
