@@ -102,6 +102,7 @@ int main(void)
     test_tle6240();
     test_mc33810();
     test_l9779();
+    test_tcu();
     test_board_miata();
     test_board_proteus();
     test_sens();

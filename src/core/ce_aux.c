@@ -5,6 +5,7 @@
 #include "ce_engine.h"
 #include "ce_trigtab.h"
 #include "ce_fmath.h"
+#include "ce_tcu.h"
 
 static int din(const ce_engine *e, p_u32 bit, int active_low)
 {
@@ -277,6 +278,9 @@ void ce_aux_slow(ce_engine *e, p_u32 dt)
         e->fan = e->fanrt[0].pwm_active ? e->fanrt[0].state : e->fanrt[0].pin;
         e->fan2 = e->fanrt[1].pwm_active ? e->fanrt[1].state : e->fanrt[1].pin;
     }
+
+    if (e->tcu != 0)
+        ce_tcu_step(e->tcu, e, ms);
 
     idle(e, dt);
     vvt(e, dt);

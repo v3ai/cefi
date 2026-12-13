@@ -27,6 +27,13 @@ void ce_p2_sens_scfg(const ce_cfg *c, ce_scfg *s)
     s->adc_divider = (float)c->an_div * 0.001f;     /* the board's divider is the engine's */
     s->adc_rate_hz = 1000.0f;                       /* the main loop runs every millisecond */
     s->vss_enabled = (p_u8)CE_B(c, sens_vss_en);
+    /* the shaft speed sensors of the transmission control (tcu area): a pin selects the sensor, the rest is rusEFI's */
+    s->iss_enabled = c->tcuInputSpeedSensorPin != 0u;
+    s->iss_teeth = c->tcuInputSpeedSensorTeeth;
+    s->iss_filter_recip = c->issFilterReciprocal;
+    s->oss_enabled = c->outputShaftSpeedSensorPin != 0u;
+    s->oss_teeth = c->outputShaftSpeedSensorTeeth;
+    s->oss_filter_recip = c->ossFilterReciprocal;
     s->map.type = (p_u8)c->map_sensor_type;
     s->map.ch = (p_u8)c->map_sensor_hwChannel;
     s->map.low_kpa = c->map_sensor_lowValue;

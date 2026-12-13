@@ -118,6 +118,7 @@
    isFpReliefActive = bits, U08, 1570, [6:6]
    acrActive = bits, U08, 1571, [0:0]
    acrEngineMovedRecently = bits, U08, 1571, [1:1]
+   isShifting = bits, U08, 1620, [0:0]
    time       = { timeNow }
    ; rusEFI Gego (egoCorrectionForVeAnalyze = 100 * stftCorrection[0], status_loop.cpp):
    ; the closed-loop trim as a percentage around 100, what VE Analyze and the warm-up
@@ -1291,6 +1292,37 @@
       yAxis = 0, 100, 6
       xBins = fan2TempBins, clt
       yBins = fan2PwmValues
+   curve = tcuPcCurve, "Line pressure in neutral vs airmass"
+      columnLabel = "Airmass", "Duty"
+      xAxis = 0, 1200, 6
+      yAxis = 0, 255, 6
+      xBins = tcu_pcAirmassBins, tps
+      yBins = tcu_pcValsN
+   curve = tcuTccLockCurve, "Torque converter lock speed vs TPS"
+      columnLabel = "TPS", "Speed"
+      xAxis = 0, 255, 6
+      yAxis = 0, 255, 6
+      xBins = tcu_tccTpsBins, tps
+      yBins = tcu_tccLockSpeed
+   curve = tcuTccUnlockCurve, "Torque converter unlock speed vs TPS"
+      columnLabel = "TPS", "Speed"
+      xAxis = 0, 255, 6
+      yAxis = 0, 255, 6
+      xBins = tcu_tccTpsBins, tps
+      yBins = tcu_tccUnlockSpeed
+   curve = tcuShift12Curve, "Upshift 1 - 2 speed vs TPS"
+      columnLabel = "TPS", "Speed"
+      xAxis = 0, 255, 6
+      yAxis = 0, 255, 6
+      xBins = tcu_shiftTpsBins, tps
+      yBins = tcu_shiftSpeed12
+   curve = tcu32Curve, "3 - 2 solenoid duty vs speed"
+      columnLabel = "Speed", "Duty"
+      xAxis = 0, 255, 6
+      yAxis = 0, 255, 6
+      xBins = tcu_32SpeedBins, vss
+      yBins = tcu_32Vals
+
 [Menu]
    menuDialog = main
    menu = "&Settings"
@@ -1406,6 +1438,16 @@
       subMenu = ltitDialog,        "Long term idle trim"
       subMenu = acrDialog,         "Harley ACR"
       subMenu = benchDialog,       "Bench test"
+   menu = "&Transmission"
+      subMenu = tcuDialog,         "Transmission control"
+      subMenu = tcuPinsDialog,     "Transmission pins"
+      subMenu = tcuRangeDialog,    "Range selector"
+      subMenu = tcuShaftDialog,    "Shaft speed sensors"
+      subMenu = tcuPcCurve,        "Line pressure (neutral)"
+      subMenu = tcuTccLockCurve,   "Torque converter lock speed"
+      subMenu = tcuTccUnlockCurve, "Torque converter unlock speed"
+      subMenu = tcuShift12Curve,   "Upshift 1 - 2 speed"
+      subMenu = tcu32Curve,        "3 - 2 solenoid duty"
    menu = "&Protection"
       subMenu = cltRevCurve,  "Rev limit vs coolant"
       subMenu = limpRevLimit, "Rev limit, boost cut and injector duty limits"
@@ -2385,6 +2427,68 @@
       field = "Pulse off time", benchTestOffTime
       field = "Pulse count", benchTestCount
 
+   ; rusEFI's transmission control dialogs (tcu): the library reads these fields from the tune
+   dialog = tcuDialog, "Transmission control"
+      field = "Enable transmission control", tcuEnabled
+      field = "Gear controller", gearControllerMode, { tcuEnabled }
+      field = "Transmission controller", transmissionControllerMode, { tcuEnabled }
+      field = "Shift time", tcu_shiftTime, { tcuEnabled }
+      field = "Upshift button", tcuUpshiftButtonPin, { tcuEnabled && gearControllerMode == 1 }
+      field = "Upshift button mode", tcuUpshiftButtonPinMode, { tcuEnabled && gearControllerMode == 1 }
+      field = "Downshift button", tcuDownshiftButtonPin, { tcuEnabled && gearControllerMode == 1 }
+      field = "Downshift button mode", tcuDownshiftButtonPinMode, { tcuEnabled && gearControllerMode == 1 }
+   dialog = tcuPinsDialog, "Transmission pins"
+      field = "Solenoid 1", tcu_solenoid1
+      field = "Solenoid 1 mode", tcu_solenoid_mode1
+      field = "Solenoid 2", tcu_solenoid2
+      field = "Solenoid 2 mode", tcu_solenoid_mode2
+      field = "Solenoid 3", tcu_solenoid3
+      field = "Solenoid 3 mode", tcu_solenoid_mode3
+      field = "Solenoid 4", tcu_solenoid4
+      field = "Solenoid 4 mode", tcu_solenoid_mode4
+      field = "Solenoid 5", tcu_solenoid5
+      field = "Solenoid 5 mode", tcu_solenoid_mode5
+      field = "Solenoid 6", tcu_solenoid6
+      field = "Solenoid 6 mode", tcu_solenoid_mode6
+      field = "TCC on/off solenoid", tcu_tcc_onoff_solenoid
+      field = "TCC on/off solenoid mode", tcu_tcc_onoff_solenoid_mode
+      field = "TCC PWM solenoid", tcu_tcc_pwm_solenoid
+      field = "TCC PWM solenoid mode", tcu_tcc_pwm_solenoid_mode
+      field = "TCC PWM frequency", tcu_tcc_pwm_solenoid_freq
+      field = "Line pressure solenoid", tcu_pc_solenoid_pin
+      field = "Line pressure solenoid mode", tcu_pc_solenoid_pin_mode
+      field = "Line pressure frequency", tcu_pc_solenoid_freq
+      field = "3-2 solenoid", tcu_32_solenoid_pin
+      field = "3-2 solenoid mode", tcu_32_solenoid_pin_mode
+      field = "3-2 frequency", tcu_32_solenoid_freq
+   dialog = tcuRangeDialog, "Range selector"
+      field = "Input 1", tcu_rangeInput1
+      field = "Input 1 mode", tcu_rangeInputMode1
+      field = "Input 2", tcu_rangeInput2
+      field = "Input 2 mode", tcu_rangeInputMode2
+      field = "Input 3", tcu_rangeInput3
+      field = "Input 3 mode", tcu_rangeInputMode3
+      field = "Input 4", tcu_rangeInput4
+      field = "Input 4 mode", tcu_rangeInputMode4
+      field = "Input 5", tcu_rangeInput5
+      field = "Input 5 mode", tcu_rangeInputMode5
+      field = "Input 6", tcu_rangeInput6
+      field = "Input 6 mode", tcu_rangeInputMode6
+      field = "Analog input 1", tcu_rangeAnalogInput1
+      field = "Analog input 2", tcu_rangeAnalogInput2
+      field = "Analog input 3", tcu_rangeAnalogInput3
+      field = "Analog input 4", tcu_rangeAnalogInput4
+      field = "Analog input 5", tcu_rangeAnalogInput5
+      field = "Analog input 6", tcu_rangeAnalogInput6
+      field = "Bias resistor", tcu_rangeSensorBiasResistor
+      field = "Pulled down", tcu_rangeSensorPulldown
+   dialog = tcuShaftDialog, "Shaft speed sensors"
+      field = "Input shaft sensor", tcuInputSpeedSensorPin
+      field = "Input shaft teeth", tcuInputSpeedSensorTeeth
+      field = "Input shaft filter", issFilterReciprocal
+      field = "Output shaft sensor", outputShaftSpeedSensorPin
+      field = "Output shaft teeth", outputShaftSpeedSensorTeeth
+      field = "Output shaft filter", ossFilterReciprocal
 
 [GaugeConfigurations]
    ; Names, units, ranges and limits are rusEFI's gauge declarations
@@ -2567,6 +2671,14 @@
    gppwmOutput2Gauge = gppwmOutput2, "GPPWM 2 output", "%", 0, 100, 0, 0, 100, 100, 1, 1
    gppwmOutput3Gauge = gppwmOutput3, "GPPWM 3 output", "%", 0, 100, 0, 0, 100, 100, 1, 1
    gppwmOutput4Gauge = gppwmOutput4, "GPPWM 4 output", "%", 0, 100, 0, 0, 100, 100, 1, 1
+   gaugeCategory = "Transmission"
+   tcuCurrentGearGauge = tcuCurrentGear, "Current gear", "gear", -1, 10, -1, -1, 10, 10, 0, 0
+   tcuDesiredGearGauge = tcuDesiredGear, "Desired gear", "gear", -1, 10, -1, -1, 10, 10, 0, 0
+   tcRatioGauge = tcRatio, "Torque converter ratio", "", 0, 3, 0, 0, 3, 3, 2, 2
+   pressureControlDutyGauge = pressureControlDuty, "Line pressure duty", "%", 0, 100, 0, 0, 100, 100, 0, 0
+   torqueConverterDutyGauge = torqueConverterDuty, "Torque converter duty", "%", 0, 100, 0, 0, 100, 100, 0, 0
+   issValueGauge = ISSValue, "Input shaft speed", "RPM", 0, 8000, 0, 0, 8000, 8000, 0, 0
+   outputShaftSpeedGauge = outputShaftSpeed, "Output shaft speed", "RPM", 0, 8000, 0, 0, 8000, 8000, 0, 0
 
 [FrontPage]
    gauge1 = rpmGauge

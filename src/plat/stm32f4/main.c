@@ -7,6 +7,7 @@
 #include "hw.h"
 #include "usb.h"
 #include "ce_ltft.h"
+#include "ce_tcu.h"
 #include "ce_engine.h"
 #include "ce_can.h"
 #include "ce_canio.h"
@@ -43,6 +44,7 @@ static ce_ltft ltft_rt;                          /* the long-term trim library's
 static unsigned char ltft_dirty;                 /* the trims changed since they were stored */
 static uint32_t ltft_dirty_ms;
 static ce_cyl_cfg cyl_view CE_RAM_CPU;          /* the per-cylinder trims, odd fire, two coils, single point: a view of the tune (ce_cyl_view, 120 bytes on ARM) */
+static ce_tcu_rt tcu_rt;                         /* the transmission control (tcuEnabled): its state, about 260 bytes, SRAM */
 static ce_sensrt sens_rt CE_RAM_CPU;             /* the rusEFI sensor layer (sens_en): about 8 KB, no DMA */
 static ce_ts ts;
 static ce_canio canio;                         /* SRAM (the CCM is full with the tune, the Lua runtime and the sensor layer):  the CAN stack: the bus layer, OBD-II, CAN VSS and OBD sensors, the wideband and the broadcast (ce_canio.h) */
@@ -333,6 +335,7 @@ static void restart_engine(void)
     hw_map_outputs(&cfg);
     ce_engine_reload(&eng, &cfg);     /* keeps the trigger emulator's self-stimulation across a tune change */
     eng.sr = &sens_rt;
+    eng.tcu = &tcu_rt;
     eng.canio = &canio;
     ce_cyl_view(&cyl_view, &cfg);
     eng.cyl = &cyl_view;
@@ -792,6 +795,7 @@ int main(void)
     hw_periph_init();
     /* .ccm is not cleared by the start-up code: what main() does not initialise itself is zeroed */
     memset(&sens_rt, 0, sizeof(sens_rt));
+    ce_tcu_rt_init(&tcu_rt);
     /* the stored tune, or the factory tune for this board (and the refused tune's car) */
     ce_p3_init(&p3);
     hw_tune_index(&p3.idx);

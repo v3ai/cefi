@@ -670,6 +670,24 @@ curves about 2 KB, the Lua script 8000 bytes.
   `tests/test_act.c`), the tune's defaults are compared byte for byte with the old ones, the libraries are in the tune fuzz (`fz_act_run`). The
   restart fields are 145 (hold: unchanged `CE_HOLD_RANGES` 72, the 11 new fields are two runs). Behaviour changes: PARITY.md, "Integration step 9d".
 
+- **Step 9d (tcu)**: tune revision 22 (`tests/tune_fields_rev22.txt`), 94 fields in the tcu area (616 of 616 bytes, 25344 - 25959), rusEFI's names, storage types and
+  limits: **the hardware in one run of restart fields** (tcuEnabled, `gearControllerMode`, `transmissionControllerMode`, the six `tcu_solenoid` pins and
+  modes, the TCC on/off, TCC PWM, line pressure and 3-2 solenoid pins, modes and frequencies, the two button pins and modes, the six range input pins, modes and
+  ADC channels, the shaft sensor pins, teeth and filters: 54 restart fields, one hold range), then `tcu_shiftTime` (ms), `tcu_rangeSensorBiasResistor`,
+  `tcu_rangeSensorPulldown`, `tcuSolenoidTable` (6 x 10), `tcu_pcAirmassBins` (x5) and the twelve `tcu_pcVals*`, `tcu_tccTpsBins`, `tcu_tccLockSpeed`,
+  `tcu_tccUnlockSpeed`, `tcu_32SpeedBins`, `tcu_32Vals`, `tcu_shiftTpsBins`, the six `tcu_shiftSpeed*` and the eleven `tcu_range*` float arrays. rusEFI's pins are U16
+  (2 bytes, 20 pins), cefi's plain ids; the report's one-byte pins were corrected. **Defaults** are rusEFI's: zero but `tcuInputSpeedSensorTeeth` 1,
+  `issFilterReciprocal` 2, the output shaft's teeth 1 and filter 3. `ce_tcu_preset_4r70w` writes configureTcu4R70W on the tune. **Read in place**: `ce_tcu_view` (scalars by
+  value, every table a pointer); the port's flat `ce_tcu_tune` and its `ce_tcu_bind` are the test fixture (`tests/fx_tcu.c`: it writes the old struct into a tune and
+  views it; the tune's defaults and preset are compared with the old ones byte for byte). **Duplicates unified**: the tanf_taylor and the biquad of the shaft sensors are
+  `ce_tanf_taylor` and `ce_biquad`; the shaft speed sensors are the sensor layer's `ce_freqsens` with the shaft converters (the port's `ce_tcu_shaft` is deleted; the
+  layer's configuration reads the tune: `ce_p2_sens_scfg`), the range sensor's ResistanceFunc is `ce_cv_res`, the table interpolation is `ce_tab` (`ce_curve_u08_u08`).
+  The microsecond Timer stays private to ce_tcu.c (drv-io's `ce_dtimer` is millisecond-less; the actuators' is in milliseconds). **Wired**: `ce_tcu_rt` (the platform
+  instantiates it and sets `ce_engine.tcu`: stm32f4 does, 260 bytes of SRAM) and `ce_tcu_step`, called by `ce_aux_slow`, run the controllers every 50 ms (20 Hz) while
+  tcuEnabled; the solenoid and PWM outputs, the buttons and the digital range pins are not mapped to pins (the tune's ids are not mapped by any platform), and the shaft edges
+  need the platform to call `ce_sensors_iss_edge` / `ce_sensors_oss_edge`. **Channels** 1600 - 1620 (tcu_controller_s, `ISSValue`, `issEdgeCounter`, `outputShaftSpeed`).
+  Output block 1664 bytes. The restart fields are 199 and **`CE_HOLD_RANGES` is 80** (`ce_tune` +64 bytes of CCM). Not done: the range ADC's rusEFI low-pass, the tcusolbench console command, a Lua TCU binding.
+
 ## Adding a field
 
 **Page 2** (use this): pick your area (the table below), open `src/core/ce_p2_<area>.h`, and add

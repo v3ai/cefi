@@ -42,6 +42,8 @@
 #include "ce_chips.h"
 #include "ce_act.h"
 #include "ce_p2_act.h"
+#include "ce_tcu.h"
+#include "ce_p2_tcu.h"
 #include "ce_p2_can.h"
 #include "ce_p2_candash.h"
 #ifdef CE_LUA
@@ -1158,6 +1160,73 @@ static p_u32 fz_act_run(const ce_cfg *c, p_u32 seed)
     return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
 }
 
+/* the transmission control on the tune (tcu): the view of a random tune, the gear and transmission controllers (every mode) on random
+   inputs for 200 updates, the engine's 20 Hz step on the same engine state, the range sensors' conversion and the channels */
+static ce_tcu_rt fz_trt;
+static ce_engine fz_tcu_eng;
+static unsigned char fz_tcub[CE_OCH_SIZE];
+
+static p_u32 fz_tcu_run(const ce_cfg *c, p_u32 seed)
+{
+    ce_tcu_cfg v;
+    ce_tcu_in in;
+    ce_tcu t;
+    p_u32 acc = 0, s = seed;
+    float acc_f = 0.0f, ohms;
+    int i, k;
+
+    ce_tcu_view(&v, c);
+    v.enabled = 1;                                       /* a random tune may leave it off: run it anyway */
+    ce_tcu_init(&t);
+    for (i = 0; i < 200; i++) {
+        s = (p_u32)(s * 1664525UL + 1013904223UL);
+        in.now_us = (p_u32)(1000000UL + (unsigned long)i * 50000UL);
+        in.up_raw = (int)((s >> 3) & 1u);
+        in.down_raw = (int)((s >> 4) & 1u);
+        for (k = 0; k < CE_TCU_RANGE_INPUTS; k++) {
+            s = (p_u32)(s * 1664525UL + 1013904223UL);
+            in.range_raw[k] = (int)((s >> 9) & 1u);
+            in.range_ohms[k] = (float)((s >> 8) & 0x7FFFu);
+        }
+        s = (p_u32)(s * 1664525UL + 1013904223UL);
+        in.vss_ok = (int)((s >> 3) & 3u) != 0;
+        in.vss = (float)((s >> 8) & 255u);
+        in.tps_ok = (int)((s >> 5) & 3u) != 0;
+        in.tps = (float)((s >> 12) & 127u);
+        in.iss_ok = (int)((s >> 7) & 3u) != 0;
+        in.iss_rpm = (float)((s >> 14) & 8191u);
+        in.rpm_ok = (int)((s >> 9) & 3u) != 0;
+        in.rpm = (float)((s >> 16) & 8191u);
+        in.detected_ok = (int)((s >> 11) & 3u) != 0;
+        in.detected_gear = (float)(((s >> 20) & 15u)) - 2.0f;
+        in.airflow = (float)((s >> 18) & 1023u);
+        if ((i & 63) == 0) {
+            v.gear_mode = (p_u8)((s >> 24) & 3u);
+            v.trans_mode = (p_u8)((s >> 26) & 3u);
+        }
+        ce_tcu_update(&t, &v, &in);
+        acc += (p_u32)(t.desired + 2) + (p_u32)(t.current_gear + 2) + (p_u32)t.sol[0] + (p_u32)t.sol[5];
+        acc_f += t.pc_duty + t.s32_duty + t.tc_ratio + t.last_shift_time;
+        acc += (p_u32)ce_tcu_range_ohms(&v, (float)((s >> 8) & 1023u) * 0.005f, &ohms);
+        acc_f += ohms;
+    }
+    memset(&fz_tcu_eng, 0, sizeof(fz_tcu_eng));
+    ce_engine_init(&fz_tcu_eng, c);
+    ce_tcu_rt_init(&fz_trt);
+    fz_tcu_eng.tcu = &fz_trt;
+    fz_tcu_eng.rpm = (p_u32)((seed >> 4) & 4095u);
+    fz_tcu_eng.speed10 = (p_s32)((seed >> 8) & 2047u);
+    fz_tcu_eng.tps10 = (p_s32)((seed >> 12) & 1023u);
+    for (i = 0; i < 400; i++)
+        ce_tcu_step(&fz_trt, &fz_tcu_eng, (p_u32)i * 3u);
+    acc += fz_trt.updates + (ce_p2_tcu_check(c) != 0 ? 1u : 0u);
+    memset(fz_tcub, 0, sizeof(fz_tcub));
+    ce_p2_tcu_och(&fz_tcu_eng, fz_tcub);
+    for (k = 0; k < CE_OCH_SIZE; k++)
+        acc += fz_tcub[k];
+    return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
+}
+
 /* the smart driver chips on the tune (chips): every chip added on a random tune, the SPI answering random words, the 1 kHz step
    for 150 ms with writes, the MC33810's settings (dwell timer, currents, gate driver modes) read at its init, and the channels */
 static ce_chips fz_chips;
@@ -1340,7 +1409,7 @@ void test_tune_fuzz(void)
             sum += tr;
         }
         {
-            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed) + fz_gdi_run(&fz_cfg, seed) + fz_can_run(&fz_cfg, seed) + fz_chips_run(&fz_cfg, seed) + fz_act_run(&fz_cfg, seed);
+            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed) + fz_gdi_run(&fz_cfg, seed) + fz_can_run(&fz_cfg, seed) + fz_chips_run(&fz_cfg, seed) + fz_act_run(&fz_cfg, seed) + fz_tcu_run(&fz_cfg, seed);
 
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(dr);

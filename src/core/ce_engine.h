@@ -231,6 +231,7 @@ typedef struct ce_bench {
 struct ce_sdm_out;
 struct ce_ignidle_out;
 struct ce_etbs;
+struct ce_tcu_rt;
 struct ce_thr;
 struct ce_gdi_out;
 struct ce_fuelout;
@@ -332,6 +333,7 @@ typedef struct ce_engine {
     const struct ce_thr *thr;          /* the throttle airflow model (0: none); set by the platform */
     const struct ce_canio *canio;      /* the CAN stack: the bus counters for the channels (0: none); set by the platform */
     const struct ce_chips *chips;      /* the smart driver chips: their counters for the channels (0: none); set by the platform */
+    struct ce_tcu_rt *tcu;             /* the transmission control (0: none); set by the platform */
     const struct cea_rt *act;          /* the actuator libraries' state for the channels (0: none); set by the platform */
     const struct ce_etbs *etb;         /* what the electronic throttle controllers publish for the channels (0: none); set by the platform */
     const struct ce_sdm_out *sd;   /* what the SD manager publishes for the channels (0: no manager); set by the platform */
