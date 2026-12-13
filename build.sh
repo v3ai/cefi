@@ -262,19 +262,20 @@ firmware() {
     rm -rf "$FW"
     mkdir -p "$FW"
     PLAT=src/plat/stm32f4
+    # CE_CB_BUSES 2: the F405 has two CAN controllers (the bus layer's queue is 32 frames a bus, 896 bytes: a third bus is for boards that have one)
     # The core is universal C; the platform files are the isolated, chip-specific
     # part (UNIVERSAL_C.md section 11) and are built as C99 for the register
     # access idioms, still with every warning an error.
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -I$PLAT -DCE_BOARD_RAM -DCE_BOARD_CAM_INPUTS="$NCAM" -c $CORE
+    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -I$PLAT -DCE_BOARD_RAM -DCE_CB_BUSES=2 -DCE_BOARD_CAM_INPUTS="$NCAM" -c $CORE
     # Lua scripting is part of every firmware (rusEFI's is): the runtime like the core, the
     # interpreter with its own warning set; its heap is what the linker script leaves over
     # (stm32f405vg.ld: two regions, as rusEFI's lua_heap.cpp), the script is page 3.
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN $LUA_STD -DCE_LUA -DCE_LUA_HALT -DCE_BOARD_RAM -Isrc/core -I$PLAT -Isrc/lua \
+    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN $LUA_STD -DCE_LUA -DCE_LUA_HALT -DCE_BOARD_RAM -DCE_CB_BUSES=2 -Isrc/core -I$PLAT -Isrc/lua \
         -c $(ls src/lua/ce_lua*.c)
     LUA_LIB=$(ls src/lua/l*.c)
-    LUA_FWFLAGS="$LUA_STD -DCE_LUA -Isrc/lua"
+    LUA_FWFLAGS="$LUA_STD -DCE_LUA -DCE_CB_BUSES=2 -Isrc/lua"
     lua_objs "${CROSS}gcc" "$FW/lua" "$ARMFLAGS -Os -g"
     LFW_LIB=$(ls "$FW"/lua/*.o)
     # shellcheck disable=SC2086

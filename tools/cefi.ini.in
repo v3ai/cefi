@@ -1301,6 +1301,7 @@
       subMenu = canBusDialog, "CAN buses"
       subMenu = canVssDialog, "CAN vehicle speed"
       subMenu = canObdDialog, "OBD-II"
+      subMenu = canSnifferDialog, "CAN sniffer (SLCAN)"
    menu = "&Lua"
       subMenu = scriptSettingDialog, "Script settings"
       subMenu = auxInputsDialog, "Analog inputs"
@@ -1810,6 +1811,19 @@
       field = "Vehicle", canVssNbcType, { enableCanVss }
       field = "Speed scaling", canVssScaling, { enableCanVss }
       field = "Read the engine speed from the BCM frame", canInputBCM, { enableCanVss }
+   dialog = canSnifferDialog, "CAN sniffer (SLCAN)"
+      field = "!Start the sniffer with the console command slcan: this USB port then speaks SLCAN until the host closes the terminal (C)"
+      field = "Include the bus in the trace (CAN1 none - CAN2 & - CAN3 $)", canSnifferIncludeBus
+      field = "Bus for frames sent from the host", canSnifferTxBus
+      field = "CAN1: show received frames", canSniffer1_read
+      field = "CAN1: show frames the ECU sends", canSniffer1_listenOurs
+      field = "CAN1: handle frames from the host as received", canSniffer1_handleInjected
+      field = "CAN2: show received frames", canSniffer2_read
+      field = "CAN2: show frames the ECU sends", canSniffer2_listenOurs
+      field = "CAN2: handle frames from the host as received", canSniffer2_handleInjected
+      field = "CAN3: show received frames", canSniffer3_read
+      field = "CAN3: show frames the ECU sends", canSniffer3_listenOurs
+      field = "CAN3: handle frames from the host as received", canSniffer3_handleInjected
    dialog = canObdDialog, "OBD-II"
       field = "Consume engine speed - coolant - intake air and throttle from another ECU (OBD-II)", consumeObdSensors
       field = "!The answers to scan tool requests (modes 01 and 03 to 09) are always on"

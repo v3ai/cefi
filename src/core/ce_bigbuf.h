@@ -10,6 +10,7 @@
  *   CE_BB_LUA_EDIT                the script being edited in TunerStudio (page 3 on the F405,
  *                                 where the script is not resident: ts_page_write in main.c)
  *   CE_BB_TRIGCHECK               ce_trigrf_check's scratch (a few ms; ce_cfg_check takes it)
+ *   CE_BB_SNIFFER                 the SLCAN session's output ring while a host has the CAN trace open (the platform takes it)
  *   CE_BB_SPECTRO, CE_BB_PERF     for boards that have them (not the F405, as in rusEFI)
  * Each branch adds its own member to ce_bigbuf when it merges; the union stays within
  * CE_BIGBUF_SIZE (a compile-time check below).
@@ -40,7 +41,7 @@ P_BEGIN_DECLS
 
 enum {
     CE_BB_NONE, CE_BB_TOOTH, CE_BB_COMPOSITE, CE_BB_SCOPE, CE_BB_LUA_EDIT, CE_BB_TRIGCHECK,
-    CE_BB_SPECTRO, CE_BB_PERF
+    CE_BB_SPECTRO, CE_BB_PERF, CE_BB_SNIFFER
 };
 
 typedef union ce_bigbuf {
@@ -49,6 +50,7 @@ typedef union ce_bigbuf {
     ce_tl_buf tl[CE_TL_BUFS];              /* CE_BB_TOOTH, CE_BB_COMPOSITE: the log buffers */
     unsigned char scope[CE_BIGBUF_SIZE];   /* CE_BB_SCOPE: the trigger scope's 2-byte records */
     ce_trigchk_scratch chk;                /* CE_BB_TRIGCHECK */
+    unsigned char sniffer[CE_BIGBUF_SIZE]; /* CE_BB_SNIFFER: the SLCAN sniffer's output ring (ce_canio_slcan_start) */
     p_u32 align_;
 } ce_bigbuf;
 

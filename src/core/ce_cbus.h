@@ -28,7 +28,9 @@ struct ce_cfg;
    called from an interrupt. An ISR hands frames over through its own queue. canWriteEnabled
    gates ce_cb_cycle and canReadEnabled gates ce_cb_rx. */
 
-#define CE_CB_BUSES      3          /* rusEFI EFI_CAN_BUS_COUNT is 2 (3 on boards that have CAN3) */
+#ifndef CE_CB_BUSES
+#define CE_CB_BUSES      3          /* rusEFI EFI_CAN_BUS_COUNT is 2 (3 on boards that have CAN3); a firmware build may set it lower: each bus is a 32 frame queue (896 bytes) */
+#endif
 #define CE_CB_TXQ        32         /* CAN_TX_QUEUE_CAPACITY */
 #define CE_CB_LISTENERS  24         /* rusEFI stops walking its list after 240; a table needs fewer */
 

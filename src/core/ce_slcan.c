@@ -25,24 +25,14 @@
  *    helper); ce_slcan_putc takes at most 61 characters plus the CR, as readLine does
  *    (the 62nd character without a CR drops the line). */
 #include "ce_slcan.h"
+#include "ce_cfg.h"
 
 #define BELL '\a'
 
-void ce_slcan_cfg_defaults(ce_slcan_cfg *c)
-{
-    int i;
-    c->include_bus = 1;             /* engineConfiguration->canSnifferIncludeBus = true */
-    c->tx_bus = 0;                  /* CAN_BUS_NONE */
-    for (i = 0; i < CE_CB_BUSES; i++) {
-        c->read[i] = 0;
-        c->listen_ours[i] = 1;          /* setDefaultCanSettings (engine_configuration.cpp:345): true */
-        c->handle_injected[i] = 0;
-    }
-    c->nbuses = 2;
-}
 
-void ce_slcan_init(ce_slcan *s)
+void ce_slcan_init(ce_slcan *s, int nbuses)
 {
+    s->nbuses = (unsigned char)(nbuses < 1 ? 1 : nbuses > CE_CB_BUSES ? CE_CB_BUSES : nbuses);
     s->len = 0;
     s->terminal_open = 0;
     s->transmit_enabled = 0;
@@ -98,11 +88,28 @@ int ce_slcan_frame(const ce_slcan *s, int bus, const ce_can_frame *f, int rtr, p
                            s->ts, (unsigned)(us & 0xffffu));
 }
 
-int ce_slcan_wants(const ce_slcan_cfg *c, int bus, int tx)
+/* the per-bus bits of canSniffer1..3 */
+static int sniffer_bit(const ce_cfg *c, int bus, int what)
 {
-    if (bus < 0 || bus >= CE_CB_BUSES || bus >= (int)c->nbuses)
+    switch (bus * 3 + what) {
+    case 0: return CE_B(c, canSniffer1_read);
+    case 1: return CE_B(c, canSniffer1_listenOurs);
+    case 2: return CE_B(c, canSniffer1_handleInjected);
+    case 3: return CE_B(c, canSniffer2_read);
+    case 4: return CE_B(c, canSniffer2_listenOurs);
+    case 5: return CE_B(c, canSniffer2_handleInjected);
+    case 6: return CE_B(c, canSniffer3_read);
+    case 7: return CE_B(c, canSniffer3_listenOurs);
+    case 8: return CE_B(c, canSniffer3_handleInjected);
+    default: return 0;
+    }
+}
+
+int ce_slcan_wants(const ce_slcan *s, const ce_cfg *c, int bus, int tx)
+{
+    if (bus < 0 || bus >= CE_CB_BUSES || bus >= (int)s->nbuses)
         return 0;
-    return tx ? c->listen_ours[bus] != 0 : c->read[bus] != 0;
+    return tx ? sniffer_bit(c, bus, 1) != 0 : sniffer_bit(c, bus, 0) != 0;
 }
 
 /* n hex digits at str into *v; 0 if a character is not one (or the string ends) */
@@ -128,15 +135,15 @@ static int read_hex(const char *str, int n, p_u32 *v)
 }
 
 /* send_can_message_from_string: 1 if a frame was made */
-static int tx_from_string(const ce_slcan_cfg *c, const char *str, int channel, ce_slcan_tx *tx)
+static int tx_from_string(const ce_slcan *s, const ce_cfg *c, const char *str, int channel, ce_slcan_tx *tx)
 {
     char cmd;
     int ide, rtr, i;
     p_u32 id = 0, dlc = 0, b = 0;
 
     if (channel == 0)
-        channel = c->tx_bus;
-    if (channel == 0 || channel > (int)c->nbuses || channel > CE_CB_BUSES)
+        channel = (int)c->canSnifferTxBus;
+    if (channel == 0 || channel > (int)s->nbuses || channel > CE_CB_BUSES)
         return 0;
     cmd = *str++;
     ide = (cmd == 'T' || cmd == 'R');
@@ -187,10 +194,10 @@ static int bell(char *resp)
     return 1;
 }
 
-static int open_term(ce_slcan *s, const ce_slcan_cfg *c, int tx_enabled, char *resp)
+static int open_term(ce_slcan *s, const ce_cfg *c, int tx_enabled, char *resp)
 {
     if (s->baudrate_configured && !s->terminal_open) {
-        s->include_bus = c->include_bus;     /* fixed for the session */
+        s->include_bus = (unsigned char)CE_B(c, canSnifferIncludeBus);     /* fixed for the session */
         s->terminal_open = 1;
         s->transmit_enabled = (unsigned char)tx_enabled;
         resp[0] = '\r';
@@ -200,7 +207,7 @@ static int open_term(ce_slcan *s, const ce_slcan_cfg *c, int tx_enabled, char *r
 }
 
 /* executeCommand; the line is NUL terminated */
-static int execute(ce_slcan *s, const ce_slcan_cfg *c, const char *str, char *resp, ce_slcan_tx *tx)
+static int execute(ce_slcan *s, const ce_cfg *c, const char *str, char *resp, ce_slcan_tx *tx)
 {
     int channel = 0;
 
@@ -214,12 +221,12 @@ static int execute(ce_slcan *s, const ce_slcan_cfg *c, const char *str, char *re
     switch (str[0]) {
     case 't':
     case 'r':
-        if (s->transmit_enabled && tx_from_string(c, str, channel, tx))
+        if (s->transmit_enabled && tx_from_string(s, c, str, channel, tx))
             return answer(resp, "z\r");
         return bell(resp);
     case 'T':
     case 'R':
-        if (s->transmit_enabled && tx_from_string(c, str, channel, tx))
+        if (s->transmit_enabled && tx_from_string(s, c, str, channel, tx))
             return answer(resp, "Z\r");
         return bell(resp);
     case 'O':
@@ -240,7 +247,7 @@ static int execute(ce_slcan *s, const ce_slcan_cfg *c, const char *str, char *re
         }
         return bell(resp);
     case 'I':
-        return answer(resp, (s->terminal_open ? s->include_bus : c->include_bus) ? "I1\r" : "I0\r");
+        return answer(resp, (s->terminal_open ? s->include_bus : CE_B(c, canSnifferIncludeBus)) ? "I1\r" : "I0\r");
     case 'F':
         return answer(resp, "F00\r");        /* slcan_get_status() is always 0 */
     case 'S':
@@ -274,7 +281,7 @@ static int execute(ce_slcan *s, const ce_slcan_cfg *c, const char *str, char *re
     }
 }
 
-int ce_slcan_line(ce_slcan *s, const ce_slcan_cfg *c, const char *cmd, char *resp, ce_slcan_tx *tx)
+int ce_slcan_line(ce_slcan *s, const ce_cfg *c, const char *cmd, char *resp, ce_slcan_tx *tx)
 {
     int n = 0;
     tx->pending = 0;
@@ -287,7 +294,7 @@ int ce_slcan_line(ce_slcan *s, const ce_slcan_cfg *c, const char *cmd, char *res
     return execute(s, c, s->line, resp, tx);
 }
 
-int ce_slcan_putc(ce_slcan *s, const ce_slcan_cfg *c, int ch, char *resp, ce_slcan_tx *tx)
+int ce_slcan_putc(ce_slcan *s, const ce_cfg *c, int ch, char *resp, ce_slcan_tx *tx)
 {
     tx->pending = 0;
     /* ch is a byte: only 1..127 is stored as is, anything else becomes DEL (see the header) */

@@ -22,21 +22,12 @@ P_BEGIN_DECLS
 #define CE_SLCAN_FRAME_BUF 33        /* slcan::FrameBufferSize: prefix, 'T', 8 id, dlc, 16 data, 4 ts, CR, NUL */
 #define CE_SLCAN_RESP   8            /* longest answer ("V1220\r" plus NUL, 7) */
 
-/* The settings, tune fields of rusEFI in the comments. */
-typedef struct ce_slcan_cfg {
-    unsigned char include_bus;                /* canSnifferIncludeBus (bit) */
-    unsigned char tx_bus;                     /* canSnifferTxBus: 0 none, 1 CAN1, 2 CAN2, 3 CAN3 */
-    unsigned char read[CE_CB_BUSES];          /* canSniffer[n].read: show frames received on bus n */
-    unsigned char listen_ours[CE_CB_BUSES];   /* canSniffer[n].listenOurs: show frames the ECU sent */
-    unsigned char handle_injected[CE_CB_BUSES]; /* canSniffer[n].handleInjected: stored; rusEFI 4185dc5 has no code using it */
-    unsigned char nbuses;                     /* EFI_CAN_BUS_COUNT (not a tune field): buses the ECU has, 1 .. CE_CB_BUSES;
-                                                 the platform must set it equal to ce_cb_cfg.nbuses */
-} ce_slcan_cfg;
-
-/* rusEFI's defaults: include_bus on (engine_configuration.cpp), no transmit bus, listen_ours on
-   for every bus (setDefaultCanSettings, engine_configuration.cpp:345), read and
-   handle_injected off, two buses. */
-void ce_slcan_cfg_defaults(ce_slcan_cfg *c);
+/* The settings are the tune's (ce_p2_can.h), read in place: canSnifferIncludeBus, canSnifferTxBus (0 none, 1 CAN1, 2 CAN2, 3 CAN3) and
+   per bus canSniffer1_read, canSniffer1_listenOurs, canSniffer1_handleInjected (and 2, 3): read shows the frames received on the bus,
+   listenOurs the frames the ECU sent, handleInjected is stored (rusEFI 4185dc5 has no code using it). The defaults are rusEFI's:
+   include_bus on (engine_configuration.cpp), no transmit bus, listenOurs on for every bus (setDefaultCanSettings,
+   engine_configuration.cpp:345), read and handleInjected off. */
+struct ce_cfg;
 
 typedef struct ce_slcan {
     char line[CE_SLCAN_LINE];
@@ -44,9 +35,11 @@ typedef struct ce_slcan {
     unsigned char terminal_open, transmit_enabled, baudrate_configured, ts;
     unsigned char include_bus;    /* fixed for each open session */
     unsigned char baud;
+    unsigned char nbuses;         /* EFI_CAN_BUS_COUNT (not a tune field): buses the ECU has, 1 .. CE_CB_BUSES; the platform
+                                     sets it equal to the bus layer's */
 } ce_slcan;
 
-void ce_slcan_init(ce_slcan *s);
+void ce_slcan_init(ce_slcan *s, int nbuses);
 
 /* A command that asks for a CAN frame: filled in by ce_slcan_putc, to be queued. */
 typedef struct ce_slcan_tx {
@@ -59,12 +52,12 @@ typedef struct ce_slcan_tx {
    resp (CE_SLCAN_RESP bytes, not NUL terminated; 0 if the line is not complete or a
    command has no answer). A complete line is executed at its CR. If it asked to transmit a
    frame, tx->pending is set to 1 (it is cleared at the start of every call). */
-int ce_slcan_putc(ce_slcan *s, const ce_slcan_cfg *c, int ch, char *resp, ce_slcan_tx *tx);
+int ce_slcan_putc(ce_slcan *s, const struct ce_cfg *c, int ch, char *resp, ce_slcan_tx *tx);
 /* The platform calls this after 100 ms without a character: a partial line is dropped
    (rusEFI's readLine timeout). */
 void ce_slcan_idle(ce_slcan *s);
 /* A whole line at once (executeCommandForUnitTest's way: no CR needed). Same answer. */
-int ce_slcan_line(ce_slcan *s, const ce_slcan_cfg *c, const char *cmd, char *resp, ce_slcan_tx *tx);
+int ce_slcan_line(ce_slcan *s, const struct ce_cfg *c, const char *cmd, char *resp, ce_slcan_tx *tx);
 
 /* slcan::formatFrame: one frame in trace format into buf (CE_SLCAN_FRAME_BUF, NUL
    terminated). Returns its length, 0 (and an empty string) if dlc > 8 or, with
@@ -76,8 +69,10 @@ int ce_slcan_format(char *buf, int bus, int include_bus, p_u32 id, int ext, int 
    timestamps are on). rtr: the frame is a remote request (cefi's ce_can_frame has no flag,
    the platform says). */
 int ce_slcan_frame(const ce_slcan *s, int bus, const ce_can_frame *f, int rtr, p_u32 us, char *buf);
-/* Should the platform show a frame received (tx = 0) or sent (tx = 1) on bus n? */
-int ce_slcan_wants(const ce_slcan_cfg *c, int bus, int tx);
+/* Should the platform show a frame received (tx = 0) or sent (tx = 1) on bus n? tx = 1 is only for frames whose transmit
+   succeeded (rusEFI: msg == MSG_OK && listenOurs, can_msg_tx.cpp:238). ce_slcan_frame reads the session state that
+   ce_slcan_putc writes: call both from the same context (or with interrupts masked around ce_slcan_putc), as in rusEFI. */
+int ce_slcan_wants(const ce_slcan *s, const struct ce_cfg *c, int bus, int tx);
 
 P_END_DECLS
 

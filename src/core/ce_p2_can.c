@@ -16,6 +16,11 @@ void ce_p2_can_defaults(ce_cfg *c)
     c->canVssScaling = 10000;                      /* 1.0 */
     CE_SETB(c, canReadEnabled, 1);
     CE_SETB(c, canWriteEnabled, 1);
+    /* the sniffer: setDefaultCanSettings (engine_configuration.cpp:345) lists our own frames on every bus, canSnifferIncludeBus is true */
+    CE_SETB(c, canSniffer1_listenOurs, 1);
+    CE_SETB(c, canSniffer2_listenOurs, 1);
+    CE_SETB(c, canSniffer3_listenOurs, 1);
+    CE_SETB(c, canSnifferIncludeBus, 1);
 }
 
 const char *ce_p2_can_check(const ce_cfg *c)

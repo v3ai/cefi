@@ -3,6 +3,11 @@
  * consumes (ce_cansens), on the tune. The platform owns the controllers: it calls ce_canio_rx for every frame it
  * receives and ce_canio_service every loop, which hands the frames due to its `send` function.
  *
+ * Two more users of the bus: the ECU control packets on the bench id range (ce_cecu_dispatch, from the receive path) and the
+ * SLCAN sniffer (ce_slcan) over a byte stream the platform owns (USB): ce_canio_slcan_start gives it its output buffer, the platform
+ * feeds the characters to ce_canio_slcan_put and drains ce_canio_slcan_read. The sniffer lists the frames received on the buses the
+ * tune's canSniffer<n>_read selects, and the frames the ECU sent where canSniffer<n>_listenOurs says (after the controller took them).
+ *
  * Settings are the tune's (ce_p2_can.h) and are read in place: canWriteEnabled and canReadEnabled live, the bit
  * rates, listen modes, the OEM vehicle speed and the OBD sensors when ce_canio_configure runs (every restart and
  * whenever the checked tune changes). Threading: loop only (ce_cbus.h).
@@ -15,6 +20,8 @@
 #include "ce_obd2.h"
 #include "ce_canvss.h"
 #include "ce_cansens.h"
+#include "ce_slcan.h"
+#include "ce_cecu.h"
 
 P_BEGIN_DECLS
 
@@ -32,6 +39,12 @@ typedef struct ce_canio {
     ce_sreg *reg;               /* the sensor registry the consumers publish to (NULL: none) */
     p_u32 baud_applied[CE_CB_BUSES];   /* bit rates the controllers were last asked for (bps) */
     p_u32 now_ms;
+    ce_cecu_ops cecu;           /* the ECU control packets' callbacks (ce_canio_ecu_ops) */
+    ce_slcan slcan;             /* the sniffer's session */
+    unsigned char *sl_buf;      /* the sniffer's output ring (the platform's buffer, NULL: no session) */
+    size_t sl_size, sl_head, sl_n;
+    p_u32 sl_drop;              /* trace lines that did not fit the ring */
+    p_u32 sl_last_ms;           /* the last character of the host (ce_slcan_idle after 100 ms) */
 } ce_canio;
 
 /* `nbuses` controllers; cal_id: the calibration id of OBD mode 09 (NUL terminated, up to 16 characters, kept) */
@@ -51,6 +64,19 @@ int  ce_canio_rx(ce_canio *io, ce_engine *e, int bus, const ce_can_frame *f, p_u
 void ce_canio_service(ce_canio *io, ce_engine *e, p_u32 now_ms, ce_canio_send_fn send, void *ctx);
 /* queue a frame for the bus (a Lua script's, a bench command's): 0 if the bus is bad or its queue is full */
 int  ce_canio_tx(ce_canio *io, int bus, int cat, const ce_can_frame *f);
+
+/* the callbacks of the ECU control packets (ce_cecu.h): user control runs a bench / TS command, get_value answers a calibration
+   request by hash (0: none, the rusEFI build without a field lookup sends no answer); image_kind / image_size describe the stored
+   ini for ECU_IMAGE_INFO (0: none) */
+void ce_canio_ecu_ops(ce_canio *io, void (*user_control)(void *, unsigned, unsigned), float (*get_value)(void *, p_u32), void *user);
+
+/* the SLCAN session: start with the output ring (size bytes, kept until stop), feed the host's characters, read the answers and
+   the trace. ce_canio_slcan_put returns 0 once the host closed the terminal ('C'): the platform ends the session. */
+void   ce_canio_slcan_start(ce_canio *io, unsigned char *ring, size_t size, p_u32 now_ms);
+void   ce_canio_slcan_stop(ce_canio *io);
+int    ce_canio_slcan_active(const ce_canio *io);
+int    ce_canio_slcan_put(ce_canio *io, const ce_engine *e, int ch, p_u32 now_ms);
+size_t ce_canio_slcan_read(ce_canio *io, unsigned char *buf, size_t max);
 
 P_END_DECLS
 

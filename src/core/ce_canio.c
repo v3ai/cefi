@@ -25,6 +25,103 @@ void ce_canio_init(ce_canio *io, ce_engine *e, int nbuses, const char *cal_id)
         io->obd_in.dtc[i] = 0;
     ce_obd2_in_from_engine(&io->obd_in, e);
     (void)ce_obd2_attach(&io->obd, &io->cb, &io->obd_in);
+    io->cecu.user_control = 0;
+    io->cecu.get_value = 0;
+    io->cecu.user = 0;
+    io->cecu.image_kind = 0;
+    io->cecu.image_size = 0;
+    ce_slcan_init(&io->slcan, nbuses);
+    io->sl_buf = 0;
+    io->sl_size = io->sl_head = io->sl_n = 0;
+    io->sl_drop = 0;
+    io->sl_last_ms = 0;
+}
+
+void ce_canio_ecu_ops(ce_canio *io, void (*user_control)(void *, unsigned, unsigned), float (*get_value)(void *, p_u32), void *user)
+{
+    io->cecu.user_control = user_control;
+    io->cecu.get_value = get_value;
+    io->cecu.user = user;
+}
+
+/* ---- the SLCAN session ---- */
+
+static void sl_put(ce_canio *io, const char *s, size_t n)
+{
+    size_t i, at;
+
+    if (io->sl_buf == 0 || n == 0)
+        return;
+    if (io->sl_n + n > io->sl_size) {          /* a whole line or none */
+        io->sl_drop++;
+        return;
+    }
+    at = io->sl_head + io->sl_n;
+    for (i = 0; i < n; i++, at++)
+        io->sl_buf[at % io->sl_size] = (unsigned char)s[i];
+    io->sl_n += n;
+}
+
+void ce_canio_slcan_start(ce_canio *io, unsigned char *ring, size_t size, p_u32 now_ms)
+{
+    ce_slcan_init(&io->slcan, io->cb.nbuses);
+    io->sl_buf = ring;
+    io->sl_size = size;
+    io->sl_head = io->sl_n = 0;
+    io->sl_last_ms = now_ms;
+}
+
+void ce_canio_slcan_stop(ce_canio *io)
+{
+    io->sl_buf = 0;
+    io->sl_size = io->sl_head = io->sl_n = 0;
+    ce_slcan_init(&io->slcan, io->cb.nbuses);
+}
+
+int ce_canio_slcan_active(const ce_canio *io)
+{
+    return io->sl_buf != 0;
+}
+
+int ce_canio_slcan_put(ce_canio *io, const ce_engine *e, int ch, p_u32 now_ms)
+{
+    char resp[CE_SLCAN_RESP];
+    ce_slcan_tx tx;
+    int n, was_open;
+
+    if (io->sl_buf == 0)
+        return 0;
+    io->sl_last_ms = now_ms;
+    was_open = io->slcan.terminal_open;
+    n = ce_slcan_putc(&io->slcan, e->cfg, ch, resp, &tx);
+    if (n > 0)
+        sl_put(io, resp, (size_t)n);
+    if (tx.pending)
+        (void)ce_cb_tx(&io->cb, tx.bus, CE_CB_CAT_SNIFFER, &tx.f);
+    return !(was_open && !io->slcan.terminal_open);
+}
+
+size_t ce_canio_slcan_read(ce_canio *io, unsigned char *buf, size_t max)
+{
+    size_t n = io->sl_n < max ? io->sl_n : max, i;
+
+    for (i = 0; i < n; i++)
+        buf[i] = io->sl_buf[(io->sl_head + i) % io->sl_size];
+    if (n) {
+        io->sl_head = (io->sl_head + n) % io->sl_size;
+        io->sl_n -= n;
+    }
+    return n;
+}
+
+/* a frame on a bus into the trace (CanSniffer::handle_can_message) */
+static void sl_frame(ce_canio *io, int bus, const ce_can_frame *f, p_u32 now_ms)
+{
+    char line[CE_SLCAN_FRAME_BUF];
+    int n = ce_slcan_frame(&io->slcan, bus, f, 0, now_ms * 1000u, line);
+
+    if (n > 0)
+        sl_put(io, line, (size_t)n);
 }
 
 p_u32 ce_canio_baud(const ce_canio *io, int bus)
@@ -88,6 +185,10 @@ int ce_canio_rx(ce_canio *io, ce_engine *e, int bus, const ce_can_frame *f, p_u3
 {
     io->now_ms = now_ms;
     ce_cb_rx(&io->cb, e->cfg, bus, f, now_ms);
+    if (CE_B(e->cfg, canReadEnabled))
+        (void)ce_cecu_dispatch(&io->cb, &io->cecu, f);      /* processCanEcuControl: the answer goes out on bus 0 */
+    if (io->sl_buf != 0 && ce_slcan_wants(&io->slcan, e->cfg, bus, 0))
+        sl_frame(io, bus, f, now_ms);
     return ce_can_rx(&io->can, e, f);
 }
 
@@ -103,6 +204,8 @@ void ce_canio_service(ce_canio *io, ce_engine *e, p_u32 now_ms, ce_canio_send_fn
     int n, i, bus;
 
     io->now_ms = now_ms;
+    if (io->sl_buf != 0 && ce_time_since(now_ms, io->sl_last_ms) >= 100u)
+        ce_slcan_idle(&io->slcan);                      /* readLine's 100 ms timeout: a partial line is dropped */
     ce_obd2_in_from_engine(&io->obd_in, e);
     ce_obd2_service(&io->obd, now_ms);
     /* the periodic frames: the wideband's ECU status and the broadcast, on the first bus (rusEFI: the verbose broadcast
@@ -114,7 +217,11 @@ void ce_canio_service(ce_canio *io, ce_engine *e, p_u32 now_ms, ce_canio_send_fn
         ce_cb_requests(&io->cb, now_ms);
     for (bus = 0; bus < (int)io->cb.nbuses; bus++) {
         while (ce_cb_pop(&io->cb, bus, &q)) {
-            ce_cb_tx_result(&io->cb, bus, send(ctx, bus, &q.f));
+            int ok = send(ctx, bus, &q.f);
+
+            ce_cb_tx_result(&io->cb, bus, ok);
+            if (ok && io->sl_buf != 0 && ce_slcan_wants(&io->slcan, e->cfg, bus, 1))
+                sl_frame(io, bus, &q.f, now_ms);       /* msg == MSG_OK && listenOurs */
         }
     }
 }

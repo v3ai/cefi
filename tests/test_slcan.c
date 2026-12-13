@@ -6,6 +6,7 @@
 #include <string.h>
 #include "t.h"
 #include "ce_slcan.h"
+#include "ce_cfg.h"
 #include "ce_qc.h"
 #include "ce_cecu.h"
 
@@ -25,7 +26,40 @@ static void mix_frame(const ce_can_frame *f)
 static char answer[CE_SLCAN_RESP + 1];
 static ce_slcan_tx txf;
 
-static const char *cmd(ce_slcan *s, const ce_slcan_cfg *c, const char *line)
+/* the tune the sniffer reads in place; sn_bit sets, sn_get reads canSniffer<bus + 1>_<read, listenOurs, handleInjected> */
+static ce_cfg tcfg;
+
+static void sn_bit(int what, int bus, int v)
+{
+    switch (bus * 3 + what) {
+    case 0: CE_SETB(&tcfg, canSniffer1_read, v); break;
+    case 1: CE_SETB(&tcfg, canSniffer1_listenOurs, v); break;
+    case 2: CE_SETB(&tcfg, canSniffer1_handleInjected, v); break;
+    case 3: CE_SETB(&tcfg, canSniffer2_read, v); break;
+    case 4: CE_SETB(&tcfg, canSniffer2_listenOurs, v); break;
+    case 5: CE_SETB(&tcfg, canSniffer2_handleInjected, v); break;
+    case 6: CE_SETB(&tcfg, canSniffer3_read, v); break;
+    case 7: CE_SETB(&tcfg, canSniffer3_listenOurs, v); break;
+    default: CE_SETB(&tcfg, canSniffer3_handleInjected, v); break;
+    }
+}
+
+static int sn_get(int what, int bus)
+{
+    switch (bus * 3 + what) {
+    case 0: return CE_B(&tcfg, canSniffer1_read);
+    case 1: return CE_B(&tcfg, canSniffer1_listenOurs);
+    case 2: return CE_B(&tcfg, canSniffer1_handleInjected);
+    case 3: return CE_B(&tcfg, canSniffer2_read);
+    case 4: return CE_B(&tcfg, canSniffer2_listenOurs);
+    case 5: return CE_B(&tcfg, canSniffer2_handleInjected);
+    case 6: return CE_B(&tcfg, canSniffer3_read);
+    case 7: return CE_B(&tcfg, canSniffer3_listenOurs);
+    default: return CE_B(&tcfg, canSniffer3_handleInjected);
+    }
+}
+
+static const char *cmd(ce_slcan *s, const ce_cfg *c, const char *line)
 {
     int n = ce_slcan_line(s, c, line, answer, &txf);
     answer[n] = '\0';
@@ -69,9 +103,8 @@ static void test_format(void)
     EQ(ce_slcan_format(buf, 0, 1, 0, 0, 1, 9, 0, 0, 0), 0);
     /* NewTunesIncludeBusByDefault */
     {
-        ce_slcan_cfg c;
-        ce_slcan_cfg_defaults(&c);
-        EQ(c.include_bus, 1);
+        ce_cfg_defaults(&tcfg);
+        EQ(CE_B(&tcfg, canSnifferIncludeBus), 1);
     }
 }
 
@@ -79,121 +112,120 @@ static void test_format(void)
 static void test_session(void)
 {
     ce_slcan s;
-    ce_slcan_cfg c;
     ce_can_frame f;
     char buf[CE_SLCAN_FRAME_BUF];
     char resp[CE_SLCAN_RESP + 1];
     const char *p;
     int n;
 
-    ce_slcan_cfg_defaults(&c);
-    ce_slcan_init(&s);
+    ce_cfg_defaults(&tcfg);
+    ce_slcan_init(&s, 2);
     /* a frame is not shown with the terminal closed */
     f.id = 0x123; f.ext = 0; f.len = 2; f.d[0] = 0xAA; f.d[1] = 0xBB;
     EQ(ce_slcan_frame(&s, 1, &f, 0, 0, buf), 0);
     /* open needs the bit rate first */
-    IS(&s, &c, "O\r", "\a");
-    IS(&s, &c, "S9\r", "\a");
-    IS(&s, &c, "S/\r", "\a");
-    IS(&s, &c, "S6\r", "\r");
-    IS(&s, &c, "I\r", "I1\r");
-    IS(&s, &c, "Z2\r", "\a");
-    IS(&s, &c, "Z1\r", "\r");
-    IS(&s, &c, "O\r", "\r");
-    IS(&s, &c, "O\r", "\a");                /* already open */
-    IS(&s, &c, "S6\r", "\a");               /* the rate cannot change while open */
-    IS(&s, &c, "Z0\r", "\a");
-    IS(&s, &c, "V\r", "V1220\r");
-    IS(&s, &c, "v\r", "V1220\r");
-    IS(&s, &c, "N\r", "N1234\r");
-    IS(&s, &c, "F\r", "F00\r");
-    IS(&s, &c, "U6\r", "\r");
-    IS(&s, &c, "X1\r", "\r");
-    IS(&s, &c, "P\r", "\a");
-    IS(&s, &c, "A\r", "\a");
-    IS(&s, &c, "W\r", "\a");
-    IS(&s, &c, "Q\r", "");                  /* an unknown command is not answered */
+    IS(&s, &tcfg, "O\r", "\a");
+    IS(&s, &tcfg, "S9\r", "\a");
+    IS(&s, &tcfg, "S/\r", "\a");
+    IS(&s, &tcfg, "S6\r", "\r");
+    IS(&s, &tcfg, "I\r", "I1\r");
+    IS(&s, &tcfg, "Z2\r", "\a");
+    IS(&s, &tcfg, "Z1\r", "\r");
+    IS(&s, &tcfg, "O\r", "\r");
+    IS(&s, &tcfg, "O\r", "\a");                /* already open */
+    IS(&s, &tcfg, "S6\r", "\a");               /* the rate cannot change while open */
+    IS(&s, &tcfg, "Z0\r", "\a");
+    IS(&s, &tcfg, "V\r", "V1220\r");
+    IS(&s, &tcfg, "v\r", "V1220\r");
+    IS(&s, &tcfg, "N\r", "N1234\r");
+    IS(&s, &tcfg, "F\r", "F00\r");
+    IS(&s, &tcfg, "U6\r", "\r");
+    IS(&s, &tcfg, "X1\r", "\r");
+    IS(&s, &tcfg, "P\r", "\a");
+    IS(&s, &tcfg, "A\r", "\a");
+    IS(&s, &tcfg, "W\r", "\a");
+    IS(&s, &tcfg, "Q\r", "");                  /* an unknown command is not answered */
     /* the session keeps the trace format it opened with; I reports it */
-    c.include_bus = 0;
-    IS(&s, &c, "I\r", "I1\r");
+    CE_SETB(&tcfg, canSnifferIncludeBus, 0);
+    IS(&s, &tcfg, "I\r", "I1\r");
     /* a frame in the trace, with the timestamp (low 16 bits of microseconds) */
     n = ce_slcan_frame(&s, 1, &f, 0, 0x12345678UL, buf);
     EQ(n, 15);
     CHECK(strcmp(buf, "&t1232AABB5678\r") == 0);
     mix_str(buf);
-    IS(&s, &c, "C\r", "\r");
-    IS(&s, &c, "C\r", "\a");
-    IS(&s, &c, "I\r", "I0\r");              /* closed: the configured format */
+    IS(&s, &tcfg, "C\r", "\r");
+    IS(&s, &tcfg, "C\r", "\a");
+    IS(&s, &tcfg, "I\r", "I0\r");              /* closed: the configured format */
     /* close forgot the rate and the timestamp setting */
-    IS(&s, &c, "O\r", "\a");
-    IS(&s, &c, "S4\r", "\r");
-    IS(&s, &c, "L\r", "\r");
+    IS(&s, &tcfg, "O\r", "\a");
+    IS(&s, &tcfg, "S4\r", "\r");
+    IS(&s, &tcfg, "L\r", "\r");
     n = ce_slcan_frame(&s, 1, &f, 0, 0x12345678UL, buf);
     CHECK(strcmp(buf, "t1232AABB\r") == 0);  /* legacy format, no timestamp */
-    IS(&s, &c, "C\r", "\r");
+    IS(&s, &tcfg, "C\r", "\r");
     /* loopback opens like normal */
-    IS(&s, &c, "S4\r", "\r");
-    IS(&s, &c, "l\r", "\r");
-    IS(&s, &c, "C\r", "\r");
+    IS(&s, &tcfg, "S4\r", "\r");
+    IS(&s, &tcfg, "l\r", "\r");
+    IS(&s, &tcfg, "C\r", "\r");
 
     /* the character stream: the line is run at its CR, an empty line does nothing */
-    ce_slcan_init(&s);
+    ce_slcan_init(&s, 2);
     p = "S6\r";
     n = 0;
-    EQ(ce_slcan_putc(&s, &c, p[0], resp, &txf), 0);
-    EQ(ce_slcan_putc(&s, &c, p[1], resp, &txf), 0);
-    n = ce_slcan_putc(&s, &c, p[2], resp, &txf);
+    EQ(ce_slcan_putc(&s, &tcfg, p[0], resp, &txf), 0);
+    EQ(ce_slcan_putc(&s, &tcfg, p[1], resp, &txf), 0);
+    n = ce_slcan_putc(&s, &tcfg, p[2], resp, &txf);
     EQ(n, 1);
     EQ(resp[0], '\r');
-    EQ(ce_slcan_putc(&s, &c, '\r', resp, &txf), 0);
+    EQ(ce_slcan_putc(&s, &tcfg, '\r', resp, &txf), 0);
     /* 62 characters without CR: dropped as rusEFI's readLine does, then a new line */
     for (n = 0; n < CE_SLCAN_LINE - 2; n++)
-        ce_slcan_putc(&s, &c, 'Q', resp, &txf);
-    EQ(ce_slcan_putc(&s, &c, 'V', resp, &txf), 0);
-    n = ce_slcan_putc(&s, &c, '\r', resp, &txf);
+        ce_slcan_putc(&s, &tcfg, 'Q', resp, &txf);
+    EQ(ce_slcan_putc(&s, &tcfg, 'V', resp, &txf), 0);
+    n = ce_slcan_putc(&s, &tcfg, '\r', resp, &txf);
     EQ(n, 6);
     resp[n] = '\0';
     CHECK(strcmp(resp, "V1220\r") == 0);
     t_mix_u32((p_u32)s.baud);
     /* the line length: 61 characters plus CR run, 62 plus CR do not */
-    ce_slcan_init(&s);
-    ce_slcan_putc(&s, &c, 'V', resp, &txf);
+    ce_slcan_init(&s, 2);
+    ce_slcan_putc(&s, &tcfg, 'V', resp, &txf);
     for (n = 1; n < CE_SLCAN_LINE - 3; n++)
-        ce_slcan_putc(&s, &c, 'X', resp, &txf);
+        ce_slcan_putc(&s, &tcfg, 'X', resp, &txf);
     EQ(n, 61);
-    n = ce_slcan_putc(&s, &c, '\r', resp, &txf);
+    n = ce_slcan_putc(&s, &tcfg, '\r', resp, &txf);
     EQ(n, 6);
-    ce_slcan_putc(&s, &c, 'V', resp, &txf);
+    ce_slcan_putc(&s, &tcfg, 'V', resp, &txf);
     for (n = 1; n < CE_SLCAN_LINE - 2; n++)
-        ce_slcan_putc(&s, &c, 'X', resp, &txf);
+        ce_slcan_putc(&s, &tcfg, 'X', resp, &txf);
     EQ(n, 62);
-    EQ(ce_slcan_putc(&s, &c, '\r', resp, &txf), 0);
+    EQ(ce_slcan_putc(&s, &tcfg, '\r', resp, &txf), 0);
     /* a NUL byte does not end the line early: it is stored as DEL; 'V' DEL is still V */
-    ce_slcan_init(&s);
-    ce_slcan_putc(&s, &c, 'V', resp, &txf);
-    EQ(ce_slcan_putc(&s, &c, 0, resp, &txf), 0);
-    n = ce_slcan_putc(&s, &c, '\r', resp, &txf);
+    ce_slcan_init(&s, 2);
+    ce_slcan_putc(&s, &tcfg, 'V', resp, &txf);
+    EQ(ce_slcan_putc(&s, &tcfg, 0, resp, &txf), 0);
+    n = ce_slcan_putc(&s, &tcfg, '\r', resp, &txf);
     EQ(n, 6);
     t_mix_u32((p_u32)n);
     /* NUL first: the line is DEL 'V', which no command accepts (a cut at NUL would be empty) */
-    ce_slcan_init(&s);
-    EQ(ce_slcan_putc(&s, &c, 0, resp, &txf), 0);
-    EQ(ce_slcan_putc(&s, &c, 'V', resp, &txf), 0);
-    n = ce_slcan_putc(&s, &c, '\r', resp, &txf);
+    ce_slcan_init(&s, 2);
+    EQ(ce_slcan_putc(&s, &tcfg, 0, resp, &txf), 0);
+    EQ(ce_slcan_putc(&s, &tcfg, 'V', resp, &txf), 0);
+    n = ce_slcan_putc(&s, &tcfg, '\r', resp, &txf);
     t_mix_u32((p_u32)n);
     /* a byte above 127 in the S argument */
-    ce_slcan_init(&s);
-    ce_slcan_putc(&s, &c, 'S', resp, &txf);
-    ce_slcan_putc(&s, &c, 200, resp, &txf);
-    ce_slcan_putc(&s, &c, '6', resp, &txf);
-    n = ce_slcan_putc(&s, &c, '\r', resp, &txf);
+    ce_slcan_init(&s, 2);
+    ce_slcan_putc(&s, &tcfg, 'S', resp, &txf);
+    ce_slcan_putc(&s, &tcfg, 200, resp, &txf);
+    ce_slcan_putc(&s, &tcfg, '6', resp, &txf);
+    n = ce_slcan_putc(&s, &tcfg, '\r', resp, &txf);
     EQ(n, 1);
     EQ(resp[0], '\a');
     /* extended and remote frames as shown on bus 2 (no timestamp) */
-    c.include_bus = 1;
-    ce_slcan_init(&s);
-    IS(&s, &c, "S6\r", "\r");
-    IS(&s, &c, "O\r", "\r");
+    CE_SETB(&tcfg, canSnifferIncludeBus, 1);
+    ce_slcan_init(&s, 2);
+    IS(&s, &tcfg, "S6\r", "\r");
+    IS(&s, &tcfg, "O\r", "\r");
     f.id = 0x123; f.ext = 1; f.len = 0;
     n = ce_slcan_frame(&s, 2, &f, 1, 0, buf);
     EQ(n, 12);
@@ -208,7 +240,6 @@ static void test_session(void)
 static void test_transmit(void)
 {
     ce_slcan s;
-    ce_slcan_cfg c;
     int bus, k, p;
     static const char *prefixes[3] = { "*", "&", "$" };
     static const char *cmds3[2] = { "t1232aAbB\r", "T1fFfFfFf8001122334455aBfF\r" };
@@ -217,23 +248,23 @@ static void test_transmit(void)
                                   "r1230\r", "R000001230\r" };
     static const char *pre[4] = { "", "*", "&", "$" };
 
-    ce_slcan_cfg_defaults(&c);
-    c.nbuses = 2;                        /* rusEFI's unit test build: EFI_CAN_BUS_COUNT == 2 */
-    ce_slcan_init(&s);
+    ce_cfg_defaults(&tcfg);
+    s.nbuses = 2;                        /* rusEFI's unit test build: EFI_CAN_BUS_COUNT == 2 */
+    ce_slcan_init(&s, 2);
     /* PrefixDoesNotBypassClosedOrListenOnlyTerminal: a fresh, never opened sniffer rejects too */
-    c.tx_bus = 1;
+    tcfg.canSnifferTxBus = (p_u8)(1);
     for (p = 0; p < 4; p++) {
-        strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
-        strcpy(line, pre[p]); strcat(line, "T000001230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
+        strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &tcfg, line, "\a"); EQ(txf.pending, 0);
+        strcpy(line, pre[p]); strcat(line, "T000001230\r"); IS(&s, &tcfg, line, "\a"); EQ(txf.pending, 0);
     }
-    c.tx_bus = 0;
-    IS(&s, &c, "S6\r", "\r");
-    IS(&s, &c, "O\r", "\r");
+    tcfg.canSnifferTxBus = (p_u8)(0);
+    IS(&s, &tcfg, "S6\r", "\r");
+    IS(&s, &tcfg, "O\r", "\r");
 
     /* UnprefixedFramesUseConfiguredBus */
     for (bus = 0; bus < 2; bus++) {
-        c.tx_bus = (unsigned char)(1 + bus);
-        IS(&s, &c, "t1232aAbB\r", "z\r");
+        tcfg.canSnifferTxBus = (p_u8)((unsigned char)(1 + bus));
+        IS(&s, &tcfg, "t1232aAbB\r", "z\r");
         EQ(txf.pending, 1);
         EQ(txf.bus, bus);
         EQ(txf.f.id, 0x123);
@@ -244,11 +275,11 @@ static void test_transmit(void)
     }
     /* PrefixOverridesConfiguredBusAndAllowsDisabledDefault */
     for (k = 0; k < 3; k++) {
-        c.tx_bus = (unsigned char)(k == 0 ? 0 : k);
+        tcfg.canSnifferTxBus = (p_u8)((unsigned char)(k == 0 ? 0 : k));
         for (bus = 0; bus < 2; bus++) {
             strcpy(line, prefixes[bus]);
             strcat(line, "t7ff0\r");
-            IS(&s, &c, line, "z\r");
+            IS(&s, &tcfg, line, "z\r");
             EQ(txf.bus, bus);
             EQ(txf.f.id, 0x7ff);
             EQ(txf.f.len, 0);
@@ -260,7 +291,7 @@ static void test_transmit(void)
         for (bus = 0; bus < 2; bus++) {
             strcpy(line, prefixes[bus]);
             strcat(line, "T1fFfFfFf8001122334455aBfF\r");
-            IS(&s, &c, line, "Z\r");
+            IS(&s, &tcfg, line, "Z\r");
             EQ(txf.bus, bus);
             EQ(txf.f.id, 0x1fffffffUL);
             EQ(txf.f.ext, 1);
@@ -269,108 +300,108 @@ static void test_transmit(void)
         }
     }
     /* PrefixOnlySelectsBusForOneCommand */
-    c.tx_bus = 2;
-    IS(&s, &c, "*T012345670\r", "Z\r");
+    tcfg.canSnifferTxBus = (p_u8)(2);
+    IS(&s, &tcfg, "*T012345670\r", "Z\r");
     EQ(txf.bus, 0);
     EQ(txf.f.id, 0x01234567UL);
-    IS(&s, &c, "T076543210\r", "Z\r");
+    IS(&s, &tcfg, "T076543210\r", "Z\r");
     EQ(txf.bus, 1);
     EQ(txf.f.id, 0x07654321UL);
     EQ(txf.f.ext, 1);
     /* UnprefixedFramesRequireConfiguredBus: none, and a bus the ECU does not have */
-    c.tx_bus = 0;
-    IS(&s, &c, "t1230\r", "\a"); EQ(txf.pending, 0);
-    IS(&s, &c, "T000001230\r", "\a"); EQ(txf.pending, 0);
-    c.tx_bus = 4;                        /* EFI_CAN_BUS_COUNT + 2 */
-    IS(&s, &c, "t1230\r", "\a"); EQ(txf.pending, 0);
-    IS(&s, &c, "T000001230\r", "\a"); EQ(txf.pending, 0);
+    tcfg.canSnifferTxBus = (p_u8)(0);
+    IS(&s, &tcfg, "t1230\r", "\a"); EQ(txf.pending, 0);
+    IS(&s, &tcfg, "T000001230\r", "\a"); EQ(txf.pending, 0);
+    tcfg.canSnifferTxBus = (p_u8)(4);                        /* EFI_CAN_BUS_COUNT + 2 */
+    IS(&s, &tcfg, "t1230\r", "\a"); EQ(txf.pending, 0);
+    IS(&s, &tcfg, "T000001230\r", "\a"); EQ(txf.pending, 0);
     /* PrefixDoesNotBypassClosedOrListenOnlyTerminal */
-    c.tx_bus = 1;
-    IS(&s, &c, "C\r", "\r");
+    tcfg.canSnifferTxBus = (p_u8)(1);
+    IS(&s, &tcfg, "C\r", "\r");
     for (p = 0; p < 4; p++) {
-        strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
-        strcpy(line, pre[p]); strcat(line, "T000001230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
+        strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &tcfg, line, "\a"); EQ(txf.pending, 0);
+        strcpy(line, pre[p]); strcat(line, "T000001230\r"); IS(&s, &tcfg, line, "\a"); EQ(txf.pending, 0);
     }
-    IS(&s, &c, "S6\r", "\r");
-    IS(&s, &c, "L\r", "\r");
+    IS(&s, &tcfg, "S6\r", "\r");
+    IS(&s, &tcfg, "L\r", "\r");
     for (p = 0; p < 4; p++) {
-        strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
-        strcpy(line, pre[p]); strcat(line, "T000001230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
+        strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &tcfg, line, "\a"); EQ(txf.pending, 0);
+        strcpy(line, pre[p]); strcat(line, "T000001230\r"); IS(&s, &tcfg, line, "\a"); EQ(txf.pending, 0);
     }
-    IS(&s, &c, "C\r", "\r");
-    IS(&s, &c, "S6\r", "\r");
-    IS(&s, &c, "O\r", "\r");
-    IS(&s, &c, "C\r", "\r");
+    IS(&s, &tcfg, "C\r", "\r");
+    IS(&s, &tcfg, "S6\r", "\r");
+    IS(&s, &tcfg, "O\r", "\r");
+    IS(&s, &tcfg, "C\r", "\r");
     for (p = 0; p < 4; p++) {
-        strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
-        strcpy(line, pre[p]); strcat(line, "T000001230\r"); IS(&s, &c, line, "\a"); EQ(txf.pending, 0);
+        strcpy(line, pre[p]); strcat(line, "t1230\r"); IS(&s, &tcfg, line, "\a"); EQ(txf.pending, 0);
+        strcpy(line, pre[p]); strcat(line, "T000001230\r"); IS(&s, &tcfg, line, "\a"); EQ(txf.pending, 0);
     }
     /* InvalidIdentifiersLengthsAndRemoteFramesAreRejected */
-    IS(&s, &c, "S6\r", "\r");
-    IS(&s, &c, "O\r", "\r");
+    IS(&s, &tcfg, "S6\r", "\r");
+    IS(&s, &tcfg, "O\r", "\r");
     for (p = 0; p < 4; p++) {
         for (k = 0; k < 6; k++) {
             strcpy(line, pre[p]);
             strcat(line, bad[k]);
-            IS(&s, &c, line, "\a");
+            IS(&s, &tcfg, line, "\a");
             EQ(txf.pending, 0);
         }
     }
     /* deviations from rusEFI: the third bus on a two bus ECU is refused with a bell (rusEFI:
        criticalError), a short or non-hex frame is refused (rusEFI reads stale bytes) */
-    c.nbuses = 2;
-    IS(&s, &c, "$t1230\r", "\a"); EQ(txf.pending, 0);
-    IS(&s, &c, "$T000001230\r", "\a"); EQ(txf.pending, 0);
-    c.tx_bus = 3;
-    IS(&s, &c, "t1230\r", "\a"); EQ(txf.pending, 0);
-    c.tx_bus = 1;
-    IS(&s, &c, "t12\r", "\a"); EQ(txf.pending, 0);
-    IS(&s, &c, "t1232AA\r", "\a"); EQ(txf.pending, 0);
-    IS(&s, &c, "t12G2AABB\r", "\a"); EQ(txf.pending, 0);
-    IS(&s, &c, "t1232AAXB\r", "\a"); EQ(txf.pending, 0);
-    IS(&s, &c, "t1232AABB\r", "z\r");
+    s.nbuses = 2;
+    IS(&s, &tcfg, "$t1230\r", "\a"); EQ(txf.pending, 0);
+    IS(&s, &tcfg, "$T000001230\r", "\a"); EQ(txf.pending, 0);
+    tcfg.canSnifferTxBus = (p_u8)(3);
+    IS(&s, &tcfg, "t1230\r", "\a"); EQ(txf.pending, 0);
+    tcfg.canSnifferTxBus = (p_u8)(1);
+    IS(&s, &tcfg, "t12\r", "\a"); EQ(txf.pending, 0);
+    IS(&s, &tcfg, "t1232AA\r", "\a"); EQ(txf.pending, 0);
+    IS(&s, &tcfg, "t12G2AABB\r", "\a"); EQ(txf.pending, 0);
+    IS(&s, &tcfg, "t1232AAXB\r", "\a"); EQ(txf.pending, 0);
+    IS(&s, &tcfg, "t1232AABB\r", "z\r");
     /* cefi-only extension (not in rusEFI): three buses, the '$' prefix and CAN3 */
-    c.nbuses = 3;
+    s.nbuses = 3;
     for (bus = 0; bus < 3; bus++) {
-        c.tx_bus = (unsigned char)(1 + bus);
+        tcfg.canSnifferTxBus = (p_u8)((unsigned char)(1 + bus));
         for (k = 0; k < 2; k++) {
-            IS(&s, &c, cmds3[k], k == 0 ? "z\r" : "Z\r");
+            IS(&s, &tcfg, cmds3[k], k == 0 ? "z\r" : "Z\r");
             EQ(txf.pending, 1);
             EQ(txf.bus, bus);
             strcpy(line, prefixes[bus]);
             strcat(line, cmds3[k]);
-            IS(&s, &c, line, k == 0 ? "z\r" : "Z\r");
+            IS(&s, &tcfg, line, k == 0 ? "z\r" : "Z\r");
             EQ(txf.bus, bus);
         }
     }
-    c.nbuses = 2;
+    s.nbuses = 2;
     /* cefi-only: a non-ASCII byte spoils the line; ce_slcan_idle drops a partial line */
-    ce_slcan_init(&s);
-    EQ(ce_slcan_putc(&s, &c, 'S', answer, &txf), 0);
-    EQ(ce_slcan_putc(&s, &c, 200, answer, &txf), 0);
-    EQ(ce_slcan_putc(&s, &c, '\r', answer, &txf), 1);
+    ce_slcan_init(&s, 2);
+    EQ(ce_slcan_putc(&s, &tcfg, 'S', answer, &txf), 0);
+    EQ(ce_slcan_putc(&s, &tcfg, 200, answer, &txf), 0);
+    EQ(ce_slcan_putc(&s, &tcfg, '\r', answer, &txf), 1);
     EQ(answer[0], '\a');
-    EQ(ce_slcan_putc(&s, &c, 'S', answer, &txf), 0);
+    EQ(ce_slcan_putc(&s, &tcfg, 'S', answer, &txf), 0);
     ce_slcan_idle(&s);
-    EQ(ce_slcan_putc(&s, &c, 'S', answer, &txf), 0);
-    EQ(ce_slcan_putc(&s, &c, '6', answer, &txf), 0);
-    EQ(ce_slcan_putc(&s, &c, '\r', answer, &txf), 1);
+    EQ(ce_slcan_putc(&s, &tcfg, 'S', answer, &txf), 0);
+    EQ(ce_slcan_putc(&s, &tcfg, '6', answer, &txf), 0);
+    EQ(ce_slcan_putc(&s, &tcfg, '\r', answer, &txf), 1);
     EQ(answer[0], '\r');
     /* which frames the platform shows */
-    ce_slcan_cfg_defaults(&c);
-    EQ(c.listen_ours[0], 1); EQ(c.listen_ours[1], 1); EQ(c.listen_ours[2], 1);
-    EQ(c.read[0], 0); EQ(c.read[1], 0); EQ(c.read[2], 0);
-    EQ(ce_slcan_wants(&c, 0, 1), 1);               /* rusEFI default: our own frames are shown */
-    c.nbuses = 3;
-    c.read[1] = 1;
-    c.listen_ours[0] = 0; c.listen_ours[1] = 0;
-    c.listen_ours[2] = 1;
-    EQ(ce_slcan_wants(&c, 1, 0), 1);
-    EQ(ce_slcan_wants(&c, 1, 1), 0);
-    EQ(ce_slcan_wants(&c, 2, 1), 1);
-    EQ(ce_slcan_wants(&c, 3, 1), 0);
-    c.nbuses = 2;
-    EQ(ce_slcan_wants(&c, 2, 1), 0);               /* beyond nbuses */
+    ce_cfg_defaults(&tcfg);
+    EQ(sn_get(1, 0), 1); EQ(sn_get(1, 1), 1); EQ(sn_get(1, 2), 1);
+    EQ(sn_get(0, 0), 0); EQ(sn_get(0, 1), 0); EQ(sn_get(0, 2), 0);
+    EQ(ce_slcan_wants(&s, &tcfg, 0, 1), 1);               /* rusEFI default: our own frames are shown */
+    s.nbuses = 3;
+    sn_bit(0, 1, 1);
+    sn_bit(1, 0, 0); sn_bit(1, 1, 0);
+    sn_bit(1, 2, 1);
+    EQ(ce_slcan_wants(&s, &tcfg, 1, 0), 1);
+    EQ(ce_slcan_wants(&s, &tcfg, 1, 1), 0);
+    EQ(ce_slcan_wants(&s, &tcfg, 2, 1), 1);
+    EQ(ce_slcan_wants(&s, &tcfg, 3, 1), 0);
+    s.nbuses = 2;
+    EQ(ce_slcan_wants(&s, &tcfg, 2, 1), 0);               /* beyond nbuses */
 }
 
 /* QcDynamicOutputsTest.* */
@@ -454,7 +485,6 @@ static void test_ecu(void)
     ce_cecu_ops ops;
     ce_can_frame f, r;
     static ce_cb cb;
-    ce_cb_cfg cc;
     ce_cb_frame o;
 
     ops.user_control = user_control;
@@ -535,8 +565,8 @@ static void test_ecu(void)
     EQ(ce_cecu_rx(&f, &ops, &r), 0);
 
     /* on the bus: the answer goes to bus 0 in the bench category */
-    ce_cb_defaults(&cc);
-    ce_cb_init(&cb, &cc);
+
+    ce_cb_init(&cb, 2);
     mk(&f, 0x77000FUL, 1, 8, 0x66, 0, 0, 0, 0, 0);
     EQ(ce_cecu_dispatch(&cb, &ops, &f), 1);
     EQ(cb.qn[0], 1);

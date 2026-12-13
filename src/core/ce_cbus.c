@@ -102,10 +102,14 @@ int ce_cb_baud_from_bps(p_u32 bps)
 
 void ce_cb_configure(ce_cb *s, const ce_cfg *c)
 {
-    /* an out of range rate is the 500 kbps findCanConfig() falls back to */
-    s->baud[0] = c->canBaudRate < CE_CB_NBAUD ? (unsigned char)c->canBaudRate : (unsigned char)CE_CB_B500K;
-    s->baud[1] = c->can2BaudRate < CE_CB_NBAUD ? (unsigned char)c->can2BaudRate : (unsigned char)CE_CB_B500K;
-    s->baud[2] = c->can3BaudRate < CE_CB_NBAUD ? (unsigned char)c->can3BaudRate : (unsigned char)CE_CB_B500K;
+    int i;
+
+    for (i = 0; i < CE_CB_BUSES; i++) {
+        unsigned r = i == 0 ? c->canBaudRate : i == 1 ? c->can2BaudRate : c->can3BaudRate;
+
+        /* an out of range rate is the 500 kbps findCanConfig() falls back to */
+        s->baud[i] = r < CE_CB_NBAUD ? (unsigned char)r : (unsigned char)CE_CB_B500K;
+    }
 }
 
 int ce_cb_set_baud(ce_cb *s, int bus, int baud)

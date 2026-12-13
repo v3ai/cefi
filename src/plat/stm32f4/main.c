@@ -134,8 +134,12 @@ static void ts_exec(void *ctx, char *line)
    wired in the firmware.) */
 static int tl_resume;                  /* 1 + the mode to start again, 0 none */
 
+static void slcan_end(void);
+
 static void bb_stop(int owner)
 {
+    if (owner == CE_BB_SNIFFER)
+        slcan_end();
     if ((owner == CE_BB_TOOTH || owner == CE_BB_COMPOSITE) && ce_tlog_disable(&tlog, tlog.mode))
         tl_resume = 1 + tlog.mode;
 }
@@ -204,7 +208,26 @@ static int cmd_uptime(ce_con *c, int argc, char **argv)
     return 0;
 }
 
+/* "slcan": the USB byte stream becomes an SLCAN session (ce_slcan.h) once the answer to this command is out: TunerStudio's binary protocol
+   is off until the host closes the terminal ('C') or the USB link drops. rusEFI runs the sniffer on a second USB serial port; this firmware
+   has the one, so the console starts it. The trace ring is the big buffer (CE_BB_SNIFFER). */
+static int slcan_req, slcan_on, slcan_closing, sl_sent;
+
+static int cmd_slcan(ce_con *c, int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    if (!can_up) {
+        ce_con_puts(c, "no CAN bus");
+        return -1;
+    }
+    slcan_req = 1;
+    ce_con_puts(c, "SLCAN starts: close the terminal with C to come back");
+    return 0;
+}
+
 static const ce_con_cmd con_cmds[] = {
+    { "slcan", 0, cmd_slcan },
     { "tooth_logger", 1, cmd_tooth },
     { "engineSnifferRpmThreshold", 1, cmd_sniffer },
     { "sd_rate", 1, cmd_sdrate },
@@ -481,11 +504,66 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
 
 static int ts_sent;                    /* ts.tx is being sent by the USB driver */
 
+static void slcan_end(void)
+{
+    ce_canio_slcan_stop(&canio);
+    ce_bigbuf_give(CE_BB_SNIFFER);
+    slcan_on = slcan_closing = sl_sent = 0;
+}
+
+/* the SLCAN session: the host's characters to the sniffer, its answers and the trace to the host (256 bytes a pass) */
+static void slcan_service(void)
+{
+    static uint8_t out[256];
+    const uint8_t *p;
+    size_t n, i, k;
+
+    if (!usb_configured()) {
+        slcan_end();
+        return;
+    }
+    if (sl_sent) {
+        if (!usb_tx_idle())
+            return;
+        sl_sent = 0;
+    }
+    if (!slcan_closing) {
+        n = usb_rx_peek(&p);
+        for (i = 0; i < n && !slcan_closing; i++)
+            if (!ce_canio_slcan_put(&canio, &eng, p[i], ms_now))
+                slcan_closing = 1;                 /* the host closed the terminal: the answer goes out, then TunerStudio is back */
+        usb_rx_drop(i);
+    }
+    k = ce_canio_slcan_read(&canio, out, sizeof(out));
+    if (k && usb_tx(out, k))
+        sl_sent = 1;
+    else if (slcan_closing && !k)
+        slcan_end();
+}
+
+/* the session starts once the answer of the command that asked for it has gone out */
+static void slcan_begin(void)
+{
+    ce_bigbuf *b = ce_bigbuf_steal(CE_BB_SNIFFER);
+
+    slcan_req = 0;
+    if (b == 0)
+        return;                                    /* the big buffer is busy (the script editor): not now */
+    ce_canio_slcan_start(&canio, b->sniffer, sizeof(b->sniffer), ms_now);
+    slcan_on = 1;
+}
+
 static void ts_service(void)
 {
     const uint8_t *p;
     size_t n, used;
 
+    if (slcan_on) {
+        slcan_service();
+        return;
+    }
+    if (slcan_req && !ts.txn && !ts_sent)
+        slcan_begin();
     /* the response goes out of ts.tx itself (no copy, the transmit buffer is shared with the
        USB driver): ts.txn stays set until the driver has read the last byte */
     if (ts_sent) {
@@ -512,6 +590,13 @@ static void ts_service(void)
     }
     if (ts.txn && usb_tx(ts.tx, ts.txn))
         ts_sent = 1;
+}
+
+/* the ECU control packets' user control (ECU_CAN_BUS_USER_CONTROL, rusEFI executeTSCommand): the same commands as TunerStudio's buttons */
+static void can_user_control(void *ctx, unsigned sub, unsigned idx)
+{
+    (void)ctx;
+    (void)ts_command(0, sub, idx);
 }
 
 /* a frame from the bus layer's queue to the controller: 1 if it was queued for the mailboxes */
@@ -725,7 +810,8 @@ int main(void)
         ext |= CE_ST_HSE_FAIL;
     eng.ext_status = ext;
     restart_engine();
-    ce_canio_init(&canio, &eng, 1, "cefi " CE_VERSION);        /* one controller; the version string is OBD mode 09's calibration id */
+    ce_canio_init(&canio, &eng, 1, "cefi " CE_VERSION);
+    ce_canio_ecu_ops(&canio, can_user_control, 0, 0);        /* one controller; the version string is OBD mode 09's calibration id */
     eng.canio = &canio;
     canio_ready = 1;
     can_configure();
