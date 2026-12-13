@@ -212,7 +212,8 @@ curves about 2 KB, the Lua script 8000 bytes.
   | trigio 592 + engine sniffer 5076 (rusEFI `WAVE_LOGGING_SIZE` 5000) | 5668 | measured |
   | blt 1232, console 6664 (`CE_LOG_LINES` 32; rusEFI 64), conn 2064 | 9960 | measured |
   | output channels growth to rusEFI's 2252 (the plan's 2048 included the transmit buffers, 1896 of them real since step 6) | 152 | estimate |
-  | derived caches of all the libraries | 3000 | estimate |
+  | actuators: `cea_rt` (fuel pump, alternator, A/C, tach, speedometer, aux valves, CEL and MIL, GPPWM, LTIT, two advanced VVT, ACR, bench: 816 of the 1516 are the four `ce_fpid`, 204 each with the CIC buffer), step 9d; the transmission control's `tcu_rt` (204) is the platform's, in the core and platform row | 1516 | measured |
+  | derived caches of all the libraries (the plan's 3000 less the actuators' 1516 that are real now: a decision of step 9d, for review) | 1484 | estimate |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
   | `ce_ram_margin`, never allocated (4096 in the plan; 3840 since step 4d, L7 in part) | 3840 | design |
   | Lua heap, region 0 (what is left) | 50360 | measured, step 4d |
