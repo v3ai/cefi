@@ -1,5 +1,5 @@
 /* board.h - rusEFI uaEFI PRO (hellen/uaefi, meta-info-uaefi_pro.env: STM32F7 on the MM100
- * module, 2 MB flash). The same PCB as the F4 uaEFI (src/boards/uaefi on the port-boards branch):
+ * module, 2 MB flash). The same PCB as the F4 uaEFI (src/boards/uaefi):
  * the pins, the output numbers and the factory tune here are that board's, so a tune moves
  * between the two. Pin map from rusEFI at 4185dc5: hellen/uaefi/board_configuration.cpp and
  * ../uaefi121/mega-uaefi.cpp, board.mk, connectors/ (the yaml files) and the Hellen MM100

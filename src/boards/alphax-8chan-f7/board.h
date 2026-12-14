@@ -1,6 +1,6 @@
 /* board.h - rusEFI alphaX 8chan, F7 build (hellen/alphax-8chan, meta-info-alphax-8chan_f7.env:
- * STM32F7 on the mega176 module). The same PCB as the F4 build (src/boards/hellen-alphax-8chan
- * on the port-boards branch): the pins, the output numbers and the factory tune here are that
+ * STM32F7 on the mega176 module). The same PCB as the F4 build (src/boards/
+ * hellen-alphax-8chan): the pins, the output numbers and the factory tune here are that
  * board's, so a tune moves between the two. Pin map from rusEFI at 4185dc5:
  * hellen/alphax-8chan/board_configuration.cpp, board.mk, connectors/ (the yaml files) and the
  * MM176 names in hellen/mm176.h (hellen_mm176_meta.h). Not yet run on the board. Included

@@ -4,8 +4,7 @@
  * F4 one (rusEFI's proteus/board_configuration.cpp, the connector yaml files) under another name.
  * The differences are in the platform: src/plat/stm32f7 (216 MHz, F7 flash sectors, F7
  * SPI/USART), selected by the `plat` file next to this header. rusEFI's F7 build adds
- * a second SD-capable SPI (SPI5 PF7/PF8/PF9) and the Lua/TCU features, which cefi does not
- * use. Not yet run on a Proteus. Included through board_cfg.h. */
+ * a second SD-capable SPI (SPI5 PF7/PF8/PF9), which cefi does not use. Not yet run on a Proteus. Included through board_cfg.h. */
 #ifndef BOARD_F7_H
 #define BOARD_F7_H
 
