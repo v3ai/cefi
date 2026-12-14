@@ -230,7 +230,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   | stack reserve `ce_stack_min` | 12288 | measured + design |
   | `ce_ram_margin`, never allocated (4096 in the plan; 3840 since step 4d, L7 in part) | 3840 | design |
   | Lua heap, region 0 (what is left) | 54672 | measured |
-  | proteus-f4: the TunerStudio UART of step 10c (`sa_uart`: the channel 1504, the DMA ring 512, 4, less 4 of alignment; 3736 before lever 3), which leaves region 0 52656 | 2016 | branch |
+  | proteus-f4: the TunerStudio UART of step 10c (`sa_uart`: the channel 1504, the DMA ring 512, 4, less 4 of alignment; 3736 before lever 3), which leaves region 0 52648 | 2024 | branch |
 
   | Lua heap, every branch merged | SRAM | CCM | Total | over `CE_LUA_HEAP_MIN` 55296 |
   |---|---:|---:|---:|---:|
@@ -240,7 +240,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   | the SD card and TunerStudio over CAN counted too, miata-ecus | 55088 | 6568 | 61656 | +6360 |
   | the same, proteus-f4 (proteus-f4-vr, not linked yet, takes the same stand-ins) | 53072 | 6352 | 59424 | +4128 |
   | now, with the CAN-fed sensors in the registry and the spin-up (tune revision 23), miata-ecus | 54672 | 6528 | 61200 | +5904 |
-  | now, proteus-f4 | 52656 | 6312 | 58968 | +3672 |
+  | now, proteus-f4 | 52648 | 6312 | 58960 | +3664 |
 
   55296 is the measured need of an 8270-byte dense script (an 8000-byte one needs about 54.1 KB). Off on the F405, as in rusEFI: the
   knock spectrogram, the perf trace, the histograms (11176 + 3616) and `ce_net`. Step 10d takes the conservative chip set (856) away on the boards
