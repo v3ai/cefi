@@ -210,7 +210,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   | ignidle 2160, fuel2 + LTFT trims 2636, etb 1428, can 4556, candash 528 (diag is real since step 7, in `eng`; tslog is real since step 6: `con` 2080, `logger`, `tlog` 136, the transmit buffers) | 11308 | measured |
   | smart chips (a conservative upper bound, not a real board: the real `ce_chips` object of step 9c sized to a TLE8888, an MC33810 and a TLE6240, at least as big as any single real F4 board's set - microRusEFI TLE8888 472, four TLE9104 808, an L9779 832; the superset of every chip is 2432 on the ARM build) 848, drv-io 3492, drv-sens 1208, gdi 450 | 5998 | measured |
   | trigio 592 + engine sniffer 5076 (rusEFI `WAVE_LOGGING_SIZE` 5000) | 5668 | measured |
-  | blt 1232, console 6664 (`CE_LOG_LINES` 32; rusEFI 64), conn 2064 | 9960 | measured |
+  | blt 1232, console 6664 (`CE_LOG_LINES` 32; rusEFI 64); conn is real since step 10c | 7896 | measured |
   | output channels growth to rusEFI's 2252 (the plan's 2048 included the transmit buffers, 1896 of them real since step 6) | 152 | estimate |
   | derived caches of all the libraries | 3000 | estimate |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
@@ -687,6 +687,12 @@ curves about 2 KB, the Lua script 8000 bytes.
   tcuEnabled; the solenoid and PWM outputs, the buttons and the digital range pins are not mapped to pins (the tune's ids are not mapped by any platform), and the shaft edges
   need the platform to call `ce_sensors_iss_edge` / `ce_sensors_oss_edge`. **Channels** 1600 - 1620 (tcu_controller_s, `ISSValue`, `issEdgeCounter`, `outputShaftSpeed`).
   Output block 1664 bytes. The restart fields are 199 and **`CE_HOLD_RANGES` is 80** (`ce_tune` +64 bytes of CCM). Not done: the range ADC's rusEFI low-pass, the tcusolbench console command, a Lua TCU binding.
+
+- **Step 10c (conn, tsuart, wifi)**: tune revision 23 (`tests/tune_fields_rev23.txt`), 4 fields of the sys area, rusEFI's names, types and limits, all
+  restart fields: `uartConsoleSerialSpeed` 8108, `tunerStudioSerialSpeed` 8112 (U32), `binarySerialTxPin` 8116, `binarySerialRxPin` 8118 (U16, `1 + 16 x port +
+  bit`: the controller's own pins; 0 - 144). 8104 - 8107 are left for steps 10a and 10b. No fields for Bluetooth, Ethernet and WiFi: rusEFI takes the first from the
+  console and has the others as constants. `alwaysWriteSdCard` and `isSdCardEnabled` (revision 8) are read by the firmware now. Channels: no new bytes, `sdFlags` bit 4
+  is rusEFI's `sd_msd`; the SD channels 480 - 484 are published. System command id: 6 the SD card as a USB drive.
 
 ## Adding a field
 
