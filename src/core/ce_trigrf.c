@@ -149,30 +149,44 @@ int ce_trig_rusefi_tsk(ce_trig *t, int type, int on_cam, int total, int skipped,
     return ce_trig_rusefi_gaps(t, type, on_cam, total, skipped, k, 0);
 }
 
+/* rusEFI: currentEngineDecodedPhase = wrapAngle(eventAngles[index] - tdcPosition()), here
+   before the offset and in centidegrees, cefi's unit for angles in the scheduler */
+p_s32 ce_trigrf_phase(const ce_trigrf *r, int k)
+{
+    float a = ce_tw_wrap(r->fa.a[k] - r->s.tdc_position, ce_tw_engine_cycle(r->s.mode));
+    p_s32 cd = ce_f2i_round(a * 100.0f);
+
+    return cd >= r->cyc ? cd - r->cyc : cd;
+}
+
 /* rusEFI: findNextTriggerToothAngle looks for the next event at another angle.
    cefi: the next event the decoder reports, index + 1, or + 2 with
    useOnlyRisingEdges (rusEFI's nextTriggerEvent; the shape's last reported index
    steps onto the next sync point). The two agree except on a shape with two wheels
    and useOnlyRisingEdges, where rusEFI's next angle can be a fall the decoder never
    reports (TT_FORD_ASPIRE: from the cam tooth at 232.76 deg it names the crank
-   fall at 0 instead of the cam tooth at 412.76): the window to the next position
-   would then overlap the next one, and cefi's scheduler would fire twice. Same
-   angle (one event per cycle): the same event a cycle later. */
-p_s32 ce_trigrf_next_gap(const ce_trigrf *r, int k)
+   fall at 0 instead of the cam tooth at 412.76; the same for one event of the cycle in
+   TT_MAZDA_DOHC_1_4, TT_JEEP_18_2_2_2, TT_JEEP_4_CYL and TT_GM_60_2_2_2): the window
+   to the next position would then overlap the next one, and cefi's scheduler would fire
+   twice. Same angle (one event per cycle): the same event a cycle later.
+   ph is the phase of event k. */
+static p_s32 gap_after(const ce_trigrf *r, int k, p_s32 ph)
 {
     int n = (k + (r->s.only_rising ? 2 : 1)) % r->len;
-    p_s32 gap = ce_wrap(r->ph[n] - r->ph[k], r->cyc);
+    p_s32 gap = ce_wrap(ce_trigrf_phase(r, n) - ph, r->cyc);
 
     return gap != 0 ? gap : r->cyc;
+}
+
+p_s32 ce_trigrf_next_gap(const ce_trigrf *r, int k)
+{
+    return gap_after(r, k, ce_trigrf_phase(r, k));
 }
 
 int ce_trig_rusefi_gaps(ce_trig *t, int type, int on_cam, int total, int skipped,
                         const ce_tsk_cfg *k, const ce_cfg *gc)
 {
     ce_trigrf *r = &t->rf;
-    int i;
-    float a;
-    p_s32 cd;
 
     r->ok = 0;
     r->k = *k;
@@ -190,14 +204,6 @@ int ce_trig_rusefi_gaps(ce_trig *t, int type, int on_cam, int total, int skipped
     r->div = r->len / r->size;
     /* rusEFI: TriggerFormDetails::prepareEventAngles */
     ce_tw_prepare_angles(&r->s, &r->fa);
-    /* the engine phase of each event index (rusEFI: currentEngineDecodedPhase =
-       wrapAngle(eventAngles[index] - tdcPosition())), in centidegrees, cefi's unit for
-       angles in the scheduler; worked out here once rather than on every edge */
-    for (i = 0; i < r->len; i++) {
-        a = ce_tw_wrap(r->fa.a[i] - r->s.tdc_position, ce_tw_engine_cycle(r->s.mode));
-        cd = ce_f2i_round(a * 100.0f);
-        r->ph[i] = cd >= r->cyc ? cd - r->cyc : cd;
-    }
     r->expect = 0;
     r->last_nx = 0;
     r->ok = 1;
@@ -380,6 +386,7 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
     ce_trigrf *r = &t->rf;
     p_u32 idx = 0u;
     int k, sync;
+    p_s32 ph;
 
     if (!r->ok)
         return CE_TRIG_NOTHING;           /* rusEFI: "trigger is mis-configured" */
@@ -449,7 +456,8 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
     (void)ce_irpm_update(&r->irpm, &r->s, &r->fa, ce_tw_engine_cycle(r->s.mode), (p_u32)k, now);
     /* cefi: speed from the decoded events (see ce_trigrf.h) */
     ce_trig_ring(t, now, r->expect ? r->last_nx : 0);
-    r->last_nx = ce_trigrf_next_gap(r, k);
+    ph = ce_trigrf_phase(r, k);
+    r->last_nx = gap_after(r, k, ph);
     r->expect = 1;
     t->t_tooth = now;
     t->idx = k;
@@ -471,7 +479,7 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
         return CE_TRIG_NOTHING;
     }
     t->period = sync == CE_SYNC_FULL ? r->cyc : CE_REV;
-    t->angle = ce_wrap(r->ph[k] + t->offset, t->period);
+    t->angle = ce_wrap(ph + t->offset, t->period);
     t->next = t->angle + r->last_nx;
     /* rusEFI: decodeMapCam runs after mainTriggerCallback: a phase it finds changes
        the next tooth, not this one */

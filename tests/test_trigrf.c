@@ -575,7 +575,7 @@ static void phase_hook(void)
     EQ(s->e.trig.sync, CE_SYNC_HALF);
     /* the true cycle angle of the last position against the one a full-sync decoder
        would give for each turn */
-    d = ce_wrap(angle_at(s, s->e.trig.t_tooth) - ce_wrap(s->e.trig.rf.ph[s->e.trig.idx] - 11400L, CE_CYCLE),
+    d = ce_wrap(angle_at(s, s->e.trig.t_tooth) - ce_wrap(ce_trigrf_phase(&s->e.trig.rf, s->e.trig.idx) - 11400L, CE_CYCLE),
                 CE_CYCLE);
     CHECK(d < 100 || d > CE_CYCLE - 100 || (d > CE_REV - 100 && d < CE_REV + 100));
     rem = s->e.trig.rf.d.sync_counter % 2;
@@ -791,7 +791,7 @@ static void add_cam(sim *s, int vvt_type, p_s32 at)
         CHECK(0);
         return;
     }
-    n = ce_trigrf_edges(&ct, at - ct.rf.ph[0], ce, 2 * CE_TW_MAX_PHASE);
+    n = ce_trigrf_edges(&ct, at - ce_trigrf_phase(&ct.rf, 0), ce, 2 * CE_TW_MAX_PHASE);
     for (i = 0; i < n && s->npat < MAXPAT; i++) {
         s->pat[s->npat] = ce[i];
         s->pat[s->npat++].ch = 1;
@@ -823,7 +823,7 @@ static int fires(const sim *s, int from)
 /* the engine angle of the crank shape's sync point (cdeg) */
 static p_s32 crank_sync(const sim *s)
 {
-    return ce_wrap(s->e.trig.rf.ph[0] + s->e.trig.offset, CE_CYCLE);
+    return ce_wrap(ce_trigrf_phase(&s->e.trig.rf, 0) + s->e.trig.offset, CE_CYCLE);
 }
 
 static p_s32 vvt10(const sim *s)
@@ -1196,7 +1196,9 @@ static void next_gaps(void)
                 n = i + step;
                 if (n >= t.rf.len)
                     n -= t.rf.len;
-                if (gap <= 0 || gap > t.rf.cyc || (t.rf.ph[i] + gap) % t.rf.cyc != t.rf.ph[n])
+                if (ce_trigrf_phase(&t.rf, i) < 0 || ce_trigrf_phase(&t.rf, i) >= t.rf.cyc)
+                    bad++;
+                if (gap <= 0 || gap > t.rf.cyc || (ce_trigrf_phase(&t.rf, i) + gap) % t.rf.cyc != ce_trigrf_phase(&t.rf, n))
                     bad++;
                 if (i % step == 0)
                     sum += gap;
@@ -1227,11 +1229,11 @@ static void decoder(void)
     EQ(t.rf.size, 116);
     EQ(t.rf.len, 232);
     EQ(t.rf.div, 2);
-    EQ(t.rf.ph[0], 0);
+    EQ(ce_trigrf_phase(&t.rf, 0), 0);
     EQ(ce_trigrf_next_gap(&t.rf, 0), 600);      /* a fall has its rise's angle: next is a rise */
-    EQ(t.rf.ph[2], 600);
+    EQ(ce_trigrf_phase(&t.rf, 2), 600);
     EQ(ce_trigrf_next_gap(&t.rf, 114), 1800);   /* across the gap */
-    EQ(t.rf.ph[116], 36000);              /* the second turn */
+    EQ(ce_trigrf_phase(&t.rf, 116), 36000);              /* the second turn */
     for (i = 0; i < 3 * 58; i++) {
         k = i % 58;
         now += k == 0 ? 500u : 167u;
