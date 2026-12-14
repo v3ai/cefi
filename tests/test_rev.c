@@ -20,13 +20,13 @@ static void since_lists(void)
     int i, j, bad = 0, nb = 0, dup = 0, n1 = 0;
     const ce_field *f;
 
-    for (i = 0; ce_since_tab[i].name != 0; i++) {
-        j = ce_tune_find(ce_since_tab[i].name);
-        if (j < 0 || ce_cfg_fields[j].ty == CE_T_BIT || ce_since_tab[i].rev < 1 ||
+    for (i = 0; i < ce_since_n; i++) {
+        j = ce_since_tab[i].field;
+        if (j >= ce_cfg_nfields || ce_cfg_fields[j].ty == CE_T_BIT || ce_since_tab[i].rev < 1 ||
             ce_since_tab[i].rev > CE_TUNE_REV)
             bad++;
         for (j = 0; j < i; j++)
-            if (strcmp(ce_since_tab[j].name, ce_since_tab[i].name) == 0)
+            if (ce_since_tab[j].field == ce_since_tab[i].field)
                 dup++;
         n1++;
     }

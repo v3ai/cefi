@@ -724,12 +724,14 @@ const char *ce_cfg_check_tsk(const ce_cfg *c, const struct ce_tsk_cfg *tsk);
 #define CE_TUNE1_REV_OFF 4088     /* tune1_rev in page 1 */
 #define CE_TUNE2_REV_OFF 8188     /* tune2_rev in page 2 */
 
-/* the SINCE lists of every page as one table: name, revision (a BIT's revision is in its field) */
+/* the SINCE lists of every page as one table: index in ce_cfg_fields, revision (a BIT's revision is
+   in its field) */
 typedef struct ce_since_row {
-    const char *name;
+    p_u16 field;
     p_u8 rev;
 } ce_since_row;
-extern const ce_since_row ce_since_tab[];     /* ends with a row whose name is NULL */
+extern const ce_since_row ce_since_tab[];
+extern const int ce_since_n;          /* its rows */
 /* the revision that added field `field` (an index into ce_cfg_fields): 0 for a field of revision 0 */
 int ce_field_since(int field);
 /* the revision of every field at once (out has CE_SINCE_MAXF bytes): out[i] == ce_field_since(i);
