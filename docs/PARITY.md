@@ -718,7 +718,7 @@ cefi status per row below. Lua is built into every firmware (src/lua: the interp
 | 1 | STM32 common (ADC v2 + ADC3, CAN, I2C, ICU, PWM, SPI, serial, flash, backup RAM, option bytes, reset cause, HSE detector, startup) | `hw_layer/ports/stm32/stm32_adc.cpp` (156)<br>`hw_layer/ports/stm32/stm32_adc_v2.cpp` (615)<br>`hw_layer/ports/stm32/stm32_adc_v2_adc3.cpp` (129)<br>`hw_layer/ports/stm32/stm32_can.cpp` (446)<br>`hw_layer/ports/stm32/stm32_i2c.cpp` (167)<br>`hw_layer/ports/stm32/stm32_icu.cpp` (301)<br>`hw_layer/ports/stm32/stm32_pwm.cpp` (251)<br>`hw_layer/ports/stm32/stm32_spi.cpp` (419)<br>`hw_layer/ports/stm32/stm32_serial.cpp` (28)<br>`hw_layer/ports/stm32/flash_int.cpp` (561)<br>`hw_layer/ports/stm32/backup_ram.cpp` (71)<br>`hw_layer/ports/stm32/stm32_opt.cpp` (133)<br>`hw_layer/ports/stm32/stm32_reset_cause.cpp` (105)<br>`hw_layer/ports/stm32/osc_detector.cpp` (187)<br>`hw_layer/ports/stm32/stm32_common.cpp` (344)<br>`hw_layer/ports/stm32/stm32_pins.cpp` (201)<br>`hw_layer/ports/stm32/rusEfiStartup.S` (38)<br>`hw_layer/ports/stm32/mcuconf_common_f4_f7.h` (450) | Partial | cefi src/plat/stm32f4 (bare metal): ADC1/ADC3, bxCAN, SPI SD, USART, flash, HSE measurement, IWDG; no I2C, ICU, HW PWM, backup RAM, option bytes |
 | 2 | STM32F4 (F405/F407/F427/F429/F469 boards) | `hw_layer/ports/stm32/stm32f4` (4915) | Done | cefi F405/F407 (1 MB / 128 KB budget); Proteus F4 runs on the F429 in rusEFI |
 | 3 | STM32F7 (F746/F765/F767: Proteus F7, MRE F7, alphax 4K-GDI/gold, super-uaEFI, uaEFI, Hellen 154 F7, subaru_eg33) | `hw_layer/ports/stm32/stm32f7` (4655) | Missing | ROADMAP M3 |
-| 4 | STM32H7 (H743/H723: uaEFI H7 build, atlas) | `rusefi.mk` (96)<br>`config/boards/atlas/board.mk` (20)<br>`config/boards/hellen/uaefi/board.mk` (84) | Missing | rusefi.mk sets CPU_HWLAYER = ports/stm32/stm32h7, but that directory is not in this checkout (only config/stm32h7ems/efifeatures.h and an H743 SVD); atlas meta-info is disabled |
+| 4 | STM32H7 (H743/H723: uaEFI H7 build, atlas) | `rusefi.mk` (96)<br>`config/boards/atlas/board.mk` (20)<br>`config/boards/hellen/uaefi/board.mk` (84) | Partial | `src/plat/stm32h7` (docs/STM32H7.md): H743 and H723 on the shared main.c (400 MHz, two tune sectors in 256-bit flash words, FDCAN at rusEFI's bit timing for every baud rate, SPI, USB, SD, ADC1 + ADC3 knock on the H743, caches on with a non-cacheable DMA window, the MPU stack guard); rusefi.mk sets CPU_HWLAYER = ports/stm32/stm32h7, but that directory is not in this checkout, so the registers follow ChibiOS; missing: the bootloader glue, the second and third CAN bus, knock on the H723, the smart chips' SPI, the RTC and backup RAM; never run on hardware |
 | 5 | Artery AT32F435 (at_start_f435, m74_9) | `hw_layer/ports/at32` (1620) | Missing | reuses the STM32F4 port per rusefi.mk |
 | 6 | Cypress FM4 S6E2 (alpha per its readme) | `hw_layer/ports/cypress` (2699)<br>`config/boards/cypress` (3624) | N/A | meta-info disabled |
 | 7 | NXP Kinetis KE1xF (alpha per its readme) | `hw_layer/ports/kinetis` (959)<br>`config/boards/kinetis` (2119) | N/A | meta-info disabled |
@@ -731,9 +731,9 @@ One row per board directory with a board.mk (48), plus directories holding only 
 
 | # | Feature | rusEFI source (lines) | cefi | Note |
 |---|---|---|---|---|
-| 1 | `proteus` (MCU: F4 (F429), F7 (proteus_f7, proteus_f7_tcu), legacy) - 2x TLE9201 ETB (setupTLE9201IncludingStepper), SW knock, SD, LPS25 baro, 12 cylinders | `config/boards/proteus` (1821) | Partial | cefi proteus-f4 header (F4 only); VR inputs, ETB, F7 not done |
+| 1 | `proteus` (MCU: F4 (F429), F7 (proteus_f7, proteus_f7_tcu), legacy) - 2x TLE9201 ETB (setupTLE9201IncludingStepper), SW knock, SD, LPS25 baro, 12 cylinders | `config/boards/proteus` (1821) | Partial | `proteus-f4`, `proteus-h7` (rusEFI's board.mk has an H7 branch); VR inputs, ETB, F7 not done |
 | 2 | `microrusefi` (MCU: F4 (mre_f4, mre-legacy_f4), F7 (mre_f7)) - TLE8888, 1x TLE9201 ETB, MC33816 GDI enabled, SW knock, SD, W25Q flash | `config/boards/microrusefi` (1501) | Missing | needs TLE8888 driver |
-| 3 | `hellen/uaefi` (MCU: F4 / F7 (uaefi, uaefi_pro); H723 build path in board.mk) - MM100 module, ETB (DC_Throttle1), VR threshold, SW knock, SD, CAN3, MAX31855 EGT | `config/boards/hellen/uaefi` (1526) | Missing | ROADMAP M3 first target |
+| 3 | `hellen/uaefi` (MCU: F4 / F7 (uaefi, uaefi_pro); H723 build path in board.mk) - MM100 module, ETB (DC_Throttle1), VR threshold, SW knock, SD, CAN3, MAX31855 EGT | `config/boards/hellen/uaefi` (1526) | Partial | `uaefi-h7` (the H723 build: pins, both cam inputs, factory tune); ETB, VR threshold, EGT, knock, the F4 and F7 builds missing; not run on the board |
 | 4 | `hellen/uaefi121` (MCU: F4) - MM100, 2x TLE9201 ETB, VR, SW knock, SD, MAX31855 | `config/boards/hellen/uaefi121` (1697) | Missing |  |
 | 5 | `hellen/super-uaefi` (MCU: F7) - MM100, ETB (DC_Throttle1), VR, SW knock, SD, MAX31855 | `config/boards/hellen/super-uaefi` (1921) | Missing |  |
 | 6 | `hellen/alphax-2chan` (MCU: F4) - MM144, VR threshold, SW knock | `config/boards/hellen/alphax-2chan` (780) | Missing |  |
@@ -750,7 +750,7 @@ One row per board directory with a board.mk (48), plus directories holding only 
 | 17 | `hellen/hellen128` (MCU: F4) - MM176 (Mercedes), 2 ETB (etbIo[0..1]), VR, SW knock | `config/boards/hellen/hellen128` (1488) | Missing |  |
 | 18 | `hellen/hellen154hyundai` (MCU: F4 (rev A-C)) - MM144, 2 ETB io, SW knock, SD | `config/boards/hellen/hellen154hyundai` (1557) | Missing |  |
 | 19 | `hellen/hellen154hyundai_f7` (MCU: F7 (rev D+)) - mega144, MC33810, 2x TLE9201 | `config/boards/hellen/hellen154hyundai_f7` (1590) | Missing |  |
-| 20 | `hellen/hellen81` (MCU: F4 original module (no env)) - MM176, SW knock | `config/boards/hellen/hellen81` (1068) | Missing |  |
+| 20 | `hellen/hellen81` (MCU: H7 original module (`meta-info.disabled_env`)) - MM176, SW knock | `config/boards/hellen/hellen81` (1068) | Partial | `hellen81` (H743): pins and factory tune; the H-bridge idle stepper is board data only; not run on the board |
 | 21 | `hellen/hellen88bmw` (MCU: F4 (no env)) - MM144, ETB | `config/boards/hellen/hellen88bmw` (479) | Missing |  |
 | 22 | `hellen/hellen-112-17` (MCU: F4 (no env)) - MM100, ETB (DC_Throttle1), SW knock | `config/boards/hellen/hellen-112-17` (1002) | Missing |  |
 | 23 | `hellen/hellen-gm-e67` (MCU: no PROJECT_CPU, no env) - MM144, 1x TLE9201, SW knock | `config/boards/hellen/hellen-gm-e67` (1623) | Missing |  |
@@ -775,7 +775,7 @@ One row per board directory with a board.mk (48), plus directories holding only 
 | 42 | `m74_9` (MCU: AT32F435 (env disabled)) - OEM Itelma M74.9 with L9779, ETB | `config/boards/m74_9` (2415) | Missing |  |
 | 43 | `s105` (MCU: F4 (F407, env disabled)) - OEM UAZ S105 ECU | `config/boards/s105` (1448) | N/A |  |
 | 44 | `tdg-pdm8` (MCU: F4 (env disabled)) - power distribution module | `config/boards/tdg-pdm8` (323) | N/A | not an engine ECU |
-| 45 | `atlas` (MCU: H7 (H743, env disabled)) - SW knock | `config/boards/atlas` (68) | N/A |  |
+| 45 | `atlas` (MCU: H7 (H743, env disabled)) - SW knock | `config/boards/atlas` (68) | Partial | `atlas` (H743): builds and starts; rusEFI's board file names no engine inputs or outputs, so it has none; not run on the board |
 | 46 | `cypress` (MCU: Cypress FM4 (env disabled)) - alpha port | `config/boards/cypress` (3624) | N/A |  |
 | 47 | `kinetis` (MCU: Kinetis MKE16F (env disabled)) - alpha port | `config/boards/kinetis` (2119) | N/A |  |
 | 48 | `test-build-guards` (MCU: F4) - CI build-guard test target | `config/boards/test-build-guards` (40) | N/A |  |

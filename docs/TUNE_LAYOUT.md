@@ -855,10 +855,13 @@ A platform gives the core: `board_ram.h` (`CE_RAM_CPU`, `CE_RAM_DMA`), the page 
 `ce_store2_*` (two sectors, or the one sector's `ce_store_save` where the flash has only one that
 can be spared), the big buffer's placement, and a linker script with the heap regions and
 `ce_stack_min`. The F7, H7 and AT32 have far more RAM: page 3 is resident there (`static char
-page3[CE_PAGE3_SIZE]`, rusEFI's per-board size), `CE_CFG_RAM_MAX` is 24576, `ce_stack_min` 16384,
+page3[CE_PAGE3_SIZE]`, rusEFI's per-board size), the tune's cap (`CE_PLAT_CFG_RAM_MAX` in `board_ram.h`) is 24576, `ce_stack_min` 16384,
 the console has 64 lines, and the Lua heap is the leftover (over 300 KB on the F767 and H743; the
 H7's records are padded to 32 bytes for its 256-bit flash words). Their CPU RAM is the DTCM and
-their DMA RAM a non-cacheable SRAM (MPU), as in rusEFI.
+their DMA RAM a non-cacheable SRAM (MPU), as in rusEFI. On the H7 (`src/plat/stm32h7`) the stack is at the top
+of the DTCM (as ChibiOS has it), so the margin and the guard (`__stack_guard`) are below it there, above Lua
+heap region 1; `.data`, `.bss` and region 0 are in the AXI SRAM; the big buffer is in the DMA window. A flash
+programmed in words wider than 32 bits sets `ce_store2_map.fw` and gives `ce_store2_io.fword`.
 
 ## Storage and the protocol, briefly
 

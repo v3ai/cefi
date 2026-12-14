@@ -103,7 +103,7 @@ rusEFI's `hellen/uaefi/board.mk` has an H7 branch: STM32H723, a 20 MHz crystal t
 measured, no software knock (the H723's ADC3 is another peripheral). Pins are the Hellen MM100
 module's (`hellen_mm100_meta.h`) with uaEFI's connectors and defaults
 (`board_configuration.cpp`, `mega-uaefi.cpp`). Built with `-DSTM32H723xx` (the board's `plat`
-file has the line `h723`): 896 KB of code below the tune sector (0x080E0000), the OTG_HS1
+file has the line `h723`): 768 KB of code below the two tune sectors (0x080C0000), the OTG_HS1
 USB core, SRAM1/2 only; docs/STM32H7.md.
 
 | Output | MM100 pin | Default job |
@@ -114,7 +114,7 @@ USB core, SRAM1/2 only; docs/STM32H7.md.
 | 11–16 | IGN1–6 | coils 1–6 |
 | 17, 18 | IGN7, IGN8 | main relay, fan (rusEFI defaults) |
 
-Inputs: trigger on VR2 (PE1, rusEFI's "safer default"), cam on HALL1 (PE12), vehicle speed on
+Inputs: trigger on VR2 (PE1, rusEFI's "safer default"), cams on HALL1 (PE12) and HALL2 (PE13), vehicle speed on
 HALL3 (PE14); cefi's choices: flex on PE11, clutch on PE15. Analog: TPS PA4, MAP PC0, CLT PC2,
 IAT PC3, battery PA5 (divider 5.853), AFR on the O2S pin PA0, AUX1..3 PB0, PC4, PA7; the sensor
 inputs divide by 2.0 (`an_div`). SD card on SPI1 (PB3/PB4/PB5, CS PB6), CAN1 on PD0/PD1, LEDs
@@ -130,7 +130,7 @@ the 4.7k pull-up (a 16-point table in `board.h`) and TPS to 0.5-3.25 V.
 
 Wiring kept as data: two TLE9201 H-bridges (ETB 1: PWM PC7, DIR PC8, disable PB14; ETB 2: PC9,
 PB15, PA10), the MAX31855 EGT chip on SPI3 (SCK PC10, MISO PC11, CS PA15), CAN2 (PB12/PB13),
-CAN3 (PD12/PD13, shared with INJ8 and OUT_PWM1), the VR threshold output (PD14), HALL2 (PE13),
+CAN3 (PD12/PD13, shared with INJ8 and OUT_PWM1), the VR threshold output (PD14),
 the LPS25 I2C (PB10/PB11), USART2 (TX PD5, RX PD6 by silicon function; rusEFI's setHellenUart2 has them swapped), the 5 V diagnostic input (PC12), the knock input
 (PA2, ADC2: not usable by cefi's ADC3 knock). **Not run on a chip.**
 

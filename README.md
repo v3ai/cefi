@@ -175,8 +175,8 @@ src/plat/stm32f4/  STM32F405/407/427/429 (C99, platform-specific per UNIVERSAL_C
   usb.c            USB CDC-ACM (polled)
 src/plat/stm32common/main.c   start-up, 1 kHz loop, tuner link, CAN, SD log, commands
                    (shared by the F4 and H7 platforms; hw.h and board_cfg.h come from -I src/plat/<platform>)
-src/plat/stm32h7/  STM32H743 (Cortex-M7), the F4 platform's files plus flash.c (256-bit flash words)
-                   and adc.c; see docs/STM32H7.md
+src/plat/stm32h7/  STM32H743 and H723 (Cortex-M7, 400 MHz), the F4 platform's files plus clock.c, adc.c and
+                   flash.c (the tune store in 256-bit flash words); see docs/STM32H7.md
 src/plat/qemu/     start-up for running the tests on an emulated Cortex-M4 (and M7)
 tests/             unit tests and an engine simulator
 tools/mkini.c      writes ini/cefi.ini from tools/cefi.ini.in and the tune layout
