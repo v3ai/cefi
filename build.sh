@@ -447,7 +447,7 @@ stim() {
 ethcheck() {
     find_cross
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
-        -Isrc/core -I"src/boards/$BOARD" -Isrc/plat/stm32f4 -DBOARD_ETH -fsyntax-only \
+        -DCE_BOARD_RAM -DCE_CB_BUSES=2 -Isrc/core -I"src/boards/$BOARD" -Isrc/plat/stm32f4 -Isrc/lua -DBOARD_ETH -fsyntax-only \
         src/plat/stm32f4/main.c src/plat/stm32f4/eth.c
     echo "ethcheck: ok"
 }
@@ -459,7 +459,7 @@ uart2check() {
     find_cross
     for b in $(ls src/boards); do
         ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
-            -Isrc/core -I"src/boards/$b" -Isrc/plat/stm32f4 \
+            -DCE_BOARD_RAM -DCE_CB_BUSES=2 -Isrc/core -I"src/boards/$b" -Isrc/plat/stm32f4 -Isrc/lua \
             -DBOARD_TS_UART2=3u -fsyntax-only \
             src/plat/stm32f4/tsuart.c src/plat/stm32f4/main.c
     done

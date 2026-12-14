@@ -695,7 +695,8 @@ curves about 2 KB, the Lua script 8000 bytes.
   is rusEFI's `sd_msd`; the SD channels 480 - 484 are published. System command id: 6 the SD card as a USB drive. **RAM**, measured: 1256 bytes of SRAM on every board (the mass storage
   state 816, the virtual drive 300, the USB packet 64, flags), where the plan had 2064 for it; a board with a primary TunerStudio UART (proteus-f4) adds 3736 of SRAM
   (the channel 3220 with its 2048-byte transmit buffer, the DMA ring 512) and 212 of CCM (the Bluetooth setup); a secondary UART is 3732 more. `ce_net` and `ce_winc`
-  are in no firmware. **Flash**: 134 KB, of which the .ini is 125 KB.
+  are in no firmware. The budget link on this step's base: miata-ecus 53504 + 2280 = 55784, +488; **proteus-f4 49768 + 2068 = 51836, 3460 short**, until steps 10a and
+  10b replace their stand-ins by less. **Flash**: 134 KB, of which the .ini is 125 KB.
 
 ## Adding a field
 
