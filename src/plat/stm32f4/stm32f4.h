@@ -138,6 +138,7 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define OTG_DIEPTXF(n)  REG(OTG + 0x100u + 4u * (n))     /* n = 1..3 */
 #define OTG_DCFG        REG(OTG + 0x800u)
 #define OTG_DCTL        REG(OTG + 0x804u)
+#define OTG_DSTS        REG(OTG + 0x808u)
 #define OTG_DIEPMSK     REG(OTG + 0x810u)
 #define OTG_DOEPMSK     REG(OTG + 0x814u)
 #define OTG_DAINT       REG(OTG + 0x818u)

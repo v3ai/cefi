@@ -90,6 +90,7 @@ static uint8_t ep0_buf[64];
 static uint8_t line_coding[7] = { 0x00, 0xC2, 0x01, 0x00, 0, 0, 8 };  /* 115200 8N1 */
 static int line_coding_pending;
 static int configured;
+static int suspended;             /* no bus traffic: the cable is out, or the host sleeps (usb_poll) */
 
 static uint8_t rxbuf[512];
 static size_t rx_n;
@@ -360,6 +361,7 @@ static void activate_endpoints(void)
     msc_hw_reset();
 #endif
     configured = 1;
+    suspended = 0;
 }
 
 static void handle_setup(void)
@@ -469,6 +471,7 @@ static void bus_reset(void)
     OTG_DIEPMSK = 1u << 0;                             /* XFRC */
     OTG_DCFG &= ~(0x7Fu << 4);
     configured = 0;
+    suspended = 0;
     line_coding_pending = 0;
     rx_armed = 0;
     ep0_out_arm();
@@ -524,6 +527,16 @@ void usb_poll(void)
         OTG_GINTSTS = 1u << 13;
         OTG_DIEPCTL(0) &= ~3u;                         /* EP0 max packet 64 */
         OTG_DCTL |= 1u << 8;                           /* CGINAK */
+    }
+    /* 3 ms without bus traffic is a suspend, and all there is to see of a pulled cable: PA9 is not
+       sensed, so the session never ends. DSTS.SUSPSTS lasts as long as the silence (USBSUSP latches
+       its start, also one that is over by now). Back only with a start of frame after it, which a
+       host sends every millisecond: noise on the open lines ends the silence too. */
+    if (OTG_DSTS & 1u) {
+        suspended = 1;
+        OTG_GINTSTS = (1u << 11) | (1u << 3);          /* USBSUSP, SOF */
+    } else if (suspended && (OTG_GINTSTS & (1u << 3))) {
+        suspended = 0;
     }
     while (OTG_GINTSTS & (1u << 4)) {                  /* RXFLVL */
         st = OTG_GRXSTSP;
@@ -611,6 +624,11 @@ void usb_poll(void)
 int usb_configured(void)
 {
     return configured;
+}
+
+int usb_connected(void)
+{
+    return configured && !suspended;
 }
 
 size_t usb_rx_peek(const uint8_t **p)

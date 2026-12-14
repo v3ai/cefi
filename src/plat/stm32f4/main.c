@@ -84,8 +84,9 @@ static ce_sdm_out sd_out;             /* the card's output channels */
 static const unsigned char readme_txt[] =
     "cefi engine controller\r\n"
     "Open cefi.ini in TunerStudio (File, Project, Create project, or copy it into the\r\n"
-    "project's projectCfg folder). The SD card appears as the second drive when the\r\n"
-    "\"SD card as a USB drive\" button is on (Controller menu).\r\n";
+    "project's projectCfg folder). The SD card appears as the second drive while USB is\r\n"
+    "connected, unless \"Always write the card\" is set. The \"SD card as a USB drive\"\r\n"
+    "button (Controller menu) switches it between the PC and the logger until power off.\r\n";
 
 /* Lua scripting (src/lua). The runtime is in the CCM (rusEFI keeps its Lua state there too); the heap is what
    the linker script leaves: region 0 in the SRAM above the data, region 1 in the CCM above .ccm
@@ -519,13 +520,13 @@ static void msc_sd_failed(void)
 }
 
 /* The SD card as USB drive 1, when rusEFI's sdModeSelector says so (ce_sdm_select): the PC has
-   the card while USB is connected, unless alwaysWriteSdCard is set, and TunerStudio's button
-   overrules that until power off. The log closes, the card is brought up if it was not, its size
+   the card while USB is connected (usb_connected: not with the cable out or the PC asleep),
+   unless alwaysWriteSdCard is set, and TunerStudio's button overrules that until power off. The log closes, the card is brought up if it was not, its size
    comes from the CSD (read at card start-up; the first sector's partition table is only the
    fallback), then the host owns it. Steps through the 1 ms loop, never waits. */
 static void msc_sd_service(void)
 {
-    int r, usb = usb_on && usb_configured(), want;
+    int r, usb = usb_on && usb_connected(), want;
     p_u32 blocks;
 
     if (!usb)

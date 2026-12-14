@@ -9,6 +9,10 @@
 void   usb_init(void);
 void   usb_poll(void);                 /* call often from the main loop */
 int    usb_configured(void);
+/* 1 while a host is there: configured and the bus not suspended. With no VBUS sense a pulled
+   cable ends in a suspend, never in a reset, so this and not usb_configured() tells of it
+   (rusEFI's usbConnected, which a suspend clears too). A host that is asleep reads 0 as well. */
+int    usb_connected(void);
 size_t usb_rx_peek(const uint8_t **p); /* received bytes not yet dropped */
 void   usb_rx_drop(size_t n);
 /* 1 = queued, 0 = busy (try later). The bytes are not copied: p must stay unchanged until

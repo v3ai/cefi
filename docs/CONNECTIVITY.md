@@ -31,11 +31,16 @@ device) and a mass storage interface (2) with two logical units.
   the Controller dialog (controller command `Z 5 6`, `CE_SYS_MSC_SD`) stands for rusEFI's
   "Mount to PC" and "Mount to ECU" and overrules that until power off. The SD log closes, the
   card (brought up if it was not) goes to the host, and comes back, with a new log file, when
-  USB is disconnected or the button says so. `isSdCardEnabled` off: the card is not used at
-  all. The card's size is the card's own: the CSD register, read once during card start-up
+  USB is disconnected or the button says so. Disconnected is rusEFI's rule: a bus reset, no
+  configuration, or a suspended bus (`usb_connected`). The suspend is what a pulled cable comes
+  to, since the boards do not sense VBUS: 3 ms of silence on the bus (`DSTS.SUSPSTS`). A PC that
+  goes to sleep gives the card back the same way. One difference: when the host's start of frame
+  packets are back without a new enumeration (the PC woke up), the card goes to the PC again as a
+  changed medium; rusEFI's stays with the ECU until the PC configures the device anew.
+  `isSdCardEnabled` off: the card is not used at all. The card's size is the card's own: the CSD register, read once during card start-up
   (`hw_sd_blocks`, `ce_msc_csd_blocks`); only when that cannot be read, the partition table or
   boot sector of sector 0 is the fallback. A card that cannot be handed over is tried again when
-  the cable is pulled or the button is pressed.
+  the cable is pulled (or the PC sleeps) or the button is pressed.
   A request to the card that was still running when the host reset the transport, or the
   card was taken away, is finished first (`ce_msc_lun_quiet`), because the SD driver keeps its
   one request until it is repeated with the same arguments; the card goes back to the logger
@@ -49,8 +54,11 @@ device) and a mass storage interface (2) with two logical units.
 **Not verified without hardware:** enumeration on Windows, Linux and macOS (the descriptors
 follow the USB MSC BOT and CDC/IAD specifications), the EP3 FIFO size and halt handling on the
 OTG_FS core, SD throughput, hosts that need the Bulk-Only reset, whether cefi.ini opens from
-the drive in TunerStudio. Also not verified: the IN endpoint disable sequence (SNAK, INEPNE,
-EPDIS, EPDISD, flush) used by the Bulk-Only reset, and whether Windows picks up the composite
+the drive in TunerStudio. To try on a car-powered board: pull the cable while the PC has the card
+(also in the middle of a copy) and see that `sdCardMode` goes back to the ECU and a new log file
+starts within a second; let the PC sleep and wake up; check that a hub or a PC that suspends an
+idle port (selective suspend) does not take the card away while it is in use. Also not verified:
+the IN endpoint disable sequence (SNAK, INEPNE, EPDIS, EPDISD, flush) used by the Bulk-Only reset, and whether Windows picks up the composite
 descriptor: `bcdDevice` is 2.00 in the mass storage build (1.00 in the CDC-only builds)
 because Windows caches descriptors by VID/PID/bcdDevice; a board that enumerated with the old
 firmware should be checked once.

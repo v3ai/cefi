@@ -46,10 +46,10 @@
 #include "ce_p2_tcu.h"
 #include "ce_p2_can.h"
 #include "ce_p2_candash.h"
+#include "ce_tsch.h"
 #ifdef CE_LUA
 #include "ce_lua.h"
 #include "ce_lua_eng.h"
-#include "ce_tsch.h"
 #endif
 
 #ifndef FUZZ_TUNES
@@ -1310,7 +1310,6 @@ static p_u32 fz_chips_run(const ce_cfg *c, p_u32 seed)
     return acc + (p_u32)(ce_p2_chips_check(c) != 0 ? 1 : 0);
 }
 
-/* one simulated engine speed per tune: stopped, cranking, idle, running, high */
 /* the TunerStudio UARTs (tsuart): whatever the tune says, the divisor fits the register and the pins are pins */
 static p_u32 fz_conn_run(const ce_cfg *c)
 {
@@ -1325,6 +1324,7 @@ static p_u32 fz_conn_run(const ce_cfg *c)
     return a + b + t.tx_pin + t.rx_pin;
 }
 
+/* one simulated engine speed per tune: stopped, cranking, idle, running, high */
 static const p_u32 fz_rev[] = { 0u, 400000u, 120000u, 40000u, 15000u, 6000u, 4000u };
 #define FZ_NREV ((int)(sizeof(fz_rev) / sizeof(fz_rev[0])))
 
