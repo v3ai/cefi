@@ -465,11 +465,17 @@ stim() {
     echo "stim: $FW/stim.bin (STM32F407 Discovery, flash at 0x08000000)"
 }
 
+# every board, each in its own run of this script: one that fails does not hide the others; boards_ok fails at the end
+BOARDS_BAD=
 all_boards() {
     for b in $(ls src/boards); do
-        BOARD=$b
-        firmware
+        # shared pin-name headers (src/boards/hellen, shared) are not boards
+        [ -f "src/boards/$b/board.h" ] || continue
+        BOARD=$b sh "$0" fw || BOARDS_BAD="$BOARDS_BAD $b"
     done
+}
+boards_ok() {
+    [ -z "$BOARDS_BAD" ] || { echo "build.sh: boards that failed:$BOARDS_BAD" >&2; exit 1; }
 }
 
 armtest() {
@@ -519,7 +525,7 @@ armtest7() {
     fi
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c89 $ARMFLAGS_M7 -O2 -g -Isrc/core $TESTDEF -Itests $LUAFLAGS \
-        -nostartfiles --specs=rdimon.specs -Wl,--defsym=PSRAM_BASE=0x60000000 -T src/plat/qemu/mps2.ld \
+        -nostartfiles --specs=rdimon.specs -T src/plat/qemu/mps2.ld -Wl,--defsym=ce_psram=0x60000000 \
         -DFUZZ_TUNES=20 src/plat/qemu/start.c $CORE $TESTS $LUA_CE $LUAOBJ -o build/armtest7/cefi_test.elf -lm -lrdimon
     qemu-system-arm -M mps2-an500 -nographic -monitor none -serial none \
         -semihosting-config enable=on,target=native \
@@ -637,7 +643,7 @@ tools_test() {
 
 case ${1:-fw} in
     fw)      firmware ;;
-    boards)  all_boards ;;
+    boards)  all_boards; boards_ok ;;
     stim)    stim ;;
     stimboot) stimboot ;;
     test)    host_test; tools_test ;;
@@ -647,7 +653,7 @@ case ${1:-fw} in
     bench)   bench ;;
     ini)     ini ;;
     tools)   tools ;;
-    all)     host_test; tools_test; strict; all_boards; stim; stimboot; armtest; armtest7 ;;
+    all)     host_test; tools_test; strict; all_boards; stim; stimboot; armtest; armtest7; boards_ok ;;
     clean)   rm -rf build ;;
     *)       sed -n '2,36p' "$0"; exit 1 ;;
 esac
