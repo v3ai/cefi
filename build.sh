@@ -24,6 +24,7 @@
 #                        QEMU (tools/bench.c)
 #   ./build.sh ethcheck  compile the Ethernet link (BOARD_ETH, eth.c) that no board uses yet
 #   ./build.sh uart2check compile the secondary TunerStudio UART (BOARD_TS_UART2) that no board uses yet
+#   ./build.sh wificheck compile the WiFi module SPI glue (BOARD_WIFI_SPI, winc.c), unused too
 #   ./build.sh ini       regenerate ini/cefi.ini and src/core/ce_cfg_gen.h from the tune layout (cc)
 #   ./build.sh tools     host tools (cc): build/msq2cefi, the rusEFI .msq importer;
 #                        build/trigdump, every trigger shape as rusEFI's triggers.txt;
@@ -469,6 +470,21 @@ uart2check() {
     echo "uart2check: ok"
 }
 
+# The WiFi module's SPI glue (winc.c, BOARD_WIFI_SPI) is used by no board of this tree yet;
+# this compiles it for SPI1, SPI2 and SPI3 with made-up pins so it cannot rot.
+wificheck() {
+    find_cross
+    for s in 1 2 3; do
+        ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
+            -Isrc/core -I"src/boards/$BOARD" -Isrc/plat/stm32f4 -DBOARD_WIFI_SPI=$s \
+            '-DPIN_WIFI_SCK={0x40020400u,3}' '-DPIN_WIFI_MISO={0x40020400u,4}' \
+            '-DPIN_WIFI_MOSI={0x40020400u,5}' '-DPIN_WIFI_CS={0x40020400u,6}' \
+            '-DPIN_WIFI_RESET={0x40020400u,7}' '-DPIN_WIFI_IRQ={0x40020400u,8}' \
+            -fsyntax-only src/plat/stm32f4/winc.c
+    done
+    echo "wificheck: ok"
+}
+
 all_boards() {
     for b in $(ls src/boards); do
         BOARD=$b
@@ -610,6 +626,7 @@ case ${1:-fw} in
     boards)  all_boards ;;
     ethcheck) ethcheck ;;
     uart2check) uart2check ;;
+    wificheck) wificheck ;;
     stim)    stim ;;
     stimboot) stimboot ;;
     test)    host_test; tools_test ;;
@@ -618,7 +635,7 @@ case ${1:-fw} in
     bench)   bench ;;
     ini)     ini ;;
     tools)   tools ;;
-    all)     host_test; tools_test; strict; all_boards; ethcheck; uart2check; stim; stimboot; armtest ;;
+    all)     host_test; tools_test; strict; all_boards; ethcheck; uart2check; wificheck; stim; stimboot; armtest ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,33p' "$0"; exit 1 ;;
+    *)       sed -n '2,34p' "$0"; exit 1 ;;
 esac
