@@ -978,11 +978,6 @@ static void tick_1ms(void)
 
 static void board_defaults(ce_cfg *c)
 {
-    ce_tsch_cfg tc;
-
-    tsuart_cfg_defaults(&tc);          /* the board's secondary UART pins (rusEFI: setBoardDefaultConfiguration) */
-    c->binarySerialTxPin = tc.tx_pin;
-    c->binarySerialRxPin = tc.rx_pin;
     BOARD_TUNE_DEFAULTS(c);
 }
 

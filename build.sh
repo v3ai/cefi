@@ -460,7 +460,7 @@ uart2check() {
     for b in $(ls src/boards); do
         ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
             -Isrc/core -I"src/boards/$b" -Isrc/plat/stm32f4 \
-            '-DBOARD_TS_UART2={3u,{GPIOC,10},{GPIOC,11}}' -fsyntax-only \
+            -DBOARD_TS_UART2=3u -fsyntax-only \
             src/plat/stm32f4/tsuart.c src/plat/stm32f4/main.c
     done
     echo "uart2check: ok"

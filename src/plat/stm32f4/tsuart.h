@@ -6,11 +6,12 @@
  *
  *   BOARD_TS_UART1  { usart, TX pin, RX pin }    primary: fixed pins, uartConsoleSerialSpeed
  *                    (rusEFI TS_PRIMARY_UxART_PORT, EFI_CONSOLE_TX/RX_BRAIN_PIN)
- *   BOARD_TS_UART2  { usart, TX pin, RX pin }    secondary / Bluetooth: tunerStudioSerialSpeed,
- *                    the pins named here are the default of binarySerialTx/RxPin
- *                    (rusEFI TS_SECONDARY_UxART_PORT); the tune's pins win when set;
- *                    they must carry that USART's alternate function (AF7 on USART1-3,
- *                    AF8 on UART4/5 and USART6), which is not checked
+ *   BOARD_TS_UART2  usart                        secondary / Bluetooth: tunerStudioSerialSpeed
+ *                    (rusEFI TS_SECONDARY_UxART_PORT); its pins are the tune's
+ *                    binarySerialTx/RxPin, C10 and C11 unless the board's BOARD_TUNE_DEFAULTS
+ *                    sets others (CE_TSCH_PIN; rusEFI: setBoardDefaultConfiguration); they
+ *                    must carry that USART's alternate function (AF7 on USART1-3, AF8 on
+ *                    UART4/5 and USART6), which is not checked
  *
  * `usart` is 1..6 (4 and 5 are the UARTs). Peripherals and DMA streams used (RM0090 table 42
  * and 43): USART1 DMA2 S2/S7, USART2 DMA1 S5/S6, USART3 DMA1 S1/S3, UART4 DMA1 S2/S4,
@@ -33,11 +34,8 @@
 #define TS_UARTS 0
 #endif
 
-/* ce_tsch_cfg_defaults with the board's BOARD_TS_UART2 pins as the secondary pins (a board
-   without BOARD_TS_UART2 has no secondary channel; tx_pin 0 also means none) */
-void tsuart_cfg_defaults(ce_tsch_cfg *c);
 /* start the channels the board has: hooks as the USB channel's, settings from the tune
-   (or ce_tsch_cfg_defaults). Returns the number of channels started. */
+   (ce_tsch_cfg_tune; tx_pin 0: no secondary channel). Returns the number of channels started. */
 int  tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg);
 /* where the Bluetooth setup's progress lines go (none: dropped); before tsuart_init */
 void tsuart_log(void (*log)(void *ctx, const char *line));

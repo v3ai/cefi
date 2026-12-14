@@ -278,26 +278,7 @@ static pin pin_from_code(uint8_t code)
     }
     return p;
 }
-
-static uint8_t code_from_pin(pin p)
-{
-    return (uint8_t)(1u + 16u * ((p.port - GPIOA) / 0x400u) + p.bit);
-}
 #endif
-
-void tsuart_cfg_defaults(ce_tsch_cfg *c)
-{
-    ce_tsch_cfg_defaults(c);
-#ifdef BOARD_TS_UART2
-    {
-        static const struct { unsigned u; pin tx, rx; } d2 = BOARD_TS_UART2;
-
-        /* rusEFI: setBoardDefaultConfiguration sets binarySerialTx/RxPin */
-        c->tx_pin = code_from_pin(d2.tx);
-        c->rx_pin = code_from_pin(d2.rx);
-    }
-#endif
-}
 
 int tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg)
 {
@@ -330,13 +311,11 @@ int tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg)
 #endif
 #ifdef BOARD_TS_UART2
     {
-        static const struct { unsigned u; pin tx, rx; } d2 = BOARD_TS_UART2;
         pin tx = pin_from_code(cfg->tx_pin), rx = pin_from_code(cfg->rx_pin);
 
         /* rusEFI: no secondary channel unless binarySerialTxPin is valid (so the user can
-           use the peripheral for something else, e.g. K-line). The board's pins are only
-           the default of the tune field (tsuart_cfg_defaults). */
-        if (tx.port && !uart2_conflict(d2.u)) {
+           use the peripheral for something else, e.g. K-line) */
+        if (tx.port && !uart2_conflict((unsigned)BOARD_TS_UART2)) {
             c2.dma = dma2;
             io.ctx = &c2;
             io.write = io_write;
@@ -345,7 +324,7 @@ int tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg)
             io.log = log_line;
             ce_tsch_init(&c2.ch, h, &io);
             ce_tsch_bt_attach(&c2.ch, &bt2, sane_baud((uint32_t)cfg->ts_speed, CE_TSCH_DEFAULT_TS_SPEED));
-            chan_open(&c2, d2.u, tx, rx, (uint32_t)cfg->ts_speed, CE_TSCH_DEFAULT_TS_SPEED);
+            chan_open(&c2, (unsigned)BOARD_TS_UART2, tx, rx, (uint32_t)cfg->ts_speed, CE_TSCH_DEFAULT_TS_SPEED);
             n++;
         }
     }
@@ -400,7 +379,6 @@ int tsuart_bt_active(void)
 
 int tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg) { (void)h; (void)cfg; return 0; }
 void tsuart_log(void (*log)(void *ctx, const char *line)) { (void)log; }
-void tsuart_cfg_defaults(ce_tsch_cfg *c) { ce_tsch_cfg_defaults(c); }
 int tsuart_service(uint32_t ms) { (void)ms; return 0; }
 int tsuart_bt_request(ce_bt_module type, uint32_t baud, const char *name, const char *pincode)
 {
