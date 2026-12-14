@@ -238,7 +238,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   | lever 1 in part (no `nx`), the stand-ins measured again, miata-ecus | 56216 | 4328 | 60544 | +5248 |
   | the same, proteus-f4 | 52480 | 4112 | 56592 | +1296 |
   | now, the SD card and TunerStudio over CAN counted too, miata-ecus | 55112 | 6568 | 61680 | +6384 |
-  | now, proteus-f4 (and proteus-f4-vr) | 53104 | 6352 | 59456 | +4160 |
+  | now, proteus-f4 (proteus-f4-vr, not linked yet, takes the same stand-ins) | 53104 | 6352 | 59456 | +4160 |
 
   55296 is the measured need of an 8270-byte dense script (an 8000-byte one needs about 54.1 KB). Off on the F405, as in rusEFI: the
   knock spectrogram, the perf trace, the histograms (11176 + 3616) and `ce_net`. Step 10d takes the conservative chip set (856) away on the boards
