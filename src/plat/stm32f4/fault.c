@@ -1,5 +1,6 @@
 /* fault.c - the fault record in backup SRAM (platform code). The logic is src/core/ce_err.c,
- * translated from rusEFI error_handling.cpp and main_hardfault.c (4185dc5): the handlers
+ * translated from rusEFI firmware/controllers/core/error_handling.cpp and
+ * firmware/hw_layer/main_hardfault.c at 4185dc5, (C) rusEFI contributors, GPL v3: the handlers
  * stamp the record, every output goes off, the MCU resets; the next boot (hw_fault_init)
  * copies the record out, clears it and counts the boot, and ce_err_report() prints it.
  *
