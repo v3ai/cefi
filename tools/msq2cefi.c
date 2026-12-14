@@ -671,6 +671,31 @@ static void raw_put(const ce_field *f, int idx, long v)
         p[k] = (unsigned char)((u >> (8 * k)) & 0xFFu);
 }
 
+/* a pin of the controller itself, which rusEFI names ("PC10", "NONE") and cefi numbers: 1 + 16 x port
+   (A = 0) + bit, 0 for none. s is lower case (get_str). -1: not such a name. */
+static int mcu_pin(const char *s)
+{
+    int bit;
+
+    if (!strcmp(s, "none"))
+        return 0;
+    if (s[0] != 'p' || s[1] < 'a' || s[1] > 'i' || !isdigit((unsigned char)s[2]))
+        return -1;
+    bit = s[2] - '0';
+    if (s[3] != 0) {
+        if (bit != 1 || !isdigit((unsigned char)s[3]) || s[4] != 0)
+            return -1;
+        bit = 10 + (s[3] - '0');
+    }
+    return bit > 15 ? -1 : 1 + 16 * (s[1] - 'a') + bit;
+}
+
+/* the fields that hold such a pin: the secondary TunerStudio UART's */
+static int is_mcu_pin(const char *name)
+{
+    return !strcmp(name, "binarySerialTxPin") || !strcmp(name, "binarySerialRxPin");
+}
+
 /* An F32 field holds the float itself (rusEFI's float, copied via strtod then (float), no
    rescale); a NaN or Inf already in the page reads as 0. */
 static double f32_get(const ce_field *f, int idx)
@@ -2309,31 +2334,6 @@ static void map_lua_script(void)
    that is named like a page-2 field is carried over as it is (a cefi .msq read back, or a
    tune prepared by hand), with the field's limits applied. */
 static int p4_carried;                  /* page-4 constants taken from the file */
-
-/* a pin of the controller itself, which rusEFI names ("PC10", "NONE") and cefi numbers: 1 + 16 x port
-   (A = 0) + bit, 0 for none. s is lower case (get_str). -1: not such a name. */
-static int mcu_pin(const char *s)
-{
-    int bit;
-
-    if (!strcmp(s, "none"))
-        return 0;
-    if (s[0] != 'p' || s[1] < 'a' || s[1] > 'i' || !isdigit((unsigned char)s[2]))
-        return -1;
-    bit = s[2] - '0';
-    if (s[3] != 0) {
-        if (bit != 1 || !isdigit((unsigned char)s[3]) || s[4] != 0)
-            return -1;
-        bit = 10 + (s[3] - '0');
-    }
-    return bit > 15 ? -1 : 1 + 16 * (s[1] - 'a') + bit;
-}
-
-/* the fields that hold such a pin: the secondary TunerStudio UART's */
-static int is_mcu_pin(const char *name)
-{
-    return !strcmp(name, "binarySerialTxPin") || !strcmp(name, "binarySerialRxPin");
-}
 
 static void map_page2(void)
 {
