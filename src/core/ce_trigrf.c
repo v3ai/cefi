@@ -29,6 +29,12 @@ void ce_tsk_tune(ce_tsk_cfg *k, const ce_cfg *c)
     k->allow_no_sync = (p_u8)CE_B(c, allow_no_sync);
 }
 
+void ce_spinup_tune(ce_spinup_cfg *k, const ce_cfg *c)
+{
+    k->faster_spinup = (p_u8)CE_B(c, isFasterEngineSpinUpEnabled);
+    k->always_instant = (p_u8)CE_B(c, alwaysInstantRpm);
+}
+
 void ce_tsk_defaults(ce_tsk_cfg *k)
 {
     k->two_stroke = 0u;         /* rusEFI: twoStroke = false */
@@ -159,8 +165,6 @@ int ce_trig_rusefi_gaps(ce_trig *t, int type, int on_cam, int total, int skipped
 
     r->ok = 0;
     r->k = *k;
-    /* rusEFI: InstantRpmCalculator, its times in cefi's microsecond ticks */
-    ce_irpm_init(&r->irpm, 1);
     if (build(&r->s, &r->d, type, on_cam, total, skipped, k, gc) != RF_OK)
         return -1;
     /* rusEFI: getEngineCycle(operation mode) */
@@ -199,6 +203,11 @@ int ce_trig_rusefi_gaps(ce_trig *t, int type, int on_cam, int total, int skipped
     r->last_nx = 0;
     r->ok = 1;
     ce_trignf_reset(&t->nf);
+    /* instant rpm: a fresh state (the settings in r->ik stay) */
+    ce_irpm_init(&r->irpm, 1);            /* rusEFI: InstantRpmCalculator, times in cefi's microseconds */
+    r->ir_ok = ce_spinup_usable(r->len);
+    ce_spinup_stop(&r->sp, &r->irpm);
+    r->sp.tdc_set = 0;
     /* no cam inputs until ce_trigrf_cams says otherwise (and the live ticks) */
     ce_trigrf_cams(t, 0, 0);
     return 0;
@@ -278,7 +287,38 @@ void ce_trigrf_reset(ce_trig *t)
        constructor and on a trigger configuration change. cefi also resets the filter
        here so periods learned at a different speed before a stall are dropped. */
     ce_trignf_reset(&t->nf);
-    ce_irpm_reset(&r->irpm);              /* rusEFI: resetInstantRpm */
+    /* rusEFI: setStopSpinning and the instant rpm reset (OnTriggerSynchronizationLost) */
+    ce_spinup_stop(&r->sp, &r->irpm);
+}
+
+void ce_trigrf_spinup_cfg(ce_trig *t, const ce_spinup_cfg *k)
+{
+    t->rf.ik = *k;
+}
+
+float ce_trigrf_instant_rpm(const ce_trig *t)
+{
+    return t->rf.ir_ok ? t->rf.irpm.rpm : 0.0f;
+}
+
+float ce_trigrf_instant_range(const ce_trig *t)
+{
+    return t->rf.ir_ok ? ce_irpm_range(&t->rf.irpm) : 0.0f;
+}
+
+int ce_trigrf_spinning_up(const ce_trig *t)
+{
+    return t->rf.sp.up ? 1 : 0;
+}
+
+/* cefi's speed (rev_us) from an rpm: the nearest microsecond, 0 when the rpm is unknown.
+   rusEFI's setRpmValue sets 0 above MAX_ALLOWED_RPM (30000), so a glitch-sized instant rpm
+   (alwaysInstantRpm, spinning up) is "no speed" rather than a tiny period */
+static p_u32 rev_from_rpm(float rpm)
+{
+    if (!(rpm > 0.0f) || rpm > 30000.0f)
+        return 0u;
+    return ce_f2u(60000000.0f / rpm + 0.5f);
 }
 
 /* Channel 1 when the crank shape does not use it: rusEFI's cam input 1
@@ -376,6 +416,7 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
 {
     ce_trigrf *r = &t->rf;
     p_u32 idx = 0u;
+    int was_sync, got;
     int k, sync;
 
     if (!r->ok)
@@ -412,17 +453,39 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
         r->cam.tdc = tdc_position(t);
         r->cam_off = t->offset;
     }
+    /* rusEFI: a decoder that has seen no edge for a second (or ever) calls
+       Engine::OnTriggerSynchronizationLost: setStopSpinning and resetInstantRpm */
+    if (!r->d.timer_started || now - r->d.last_event_time > r->d.ticks_per_s)
+        ce_spinup_stop(&r->sp, &r->irpm);
+    was_sync = r->d.synced;
     /* rusEFI: decodeTriggerEvent and the phase part of handleShaftSignal (ce_tcam):
        the event's index in the 720 degree cycle, triggerIndexForListeners */
-    if (!ce_tcam_crank(&r->cam, (ch ? CE_EV_SECONDARY_FALL : CE_EV_PRIMARY_FALL) + (lv ? 1 : 0),
-                       now, &idx)) {
+    got = ce_tcam_crank(&r->cam, (ch ? CE_EV_SECONDARY_FALL : CE_EV_PRIMARY_FALL) + (lv ? 1 : 0),
+                        now, &idx);
+    if (r->ir_ok) {
+        int skip = 0;
+
+        /* rusEFI: onTriggerError (a synced decoder lost sync): the instant rpm is trash.
+           Too many teeth returns before OnTriggerStateProperState. Deviation: this path also
+           runs for the 1 s decoder timeout, and forgets lastTdcTimer, which rusEFI's
+           OnTriggerSynchronizationLost keeps (ce_spinup.h) */
+        if (was_sync && !r->d.synced) {
+            ce_spinup_error(&r->sp, &r->irpm);
+            skip = !(r->d.index < (p_u32)r->size);
+        }
+        /* rusEFI: Engine::OnTriggerStateProperState = setSpinningUp; isStopped() is cefi's
+           "no speed yet" (rev_us 0), so a setting switched on while running does not
+           start a spin-up */
+        if (!skip)
+            ce_spinup_proper_state(&r->sp, &r->irpm, &r->ik, r->s.only_rising ? 1 : 0,
+                                   r->d.synced ? 1 : 0, t->rev_us == 0u, now);
+    }
+    if (!got) {
         /* rusEFI: no position: expectedNextPhase = unexpected; a decoding error
            (onTriggerError) forgets the engine phase, in ce_tcam_crank */
         if (r->expect)
             t->errors++;
         r->expect = 0;
-        /* rusEFI: setLastEventTimeForInstantRpm, a tooth before synchronization */
-        ce_irpm_spin_event(&r->irpm, now, r->s.only_rising);
         t->sync = CE_SYNC_NONE;
         t->mt_nr = 0;
         r->map_tdc = 0;                   /* the rpm is unknown again until the 2nd TDC mark */
@@ -431,21 +494,24 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
     k = (int)idx;
     if (k < 0 || k >= r->len)
         return CE_TRIG_NOTHING;           /* not reached: ce_tcam keeps idx < length */
-    /* rusEFI: instantRpm. The cam moved the engine phase (syncEnginePhaseAndReport):
-       offsetIndices. The first event of a synchronized run is index 0: the teeth seen
-       before it are placed (movePreSynchTimestamps), as rpmShaftPositionCallback does
-       when the engine was not yet spinning. Then the speed at this tooth. */
-    if (r->cam.index_offset != 0) {
-        ce_irpm_offset_indices(&r->irpm, r->len, r->cam.index_offset);
-        r->cam.index_offset = 0;
-    }
-    if (!r->expect && k == 0) {
-        ce_irpm_move_presync(&r->irpm, r->len);
-        r->irpm.spin_index = 0;
-    }
-    (void)ce_irpm_update(&r->irpm, &r->s, &r->fa, ce_tw_engine_cycle(r->s.mode), (p_u32)k, now);
     /* cefi: speed from the decoded events (see ce_trigrf.h) */
     ce_trig_ring(t, now, r->expect ? r->last_nx : 0);
+    /* rusEFI: syncEnginePhaseAndReport moved the event indices (instantRpm.offsetIndices) */
+    if (r->cam.index_offset != 0) {
+        if (r->ir_ok)
+            ce_irpm_offset_indices(&r->irpm, r->len, r->cam.index_offset);
+        r->cam.index_offset = 0;
+    }
+    /* rusEFI: rpmShaftPositionCallback: the instant rpm (the 90 degrees before this tooth)
+       is the engine's rpm while spinning up (isFasterEngineSpinUpEnabled) and with
+       alwaysInstantRpm; cefi's speed (rev_us) otherwise. Time is microseconds here */
+    if (r->ir_ok) {
+        float irpm = 0.0f;
+
+        if (ce_spinup_shaft(&r->sp, &r->irpm, &r->ik, &r->s, &r->fa, idx, now, 1000000UL,
+                            ce_tw_engine_cycle(r->s.mode), &irpm))
+            t->rev_us = rev_from_rpm(irpm);
+    }
     r->last_nx = r->nx[k];
     r->expect = 1;
     t->t_tooth = now;

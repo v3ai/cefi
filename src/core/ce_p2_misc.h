@@ -29,11 +29,15 @@ P_BEGIN_DECLS
    are read by the trigger interrupt (copied into the engine when it starts: restart bits, each in a
    byte of its own), and so are the gap override's length and ratios, which rebuild the trigger shape.
    gapTrackingLengthOverride's lower limit is 0 here, not rusEFI's 1: 0 is "none" and the
-   tune's zero bytes must decode. primingDelay is read each pass of the main loop. */
+   tune's zero bytes must decode. primingDelay is read each pass of the main loop.
+   isFasterEngineSpinUpEnabled and alwaysInstantRpm (tune revision 23, ce_spinup.h) are live: the
+   slow loop hands them to the trigger interrupt. */
 #define CE_P2_MISC_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
  X(kickStartCranking, 7826, 0, "no", "yes", 6) \
  X(useNoiselessTriggerDecoder, 7827, 0, "no", "yes", 6) \
- X(overrideTriggerGaps, 7828, 0, "no", "yes", 6)
+ X(overrideTriggerGaps, 7828, 0, "no", "yes", 6) \
+ X(isFasterEngineSpinUpEnabled, 7982, 0, "disabled", "enabled", 23) \
+ X(alwaysInstantRpm, 7982, 1, "no", "yes", 23)
 #define CE_P2_MISC_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
  X(kickStartCranking) X(useNoiselessTriggerDecoder) X(overrideTriggerGaps)
 #define CE_P2_MISC_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
@@ -52,10 +56,13 @@ P_BEGIN_DECLS
  X(vinNumber, U08, 7808, 1, 17, "ASCII", "1", "0", "255", 0) \
  X(triggerGapOverrideFrom, F32, 7832, 18, 1, "ratio", "1", "0", "20", 3) \
  X(triggerGapOverrideTo, F32, 7904, 18, 1, "ratio", "1", "0", "20", 3)
-/* the instant rpm (rusEFI's instantRpm and instantRpmRange, U16): ce_irpm, run by the trigger decoder */
+/* the instant rpm (rusEFI's instantRpm and instantRpmRange, U16): ce_irpm, run by the trigger decoder;
+   spinningUp: 1 while the engine runs on it before its first whole cycle (rusEFI SPINNING_UP, no
+   channel there) */
 #define CE_P2_MISC_OCH(X) \
  X(instantRpm, U16, 496, "rpm", "1", 0) \
- X(instantRpmRange, U16, 498, "rpm", "1", 0)
+ X(instantRpmRange, U16, 498, "rpm", "1", 0) \
+ X(spinningUp, U08, 504, "", "1", 0)
 
 struct ce_cfg;
 struct ce_engine;

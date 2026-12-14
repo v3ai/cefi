@@ -73,6 +73,8 @@ int main(void)
     test_engine();
     test_trigrf();
     test_twostroke();
+    test_irpm();
+    test_spinup();
     test_trigio();
     test_irpm();
     test_dtc();

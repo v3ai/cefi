@@ -29,6 +29,16 @@ void ce_engine_reload(ce_engine *e, const ce_cfg *cfg)
     e->trig.rf.self_stim = ss;
 }
 
+/* isFasterEngineSpinUpEnabled and alwaysInstantRpm (page 2, area misc) into the copy the trigger
+   interrupt reads; both are live, as rusEFI's */
+static void spinup_live(ce_engine *e, const ce_cfg *c)
+{
+    ce_spinup_cfg k;
+
+    ce_spinup_tune(&k, c);
+    ce_trigrf_spinup_cfg(&e->trig, &k);
+}
+
 void ce_engine_init(ce_engine *e, const ce_cfg *cfg)
 {
     ce_tsk_cfg k;
@@ -71,6 +81,7 @@ void ce_engine_init_tsk(ce_engine *e, const ce_cfg *cfg, const ce_tsk_cfg *tsk)
         e->trig.nf.cfg.enabled = CE_B(cfg, useNoiselessTriggerDecoder) ? P_TRUE : P_FALSE;
         ce_tcam_cfg_tune(&k, cfg);
         ce_trigrf_cams(&e->trig, &k, cfg->cylinders);
+        spinup_live(e, cfg);
     }
     {
         ce_kick_cfg kc;
@@ -386,6 +397,7 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     e->status = e->ext_status;
     sensors(e, ms, now_us, adc, first);
 
+    spinup_live(e, c);
     /* engine speed as the interrupt side last saw it */
     rev_us = e->trig.rev_us;
     rpm = rev_us ? ce_udiv_round((p_u64)60000000UL, (p_u64)rev_us) : 0u;
@@ -396,7 +408,10 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     if (ce_time_since(ms, e->last_tooth_ms) > 500u)
         rpm = 0;
     e->rpm = rpm;
-    g->cranking = rpm > 0u && rpm < (p_u32)c->crank_rpm;
+    /* rusEFI isCranking(): below the cranking limit, or SPINNING_UP with a speed, whatever it is */
+    g->cranking = rpm > 0u && (rpm < (p_u32)c->crank_rpm || ce_trigrf_spinning_up(&e->trig));
+    g->rest = rpm == 0u;
+    g->crank_rpm = c->crank_rpm;
     if (rpm == 0u) {
         e->run_ms = 0;
     } else if (!g->cranking && e->run_ms == 0u) {
@@ -546,10 +561,13 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     if (c->timing_mode == 1)
         adv = (p_s32)c->fixed_adv * 10L;  /* timing light check: everything else off */
     g->adv = ce_clamp(adv, -2000L, 6000L);
+    g->rest_adv = ce_clamp((p_s32)(c->timing_mode == 1 ? c->fixed_adv : c->crank_advance) * 10L,
+                           -2000L, 6000L);
     for (i = 0; i < CE_NCYL_MAX; i++)
         g->cyl_adv[i] = c->timing_mode == 1 ? 0
             : (p_s32)c->cyl_adv[i] * (p_s32)10 - e->knock_ret[i];
     g->max_dwell_us = c->max_dwell;
+    g->rest_dwell_us = c->crank_dwell;
     if (g->cranking)
         g->dwell_us = c->crank_dwell;
     else
@@ -722,7 +740,7 @@ static p_s32 wrapq(p_s32 a, p_s32 period)
    angle at this tooth's speed, limited to 40 % of the period (the same for every coil of
    a mode, so it is converted once per tooth). */
 static void schedule_coil(ce_engine *e, int out, int slot, p_s32 tdc, p_s32 adv, p_s32 evp, p_s32 a,
-                          p_s32 win, p_u32 t0, const tscale *sc, p_s32 dwa)
+                          p_s32 win, p_u32 t0, const tscale *sc, p_s32 dwa, int tach)
 {
     const ce_targets *g = &e->cur;
     int k = slot;
@@ -745,7 +763,7 @@ static void schedule_coil(ce_engine *e, int out, int slot, p_s32 tdc, p_s32 adv,
             e->coil_fire[k] = ton + dwell;
             ce_q_add(&e->q, e->coil_fire[k], out, 0);
             e->armed |= bit;
-            if (g->tach) {
+            if (g->tach && tach) {   /* not for a pair's second wire: one pulse per spark */
                 /* a tach pulse with every spark: 90 degrees long */
                 ce_q_add(&e->q, e->coil_fire[k], CE_OUT_TACH, 1);
                 ce_q_add(&e->q, e->coil_fire[k] + ang_us(9000L, sc), CE_OUT_TACH, 0);
@@ -870,12 +888,13 @@ static p_u32 trim_pw(p_u32 base, p_s32 trim10, p_u32 dead, p_u32 cap)
    Wasted spark: the coil of the cylinder that fires first in each pair 360 degrees
    apart, once per turn, at the most retarded trim of the pair. One coil (distributor):
    coil 1 at every cylinder's TDC. */
-static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const tscale *sc)
+static void schedule_spark(ce_engine *e, int full, int spin_up, p_s32 win, p_u32 t0, const tscale *sc)
 {
     const ce_targets *g = &e->cur;
     const ce_trig *t = &e->trig;
     int n = g->ncyl, i, c, mode = g->ign_mode;
     p_s32 evp, a, trim, dwa = us_ang(g->dwell_us, sc), dwm, cyc = ecyc(e);
+    int pair = 0;
 
     /* two-stroke: the cycle is one crank turn, so each cylinder's own coil fires once per
        turn: coil on plug. Two coils stay two coils (rusEFI fire[index % 2] over the 360
@@ -884,8 +903,18 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
        simultaneous injection on a two-stroke */
     if (cyc != CE_CYCLE && mode != CE_IGN_SINGLE && mode != CE_IGN_TWO)
         mode = CE_IGN_COP;
-    if (mode == CE_IGN_COP && !full)
-        mode = CE_IGN_WASTED;             /* until the cam has been seen */
+    /* rusEFI getCurrentIgnitionMode: individual coils run as wasted spark while the engine phase is
+       not known, and while spinning up (faster spin-up), the phase being a guess. rusEFI's
+       prepareIgnitionSchedule then fires the paired cylinder's coil too (isTwoWireWasted: individual
+       coils), so each pair of coils fires together at the wasted angle (pair). Spinning up: an odd
+       cylinder count without the per-cylinder layer has no wasted spark, and a two-stroke keeps its
+       coil on plug: its cylinders n/2 apart share no crank angle (ce_cfg_check_tsk refuses wasted
+       spark there) */
+    if (mode == CE_IGN_COP &&
+        (!full || (spin_up && cyc == CE_CYCLE && (!(n & 1) || g->ev_odd)))) {
+        mode = CE_IGN_WASTED;
+        pair = cyc == CE_CYCLE;
+    }
     if (mode == CE_IGN_WASTED && g->ev_odd && n >= 1) {
         /* rusEFI useOddFireWastedSpark (odd fire or an odd count): every cylinder has its own
            coil (as individual coils) and fires every 360 degrees, at its own angle and +360,
@@ -894,7 +923,7 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
         dwm = smin(dwa, CE_REV * 4 / 10);
         for (c = 0; c < n; c++)
             schedule_coil(e, CE_OUT_IGN(c), c, g->tdc[c], g->adv + g->cyl_adv[c], CE_REV, a, win, t0,
-                          sc, dwm);
+                          sc, dwm, 1);
         return;
     }
     if (!full && g->ev_odd && g->ev_ign)
@@ -920,7 +949,7 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
 
             c = g->fire[i];
             schedule_coil(e, CE_OUT_IGN(out), c, g->tdc[c], g->adv + g->cyl_adv[c], cyc, a, win,
-                          t0, sc, dwm);
+                          t0, sc, dwm, 1);
         }
         return;
     }
@@ -934,12 +963,12 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
         trim = g->cyl_adv[0];
         for (i = 1; i < n; i++)
             trim = smin(trim, g->cyl_adv[i]);
-        schedule_coil(e, CE_OUT_IGN(0), 0, 0, g->adv + trim, evp, ce_wrap(t->angle, evp), win, t0, sc, dwm);
+        schedule_coil(e, CE_OUT_IGN(0), 0, 0, g->adv + trim, evp, ce_wrap(t->angle, evp), win, t0, sc, dwm, 1);
     } else if (mode == CE_IGN_COP) {
         a = ce_wrap(t->angle, cyc);
         dwm = smin(dwa, cyc * 4 / 10);
         for (c = 0; c < n; c++)
-            schedule_coil(e, CE_OUT_IGN(c), c, g->tdc[c], g->adv + g->cyl_adv[c], cyc, a, win, t0, sc, dwm);
+            schedule_coil(e, CE_OUT_IGN(c), c, g->tdc[c], g->adv + g->cyl_adv[c], cyc, a, win, t0, sc, dwm, 1);
     } else if (!(n & 1)) {
         a = ce_wrap(t->angle, CE_REV);
         /* two coils before the cam: each coil fires every 2 CE_CYCLE / n (180 degrees for 8
@@ -950,7 +979,11 @@ static void schedule_spark(ce_engine *e, int full, p_s32 win, p_u32 t0, const ts
             schedule_coil(e, g->ign_mode == CE_IGN_TWO ? CE_OUT_IGN(g->fire[i % 2]) : CE_OUT_IGN(c), c,
                           g->tdc[c],
                           g->adv + smin(g->cyl_adv[c], g->cyl_adv[g->fire[i + n / 2]]), CE_REV, a, win,
-                          t0, sc, dwm);
+                          t0, sc, dwm, 1);
+            if (pair)                     /* the second wire of the pair, rusEFI's secondOutput */
+                schedule_coil(e, CE_OUT_IGN(g->fire[i + n / 2]), g->fire[i + n / 2], g->tdc[c],
+                              g->adv + smin(g->cyl_adv[c], g->cyl_adv[g->fire[i + n / 2]]), CE_REV,
+                              a, win, t0, sc, dwm, 0);
         }
     }
 }
@@ -973,7 +1006,7 @@ static void schedule(ce_engine *e)
 
     /* LimpManager: below KICK_START_MODE_MAX_RPM the kick-start cranking mode owns the spark */
     if (!ce_kick_suppress_spark(&e->kick.cfg, e->rpm))
-        schedule_spark(e, full, win, t0, sc);
+        schedule_spark(e, full, ce_trigrf_spinning_up(&e->trig), win, t0, sc);
 
     /* knock windows, per cylinder (needs the engine cycle position: 720, or 360 on a two-stroke) */
     if (g->knock && full) {
@@ -1095,6 +1128,24 @@ static void kick_start(ce_engine *e, int level, p_u32 now)
             (void)ce_q_add(&e->q, now, CE_OUT_IGN(i), 1);
 }
 
+/* The first speed after a stop, at the tooth that gives it. rusEFI's assignRpmValue runs
+   periodicFastCallback when the rpm goes from 0 to nonzero ("good numbers for first cranking
+   revolution"); here the targets of the slow loop were worked out at rest, so what cranking changes
+   in them is put right at once: the cranking squirt, advance and dwell instead of the running ones.
+   The next slow loop (1 ms) works out the rest. */
+static void first_speed(ce_engine *e)
+{
+    ce_targets *g = &e->cur;
+    p_u32 rpm = ce_udiv_round((p_u64)60000000UL, (p_u64)e->trig.rev_us);
+
+    g->rest = 0;
+    if (rpm >= g->crank_rpm && !ce_trigrf_spinning_up(&e->trig))
+        return;
+    g->cranking = 1;
+    g->adv = g->rest_adv;
+    g->dwell_us = g->rest_dwell_us;
+}
+
 int ce_engine_stim_edge(ce_engine *e, int ch, int level, p_u32 now_us)
 {
     int r;
@@ -1105,6 +1156,8 @@ int ce_engine_stim_edge(ce_engine *e, int ch, int level, p_u32 now_us)
     if (ch == 0 && e->trig.type == CE_TRIG_RUSEFI && e->trig.rf.cam.cfg.mode[0] == CE_VVT_MAP_V_TWIN)
         ce_trigrf_map(&e->trig, (float)e->map10 * 0.1f);
     r = ce_trig_edge(&e->trig, ch, level, now_us);
+    if (e->cur.rest && e->trig.rev_us != 0u)
+        first_speed(e);
     if (ch == 0 && e->kick.cfg.enabled)     /* rusEFI handleKickStart: both coils at the mark, fired a dwell later */
         kick_start(e, (level ? 1 : 0) ^ (e->trig.invert[0] ? 1 : 0), now_us);
     if (r == CE_TRIG_TOOTH)

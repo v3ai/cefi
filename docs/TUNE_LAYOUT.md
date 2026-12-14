@@ -377,7 +377,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   `ce_dsp` is the FFT, the windows and sin/cos/log10 only: its biquad is the shared `ce_biquad` (the sensors' file; `ce_biquad_lowpass`
   has rusEFI's default Q, `ce_biquad_lowpass_q` takes one, `ce_biquad_cook_steady_state`) and `ce_dsp_tanf_taylor` is `ce_tanf_taylor`.
   `ce_irpm` is port-instantrpm's (0dd7795: the arrays rotate in place, no 2.2 KB stack frame in the crank interrupt), run by
-  `ce_trigrf_edge` with the engine cycle of the trigger shape (`ce_tw_engine_cycle`: 360 on a two-stroke).
+  `ce_spinup` inside `ce_trigrf_edge` (one feed) with the engine cycle of the trigger shape (`ce_tw_engine_cycle`: 360 on a two-stroke).
   **Output channels: the block is 1536 bytes now (`CE_OCH_SIZE`; signature `och1536`)**: an area may own a second range past 1024
   (`CE_P2_<AREA>_OCH2_OFF` / `_SIZE`): knock 1024 - 1087 (the 16 spectrum words), ign2 1088 - 1103 (burst knock), prot 1104 - 1135
   (misfire), sys 1136 - 1159 (warningCounter, lastErrorCode, recentErrorCode1..8); the knock controller's own channels (`m_knockLevel`,
@@ -540,7 +540,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   `enableAemXSeriesEgt`, `useSpiImu`, `widebandOnSecondBus`; the MS broadcast id (1512), the I/O box period (20 ms) and bus (0) are rusEFI's constants, the AEM smoothing is the sens
   area's `afrExpAverageAlpha`, `canBaudRate` is the can area's. Placement: `msIoBox0_id` and `msIoBox0_vss` are in the candash area (11017 - 11018), not the chips area amendment A planned for them (chips: candash 4); they fit the
   16-byte candash budget, and the chips area keeps its 4 bytes for chips-a/b (move them there only if candash ever needs the room). The rusEFI wideband id is
-  `canWbo1_reId` (the id of `ce_can_rx`, 0x190 + 2 * id: rusEFI's list labels ID9 - ID16 as 0x200 - 0x20F, but AemXSeriesLambda::getReCanId decodes 0x1A0 - 0x1AF; the ini
+  `canWbo1_reId` (the id of `ce_rcan_accept`, 0x190 + 2 * id: rusEFI's list labels ID9 - ID16 as 0x200 - 0x20F, but AemXSeriesLambda::getReCanId decodes 0x1A0 - 0x1AF; the ini
   lists the ids that are decoded). The page-1 byte `wbo_idx` (1700, 0 - 7) is retired at revision 19: read-only, out of the ini and the .msq, and a page 1 stored before
   rev 19 moves its value to `canWbo1_reId` on load (unless the stored settings page is already rev 19: its value wins); the byte reads 0 and is never reused. Downgrade
   after a burn: older firmware sees id 0 (re-import the .msq). `egt1..6` are x0.25 deg C (PACK_MULT_EGTEMPERATURE 4). The platform restarts a CAN controller whose bit
@@ -553,7 +553,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   sum over the buses, 64000 at most; `canTxDrops`), candash 672 - 725 (`aemLambda1/2`, `aemSmoothedLambda1/2`, `aemState1/2`, `egt1..6`, `accelerationLat/Lon/Vert`, `gyroYaw`,
   `ioBoxState`, `ioBoxAdc1..7`, `ioBoxTach1..4`), published from the `ce_canio` at `ce_engine.canio`. **Duplicates**: `CanCycle` flags, `CanCategory` and `CanInterval` of
   the dashes are `ce_cbus`'s (`ce_cdash_flags`, `CE_CANCAT_*`, `CE_CI_*` are gone: the dash takes the bus layer's cycle flags, so the 200-tick wrap is the bus layer's);
-  `squirt_cycle` is cylfuel's `inj_spc`; the CAN sensors and CAN VSS are registry sensors (Rpm, Clt, Iat, Tps1, VehicleSpeed, WheelSlipRatio); the private OBD mode 01 of `ce_can_rx` is
+  `squirt_cycle` is cylfuel's `inj_spc`; the CAN sensors and CAN VSS are registry sensors (Rpm, Clt, Iat, Tps1, VehicleSpeed, WheelSlipRatio); the private OBD mode 01 of the old receiver is
   gone. **Where rusEFI's behaviour was reachable**: the request walk asks the newest listener first (TPS, IAT, CLT, RPM), the I/O box ping has DLC 1, the dash duty and the other sensors read
   zero on a failed sensor (getOrZero), a failed IAT/MAP/TPS/flex is 0 on the dashes. **Kept deviations**: the OBD supported-PID bitmaps list the next range and PID 0x10 (a scan tool
   can walk on; before the merge cefi's PID 0 bitmap had the next-range bit too), the throttle OBD sensor asks PID 0x11 (rusEFI asks PID 0x0F, a typo), the dash duty is the duty of the
@@ -688,6 +688,16 @@ curves about 2 KB, the Lua script 8000 bytes.
   tcuEnabled; the solenoid and PWM outputs, the buttons and the digital range pins are not mapped to pins (the tune's ids are not mapped by any platform), and the shaft edges
   need the platform to call `ce_sensors_iss_edge` / `ce_sensors_oss_edge`. **Channels** 1600 - 1620 (tcu_controller_s, `ISSValue`, `issEdgeCounter`, `outputShaftSpeed`).
   Output block 1664 bytes. The restart fields are 199 and **`CE_HOLD_RANGES` is 80** (`ce_tune` +64 bytes of CCM). Not done: the range ADC's rusEFI low-pass, the tcusolbench console command, a Lua TCU binding.
+- **Sensors and the instant rpm (CAN-fed sensors, spin-up)**: tune revision 23 (`tests/tune_fields_rev23.txt`), two bits in the misc area, rusEFI's names, labels
+  and defaults: `isFasterEngineSpinUpEnabled` (byte 7982, bit 0, on) and `alwaysInstantRpm` (bit 1, off). Both are live: the slow loop hands them to the trigger
+  interrupt (`ce_spinup_tune`). Channel `spinningUp` (504; `instantRpm` 496 and `instantRpmRange` 498 as before). **One feed of the instant rpm**: `ce_spinup` in
+  `ce_trigrf_edge`. **The first speed after a stop** makes the interrupt's targets cranking ones at that tooth (`first_speed`: squirt, advance, dwell), for every
+  decoder; while spinning up the engine is cranking at any speed (rusEFI `isCranking`). **Individual coils without the engine phase** (no cam, or not seen yet) fire
+  both coils of a wasted pair (rusEFI's isTwoWireWasted); before, only the first of each pair did, so half of the cylinders had no spark until the cam was seen.
+  **One receiver for the CAN widebands and the AEM EGT kit**: `ce_rcan` (in `ce_canio`) reads the tune in place and owns both controllers' frames and their
+  registry sensors (Lambda1 / 2 and EGT1..6, and the samples of SmoothedLambda1 / 2); the copies in `ce_can`, `ce_cdev` and the sensor branch are deleted. With `consumeObdSensors` the
+  board's Rpm, Clt, Iat and Tps1 are not registered, so the OBD ones take their places. **`CE_HOLD_RANGES` is 96** (`ce_tune` +128 bytes of CCM): the 201
+  restart fields are 56 runs, and a whole other tune splits a run at every field that happens to be equal (the page transfer test needed 81 of the 80).
 
 ## Adding a field
 

@@ -482,7 +482,7 @@ static void test_nb2(void)
 {
     if (run("nb2_good", NULL, NULL)) {          /* realCrankingNB2.normalCranking */
         rpm_is(876);
-        NEAR("instant rpm range (rusEFI without cam)", eng.range_last, 13.0681f, 0.001f);
+        NEAR("instant rpm range (rusEFI without cam)", ce_irpm_range(&eng.ir), 13.0681f, 0.001f);
         warnings_are(1, CAP_W_NOT_ENOUGH_TEETH, 0);
     }
     if (run("nb2_missinj", NULL, NULL)) {       /* crankingMissingInjector */
@@ -569,12 +569,12 @@ static void test_helper(void)
     if (run("k24_1", NULL, NULL)) {
         warnings_are(0, 0, 0);
         rpm_is(188);
-        NEAR("instant rpm range", eng.range_last, 2.71f, 0.1f);
+        NEAR("instant rpm range", ce_irpm_range(&eng.ir), 2.71f, 0.1f);
     }
     if (run("k24_2", NULL, NULL)) {
         warnings_are(0, 0, 0);
         rpm_is(186);
-        NEAR("instant rpm range", eng.range_last, 2.35f, 0.1f);
+        NEAR("instant rpm range", ce_irpm_range(&eng.ir), 2.35f, 0.1f);
     }
     /* test_real_jeep_evd.cpp: realJeepEva.cranking asserts nothing; rusEFI ends so */
     if (run("jeep", NULL, NULL)) {

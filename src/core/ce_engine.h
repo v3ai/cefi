@@ -202,6 +202,11 @@ typedef struct ce_targets {
     p_s32 knock_start;   /* knock window, cdeg ATDC */
     p_s32 knock_len;
     int cranking;
+    int rest;            /* worked out with the engine stopped: the first speed makes them the
+                            cranking ones at the tooth (first_speed, rusEFI's periodicFastCallback) */
+    p_s32 rest_adv;      /* the cranking advance and dwell for that, and the cranking limit, rpm */
+    p_u32 rest_dwell_us;
+    p_u32 crank_rpm;
     int fuel_cut;
     int spark_cut;
     int ign_mode;        /* CE_IGN_* the tune asks for */

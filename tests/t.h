@@ -46,6 +46,8 @@ void test_tws(void);
 void test_tcam(void);
 void test_trigrf(void);
 void test_twostroke(void);
+void test_irpm(void);
+void test_spinup(void);
 void test_trigio(void);
 void test_irpm(void);
 void test_dtc(void);
