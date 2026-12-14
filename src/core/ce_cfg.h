@@ -24,7 +24,9 @@
 P_BEGIN_DECLS
 
 #define CE_PAGE_SIZE 4096     /* page 1, this file; page 2 (CE_PAGE2_SIZE) is ce_cfg2.h */
+#ifndef CE_PAGE3_SIZE         /* a board with more RAM has rusEFI's size for it: its BOARD_LUA_SIZE, as -D from build.sh */
 #define CE_PAGE3_SIZE 8192    /* page 3: the Lua script text (not in ce_cfg; docs/TUNE_LAYOUT.md) */
+#endif
 /* The pages TunerStudio knows, by internal index (ce_tune, the flash records, the hold): the wire page
    identifiers are rusEFI's (ce_ts.h, ce_ts_pg_of_id) and are not these. Only 0, 1 and 3 are fields of
    ce_cfg; 2 is the Lua script text; 4 (the LTFT trims) and 5 (the tooth log offsets) are added by

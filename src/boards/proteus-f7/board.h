@@ -13,5 +13,6 @@
 
 #undef BOARD_NAME
 #define BOARD_NAME   "proteus-f7"
+#define BOARD_LUA_SIZE 48000          /* the Lua script page: LUA_SCRIPT_SIZE in rusEFI's proteus/prepend_proteus_f7.txt */
 
 #endif

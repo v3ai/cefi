@@ -21,6 +21,7 @@
 #include "../../plat/stm32f4/hellen.h"
 
 #define BOARD_NAME   "super-uaefi"
+#define BOARD_LUA_SIZE 25000          /* the Lua script page: LUA_SCRIPT_SIZE in rusEFI's super-uaefi/prepend.txt */
 
 #define BOARD_OUTS { \
     MM100_INJ1, MM100_INJ2, MM100_INJ3, MM100_INJ4, MM100_INJ5, MM100_INJ6, \

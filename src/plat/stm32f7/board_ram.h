@@ -21,4 +21,7 @@
    link of build.sh grows the tune to it */
 #define CE_PLAT_CFG_RAM_MAX 24576
 
+/* the Lua script page is kept in RAM (main.c page3, SRAM1), BOARD_LUA_SIZE bytes */
+#define CE_PAGE3_RESIDENT 1
+
 #endif

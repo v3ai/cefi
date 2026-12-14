@@ -41,6 +41,12 @@ ce_engine eng CE_RAM_CPU;           /* shared with the interrupt handlers in hw.
 static ce_cfg cfg CE_RAM_CPU;                    /* the tune the engine runs on */
 static ce_tune tune CE_RAM_CPU;                  /* its edit state: versions, the hold overlay */
 static ce_p3 p3;                                 /* page 3: its record index and the edit in the big buffer (ce_page3.h) */
+#ifdef CE_PAGE3_RESIDENT                         /* board_ram.h: a platform with the RAM keeps the script page resident, as rusEFI's
+                                                    luaConfigPageContainer, at the board's size (BOARD_LUA_SIZE) */
+static char page3[CE_PAGE3_SIZE];
+#elif CE_PAGE3_SIZE > CE_BIGBUF_SIZE
+#error "the script page is edited in the big buffer: a bigger one needs CE_PAGE3_RESIDENT (board_ram.h)"
+#endif
 static ce_ltft_state ltft_st;                    /* the long-term trims: TunerStudio's page 0x0200, the record CEF5 (ce_ltft.h) */
 static ce_ltft ltft_rt;                          /* the long-term trim library's state (not run by the engine yet) */
 static unsigned char ltft_dirty;                 /* the trims changed since they were stored */
@@ -307,7 +313,7 @@ static int ts_burn(void *ctx, int pg)
     /* the script being edited is stored first, for page 1 and 2 as well (TunerStudio burns them
        before page 3): the buffer is then free for the check below, which a restart edit needs.
        Page 3 itself: nothing edited, nothing to store; the tune's checks are not its business. */
-    had = p3.edit != 0 || p3.cleared;
+    had = ce_p3_pending(&p3);
     if (!ce_p3_burn(&p3, &tune, tune_save, 0))
         return CE_TS_BUSY;
     if (had)
@@ -804,6 +810,9 @@ int main(void)
     /* the stored tune, or the factory tune for this board (and the refused tune's car) */
     ce_p3_init(&p3);
     hw_tune_index(&p3.idx);
+#ifdef CE_PAGE3_RESIDENT
+    ce_p3_resident(&p3, page3);         /* loaded from its record; TunerStudio, Lua and the burn use it (ce_page3.h) */
+#endif
     for (sp = 0; sp < CE_STORE_NPAGES; sp++) {
         rec[sp].n = 0;
         rec[sp].p = hw_tune_map(sp, &rec[sp].n);

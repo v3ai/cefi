@@ -19,6 +19,7 @@
 #include "../../plat/stm32f4/hellen.h"
 
 #define BOARD_NAME   "alphax-8chan-f7"
+#define BOARD_LUA_SIZE 49000          /* the Lua script page: LUA_SCRIPT_SIZE in rusEFI's alphax-8chan/prepend_alphax-8chan_f7.txt */
 
 /* outputs as the tune numbers them (all active high), in the order: injectors, coils,
    the pins rusEFI gives a job by default, then the other outputs of the connector:

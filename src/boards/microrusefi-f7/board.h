@@ -26,6 +26,7 @@
 #include "../../plat/stm32f4/hellen.h"   /* only its NTC curves: the MRE has 2.7k pull-ups too */
 
 #define BOARD_NAME   "microrusefi-f7"
+#define BOARD_LUA_SIZE 10000          /* the Lua script page: LUA_SCRIPT_SIZE in rusEFI's microrusefi/prepend.txt */
 #define BOARD_HSE_HZ 8000000u
 
 #define BOARD_OUTS { \

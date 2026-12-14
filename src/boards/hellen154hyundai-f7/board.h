@@ -24,6 +24,7 @@
 #include "../../plat/stm32f4/hellen.h"
 
 #define BOARD_NAME   "hellen154hyundai-f7"
+#define BOARD_LUA_SIZE 15000          /* the Lua script page: LUA_SCRIPT_SIZE in rusEFI's hellen154hyundai_f7/prepend.txt */
 
 #define BOARD_OUTS { \
     H144_LS_1, H144_LS_2, H144_LS_3, H144_LS_4, H144_LS_5, H144_LS_6, H144_LS_7, \

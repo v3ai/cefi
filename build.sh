@@ -104,6 +104,11 @@ chips_defs() {
     $1 == "#define" && ($2 in d) && $3 ~ /^[0-9]$/ { v[$2] = $3; any = 1 }
     END { if (any) for (n in d) printf " -D%s=%s", n, val(n) }' "src/boards/$1/board.h"
 }
+# the size of the Lua script page: a board with the RAM has rusEFI's LUA_SCRIPT_SIZE for it (board.h: #define
+# BOARD_LUA_SIZE 48000), the others the default of ce_cfg.h. Prints nothing for the default.
+lua_page() {
+    awk '$1 == "#define" && $2 == "BOARD_LUA_SIZE" && $3 ~ /^[0-9]+$/ { print $3 }' "src/boards/$1/board.h"
+}
 CORE=$(ls src/core/*.c)
 # the host tests run with all four cam inputs wired (a board with PIN_CAM2..4); the one-input rule
 # is tested through ce_tcam_cfg.board_inputs and by the importer test (build/msq2cefi)
@@ -315,6 +320,13 @@ firmware() {
         fi
         HEAPNAMES="SRAM DTCM"
     fi
+    # the board's script page, for every unit of the firmware (and the .ini below); it needs more heap, about 4.77
+    # bytes for each script byte beyond the 8 KB page (the measured 55296 for 8270 bytes is 15.5 KB + 4.77 a byte)
+    LUAPAGE=$(lua_page "$BOARD")
+    if [ -n "$LUAPAGE" ]; then
+        ARMFLAGS="$ARMFLAGS -DCE_PAGE3_SIZE=$LUAPAGE"
+        LUAMIN=$((LUAMIN + (LUAPAGE - 8192) * 477 / 100))
+    fi
     # CE_CB_BUSES 2: the F405 has two CAN controllers (the bus layer's queue is 32 frames a bus, 896 bytes: a third bus is for boards that have one)
     # The core is universal C; the platform files are the isolated, chip-specific
     # part (UNIVERSAL_C.md section 11) and are built as C99 for the register
@@ -441,6 +453,12 @@ EOF
     ${CROSS}objcopy -O binary "$FW/cefi.elf" "$FW/cefi.bin"
     ${CROSS}objcopy -O ihex "$FW/cefi.elf" "$FW/cefi.hex"
     ${CROSS}size "$FW/cefi.elf"
+    # TunerStudio's file for a board whose script page has another size (ini/cefi.ini is every other board's):
+    # the signature names the page sizes, so TunerStudio refuses the wrong one
+    if [ -n "$LUAPAGE" ]; then
+        mkini_tool
+        ./build/host/mkini -l "$LUAPAGE" tools/cefi.ini.in > "$FW/cefi.ini"
+    fi
     # QEMU has no STM32F7 machine, so for an F7 board check the image by its own tables
     if [ "$PLATNAME" = stm32f7 ]; then f7check; fi
     ARMFLAGS=$ARMFLAGS_KEEP
@@ -645,11 +663,19 @@ stimboot() {
     fi
 }
 
-ini() {
-    mkdir -p build/host ini
+# tools/mkini.c, compiled once a run
+mkini_tool() {
+    [ -n "${MKINI_DONE:-}" ] && return 0
+    mkdir -p build/host
     # shellcheck disable=SC2086
     $CC -std=c89 -O1 $WARN -Isrc/core tools/mkini.c $CORE \
         -o build/host/mkini
+    MKINI_DONE=1
+}
+
+ini() {
+    mkdir -p build/host ini
+    mkini_tool
     ./build/host/mkini tools/cefi.ini.in > ini/cefi.ini
     ./build/host/mkini -h > src/core/ce_cfg_gen.h
     echo "ini: ini/cefi.ini src/core/ce_cfg_gen.h"
@@ -657,10 +683,11 @@ ini() {
 
 tools() {
     NCAM=$(cam_inputs "$BOARD") || exit 1
+    LUAPAGE=$(lua_page "$BOARD")
     mkdir -p build
     # C99 host tool: standard library only, plus the tune layout from the core
     # shellcheck disable=SC2086
-    $CC -std=c99 -O2 -g $WARN -Isrc/core -DCE_BOARD_CAM_INPUTS="$NCAM" tools/msq2cefi.c $CORE -o build/msq2cefi -lm
+    $CC -std=c99 -O2 -g $WARN -Isrc/core ${LUAPAGE:+-DCE_PAGE3_SIZE=$LUAPAGE} -DCE_BOARD_CAM_INPUTS="$NCAM" tools/msq2cefi.c $CORE -o build/msq2cefi -lm
     # the same for a board with all four cam inputs (the test of the importer's cam 2-4 path)
     # shellcheck disable=SC2086
     $CC -std=c99 -O2 -g $WARN -Isrc/core -DCE_BOARD_CAM_INPUTS=4 tools/msq2cefi.c $CORE -o build/msq2cefi_4cam -lm

@@ -25,6 +25,7 @@
 #include "../../plat/stm32f4/hellen.h"
 
 #define BOARD_NAME   "alphax-4k-gdi"
+#define BOARD_LUA_SIZE 26000          /* the Lua script page: LUA_SCRIPT_SIZE in rusEFI's alphax-4K-GDI/prepend.txt */
 
 #define BOARD_OUTS { \
     H144_LS_1, H144_LS_2, H144_LS_3, H144_LS_4, H144_LS_6, H144_LS_5, \

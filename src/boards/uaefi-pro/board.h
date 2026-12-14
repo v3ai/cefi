@@ -21,6 +21,7 @@
 #include "../../plat/stm32f4/hellen.h"
 
 #define BOARD_NAME   "uaefi-pro"
+#define BOARD_LUA_SIZE 48000          /* the Lua script page: LUA_SCRIPT_SIZE in rusEFI's uaefi/prepend_uaefi_pro.txt */
 
 /* outputs as the tune numbers them (all active high), in the order: injectors, coils,
    the pins rusEFI gives a job by default, then the other outputs of the connector:

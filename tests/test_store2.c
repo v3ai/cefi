@@ -806,6 +806,55 @@ static void t_page3(void)
         EQ(p3.cleared, 0);
         EQ(ce_p3_burn(&p3, &t, p3_save, 0), 1);
     }
+    /* the resident page (ce_p3_resident: the F7): loaded from the record, edited in place whoever has
+       the big buffer, stored by a burn */
+    {
+        static char ram[CE_PAGE3_SIZE];
+        const char *txs;
+        size_t tl = 99;
+
+        blank();
+        EQ(save(2, 3), 1);
+        ce_p3_init(&p3);
+        ce_store2_index_build(&map, &p3.idx);
+        memset(ram, 0x55, sizeof(ram));
+        ce_p3_resident(&p3, ram);
+        EQ(ce_p3_pending(&p3), 0);
+        ce_p3_read(&p3, 0, b, sizeof(b));
+        CHECK(memcmp(b, pg[2], sizeof(b)) == 0);
+        EQ(ram[CE_PAGE3_SIZE - 1], 0);
+        CHECK(ce_bigbuf_take(CE_BB_SCOPE) != 0);         /* the scope runs: the script is not its business */
+        EQ(ce_p3_write(&p3, 0, txt, sizeof(txt)), CE_TS_OK);
+        memset(big, 0xFF, sizeof(big));
+        EQ(ce_p3_write(&p3, CE_PAGE3_SIZE - 256, big, 256), CE_TS_OK);
+        EQ(ce_bigbuf_owner(), CE_BB_SCOPE);
+        EQ(ce_p3_pending(&p3), 1);
+        ce_p3_read(&p3, CE_PAGE3_SIZE - 256, b, 256);
+        CHECK(b[254] == 0xFF && b[255] == 0);            /* the terminator stays */
+        txs = ce_p3_text(&p3, &tl);
+        CHECK(txs == ram && tl == sizeof(txt) - 1u);
+        budget = 0;
+        EQ(ce_p3_burn(&p3, &t, p3_save, 0), 0);          /* a failed save: still to burn */
+        budget = -1;
+        EQ(ce_p3_pending(&p3), 1);
+        EQ(ce_p3_burn(&p3, &t, p3_save, 0), 1);
+        EQ(ce_p3_pending(&p3), 0);
+        EQ(ce_p3_burn(&p3, &t, p3_save, 0), 1);          /* nothing to store */
+        memset(ram, 0x55, sizeof(ram));
+        ce_p3_resident(&p3, ram);                        /* the next boot */
+        txs = ce_p3_text(&p3, &tl);
+        CHECK(txs != 0 && tl == sizeof(txt) - 1u && memcmp(txs, txt, sizeof(txt)) == 0);
+        /* a preset: zeros, to burn; a second one changes nothing more */
+        EQ(ce_p3_defaults(&p3), CE_TS_OK);
+        EQ(ce_p3_pending(&p3), 1);
+        (void)ce_p3_text(&p3, &tl);
+        EQ(tl, 0);
+        EQ(ce_p3_burn(&p3, &t, p3_save, 0), 1);
+        EQ(ce_p3_defaults(&p3), CE_TS_OK);
+        EQ(ce_p3_pending(&p3), 0);
+        EQ(ce_bigbuf_owner(), CE_BB_SCOPE);
+        ce_bigbuf_give(CE_BB_SCOPE);
+    }
 }
 
 

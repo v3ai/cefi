@@ -13,6 +13,9 @@
  *   BOARD_TUNE_DEFAULTS(c)  statements adjusting the factory tune (ce_cfg *c) to the
  *                       board: output numbers, dividers
  * Optional:
+ *   BOARD_LUA_SIZE      the bytes of the Lua script page, plain digits, a multiple of 4: rusEFI's
+ *                       LUA_SCRIPT_SIZE of the board (default 8192; build.sh: CE_PAGE3_SIZE of every unit
+ *                       of the firmware, its own .ini and the heap the linker asks for)
  *   BOARD_SAFE_LOW      { pin, ... }  more pins to drive low from reset (LEDs, enables)
  *   BOARD_SAFE_HIGH     { pin, ... }  pins to drive high from reset: chip selects of SPI
  *                       devices that must stay deselected (Hellen: TLE9104 CS, accelerometer CS2)
