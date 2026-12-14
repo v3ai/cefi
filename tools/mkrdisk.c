@@ -1,6 +1,7 @@
 /* mkrdisk.c - write the read-only FAT12 volume the USB mass storage exposes (ce_rdisk) to a
  * file, so it can be checked with fsck.fat, loop-mounted, or flashed anywhere an image is
- * wanted:  mkrdisk out.img file...   (each file is stored under its own 8.3 name).
+ * wanted:  mkrdisk out.img file...   (each file is stored under its own 8.3 name, or as
+ * NAME.EXT=file; a file packed by mksecz is stored as the file it unpacks to).
  * The firmware computes the same sectors on the fly from the files in flash. Host tool (C99,
  * standard library only). */
 #include <stdio.h>
@@ -44,10 +45,16 @@ int main(int argc, char **argv)
     ce_rdisk_init(&d, "CEFI", 2026, 1, 1);
     for (a = 2; a < argc; a++) {
         const char *base = strrchr(argv[a], '/');
-        unsigned char *data = slurp(argv[a], &len);
+        char *eq = strchr(argv[a], '=');
+        unsigned char *data = slurp(eq ? eq + 1 : argv[a], &len);
 
         base = base ? base + 1 : argv[a];
-        if (!data || !ce_rdisk_add(&d, base, data, (p_u32)len)) {
+        if (eq) {
+            *eq = '\0';
+            base = argv[a];
+        }
+        if (!data || (!ce_rdisk_add_packed(&d, base, data, (p_u32)len) &&
+                      !ce_rdisk_add(&d, base, data, (p_u32)len))) {
             fprintf(stderr, "mkrdisk: cannot add %s (8.3 name?)\n", argv[a]);
             return 1;
         }
@@ -61,6 +68,7 @@ int main(int argc, char **argv)
             return 1;
     }
     fclose(o);
-    printf("mkrdisk: %s, %lu sectors\n", argv[1], (unsigned long)ce_rdisk_blocks(&d));
+    printf("mkrdisk: %s, %lu sectors, files from sector %lu\n", argv[1], (unsigned long)ce_rdisk_blocks(&d),
+           (unsigned long)d.data0);
     return 0;
 }

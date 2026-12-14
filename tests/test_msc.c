@@ -8,6 +8,7 @@
 #include "t.h"
 #include "ce_msc.h"
 #include "ce_rdisk.h"
+#include "ce_secz.h"
 #include "p_util.h"
 
 #define DISK_N 64u
@@ -509,6 +510,117 @@ static void test_rdisk_limit(void)
     t_mix_u32(ce_rdisk_blocks(&d));
 }
 
+/* A packed file (ce_secz) of three sectors, 1100 bytes, with a dictionary of 80: the pieces
+   were made with zlib (raw deflate, Z_FIXED, the dictionary as zdict), so ce_secz is checked
+   against another implementation of RFC 1951. */
+static const unsigned char packed[] = {
+        67, 90, 49, 0, 76, 4, 0, 0, 80, 0, 0, 0, 96, 64, 77, 53, 0, 0, 0, 105,
+        0, 0, 214, 0, 0, 254, 0, 0, 114, 101, 113, 117, 105, 114, 101, 115, 80, 111, 119, 101,
+        114, 67, 121, 99, 108, 101, 32, 61, 32, 102, 105, 101, 108, 100, 32, 61, 32, 98, 105, 116,
+        115, 44, 32, 85, 48, 56, 44, 32, 114, 101, 113, 117, 105, 114, 101, 115, 80, 111, 119, 101,
+        114, 67, 121, 99, 108, 101, 32, 61, 32, 102, 105, 101, 108, 100, 32, 61, 32, 98, 105, 116,
+        115, 44, 32, 85, 48, 56, 44, 32, 3, 2, 176, 168, 129, 129, 1, 170, 132, 129, 142, 66,
+        180, 129, 149, 65, 172, 142, 130, 82, 94, 190, 18, 144, 172, 76, 45, 86, 226, 229, 58, 188,
+        18, 161, 195, 16, 85, 135, 177, 57, 97, 45, 70, 168, 90, 204, 77, 8, 107, 49, 70, 213,
+        98, 104, 104, 72, 88, 143, 9, 154, 30, 19, 11, 194, 122, 76, 209, 244, 88, 152, 18, 214,
+        99, 134, 170, 199, 200, 200, 136, 176, 30, 115, 52, 61, 166, 150, 132, 245, 88, 160, 233, 177,
+        52, 35, 172, 199, 18, 45, 118, 140, 141, 177, 233, 1, 0, 227, 229, 58, 188, 82, 65, 1,
+        34, 99, 96, 104, 128, 42, 105, 108, 110, 160, 163, 16, 109, 96, 101, 16, 171, 163, 160, 148,
+        151, 175, 4, 36, 43, 83, 139, 149, 80, 245, 24, 162, 234, 49, 49, 48, 39, 172, 199, 8,
+        77, 143, 137, 9, 97, 61, 198, 104, 122, 44, 12, 9, 235, 49, 65, 213, 99, 106, 104, 65,
+        88, 143, 41, 154, 30, 83, 83, 194, 122, 204, 208, 244, 88, 26, 17, 214, 99, 142, 170, 199,
+        204, 200, 146, 176, 30, 11, 52, 61, 102, 102, 132, 245, 88, 162, 234, 49, 55, 48, 70, 214,
+        3, 0, 83, 2, 162, 202, 212, 98, 37, 94, 174, 195, 43, 21, 20, 32, 42, 12, 140, 12,
+        80, 21, 153, 155, 24, 232, 40, 68, 27, 88, 25, 196, 2, 85, 231, 229, 99, 215, 99, 168,
+        0, 0
+};
+
+/* the text that was packed */
+static void packed_text(unsigned char *t)
+{
+    static const char pat[] = "   field000 = bits, U08, ";
+    static const char tail[] = ", [0:0], \"no\", \"yes\"\r\n\303\251";
+    unsigned i, v, n = 0, k;
+    char num[4];
+
+    for (i = 0; i < 26u; i++) {
+        for (k = 0; pat[k] != '\0' && n < 1100u; k++)
+            t[n++] = (unsigned char)(k == 9u ? '0' + i / 10u : k == 10u ? '0' + i % 10u : (unsigned char)pat[k]);
+        v = i * 37u;
+        k = 0;
+        do
+            num[k++] = (char)('0' + v % 10u);
+        while ((v /= 10u) != 0u);
+        while (k != 0u && n < 1100u)
+            t[n++] = (unsigned char)num[--k];
+        for (k = 0; tail[k] != '\0' && n < 1100u; k++)
+            t[n++] = (unsigned char)tail[k];
+    }
+    EQ(n, 1100);
+}
+
+static void test_packed(void)
+{
+    static unsigned char txt[1536], bad[sizeof(packed)], guard[512 + 32];
+    static ce_rdisk d;
+    unsigned char s[512];
+    p_u32 zn = (p_u32)sizeof(packed), k, i, bads = 0;
+    int r;
+
+    memset(txt, 0, sizeof(txt));
+    packed_text(txt);
+    EQ(ce_secz_len(packed, zn), 1100);
+    EQ(ce_secz_crc(packed), ce_crc32(0, txt, 1100));
+    /* any order, the last sector zero filled */
+    for (i = 0; i < 6u; i++) {
+        k = (5u - i) % 3u;
+        memset(s, 0xEE, sizeof(s));
+        EQ(ce_secz_read(packed, zn, k, s), k == 2u ? 76 : 512);
+        CHECK(memcmp(s, txt + 512u * k, 512) == 0);
+    }
+    EQ(ce_secz_read(packed, zn, 3, s), -1);
+    /* not a whole packed file */
+    EQ(ce_secz_len(packed, zn - 1u), 0xFFFFFFFFUL);
+    EQ(ce_secz_len(packed, 10), 0xFFFFFFFFUL);
+    memcpy(bad, packed, sizeof(bad));
+    bad[2] = '2';
+    EQ(ce_secz_len(bad, zn), 0xFFFFFFFFUL);
+
+    /* on the volume: the size and the sectors are the file's */
+    ce_rdisk_init(&d, "cefi", 2026, 12, 14);
+    CHECK(!ce_rdisk_add_packed(&d, "bad.ini", bad, zn));
+    CHECK(!ce_rdisk_add_packed(&d, "toolongname.ini", packed, zn));
+    EQ(d.nf, 0);
+    CHECK(ce_rdisk_add_packed(&d, "cefi.ini", packed, zn));
+    CHECK(ce_rdisk_add(&d, "readme.txt", (const unsigned char *)"hi", 2));
+    ce_rdisk_close(&d);
+    EQ(ce_rdisk_read(&d, d.root0, s), 0);
+    EQ(p_load_u32le(s + 32 + 28), 1100);
+    for (k = 0; k < 3u; k++) {
+        EQ(ce_rdisk_read(&d, d.data0 + k, s), 0);
+        CHECK(memcmp(s, txt + 512u * k, 512) == 0);
+    }
+    EQ(ce_rdisk_read(&d, d.data0 + 3u, s), 0);
+    CHECK(s[0] == 'h' && s[1] == 'i' && s[2] == 0);
+
+    /* damage: every byte after the header changed in turn. A read stays inside its buffers
+       (the sanitizer build watches the source) and either fails or gives a sector. */
+    for (i = CE_SECZ_HEAD; i < zn; i++) {
+        memcpy(bad, packed, sizeof(bad));
+        bad[i] = (unsigned char)(bad[i] ^ (1u << (i % 8u)) ^ 0x80u);
+        for (k = 0; k < 3u; k++) {
+            memset(guard, 0xA5, sizeof(guard));
+            r = ce_secz_read(bad, zn, k, guard + 16);
+            CHECK(r == -1 || r == (k == 2u ? 76 : 512));
+            bads += r < 0;
+            CHECK(guard[15] == 0xA5 && guard[16 + 512] == 0xA5);
+        }
+    }
+    CHECK(bads > 50u);
+    t_mix(txt, 1100);
+    t_mix_u32(bads);
+}
+
 static void test_card_blocks(void)
 {
     unsigned char s[512];
@@ -751,6 +863,7 @@ void test_msc(void)
     test_rdisk(&d);
     test_scsi(&d);
     test_rdisk_limit();
+    test_packed();
     test_card_blocks();
     test_pending();
 }

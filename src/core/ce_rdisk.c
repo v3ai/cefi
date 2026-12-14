@@ -2,11 +2,13 @@
  * Replaces rusEFI firmware/hw_layer/mass_storage/ramdisk_image(_compressed).h (a
  * pre-made, zlib-compressed FAT image produced by create_ini_image.sh with zip, 7z and
  * mkfs.fat) and compressed_block_device.cpp (its block-wise inflate, with uzlib), at
- * 4185dc5, (C) rusEFI contributors, GPL v3. Deviation: no image and no compression at
- * all; the sectors are computed. rusEFI's image holds the .ini inside a zip and some
+ * 4185dc5, (C) rusEFI contributors, GPL v3. Deviation: no image; the sectors are computed,
+ * and the .ini is packed sector by sector (ce_secz) instead of as one gzip stream, whose
+ * window would need 32 KB of RAM. rusEFI's image holds the .ini inside a zip and some
  * .url files; cefi holds the .ini itself and whatever small files the board adds. */
 #include <string.h>
 #include "ce_rdisk.h"
+#include "ce_secz.h"
 #include "p_util.h"
 
 #define SEC 512u
@@ -73,7 +75,18 @@ int ce_rdisk_add(ce_rdisk *d, const char *name, const unsigned char *data, p_u32
         return 0;
     f->data = data;
     f->len = len;
+    f->zlen = 0u;
     d->nf++;
+    return 1;
+}
+
+int ce_rdisk_add_packed(ce_rdisk *d, const char *name, const unsigned char *z, p_u32 zlen)
+{
+    p_u32 len = z ? ce_secz_len(z, zlen) : 0xFFFFFFFFUL;
+
+    if (len == 0xFFFFFFFFUL || !ce_rdisk_add(d, name, z, len))
+        return 0;
+    d->f[d->nf - 1].zlen = zlen;
     return 1;
 }
 
@@ -232,6 +245,8 @@ int ce_rdisk_read(void *ctx, p_u32 lba, unsigned char *buf)
             if (f->nclus != 0u && c >= f->first && c < f->first + f->nclus) {
                 p_u32 off = (c - f->first) * SEC, n = f->len - off;
 
+                if (f->zlen != 0u)
+                    return ce_secz_read(f->data, f->zlen, c - f->first, buf) < 0 ? -1 : 0;
                 if (n > SEC)
                     n = SEC;
                 memcpy(buf, f->data + off, n);

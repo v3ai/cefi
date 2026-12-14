@@ -1027,8 +1027,7 @@ int main(void)
         /* drive 0: the .ini and a short note, read only; drive 1 stays empty until the SD
            card is given to the host (CE_SYS_MSC_SD) */
         ce_rdisk_init(&rdisk, "CEFI", 2026u, 1u, 1u);
-        if (ini_image_len != 0u)
-            (void)ce_rdisk_add(&rdisk, "cefi.ini", ini_image, (p_u32)ini_image_len);
+        (void)ce_rdisk_add_packed(&rdisk, "cefi.ini", ini_image, (p_u32)ini_image_len);
         (void)ce_rdisk_add(&rdisk, "readme.txt", readme_txt, (p_u32)(sizeof(readme_txt) - 1u));
         ce_rdisk_close(&rdisk);
         usb_msc_describe(0, "INI Drive", "0000001");
