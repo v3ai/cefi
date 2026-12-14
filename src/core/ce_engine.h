@@ -402,13 +402,15 @@ int   ce_engine_bench(ce_engine *e, int out, int count, p_u32 on_ms, p_u32 off_m
      CE_CMD_COIL idx 1-4   five 3 ms coil charges, a spark each
      CE_CMD_AUX  idx 0-9   an auxiliary pin (CE_AUX_*) on for one second, three times
                  idx 10    the tachometer output
-     CE_CMD_PRESET idx 1-CE_NPRESETS, CE_CMD_SYS: handled by the platform.
+     CE_CMD_PRESET idx 1-CE_NPRESETS, CE_CMD_ETYPE idx = a rusEFI engine_type with a
+                 preset (ce_etype.h), CE_CMD_SYS: handled by the platform.
    ce_engine_cmd() returns 1 if started, 0 if refused, -1 if not its command. */
 #define CE_CMD_INJ     1
 #define CE_CMD_COIL    2
 #define CE_CMD_AUX     3
 #define CE_CMD_PRESET  4
 #define CE_CMD_SYS     5
+#define CE_CMD_ETYPE   6
 #define CE_SYS_REBOOT   1
 #define CE_SYS_DFU      2   /* reboot into the STM32 ROM bootloader (USB DFU) */
 #define CE_SYS_WBO      3   /* flash the wideband controller */

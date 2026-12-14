@@ -63,23 +63,40 @@ static void nb(ce_cfg *c)
         c->clt_rev[i] = (p_s16)c->rev_limit;
 }
 
-int ce_cfg_preset(ce_cfg *c, int preset)
+/* the year preset button's reset: the factory tune with the board's choices kept */
+static void keep_board(ce_cfg *c)
 {
-    /* a preset describes the car, not the board: keep the output assignment and the
-       board's analog scaling */
+    /* what the board, not the engine, decides: the output assignment, the analog front
+       end (reference, divider, battery divider), the thermistor tables for the board's
+       pull-ups, the MAP and TPS calibration of the board's sensors */
     p_u8 inj[CE_MAXCYL], ign[CE_MAXCYL], aux[CE_NAUX_PINS + 1];
     p_u16 vref = c->vref, an_div = c->an_div, vbat_div = c->vbat_div;
+    p_u16 map_v0 = c->map_v0, map_v1 = c->map_v1, map_p0 = c->map_p0, map_p1 = c->map_p1;
+    p_u16 tps_v0 = c->tps_v0, tps_v1 = c->tps_v1;
+    p_s16 clt_mv[16], clt_t[16], iat_mv[16], iat_t[16];
 
-    if (preset < 1 || preset > CE_NPRESETS)
-        return 0;
     memcpy(inj, c->inj_pin, sizeof(inj));
     memcpy(ign, c->ign_pin, sizeof(ign));
+    memcpy(clt_mv, c->clt_mv, sizeof(clt_mv));
+    memcpy(clt_t, c->clt_t, sizeof(clt_t));
+    memcpy(iat_mv, c->iat_mv, sizeof(iat_mv));
+    memcpy(iat_t, c->iat_t, sizeof(iat_t));
     ce_cfg_aux_pins(c, aux);
     aux[CE_NAUX_PINS] = c->pin_tach;
     ce_cfg_defaults(c);
     c->vref = vref;
     c->an_div = an_div;
     c->vbat_div = vbat_div;
+    c->map_v0 = map_v0;
+    c->map_v1 = map_v1;
+    c->map_p0 = map_p0;
+    c->map_p1 = map_p1;
+    c->tps_v0 = tps_v0;
+    c->tps_v1 = tps_v1;
+    memcpy(c->clt_mv, clt_mv, sizeof(clt_mv));
+    memcpy(c->clt_t, clt_t, sizeof(clt_t));
+    memcpy(c->iat_mv, iat_mv, sizeof(iat_mv));
+    memcpy(c->iat_t, iat_t, sizeof(iat_t));
     memcpy(c->inj_pin, inj, sizeof(inj));
     memcpy(c->ign_pin, ign, sizeof(ign));
     c->pin_iacv = aux[0];
@@ -93,6 +110,13 @@ int ce_cfg_preset(ce_cfg *c, int preset)
     c->pin_cel = aux[8];
     c->pin_ls7 = aux[9];
     c->pin_tach = aux[CE_NAUX_PINS];
+}
+
+int ce_cfg_preset(ce_cfg *c, int preset)
+{
+    if (preset < 1 || preset > CE_NPRESETS)
+        return 0;
+    keep_board(c);
     switch (preset) {
     case CE_PRESET_NA6:
         break;

@@ -29,6 +29,11 @@
 #else
 #define PIN_KNOCK_
 #endif
+#ifdef PIN_PWR_EN
+#define PIN_PWR_EN_ PIN_PWR_EN,
+#else
+#define PIN_PWR_EN_
+#endif
 #ifdef PIN_DRV_EN
 #define PIN_DRV_EN_ PIN_DRV_EN,
 #else
@@ -48,4 +53,18 @@
 #define PIN_SD_ PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS,
 #else
 #define PIN_SD_
+#endif
+/* a board without a car in its factory tune: the board part is all of it (board_cfg.h does the same) */
+#ifndef BOARD_TUNE_BOARD
+#define BOARD_TUNE_BOARD(c) BOARD_TUNE_DEFAULTS(c)
+#endif
+/* the pull-up rusEFI's board forces; 0 = none (board_cfg.h does the same) */
+#ifndef BOARD_NTC_PULLUP
+#define BOARD_NTC_PULLUP 0
+#endif
+#ifndef BOARD_NTC_VSUP_MV
+#define BOARD_NTC_VSUP_MV 5000
+#endif
+#if BOARD_NTC_VSUP_MV > 5000 || BOARD_NTC_PULLUP > 80000
+#error "BOARD_NTC_VSUP_MV must be <= 5000 and BOARD_NTC_PULLUP <= 80000"
 #endif

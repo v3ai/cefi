@@ -66,9 +66,109 @@ Inputs:
 - cefi's choices: flex on Digital 5, clutch on Digital 4, A/C on Digital 6;
 - knock 1 on ADC3 (PF4).
 
-Peripherals: CAN1 (PD0/PD1) and SD on SPI3. The VR conditioners (PE7/PE8) are not used
-yet. Sensor inputs follow rusEFI's defaults: MAP AV1, TPS AV2, CLT AT3, IAT AT2, AFR
+Peripherals: CAN1 (PD0/PD1) and SD on SPI3. Software knock is on in the factory tune (rusEFI's
+Proteus default). For a VR crank sensor build `BOARD=proteus-f4-vr`: the same board with crank on
+VR 1 (PE7) and cam on VR 2 (PE8), the conditioners' outputs. Not done: ETB (TLE9201 on
+PD8..PD13), CAN2 (PB12/PB13), barometer (LPS25 on PB10/PB11). Sensor inputs follow rusEFI's defaults: MAP AV1, TPS AV2, CLT AT3, IAT AT2, AFR
 AV10, battery on its own divider (9.2).
+
+## Hellen boards, uaEFI and Frankenso (rusEFI's STM32F4 boards)
+
+One header each, translated from rusEFI's own board files at 4185dc5 (`board_configuration.cpp`,
+the connector `.yaml` files, the Hellen module headers `hellen_meta.h`, `hellen_mm100_meta.h`,
+`hellen_original_mcu_meta.h`, `hellen_mm64_meta.h`, `hellen_logic.h`): the header's comment names
+the files. Every output of the connector that is a plain MCU pin is listed (at most 32), in the
+order injectors, coils, the jobs rusEFI gives a default pin, then the spare outputs; the header
+comment lists each with its number. Not run on any of these boards yet.
+
+| `BOARD=` | rusEFI | module / MCU pins |
+|---|---|---|
+| `uaefi` | hellen/uaefi (+ uaefi121/mega-uaefi.cpp) | mega-mcu100, 6 injectors, 6 coils |
+| `uaefi121` | hellen/uaefi121 | mega-mcu100 (CAN2, SD on SPI1 with MOSI PA7) |
+| `hellen-alphax-2chan`, `-4chan`, `-8chan`, `-8chan-reva` | hellen/alphax-* (F4 builds) | 144 / mega-144 |
+| `hellen-112-17` | hellen/hellen-112-17 | mega-mcu100 |
+| `hellen-honda-k` | hellen/hellen-honda-k | mega-144 |
+| `hellen121nissan`, `hellen88bmw`, `hellen154hyundai`, `hellen-gm-e67` | hellen/<same> | 144 |
+| `hellen121vag`, `hellen128`, `hellen81` | hellen/<same> | original MCU 176 |
+| `hellen-miata-na6`, `-na96`, `-nb1`, `-nb2` | hellen/hellenMiata* | 176 (NA6, NB2), 144 (NA96, NB1); the factory tune is the matching cefi year preset |
+| `hellen-small-can-board` | hellen/small-can-board | mega-mcu64, CAN I/O only: no trigger inputs, 4 outputs |
+| `frankenso-na6` | frankenso_na6 (+ engines/custom_engine.cpp, f407-discovery) | STM32F407 Discovery + Frankenso, NA6 harness |
+
+What the Hellen headers share (`src/plat/stm32f4/hellen.h`): 4.7k/4.7k input divider (x2.0),
+battery 33k/6.8k, 3.3 V reference, CLT/IAT thermistors on the board's pull-up (4700 ohm, 2700 on
+some boards; one NTC curve for both sensors, see the header), LEDs that light when the pin is low
+(`BOARD_LEDS_INVERTED`, rusEFI's `LED_PIN_MODE OM_INVERTED`), software knock on ADC3 (PF7, or PA2
+on the 100-pin modules). The trigger pins differ by board: crank PB1 and cam PA6 on the 176-pin
+Hellen modules (121vag, 121nissan, 81, 88bmw, 128, NB1/NB2, alphax-2chan; NA6 and NA96 swap
+them: crank PA6, cam PB1), PE1 on uaEFI and uaEFI121, PF9/PF8 on Honda K, PF4/PF5 on the Hyundai
+(revisions C and D), PF4/PF6 on GM E67, PA10 on the alphax 8chan boards; each header names the
+rusEFI pin it was taken from.
+
+Power enable: the Hellen mega-module boards switch the board's power management with a pin that
+rusEFI drives high at start-up (`setHellenMegaEnPin()`: PE10, MM64_GP1 = PC13 on the small CAN board,
+PG14 on alphax 8chan rev A). `PIN_PWR_EN` in the header; `hw_init` drives it high. The alphax 2chan
+and 4chan boards are the mega-module revisions only (2chan rev E and later, 4chan rev G and later):
+rusEFI decides at run time from the board ID, and drives H144_OUT_IO3 (PG14) on the older ones;
+cefi drives PE10, which is another module pin there.
+
+Not done: `alphax-silver`, `alphax-silver-revA` (injectors are TLE9104 outputs), `microrusefi`
+(TLE8888 does injectors, coils and watchdogs), and every F7/H7 board. They need those driver
+chips first.
+
+## Engine types (rusEFI `engine_type`)
+
+`ce_etype_apply(&cfg, engine_type, board, pullup)` (`src/core/ce_etype.c`) fills the tune from rusEFI's
+engine preset of that number, in the order of rusEFI's `resetConfigurationExt()`:
+
+1. the base engine: the reset tune and rusEFI's `setDefaultEngineConfiguration()` values (2 L
+   inline 4, 60-2, one coil, sequential, 200 cc/min, 7000 rpm, cranking 550 rpm, fan 92/88 C,
+   knock off);
+2. the board's own settings (`BOARD_TUNE_BOARD`: pins, analog front end, MAP/TPS/thermistor
+   calibration, and whatever rusEFI's `setBoardDefaultConfiguration()` sets: knock, fan, cranking
+   rpm, load model, injector flow, ...). A board whose rusEFI configuration calls an engine
+   function (the GM E67's `setGmLs4()`) calls `ce_etype_preset()` here; the Hellen Miata boards
+   set no car (their factory tune, `BOARD_TUNE_DEFAULTS`, adds the year preset after the board);
+3. what the preset's function sets, for the fields cefi has (cylinders, displacement, firing order,
+   trigger shape and offset, ignition and injection mode, injector flow, rpm limit, cranking rpm,
+   advance and dwell, load model, first cam mode and offset, MAP and TPS calibration, thermistor
+   curves, fixed rail pressure, fan temperatures, software knock). Each preset row carries the set
+   of fields its rusEFI function assigns, found with a rusEFI harness that poisons the fields
+   between the base engine and `applyEngineType` (tests/test_etype.c asserts it for every preset):
+   an assignment wins over the board even when it equals the base (`setHondaObd1`,
+   `setFordAspireEngineConfiguration`, `setVwAba` and `setEngineBMW_M73_microRusEfi` set one coil;
+   the Neon 2003 sets fan 92/89), and a field the function does not assign keeps what the base and
+   the board made (`setVag_5_cyl` sets cylinders, displacement and firing order only, so on a
+   uaEFI the board's MAP line stays; type 91 leaves the GM E67's LS4 as it is).
+
+Thermistor curves: a preset names a sensor by three temperature/resistance points, cefi's tables
+are voltages at the pin, so the board's pull-up matters. rusEFI forces the pull-up of the board
+after every load (Hellen and uaEFI 4700 ohm, hellen88bmw/hellen128 and Proteus 2700), so the
+preset's curve runs with that. Each board header says it in `BOARD_NTC_PULLUP`
+(`ce_etype_apply`'s last argument; 0 = the board forces none, as Frankenso and miata-ecus: the
+preset's own pull-up is used, else 2700). The tables are computed when the preset is applied from
+the curve's resistances (committed in `ce_etype.c`).
+
+Board differences that are not mapped: the GM LS presets (5, 27) take rusEFI's uaEFI branch (wasted
+spark, primary trigger inverted) on every board; on a Proteus rusEFI keeps one coil and no
+inversion.
+
+TunerStudio: Settings, rusEFI engine type. `ce_etype.c` lists, per preset, the rusEFI settings
+cefi's tune has no field for (`ce_etype_unmapped`), and, for every rusEFI engine type without
+a preset (test and bench types, body-control nodes, types for which rusEFI applies nothing), the
+reason (`ce_etype_norow_why`). Five presets keep rusEFI's trigger although cefi's decoder refuses
+it (`ce_cfg_check` says why; the command then answers out of range and leaves the page as it was;
+the TunerStudio menu does not list them): Ford inline 6 (6 teeth, none missing), GM SBC (8 teeth
+on the cam), GY6 and Sachs (one cylinder), Honda K (syncs on the exhaust cam).
+
+The Hellen boards' factory tunes carry the settings of rusEFI's `*_boardDefaultConfiguration` that
+cefi has fields for: software knock (uaefi, uaefi121, hellen-112-17, hellen-gm-e67, hellen-honda-k,
+hellen121nissan, hellen121vag, hellen88bmw, the four Miata boards), fixed rail pressure
+compensation (uaefi, hellen-112-17, hellen-honda-k), hellen121nissan's alpha-N, 400 rpm cranking and
+fan 85/81, ignition and injection modes, hellen121vag's trigger offset 93 and Bosch quick start cam
+(engine type 71, which rusEFI applies nothing for, is that board's own tune). hellen-gm-e67's tune is rusEFI's LS4 V8 (`setGmLs4()`).
+Not carried: hellen-honda-k's `setHondaK()` trigger (12+1 crank with exhaust-cam sync, which cefi's
+decoder cannot run) and cams, and the default engine types rusEFI's boards name (121nissan 72,
+Miata NA96 10) beyond what the board file sets.
 
 ## Adding a board
 

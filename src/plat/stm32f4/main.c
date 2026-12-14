@@ -9,6 +9,7 @@
 #include "ce_ltft.h"
 #include "ce_tcu.h"
 #include "ce_engine.h"
+#include "ce_etype.h"
 #include "ce_can.h"
 #include "ce_canio.h"
 #include "ce_mlg.h"
@@ -446,6 +447,9 @@ static void tune_service(uint32_t ms)
         eng.ext_status |= CE_ST_TUNE_BAD;
 }
 
+static void board_defaults(ce_cfg *c);
+static void board_only(ce_cfg *c);
+
 /* 'Z' sub idx from TunerStudio's buttons */
 static int ts_command(void *ctx, unsigned sub, unsigned idx)
 {
@@ -468,6 +472,23 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
         (void)ce_p3_defaults(&p3);
         if (ce_cfg_check(&cfg) != 0) {
             eng.ext_status |= CE_ST_TUNE_BAD;   /* the preset does not fit the other settings */
+            return CE_TS_RANGE;
+        }
+        return CE_TS_OK;
+    }
+    if (sub == CE_CMD_ETYPE) {            /* idx: a rusEFI engine_type (ce_etype.h) */
+        if (!engine_stopped())
+            return CE_TS_BUSY;
+        if (p3.edit != 0)
+            return CE_TS_BUSY;            /* as CE_CMD_PRESET: the trigger check needs the big buffer */
+        if (!ce_etype_apply(&cfg, (int)idx, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV))
+            return CE_TS_RANGE;           /* no preset for the type: the tune is unchanged */
+        ce_tune_replaced(&tune);          /* in RAM; "burn" keeps it */
+        restart_engine();
+        (void)ce_p3_defaults(&p3);        /* rusEFI's resetConfigurationExt resets the extra pages too */
+        if (ce_cfg_check(&cfg) != 0) {    /* a preset cefi's decoder refuses (see ce_etype.c): shown as
+                                             a bad tune, which cannot be burned, as for CE_CMD_PRESET */
+            eng.ext_status |= CE_ST_TUNE_BAD;
             return CE_TS_RANGE;
         }
         return CE_TS_OK;
@@ -771,6 +792,12 @@ static void tick_1ms(void)
 static void board_defaults(ce_cfg *c)
 {
     BOARD_TUNE_DEFAULTS(c);
+}
+
+/* the board without a car (rusEFI's board callback before applyEngineType) */
+static void board_only(ce_cfg *c)
+{
+    BOARD_TUNE_BOARD(c);
 }
 
 int main(void)

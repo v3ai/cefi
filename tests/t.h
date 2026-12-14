@@ -123,5 +123,28 @@ void test_tle9104(void);
 void test_chips(void);
 void test_act(void);
 void test_tinymt(void);
+void test_board_proteus_vr(void);
+void test_etype(void);
+void test_board_frankenso_na6(void);
+void test_board_hellen_small_can_board(void);
+void test_board_hellen_miata_nb2(void);
+void test_board_hellen_miata_nb1(void);
+void test_board_hellen_miata_na96(void);
+void test_board_hellen_miata_na6(void);
+void test_board_hellen_gm_e67(void);
+void test_board_hellen88bmw(void);
+void test_board_hellen81(void);
+void test_board_hellen154hyundai(void);
+void test_board_hellen128(void);
+void test_board_hellen121vag(void);
+void test_board_hellen121nissan(void);
+void test_board_hellen_honda_k(void);
+void test_board_hellen_112_17(void);
+void test_board_hellen_alphax_8chan_reva(void);
+void test_board_hellen_alphax_8chan(void);
+void test_board_hellen_alphax_4chan(void);
+void test_board_hellen_alphax_2chan(void);
+void test_board_uaefi121(void);
+void test_board_uaefi(void);
 
 #endif

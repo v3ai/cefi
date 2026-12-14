@@ -5,8 +5,8 @@
 # the structure the engine runs on; ce_tune applies an edit to one only with the engine stopped
 # (docs/TUNE_LAYOUT.md). Code that assigns one directly, while the engine runs, breaks that
 # invariant. The only places that may: the tune's own files (ce_cfg*.c: defaults, decode;
-# ce_tune.c: the codec and the restart apply), the presets (ce_presets.c, run with the engine
-# stopped) and the area defaults (ce_p2_*.c, building a factory tune). The board files fill a
+# ce_tune.c: the codec and the restart apply), the presets (ce_presets.c and the rusEFI engine
+# types of ce_etype.c, run with the engine stopped) and the area defaults (ce_p2_*.c, building a factory tune). The board files fill a
 # factory tune before it is loaded and are listed too. Everything else must go through
 # ce_tune_set. Run by ./build.sh test; prints each offending line and exits 1.
 set -e
@@ -39,7 +39,7 @@ alt=$(echo "$names" | tr '\n' '|' | sed 's/|$//')
 bad=0
 for f in $(find src -name '*.c' -o -name '*.h' | sort); do
     case $f in
-        src/core/ce_cfg*.c|src/core/ce_tune.c|src/core/ce_presets.c|src/core/ce_p2_*.c|src/core/ce_p4_second.c) continue ;;
+        src/core/ce_cfg*.c|src/core/ce_tune.c|src/core/ce_presets.c|src/core/ce_etype.c|src/core/ce_p2_*.c|src/core/ce_p4_second.c) continue ;;
         src/core/ce_cfg_gen.h) continue ;;
         src/boards/*) continue ;;
     esac
