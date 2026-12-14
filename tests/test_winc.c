@@ -799,7 +799,7 @@ static void t_hif_recv(void)
 
 /* ---- the socket service with the test's own message layout */
 
-static int pr_no_accept;
+static int pr_no_accept, pr_no_close;
 
 static int pr_build(void *ctx, int kind, const ce_winc_cfg *c, int sock, unsigned arg,
                     ce_winc_req *r)
@@ -807,6 +807,8 @@ static int pr_build(void *ctx, int kind, const ce_winc_cfg *c, int sock, unsigne
     (void)ctx;
     r->group = 0x7E;
     r->op = (unsigned char)kind;
+    if (kind == CE_WINC_RQ_CLOSE && pr_no_close)
+        return 0;
     if (kind == CE_WINC_RQ_ACCEPT && pr_no_accept)
         return 2;                                        /* a real profile has no such message */
     switch (kind) {
@@ -1145,7 +1147,7 @@ static void t_service(void)
     EQ(S.client_n, 0);
     EQ(S.n_sends, 0);
     EQ(ts.txn, 0);
-    EQ(W.ts_off, 0);
+    EQ(W.link.off, 0);
 
     /* a late send-done of the old socket does not release client 7's outstanding send */
     S.mute |= 4;
@@ -1168,6 +1170,8 @@ static void t_service(void)
     EQ(W.n_err, 0);
     S.mute &= ~4;
 }
+
+static void bring_up(void);
 
 static void t_service_fail(void)
 {
@@ -1207,6 +1211,25 @@ static void t_service_fail(void)
     run(3);
     EQ(W.state, CE_WINC_ST_FAIL);
     EQ(W.last_err, CE_WINC_ERR_RSP);
+    /* the CLOSE request cannot be built: the link fails, whether a client closes or a new one
+       replaces it */
+    setup_service();
+    bring_up();
+    pr_no_close = 1;
+    client_close();
+    run(3);
+    EQ(W.state, CE_WINC_ST_FAIL);
+    EQ(W.last_err, CE_WINC_ERR_PROFILE);
+    EQ(W.n_err, 1);
+    setup_service();
+    bring_up();
+    pr_no_close = 1;
+    client_connect(4);
+    run(3);
+    EQ(W.state, CE_WINC_ST_FAIL);
+    EQ(W.last_err, CE_WINC_ERR_PROFILE);
+    EQ(W.n_err, 1);
+    pr_no_close = 0;
     /* not started: nothing happens */
     setup_service();
     run(100);

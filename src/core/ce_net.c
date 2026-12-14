@@ -634,30 +634,24 @@ void ce_net_close(ce_net *n)
         n->fin_pending = 1;
 }
 
+static size_t l_peek(void *n, const unsigned char **p)
+{
+    return ce_net_rx_peek((const ce_net *)n, p);
+}
+
+static void l_drop(void *n, size_t k)
+{
+    ce_net_rx_drop((ce_net *)n, k);
+}
+
+static size_t l_write(void *n, const unsigned char *p, size_t len)
+{
+    return ce_net_write((ce_net *)n, p, len);
+}
+
 void ce_net_ts_service(ce_net *n, ce_ts *ts, p_u32 ms)
 {
-    const unsigned char *p;
-    size_t k, used;
+    static const ce_tslink_io io = { l_peek, l_drop, l_write };
 
-    if (n->state != CE_NET_ESTAB) {
-        ts->rxn = 0;                              /* nothing half-received survives a disconnect */
-        ts->txn = 0;
-        return;
-    }
-    if (ts->txn) {
-        if (ce_net_tx_free(n) < ts->txn)
-            return;
-        (void)ce_net_write(n, ts->tx, ts->txn);
-        ts->txn = 0;
-    }
-    ce_ts_tick(ts, ms);                           /* a command left in the protocol buffer */
-    k = ce_net_rx_peek(n, &p);
-    if (k) {
-        used = ce_ts_rx(ts, p, k, ms);
-        ce_net_rx_drop(n, used);
-    }
-    if (ts->txn && ce_net_tx_free(n) >= ts->txn) {
-        (void)ce_net_write(n, ts->tx, ts->txn);
-        ts->txn = 0;
-    }
+    ce_tslink_service(&n->link, ts, &io, n, n->state == CE_NET_ESTAB, n->n_conn, ms);
 }

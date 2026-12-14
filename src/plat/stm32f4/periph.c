@@ -6,6 +6,7 @@
 #include "hw.h"
 #include "ce_engine.h"
 #include "ce_can.h"
+#include "ce_msc.h"
 
 extern ce_engine eng;      /* main.c */
 
@@ -480,23 +481,6 @@ p_u32 hw_sd_blocks(void)
     return sd_nblocks;
 }
 
-/* blocks from the 16 CSD bytes (SD Physical Layer 5.3): v2 (SDHC/SDXC) C_SIZE is 22 bits,
-   (C_SIZE+1) * 512 KiB; v1 is (C_SIZE+1) << (C_SIZE_MULT+2) blocks of 2^READ_BL_LEN bytes */
-static p_u32 csd_blocks(const uint8_t *c)
-{
-    uint32_t cs, shift;
-
-    if ((c[0] >> 6) == 1u) {
-        cs = ((uint32_t)(c[7] & 0x3Fu) << 16) | ((uint32_t)c[8] << 8) | c[9];
-        return (cs + 1u) * 1024u;
-    }
-    if ((c[0] >> 6) != 0u || (c[5] & 0x0Fu) < 9u || (c[5] & 0x0Fu) > 12u)
-        return 0u;
-    cs = ((uint32_t)(c[6] & 3u) << 10) | ((uint32_t)c[7] << 2) | (c[8] >> 6);
-    shift = (((uint32_t)(c[9] & 3u) << 1) | (c[10] >> 7)) + 2u + (uint32_t)(c[5] & 0x0Fu) - 9u;
-    return (cs + 1u) << shift;
-}
-
 /* 1: card ready, -1: no card (or not a usable one), 0: not finished; call every tick */
 int hw_sd_init_step(void)
 {
@@ -662,7 +646,7 @@ int hw_sd_init_step(void)
                     sdi.csd[sdi.i] = b;
                 sdi.i++;
             }
-            sd_nblocks = csd_blocks(sdi.csd);
+            sd_nblocks = ce_msc_csd_blocks(sdi.csd);
             sdi.st = I_DONE;
             break;
         case I_DONE:

@@ -108,6 +108,12 @@ int  ce_msc_lun_quiet(const ce_msc *m, int lun);
    partition in an MBR, or the sector count of a bare FAT boot sector. 0 if neither. */
 p_u32 ce_msc_card_blocks(const unsigned char *sector0);
 
+/* The same from the card's 16 CSD bytes (SD Physical Layer 5.3), which every card has: version 2
+   (SDHC, SDXC) (C_SIZE + 1) x 512 KiB, version 1 (C_SIZE + 1) << (C_SIZE_MULT + 2) blocks of
+   2^READ_BL_LEN bytes. 0 for anything else. A card of exactly 2 TiB (C_SIZE 0x3FFFFF) has 2^32
+   blocks, one more than fits: 0xFFFFFFFF. */
+p_u32 ce_msc_csd_blocks(const unsigned char *csd);
+
 P_END_DECLS
 
 #endif /* CE_MSC_H */

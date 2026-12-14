@@ -17,6 +17,11 @@
  *    (rusEFI leaves it open);
  *  - at boot the service probes whether the module wants CRC on the SPI link (the guide only
  *    says CRC is optional), see ce_winc_probe();
+ *  - a new client starts with a clean protocol state (ce_tslink): rusEFI clears its input queue
+ *    when a client closes, not when the next accept replaces one that did not, so half a frame
+ *    of the old client would be completed with the new one's bytes;
+ *  - a send-done event counts only for the current client's socket: rusEFI's handler releases
+ *    the sender for any socket, so a late event of an old client could overlap two sends;
  *  - a received message too big for ce_winc_msg is acknowledged and dropped (n_drop), it does
  *    not stop the link.
  */
@@ -552,7 +557,7 @@ void ce_winc_start(ce_winc *w, p_u32 ms)
     w->csock = -1;
     w->sending = 0;
     w->rx_n = 0;
-    w->ts_off = 0;
+    w->link.off = 0;
     w->n_start++;
     if (w->hw.reset)
         w->hw.reset(w->hw.ctx, 0);
@@ -829,44 +834,26 @@ size_t ce_winc_write(ce_winc *w, const unsigned char *p, size_t n)
     return n;
 }
 
-/* send the rest of ts->tx, one chunk per send-done event; ts_off marks what has gone out */
-static void ts_flush(ce_winc *w, ce_ts *ts)
+/* TunerStudio on the connection (ce_tslink): the response goes out one chunk per send-done
+   event, in pieces of cfg.send_max */
+static size_t l_peek(void *w, const unsigned char **p)
 {
-    if (ts->txn) {
-        w->ts_off += ce_winc_write(w, ts->tx + w->ts_off, ts->txn - w->ts_off);
-        if (w->ts_off >= ts->txn) {
-            w->ts_off = 0;
-            ts->txn = 0;
-        }
-    }
+    return ce_winc_rx_peek((const ce_winc *)w, p);
+}
+
+static void l_drop(void *w, size_t n)
+{
+    ce_winc_rx_drop((ce_winc *)w, n);
+}
+
+static size_t l_write(void *w, const unsigned char *p, size_t n)
+{
+    return ce_winc_write((ce_winc *)w, p, n);
 }
 
 void ce_winc_ts_service(ce_winc *w, ce_ts *ts, p_u32 ms)
 {
-    const unsigned char *p;
-    size_t k, used;
+    static const ce_tslink_io io = { l_peek, l_drop, l_write };
 
-    if (w->state != CE_WINC_ST_UP) {
-        ts->rxn = 0;                              /* nothing half-received survives a disconnect */
-        ts->txn = 0;
-        w->ts_off = 0;
-        w->ts_gen = w->conn_gen;
-        return;
-    }
-    if (w->ts_gen != w->conn_gen) {               /* another client: its frames start fresh */
-        ts->rxn = 0;
-        ts->txn = 0;
-        w->ts_off = 0;
-        w->ts_gen = w->conn_gen;
-    }
-    ts_flush(w, ts);
-    if (ts->txn)
-        return;
-    ce_ts_tick(ts, ms);
-    k = ce_winc_rx_peek(w, &p);
-    if (k) {
-        used = ce_ts_rx(ts, p, k, ms);
-        ce_winc_rx_drop(w, used);
-    }
-    ts_flush(w, ts);
+    ce_tslink_service(&w->link, ts, &io, w, w->state == CE_WINC_ST_UP, w->conn_gen, ms);
 }

@@ -24,7 +24,7 @@
 #ifndef CE_WINC_H
 #define CE_WINC_H
 
-#include "ce_ts.h"
+#include "ce_tslink.h"
 
 P_BEGIN_DECLS
 
@@ -189,8 +189,8 @@ typedef struct ce_winc {
     int lsock, csock;
     int sending;                    /* a send is outstanding */
     p_u32 t_ev;                     /* when the event we wait for (bind, listen, send) was asked */
-    size_t ts_off;                  /* bytes of ts->tx already sent */
-    unsigned conn_gen, ts_gen;      /* connection counter; the one the TS service last saw */
+    ce_tslink link;                 /* the TunerStudio service's place in this connection */
+    unsigned conn_gen;              /* connection counter */
     int crc_probe;                  /* 0 not probed, 1 answers without CRC, 2 with CRC, -1 neither */
     unsigned char rxq[CE_WINC_RXQ];
     size_t rx_n;

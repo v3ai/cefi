@@ -722,6 +722,46 @@ static void settle(ce_msc *m, int lun)
     CHECK(ce_msc_lun_quiet(m, lun));
 }
 
+/* card capacities from the CSD register */
+static void test_csd(void)
+{
+    unsigned char c[16];
+
+    /* version 1 (SDSC): C_SIZE 3751, C_SIZE_MULT 7: 2^READ_BL_LEN byte blocks, 512, 1024 (the
+       usual 2 GB card: its capacity is twice the 512-byte one's) and 2048 */
+    memset(c, 0, sizeof(c));
+    c[5] = 0x59;
+    c[6] = 3751u >> 10;
+    c[7] = (3751u >> 2) & 0xFFu;
+    c[8] = (3751u & 3u) << 6;
+    c[9] = 3;
+    c[10] = 0x80;
+    EQ(ce_msc_csd_blocks(c), 3752UL << 9);
+    c[5] = 0x5A;
+    EQ(ce_msc_csd_blocks(c), 3752UL << 10);
+    c[5] = 0x5B;
+    EQ(ce_msc_csd_blocks(c), 3752UL << 11);
+    c[5] = 0x5C;                                               /* reserved */
+    EQ(ce_msc_csd_blocks(c), 0);
+    c[5] = 0x58;
+    EQ(ce_msc_csd_blocks(c), 0);
+    /* version 2: an 8 GB card, C_SIZE 15159; the largest there can be */
+    memset(c, 0, sizeof(c));
+    c[0] = 0x40;
+    c[5] = 0x59;
+    c[8] = 15159u >> 8;
+    c[9] = 15159u & 0xFFu;
+    EQ(ce_msc_csd_blocks(c), 15160UL * 1024UL);
+    c[7] = 0xFF;                                               /* the two bits above C_SIZE do not count */
+    c[8] = 0xFF;
+    c[9] = 0xFE;
+    EQ(ce_msc_csd_blocks(c), 0x3FFFFFUL * 1024UL);
+    c[9] = 0xFF;
+    EQ(ce_msc_csd_blocks(c), 0xFFFFFFFFUL);
+    c[0] = 0x80;                                               /* version 3 (SDUC): not known */
+    EQ(ce_msc_csd_blocks(c), 0);
+}
+
 static void test_pending(void)
 {
     static ce_msc m;
@@ -750,6 +790,20 @@ static void test_pending(void)
     CHECK(!ce_msc_lun_quiet(&m, 1));
     CHECK(!ce_msc_idle(&m));
     CHECK(!ce_msc_out_ready(&m));                              /* no new command meanwhile */
+    {
+        unsigned char cbw[31];
+        p_u32 n0 = m.cmds, bad = m.invalid_cbw;
+
+        memset(cbw, 0, sizeof(cbw));                           /* a TEST UNIT READY all the same: */
+        p_store_u32le(cbw, 0x43425355UL);
+        cbw[13] = 1;
+        cbw[14] = 6;
+        ce_msc_out(&m, cbw, 31);                               /* refused, the card keeps its buffer */
+        EQ(m.cmds, n0);
+        EQ(m.invalid_cbw, bad + 1u);
+        EQ(sc.op, 1);
+        CHECK(!ce_msc_lun_quiet(&m, 1));
+    }
     settle(&m, 1);
     EQ(sc.op, 0);
     CHECK(ce_msc_idle(&m));
@@ -865,5 +919,6 @@ void test_msc(void)
     test_rdisk_limit();
     test_packed();
     test_card_blocks();
+    test_csd();
     test_pending();
 }

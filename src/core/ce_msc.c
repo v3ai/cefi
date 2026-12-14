@@ -447,6 +447,12 @@ void ce_msc_out(ce_msc *m, const unsigned char *p, size_t n)
     size_t k;
 
     if (m->state == S_CBW) {
+        /* not before the card is done with the request of an abandoned command: it owns buf
+           (the caller should have asked ce_msc_out_ready) */
+        if (m->pend) {
+            m->invalid_cbw++;
+            return;
+        }
         /* a CBW is exactly 31 bytes in one packet with the right signature, no reserved
            bits set and a LUN that exists; anything else is ignored, as rusEFI does */
         if (n == 31u && p_load_u32le(p) == CBW_SIG && (p[12] & 0x7Fu) == 0u &&
@@ -607,4 +613,20 @@ p_u32 ce_msc_card_blocks(const unsigned char *s)
             best = end;
     }
     return best;
+}
+
+p_u32 ce_msc_csd_blocks(const unsigned char *c)
+{
+    p_u32 cs;
+    unsigned shift, bl = c[5] & 0x0Fu;
+
+    if ((c[0] >> 6) == 1u) {
+        cs = ((p_u32)(c[7] & 0x3Fu) << 16) | ((p_u32)c[8] << 8) | c[9];
+        return cs == 0x3FFFFFUL ? 0xFFFFFFFFUL : (cs + 1u) * 1024u;
+    }
+    if ((c[0] >> 6) != 0u || bl < 9u || bl > 11u)
+        return 0u;
+    cs = ((p_u32)(c[6] & 3u) << 10) | ((p_u32)c[7] << 2) | (p_u32)(c[8] >> 6);
+    shift = (((c[9] & 3u) << 1) | ((unsigned)c[10] >> 7)) + 2u + bl - 9u;
+    return (cs + 1u) << shift;
 }

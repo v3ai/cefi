@@ -19,7 +19,7 @@
 #ifndef CE_NET_H
 #define CE_NET_H
 
-#include "ce_ts.h"
+#include "ce_tslink.h"
 
 P_BEGIN_DECLS
 
@@ -72,6 +72,7 @@ typedef struct ce_net {
     unsigned probes;
     unsigned char in[CE_NET_FRAME];
     unsigned char out[CE_NET_FRAME];
+    ce_tslink link;              /* the TunerStudio service's place in this connection */
     /* counters */
     p_u32 n_rx, n_tx, n_bad, n_arp, n_ping, n_conn, n_retx, n_reset;
 } ce_net;
