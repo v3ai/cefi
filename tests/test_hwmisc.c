@@ -439,12 +439,12 @@ static void t_och(void)
     e.mcu_vref_mv = 3287;
     e.mcu_temp = -12;
     ce_engine_och(&e, b);
-    CHECK(((p_u32)b[1156] | ((p_u32)b[1157] << 8) | ((p_u32)b[1158] << 16) | ((p_u32)b[1159] << 24)) == 1663622395UL);
-    EQ(b[500] | (b[501] << 8), 3287);
-    EQ(b[502], 256 - 12);
+    CHECK(((p_u32)b[504] | ((p_u32)b[505] << 8) | ((p_u32)b[506] << 16) | ((p_u32)b[507] << 24)) == 1663622395UL);
+    EQ(b[508] | (b[509] << 8), 3287);
+    EQ(b[510], 256 - 12);
     e.mcu_vref_mv = -2;
     ce_engine_och(&e, b);
-    EQ(b[500] | (b[501] << 8), 0xFFFE);
+    EQ(b[508] | (b[509] << 8), 0xFFFE);
 }
 
 void test_hwmisc(void)

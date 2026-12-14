@@ -33,6 +33,4 @@ void ce_p2_sys_och(const ce_engine *e, unsigned char *b)
     put16(b, 1138, e->dtc_last);
     for (i = 0; i < 8; i++)
         put16(b, 1140 + 2 * i, e->dtc_recent[i]);
-    put16(b, 1156, e->rtc_epoch & 0xFFFFu);
-    put16(b, 1158, e->rtc_epoch >> 16);
 }

@@ -381,7 +381,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   **Output channels: the block is 1536 bytes now (`CE_OCH_SIZE`; signature `och1536`)**: an area may own a second range past 1024
   (`CE_P2_<AREA>_OCH2_OFF` / `_SIZE`): knock 1024 - 1087 (the 16 spectrum words), ign2 1088 - 1103 (burst knock), prot 1104 - 1135
   (misfire), sys 1136 - 1159 (warningCounter, lastErrorCode, recentErrorCode1..8); the knock controller's own channels (`m_knockLevel`,
-  `m_knockCyl1..12`, `m_knockRetard`, ..., rusEFI's names) are in its 128 - 175, `instantRpm` and `instantRpmRange` in misc 496 - 499 (`internalVref` 500 and `internalMcuTemperature` 502 since step 11c).
+  `m_knockCyl1..12`, `m_knockRetard`, ..., rusEFI's names) are in its 128 - 175, `instantRpm` and `instantRpmRange` in misc 496 - 499 (`rtcUnixEpochTime` 504, `internalVref` 508 and `internalMcuTemperature` 510 since step 11c; 500 - 503 are for `hp` and `torque`).
   1160 - 1535 are for steps 7 - 11 (ignidle takes part of them). `test_page2` checks the ranges never overlap. The log record has every
   channel, so it is about 1.4 KB: the log tests' cards are bigger. Firmware: the engine carries the diagnostics (`ce_engine` 28360); the
   warning store, its lamp state and the 200 Hz knock controller run in the slow tick (the controller only with `enableSoftwareKnock`);
@@ -822,7 +822,7 @@ test fails otherwise); ask before borrowing from a neighbour.
 
 The Sensors area uses page-2 bytes 4352 - 5158 (207 fields, 4352 - 4991 the sensor layer and 4992 - 5158 MAP averaging and the gear detector; the rest of its 1024 is free) and output channels 336 - 406. Its fields carry rusEFI's names (`clt_tempC_1`, `oilPressure_v1`, `tpsMax`, ...), scaled integers where rusEFI has floats; `sens_en` (offset 4352) switches the whole layer on, `sens_use_*` let it replace the engine's own readings.
 
-Output channel bytes 1024 - 1535 are the areas' extension ranges (`CE_P2_<AREA>_OCH2_OFF`): knock 1024 - 1087, ign2 1088 - 1103, prot 1104 - 1135, sys 1136 - 1159 (full: `rtcUnixEpochTime` is 1156, step 11c), ign 1160 - 1239, idle 1240 - 1287, boost 1288 - 1359, vvt 1360 - 1423, accel 1424 - 1455, etb 1456 - 1535 (throttle 2 and the throttle model: 1456 - 1519). Bytes 992 - 1023 hold trigio's channels (992 - 1006). The areas for which the sizes were estimated
+Output channel bytes 1024 - 1535 are the areas' extension ranges (`CE_P2_<AREA>_OCH2_OFF`): knock 1024 - 1087, ign2 1088 - 1103, prot 1104 - 1135, sys 1136 - 1159, ign 1160 - 1239, idle 1240 - 1287, boost 1288 - 1359, vvt 1360 - 1423, accel 1424 - 1455, etb 1456 - 1535 (throttle 2 and the throttle model: 1456 - 1519). Bytes 992 - 1023 hold trigio's channels (992 - 1006). The areas for which the sizes were estimated
 (each from its branch's tune-field report and rusEFI's `rusefi_config.txt`):
 
 - ETB: rusEFI is about 1.5 KB for two throttles, the pedal map, PID x3 (20 bytes each), bias
