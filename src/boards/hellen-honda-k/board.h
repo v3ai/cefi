@@ -6,6 +6,7 @@
 #ifndef BOARD_H
 #define BOARD_H
 
+#include "../../core/ce_etype.h"
 #include "../../plat/stm32f4/hellen.h"
 
 #define BOARD_NAME   "hellen-honda-k"
@@ -77,20 +78,19 @@
         (c)->pin_fp = 9; (c)->pin_mainrly = 10; (c)->pin_ac = 12; (c)->pin_fan = 11; \
         (c)->pin_cel = 13; (c)->pin_tach = 14; (c)->pin_ls7 = 0; \
         (c)->map_v0 = 500; (c)->map_p0 = 114; (c)->map_v1 = 4800; (c)->map_p1 = 1707; \
-        (c)->tps_v0 = 500; (c)->tps_v1 = 3250; \
         HELLEN_TUNE(c, 4700); \
+        /* hellen_honda_k_boardDefaultConfiguration() calls setHondaK() (rusEFI engine type 90): the K24, \
+           its 12+1 crank wheel and its two cams, synced on the exhaust cam (PIN_CAM2), are this board's \
+           factory engine; the board's own settings follow */ \
+        (void)ce_etype_preset((c), 90, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV); \
+        (c)->tps_v0 = 500; (c)->tps_v1 = 3250;       /* setTPS1Calibration(100, 650) */ \
         (c)->knock_on = 1;            /* enableSoftwareKnock = true */ \
-        (c)->ign_mode = CE_IGN_COP;   /* ignitionMode = IM_INDIVIDUAL_COILS */ \
-        (c)->inj_mode = CE_INJ_SEQ;   /* injectionMode = IM_SEQUENTIAL */ \
-        (c)->fps_comp = 1;            /* injectorCompensationMode = ICM_FixedRailPressure, */ \
-        (c)->fps_ref = 3500; (c)->fps_rail = 3500;   /* setHondaK(): fuelReferencePressure 350 kPa */ \
-        (c)->displacement_cc = 2400;  /* setHondaK(): 2.4 L (its trigger, cams and Denso 183 MAP are not carried) */ \
-        (c)->inj_flow = 310;          /* setHondaK(): injector.flow */ \
     } while (0)
 
 /* inputs (each on its own EXTI line number) */
 #define PIN_CRANK   { GPIOF, 9 }    /* rusEFI triggerInputPins[0] */
 #define PIN_CAM     { GPIOF, 8 }    /* camInputs[0] */
+#define PIN_CAM2    { GPIOF, 10 }    /* camInputs[1] (exhaust) */
 #define PIN_VSS     { GPIOF, 11 }    /* vehicleSpeedSensorInputPin */
 #define PIN_KNOCK   { GPIOF, 7 }    /* software knock: ADC3 channel 5 (rusEFI knock_config.h) */
 #define BOARD_KNOCK_CH 5u

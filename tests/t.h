@@ -125,6 +125,7 @@ void test_act(void);
 void test_tinymt(void);
 void test_board_proteus_vr(void);
 void test_etype(void);
+void test_etype_p2(void);
 void test_board_frankenso_na6(void);
 void test_board_hellen_small_can_board(void);
 void test_board_hellen_miata_nb2(void);

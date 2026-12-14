@@ -82,6 +82,7 @@
         (c)->load_mode = CE_LOAD_ALPHAN;   /* fuelAlgorithm = LM_ALPHA_N */ \
         (c)->crank_rpm = 400;         /* cranking.rpm */ \
         (c)->fan_on = 850; (c)->fan_off = 810;   /* fanOn/OffTemperature 85/81 */ \
+        (c)->fanOnTemperature = 85; (c)->fanOffTemperature = 81; \
     } while (0)
 
 /* inputs (each on its own EXTI line number) */

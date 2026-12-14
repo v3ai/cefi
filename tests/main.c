@@ -131,6 +131,7 @@ int main(void)
     test_tinymt();
     test_board_proteus_vr();
     test_etype();
+    test_etype_p2();
     test_board_frankenso_na6();
     test_board_hellen_small_can_board();
     test_board_hellen_miata_nb2();

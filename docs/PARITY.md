@@ -229,111 +229,111 @@ One row per `engine_type_e` value (controllers/algo/engine_type_e.h, 106 values)
 
 | # | Feature | rusEFI source (lines) | cefi | Note |
 |---|---|---|---|---|
-| 1 | 0 `DEFAULT_FRANKENSO` -> `setFrankensoConfiguration` | `config/engines/custom_engine.cpp` (687) | N/A | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; test/bench/QC/body-control or placeholder value |
-| 2 | 1 `MIATA_PROTEUS_TCU` -> `setMiataNB2_Proteus_TCU` | `config/engines/mazda/mazda_miata_vvt.cpp` (494) | Missing | guard: HW_PROTEUS \|\| EFI_SIMULATOR; NB2 on Proteus with transmission control |
-| 3 | 2 `DODGE_NEON_1995` -> `setDodgeNeon1995EngineConfiguration` | `config/engines/dodge_neon.cpp` (171) | Missing | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74 |
-| 4 | 3 `FORD_ASPIRE_1996` -> `setFordAspireEngineConfiguration` | `config/engines/ford_aspire.cpp` (27) | Missing | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74 |
+| 1 | 0 `DEFAULT_FRANKENSO` -> `setFrankensoConfiguration` | `config/engines/custom_engine.cpp` (687) | Done | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; `ce_etype.c` row 0 (pages 2/4 in `ce_etype_p2.c`) |
+| 2 | 1 `MIATA_PROTEUS_TCU` -> `setMiataNB2_Proteus_TCU` | `config/engines/mazda/mazda_miata_vvt.cpp` (494) | Partial | guard: HW_PROTEUS \|\| EFI_SIMULATOR; NB2 on Proteus with transmission control; `ce_etype.c` row 1 (pages 2/4 in `ce_etype_p2.c`); the trigger (10 teeth, none missing: no engine) does not pass cefi's check, so the command refuses it |
+| 3 | 2 `DODGE_NEON_1995` -> `setDodgeNeon1995EngineConfiguration` | `config/engines/dodge_neon.cpp` (171) | Done | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; `ce_etype.c` row 2 (pages 2/4 in `ce_etype_p2.c`) |
+| 4 | 3 `FORD_ASPIRE_1996` -> `setFordAspireEngineConfiguration` | `config/engines/ford_aspire.cpp` (27) | Done | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; `ce_etype.c` row 3 (pages 2/4 in `ce_etype_p2.c`) |
 | 5 | 4 `MRE_SECONDARY_CAN` -> `mreSecondaryCan` | `config/engines/custom_engine.cpp` (687) | N/A | guard: HW_MICRO_RUSEFI; test/bench/QC/body-control or placeholder value |
-| 6 | 5 `GM_SBC_GEN3` -> `setGmLs4` | `config/engines/gm_ls_4.cpp` (258) | Missing | guard: defined(HW_HELLEN_UAEFI) \|\| defined(HW_HELLEN_UAEFI121) \|\| defined(HW_HELLEN_SUPER_UAEFI)  |
-| 7 | 6 `HARLEY` -> `setHarley` | `config/engines/harley.cpp` (188) | Missing | guard: HW_PROTEUS \|\| HW_HELLEN |
-| 8 | 7 `FORD_INLINE_6_1995` -> `setFordInline6` | `config/engines/ford_1995_inline_6.cpp` (65) | Missing | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74 |
-| 9 | 8 `GY6_139QMB` -> `setGy6139qmbDefaultEngineConfiguration` | `config/engines/GY6_139QMB.cpp` (41) | Missing | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74 |
-| 10 | 9 `POLARIS_RZR` -> `setMaverickX3` | `config/engines/canam.cpp` (117) | Missing | guard: HW_PROTEUS \|\| HW_HELLEN |
-| 11 | 10 `MAZDA_MIATA_NA96` -> `setMazdaMiata96` | `config/engines/mazda/mazda_miata_na8.cpp` (58) | Partial | guard: HW_HELLEN; cefi CE_PRESET_NA8_96 |
+| 6 | 5 `GM_SBC_GEN3` -> `setGmLs4` | `config/engines/gm_ls_4.cpp` (258) | Done | guard: defined(HW_HELLEN_UAEFI) \|\| defined(HW_HELLEN_UAEFI121) \|\| defined(HW_HELLEN_SUPER_UAEFI); `ce_etype.c` row 5 (pages 2/4 in `ce_etype_p2.c`) |
+| 7 | 6 `HARLEY` -> `setHarley` | `config/engines/harley.cpp` (188) | Done | guard: HW_PROTEUS \|\| HW_HELLEN; `ce_etype.c` row 6 (pages 2/4 in `ce_etype_p2.c`) |
+| 8 | 7 `FORD_INLINE_6_1995` -> `setFordInline6` | `config/engines/ford_1995_inline_6.cpp` (65) | Partial | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; `ce_etype.c` row 7 (pages 2/4 in `ce_etype_p2.c`); 6 teeth on the cam, none missing: the command refuses it |
+| 9 | 8 `GY6_139QMB` -> `setGy6139qmbDefaultEngineConfiguration` | `config/engines/GY6_139QMB.cpp` (41) | Partial | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; `ce_etype.c` row 8 (pages 2/4 in `ce_etype_p2.c`); one cylinder on a crank wheel without a cam: the command refuses it |
+| 10 | 9 `POLARIS_RZR` -> `setMaverickX3` | `config/engines/canam.cpp` (117) | Done | guard: HW_PROTEUS \|\| HW_HELLEN; `ce_etype.c` row 9 (pages 2/4 in `ce_etype_p2.c`) |
+| 11 | 10 `MAZDA_MIATA_NA96` -> `setMazdaMiata96` | `config/engines/mazda/mazda_miata_na8.cpp` (58) | Done | guard: HW_HELLEN; cefi CE_PRESET_NA8_96; `ce_etype.c` row 10 (pages 2/4 in `ce_etype_p2.c`) |
 | 12 | 11 `FORD_COYOTE` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
-| 13 | 12 `MITSUBISHI_3A92` -> `setMitsubishi3A92` | `config/engines/mitsubishi_3A92.cpp` (17) | Missing | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74 |
-| 14 | 13 `TOYOTA_1NZ_FE` -> `setToyota1NZFE` | `config/engines/toyota_1NZ_FE.cpp` (9) | Missing | guard: HW_HELLEN |
-| 15 | 14 `FORD_ESCORT_GT` -> `setFordEscortGt` | `config/engines/ford_festiva.cpp` (45) | Missing | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74 |
+| 13 | 12 `MITSUBISHI_3A92` -> `setMitsubishi3A92` | `config/engines/mitsubishi_3A92.cpp` (17) | Done | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; `ce_etype.c` row 12 (pages 2/4 in `ce_etype_p2.c`) |
+| 14 | 13 `TOYOTA_1NZ_FE` -> `setToyota1NZFE` | `config/engines/toyota_1NZ_FE.cpp` (9) | Done | guard: HW_HELLEN; `ce_etype.c` row 13 (pages 2/4 in `ce_etype_p2.c`) |
+| 15 | 14 `FORD_ESCORT_GT` -> `setFordEscortGt` | `config/engines/ford_festiva.cpp` (45) | Done | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; `ce_etype.c` row 14 (pages 2/4 in `ce_etype_p2.c`) |
 | 16 | 15 `FUEL_BENCH` -> `fuelBenchMode` | `config/engines/custom_engine.cpp` (687) | N/A | no board guard; test/bench/QC/body-control or placeholder value |
-| 17 | 16 `BMW_N52` -> `bmwN52` | `config/engines/bmw.cpp` (59) | Missing | no board guard |
-| 18 | 17 `TCU_4R70W` -> `configureTcu4R70W` | `controllers/tcu/tc_4.cpp` (414) | Done (preset) | step 9d: `ce_tcu_preset_4r70w` writes configureTcu4R70W on the tune (placeholder pin ids 1..8 for the Proteus pins); no engine_type value selects it yet |
+| 17 | 16 `BMW_N52` -> `bmwN52` | `config/engines/bmw.cpp` (59) | Done | no board guard; `ce_etype.c` row 16 (pages 2/4 in `ce_etype_p2.c`) |
+| 18 | 17 `TCU_4R70W` -> `configureTcu4R70W` | `controllers/tcu/tc_4.cpp` (414) | Done | step 9d: `ce_tcu_preset_4r70w` writes configureTcu4R70W on the tune (placeholder pin ids 1..8 for the Proteus pins); `ce_etype.c` row 17 (pages 2/4 in `ce_etype_p2.c`) |
 | 19 | 18 `TEST_33816` -> `setTest33816EngineConfiguration` | `config/engines/custom_engine.cpp` (687) | N/A | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; test/bench/QC/body-control or placeholder value |
 | 20 | 19 `TEST_ROTARY` -> `setRotary` | `config/engines/custom_engine.cpp` (687) | N/A | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; test/bench/QC/body-control or placeholder value |
-| 21 | 20 `MAZDA_MIATA_NC` -> `setMazdaMiataNC` | `config/engines/mazda/mazda_miata_nc.cpp` (34) | Missing | guard: defined(HW_HELLEN_SUPER_UAEFI) \|\| defined(HW_HELLEN_8CHAN) \|\| EFI_SIMULATOR \|\| EFI_UNIT_TE; TT_36_2_2_2 + VVT_MAZDA_L, COP |
+| 21 | 20 `MAZDA_MIATA_NC` -> `setMazdaMiataNC` | `config/engines/mazda/mazda_miata_nc.cpp` (34) | Done | guard: defined(HW_HELLEN_SUPER_UAEFI) \|\| defined(HW_HELLEN_8CHAN) \|\| EFI_SIMULATOR \|\| EFI_UNIT_TE; TT_36_2_2_2 + VVT_MAZDA_L, COP; `ce_etype.c` row 20 (pages 2/4 in `ce_etype_p2.c`) |
 | 22 | 21 `ET_BOSCH_QUICK_START` -> `setTestEngineBoschQuickStart` | `config/engines/test_engine.cpp` (136) | N/A | guard: EFI_UNIT_TEST \|\| EFI_SIMULATOR; test/bench/QC/body-control or placeholder value |
-| 23 | 22 `BMW_M52` -> `bmwM52` | `config/engines/bmw.cpp` (59) | Missing | no board guard |
+| 23 | 22 `BMW_M52` -> `bmwM52` | `config/engines/bmw.cpp` (59) | Done | no board guard; `ce_etype.c` row 22 (pages 2/4 in `ce_etype_p2.c`) |
 | 24 | 23 `MRE_BODY_CONTROL` -> `mreBCM` | `config/engines/custom_engine.cpp` (687) | N/A | guard: HW_MICRO_RUSEFI; test/bench/QC/body-control or placeholder value |
 | 25 | 24 `ET_TEST_WITH_BOSCH_QUICK_START` -> `setTestEngineWithBoschQuickStartCam` | `config/engines/test_engine.cpp` (136) | N/A | guard: EFI_UNIT_TEST \|\| EFI_SIMULATOR; test/bench/QC/body-control or placeholder value |
 | 26 | 25 `PROTEUS_LUA_DEMO` -> `proteusLuaDemo` | `config/engines/custom_engine.cpp` (687) | N/A | guard: HW_PROTEUS \|\| EFI_SIMULATOR; test/bench/QC/body-control or placeholder value |
 | 27 | 26 `TEST_ENGINE` -> `setTestCamEngineConfiguration` | `config/engines/test_engine.cpp` (136) | N/A | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; test/bench/QC/body-control or placeholder value |
-| 28 | 27 `GM_SBC_GEN4` -> `setGmLs4` | `config/engines/gm_ls_4.cpp` (258) | Missing | guard: defined(HW_HELLEN_UAEFI) \|\| defined(HW_HELLEN_UAEFI121) \|\| defined(HW_HELLEN_SUPER_UAEFI)  |
+| 28 | 27 `GM_SBC_GEN4` -> `setGmLs4` | `config/engines/gm_ls_4.cpp` (258) | Done | guard: defined(HW_HELLEN_UAEFI) \|\| defined(HW_HELLEN_UAEFI121) \|\| defined(HW_HELLEN_SUPER_UAEFI); `ce_etype.c` row 27 (pages 2/4 in `ce_etype_p2.c`) |
 | 29 | 28 `TEST_CRANK_ENGINE` -> `setTestCrankEngineConfiguration` | `config/engines/test_engine.cpp` (136) | N/A | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; test/bench/QC/body-control or placeholder value |
-| 30 | 29 `SACHS` -> `setSachs` | `config/engines/sachs.cpp` (30) | Missing | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74 |
+| 30 | 29 `SACHS` -> `setSachs` | `config/engines/sachs.cpp` (30) | Done | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; `ce_etype.c` row 29 (pages 2/4 in `ce_etype_p2.c`) |
 | 31 | 30 `PROTEUS_ANALOG_PWM_TEST` -> `setProteusAnalogPwmTest` | `config/engines/test_engine.cpp` (136) | N/A | guard: HW_PROTEUS \|\| EFI_SIMULATOR && defined(HARDWARE_CI) \|\| EFI_SIMULATOR; test/bench/QC/body-control or placeholder value |
-| 32 | 31 `UNUSED31` -> `setEngineBMW_M73_microRusEfi` | `config/engines/bmw_m73_mre.cpp` (106) | N/A | guard: HW_MICRO_RUSEFI; test/bench/QC/body-control or placeholder value |
-| 33 | 32 `VW_ABA` -> `setVwAba` | `config/engines/vw.cpp` (85) | Missing | guard: defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H743) \|\| defined(HW_FRANKENSO) \|\| HW_PROTEUS  |
-| 34 | 33 `ME17_9_MISC` -> `setSlingshot` | `config/engines/slingshot.cpp` (40) | Missing | guard: HW_PROTEUS \|\| HW_HELLEN |
-| 35 | 34 `MAZDA_MIATA_NA6` -> `setMazdaMiataNA6` | `config/engines/mazda/mazda_miata_1_6.cpp` (295) | Partial | guard: HW_HELLEN; cefi has its own NA6 preset (CE_PRESET_NA6, ce_presets.c) for miata-ecus; rusEFI one targets the Hellen NA6 board (TT_MAZDA_MIATA_NA, wasted spark, batch) |
-| 36 | 35 `POLARIS` -> `setSlingshot` | `config/engines/slingshot.cpp` (40) | Missing | guard: HW_PROTEUS \|\| HW_HELLEN |
-| 37 | 36 `HELLEN_128_MERCEDES_4_CYL` -> `setHellenMercedes128_4_cyl` | `config/engines/mercedes.cpp` (39) | Missing | guard: defined(HW_HELLEN_MERCEDES) \|\| EFI_SIMULATOR |
-| 38 | 37 `MRE_SUBARU_EJ18` -> `setSubaruEJ18_MRE` | `config/engines/subaru.cpp` (130) | Missing | guard: HW_MICRO_RUSEFI |
+| 32 | 31 `UNUSED31` -> `setEngineBMW_M73_microRusEfi` | `config/engines/bmw_m73_mre.cpp` (106) | Done | guard: HW_MICRO_RUSEFI; `ce_etype.c` row 31 (pages 2/4 in `ce_etype_p2.c`) |
+| 33 | 32 `VW_ABA` -> `setVwAba` | `config/engines/vw.cpp` (85) | Done | guard: defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H743) \|\| defined(HW_FRANKENSO) \|\| HW_PROTEUS; `ce_etype.c` row 32 (pages 2/4 in `ce_etype_p2.c`) |
+| 34 | 33 `ME17_9_MISC` -> `setSlingshot` | `config/engines/slingshot.cpp` (40) | Done | guard: HW_PROTEUS \|\| HW_HELLEN; `ce_etype.c` row 33 (pages 2/4 in `ce_etype_p2.c`) |
+| 35 | 34 `MAZDA_MIATA_NA6` -> `setMazdaMiataNA6` | `config/engines/mazda/mazda_miata_1_6.cpp` (295) | Done | guard: HW_HELLEN; cefi has its own NA6 preset (CE_PRESET_NA6, ce_presets.c) for miata-ecus; rusEFI one targets the Hellen NA6 board (TT_MAZDA_MIATA_NA, wasted spark, batch); `ce_etype.c` row 34 (pages 2/4 in `ce_etype_p2.c`) |
+| 36 | 35 `POLARIS` -> `setSlingshot` | `config/engines/slingshot.cpp` (40) | Done | guard: HW_PROTEUS \|\| HW_HELLEN; `ce_etype.c` row 35 (pages 2/4 in `ce_etype_p2.c`) |
+| 37 | 36 `HELLEN_128_MERCEDES_4_CYL` -> `setHellenMercedes128_4_cyl` | `config/engines/mercedes.cpp` (39) | Done | guard: defined(HW_HELLEN_MERCEDES) \|\| EFI_SIMULATOR; `ce_etype.c` row 36 (pages 2/4 in `ce_etype_p2.c`) |
+| 38 | 37 `MRE_SUBARU_EJ18` -> `setSubaruEJ18_MRE` | `config/engines/subaru.cpp` (130) | Done | guard: HW_MICRO_RUSEFI; `ce_etype.c` row 37 (pages 2/4 in `ce_etype_p2.c`) |
 | 39 | 38 `DISCOVERY_PDM` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
-| 40 | 39 `PROTEUS_VW_B6` -> `setProteusVwPassatB6` | `config/engines/vw_b6.cpp` (256) | Missing | guard: HW_PROTEUS \|\| EFI_SIMULATOR |
-| 41 | 40 `FRANKENSO_BMW_M73_F` -> `setBMW_M73_TwoCoilUnitTest` | `config/engines/bmw_m73.cpp` (211) | Missing | guard: defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H743) \|\| defined(HW_FRANKENSO) \|\| HW_PROTEUS  |
-| 42 | 41 `FRANKENSO_MIATA_NA6_MAP` -> `setMiataNA6_MAP_Frankenso` | `config/engines/mazda/mazda_miata_1_6.cpp` (295) | Partial | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; same car as CE_PRESET_NA6; Frankenso pin-out |
+| 40 | 39 `PROTEUS_VW_B6` -> `setProteusVwPassatB6` | `config/engines/vw_b6.cpp` (256) | Done | guard: HW_PROTEUS \|\| EFI_SIMULATOR; `ce_etype.c` row 39 (pages 2/4 in `ce_etype_p2.c`) |
+| 41 | 40 `FRANKENSO_BMW_M73_F` -> `setBMW_M73_TwoCoilUnitTest` | `config/engines/bmw_m73.cpp` (211) | Done | guard: defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H743) \|\| defined(HW_FRANKENSO) \|\| HW_PROTEUS; `ce_etype.c` row 40 (pages 2/4 in `ce_etype_p2.c`) |
+| 42 | 41 `FRANKENSO_MIATA_NA6_MAP` -> `setMiataNA6_MAP_Frankenso` | `config/engines/mazda/mazda_miata_1_6.cpp` (295) | Done | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; same car as CE_PRESET_NA6; Frankenso pin-out; `ce_etype.c` row 41 (pages 2/4 in `ce_etype_p2.c`) |
 | 43 | 42 `UNUSED42` -> `proteusLuaDemo` | `config/engines/custom_engine.cpp` (687) | N/A | guard: HW_PROTEUS \|\| EFI_SIMULATOR; test/bench/QC/body-control or placeholder value |
-| 44 | 43 `HONDA_600` -> `setHonda600` | `config/engines/honda_600.cpp` (32) | Missing | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74 |
-| 45 | 44 `TOYOTA_2JZ_GTE_VVTi` -> `setToyota_2jz_vics` | `config/engines/toyota_jz.cpp` (78) | Missing | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74 |
+| 44 | 43 `HONDA_600` -> `setHonda600` | `config/engines/honda_600.cpp` (32) | Done | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; `ce_etype.c` row 43 (pages 2/4 in `ce_etype_p2.c`) |
+| 45 | 44 `TOYOTA_2JZ_GTE_VVTi` -> `setToyota_2jz_vics` | `config/engines/toyota_jz.cpp` (78) | Done | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; `ce_etype.c` row 44 (pages 2/4 in `ce_etype_p2.c`) |
 | 46 | 45 `TEST_ENGINE_VVT` -> `setTestVVTEngineConfiguration` | `config/engines/test_engine.cpp` (136) | N/A | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; test/bench/QC/body-control or placeholder value |
-| 47 | 46 `ET_DODGE_NEON_2003` -> `setDodgeNeonNGCEngineConfiguration` | `config/engines/dodge_neon.cpp` (171) | Missing | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74 |
-| 48 | 47 `GM_LCV` -> `setGmLcv` | `config/engines/gm_sbc.cpp` (310) | Missing | no board guard |
+| 47 | 46 `ET_DODGE_NEON_2003` -> `setDodgeNeonNGCEngineConfiguration` | `config/engines/dodge_neon.cpp` (171) | Done | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; `ce_etype.c` row 46 (pages 2/4 in `ce_etype_p2.c`) |
+| 48 | 47 `GM_LCV` -> `setGmLcv` | `config/engines/gm_sbc.cpp` (310) | Done | no board guard; `ce_etype.c` row 47 (pages 2/4 in `ce_etype_p2.c`) |
 | 49 | 48 `TEST_DC_WASTEGATE_DISCOVERY` -> `setTestDcWastegateConfiguration` | `config/engines/test_engine.cpp` (136) | N/A | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; test/bench/QC/body-control or placeholder value |
-| 50 | 49 `GM_SBC_GEN5` -> `setGmSbcGen5` | `config/engines/gm_sbc.cpp` (310) | Missing | no board guard |
-| 51 | 50 `BMW_M73_MRE` -> `setEngineBMW_M73_microRusEfi` | `config/engines/bmw_m73_mre.cpp` (106) | Missing | guard: HW_MICRO_RUSEFI |
-| 52 | 51 `BMW_M73_MRE_SLAVE` -> `setEngineBMW_M73_microRusEfi` | `config/engines/bmw_m73_mre.cpp` (106) | Missing | guard: HW_MICRO_RUSEFI |
+| 50 | 49 `GM_SBC_GEN5` -> `setGmSbcGen5` | `config/engines/gm_sbc.cpp` (310) | Done | no board guard; `ce_etype.c` row 49 (pages 2/4 in `ce_etype_p2.c`) |
+| 51 | 50 `BMW_M73_MRE` -> `setEngineBMW_M73_microRusEfi` | `config/engines/bmw_m73_mre.cpp` (106) | Done | guard: HW_MICRO_RUSEFI; `ce_etype.c` row 50 (pages 2/4 in `ce_etype_p2.c`) |
+| 52 | 51 `BMW_M73_MRE_SLAVE` -> `setEngineBMW_M73_microRusEfi` | `config/engines/bmw_m73_mre.cpp` (106) | Done | guard: HW_MICRO_RUSEFI; `ce_etype.c` row 51 (pages 2/4 in `ce_etype_p2.c`) |
 | 53 | 52 `TEST_ISSUE_366_BOTH` -> `setTestEngineIssue366both` | `config/engines/test_engine.cpp` (136) | N/A | guard: EFI_UNIT_TEST \|\| EFI_SIMULATOR; test/bench/QC/body-control or placeholder value |
 | 54 | 53 `TEST_ISSUE_366_RISE` -> `setTestEngineIssue366rise` | `config/engines/test_engine.cpp` (136) | N/A | guard: EFI_UNIT_TEST \|\| EFI_SIMULATOR; test/bench/QC/body-control or placeholder value |
-| 55 | 54 `MAVERICK_X3` -> `setMaverickX3` | `config/engines/canam.cpp` (117) | Missing | guard: HW_PROTEUS \|\| HW_HELLEN |
-| 56 | 55 `GM_LTG` -> `setGmLtg` | `config/engines/gm_sbc.cpp` (310) | Missing | no board guard |
-| 57 | 56 `SUBARU_2011` -> `setSubaru2011` | `config/engines/subaru.cpp` (130) | Missing | guard: defined(HW_SUBARU_2011) \|\| defined(HW_HELLEN_8CHAN) \|\| HW_PROTEUS |
+| 55 | 54 `MAVERICK_X3` -> `setMaverickX3` | `config/engines/canam.cpp` (117) | Done | guard: HW_PROTEUS \|\| HW_HELLEN; `ce_etype.c` row 54 (pages 2/4 in `ce_etype_p2.c`) |
+| 56 | 55 `GM_LTG` -> `setGmLtg` | `config/engines/gm_sbc.cpp` (310) | Done | no board guard; `ce_etype.c` row 55 (pages 2/4 in `ce_etype_p2.c`) |
+| 57 | 56 `SUBARU_2011` -> `setSubaru2011` | `config/engines/subaru.cpp` (130) | Done | guard: defined(HW_SUBARU_2011) \|\| defined(HW_HELLEN_8CHAN) \|\| HW_PROTEUS; `ce_etype.c` row 56 (pages 2/4 in `ce_etype_p2.c`) |
 | 58 | 57 `HELLEN_HONDA_BCM` -> `setHondaCivicBcm` | `config/engines/honda.cpp` (87) | N/A | guard: HW_HELLEN; test/bench/QC/body-control or placeholder value |
 | 59 | 58 `ETB_BENCH_ENGINE` -> `setEtbTestConfiguration` | `config/engines/custom_engine.cpp` (687) | N/A | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; test/bench/QC/body-control or placeholder value |
 | 60 | 59 `FRANKENSO_TEST_33810` -> `setDiscovery33810Test` | `config/engines/custom_engine.cpp` (687) | N/A | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; test/bench/QC/body-control or placeholder value |
 | 61 | 60 `L9779_BENCH_ENGINE` -> `setL9779TestConfiguration` | `config/engines/custom_engine.cpp` (687) | N/A | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; test/bench/QC/body-control or placeholder value |
 | 62 | 61 `EEPROM_BENCH_ENGINE` -> `setEepromTestConfiguration` | `config/engines/custom_engine.cpp` (687) | N/A | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; test/bench/QC/body-control or placeholder value |
-| 63 | 62 `MRE_VW_B6` -> `setMreVwPassatB6` | `config/engines/vw_b6.cpp` (256) | Missing | guard: HW_MICRO_RUSEFI |
-| 64 | 63 `PROTEUS_BMW_M73` -> `setEngineBMW_M73_Proteus` | `config/engines/bmw_m73.cpp` (211) | Missing | guard: HW_PROTEUS \|\| EFI_SIMULATOR |
-| 65 | 64 `DODGE_RAM` -> `setDodgeRam1996` | `config/engines/dodge_ram.cpp` (34) | Missing | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74 |
-| 66 | 65 `GM_LNF` -> `setGmLnf` | `config/engines/gm_sbc.cpp` (310) | Missing | no board guard |
-| 67 | 66 `HONDA_OBD1` -> `setHondaObd1` | `config/engines/honda_obd1.cpp` (69) | Missing | no board guard |
-| 68 | 67 `FORD_ECOBOOST` -> `setFordEcoboost` | `config/engines/ford_ecoboost.cpp` (17) | Missing | guard: HW_PROTEUS \|\| HW_HELLEN_4CHAN \|\| HW_HELLEN_8CHAN \|\| HW_HELLEN_4K_GDI |
-| 69 | 68 `MERCEDES_M111` -> `setMercedesM111EngineConfiguration` | `config/engines/m111.cpp` (92) | Missing | guard: HW_MICRO_RUSEFI \|\| HW_PROTEUS |
-| 70 | 69 `MAZDA_MIATA_NB2` -> `setMazdaMiataNB2` | `config/engines/mazda/mazda_miata_vvt.cpp` (494) | Partial | guard: HW_HELLEN; cefi CE_PRESET_NB2_EARLY / CE_PRESET_NB2 (TT_MIATA_VVT + VVT_MIATA_NB) |
-| 71 | 70 `SUBARU_EG33` -> `setSubaruEG33Defaults` | `config/engines/subaru.cpp` (130) | Missing | guard: defined(HW_SUBARU_EG33) \|\| EFI_SIMULATOR |
+| 63 | 62 `MRE_VW_B6` -> `setMreVwPassatB6` | `config/engines/vw_b6.cpp` (256) | Done | guard: HW_MICRO_RUSEFI; `ce_etype.c` row 62 (pages 2/4 in `ce_etype_p2.c`) |
+| 64 | 63 `PROTEUS_BMW_M73` -> `setEngineBMW_M73_Proteus` | `config/engines/bmw_m73.cpp` (211) | Done | guard: HW_PROTEUS \|\| EFI_SIMULATOR; `ce_etype.c` row 63 (pages 2/4 in `ce_etype_p2.c`) |
+| 65 | 64 `DODGE_RAM` -> `setDodgeRam1996` | `config/engines/dodge_ram.cpp` (34) | Done | guard: defined(HW_FRANKENSO) \|\| EFI_SIMULATOR \|\| defined(HW_NUCLEO_F767) \|\| defined(HW_NUCLEO_H74; `ce_etype.c` row 64 (pages 2/4 in `ce_etype_p2.c`) |
+| 66 | 65 `GM_LNF` -> `setGmLnf` | `config/engines/gm_sbc.cpp` (310) | Done | no board guard; `ce_etype.c` row 65 (pages 2/4 in `ce_etype_p2.c`) |
+| 67 | 66 `HONDA_OBD1` -> `setHondaObd1` | `config/engines/honda_obd1.cpp` (69) | Done | no board guard; `ce_etype.c` row 66 (pages 2/4 in `ce_etype_p2.c`) |
+| 68 | 67 `FORD_ECOBOOST` -> `setFordEcoboost` | `config/engines/ford_ecoboost.cpp` (17) | Done | guard: HW_PROTEUS \|\| HW_HELLEN_4CHAN \|\| HW_HELLEN_8CHAN \|\| HW_HELLEN_4K_GDI; `ce_etype.c` row 67 (pages 2/4 in `ce_etype_p2.c`) |
+| 69 | 68 `MERCEDES_M111` -> `setMercedesM111EngineConfiguration` | `config/engines/m111.cpp` (92) | Done | guard: HW_MICRO_RUSEFI \|\| HW_PROTEUS; `ce_etype.c` row 68 (pages 2/4 in `ce_etype_p2.c`) |
+| 70 | 69 `MAZDA_MIATA_NB2` -> `setMazdaMiataNB2` | `config/engines/mazda/mazda_miata_vvt.cpp` (494) | Done | guard: HW_HELLEN; cefi CE_PRESET_NB2_EARLY / CE_PRESET_NB2 (TT_MIATA_VVT + VVT_MIATA_NB); `ce_etype.c` row 69 (pages 2/4 in `ce_etype_p2.c`) |
+| 71 | 70 `SUBARU_EG33` -> `setSubaruEG33Defaults` | `config/engines/subaru.cpp` (130) | Done | guard: defined(HW_SUBARU_EG33) \|\| EFI_SIMULATOR; `ce_etype.c` row 70 (pages 2/4 in `ce_etype_p2.c`) |
 | 72 | 71 `HELLEN_121_VAG_4_CYL` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
-| 73 | 72 `HELLEN_121_NISSAN_6_CYL` -> `setHellen121nissanVQ` | `config/engines/nissan_vq.cpp` (87) | Missing | guard: HW_HELLEN_NISSAN |
+| 73 | 72 `HELLEN_121_NISSAN_6_CYL` -> `setHellen121nissanVQ` | `config/engines/nissan_vq.cpp` (87) | Done | guard: HW_HELLEN_NISSAN; `ce_etype.c` row 72 (pages 2/4 in `ce_etype_p2.c`) |
 | 74 | 73 `PROTEUS_STIM_QC` -> `proteusStimQc` | `config/engines/custom_engine.cpp` (687) | N/A | guard: HW_PROTEUS \|\| EFI_SIMULATOR; test/bench/QC/body-control or placeholder value |
 | 75 | 74 `HELLEN_4CHAN_STIM_QC` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
 | 76 | 75 `HELLEN_2CHAN_STIM_QC` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
 | 77 | 76 `HELLEN_154_VAG` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
-| 78 | 77 `VAG_5_CYL` -> `setVag_5_cyl` | `config/engines/vw.cpp` (85) | Missing | guard: defined(HW_HELLEN_121_VAG) \|\| defined(HW_HELLEN_UAEFI) \|\| defined(HW_HELLEN_UAEFI121) \|\| E |
-| 79 | 78 `HELLEN_121_VAG_V6_CYL` -> `setHellen121Vag_v6_cyl` | `config/engines/vw.cpp` (85) | Missing | guard: defined(HW_HELLEN_121_VAG) \|\| EFI_SIMULATOR |
-| 80 | 79 `HELLEN_121_VAG_VR6_CYL` -> `setHellen121Vag_vr6_cyl` | `config/engines/vw.cpp` (85) | Missing | guard: defined(HW_HELLEN_121_VAG) \|\| EFI_SIMULATOR |
-| 81 | 80 `MAZDA_MIATA_NA94` -> `setMazdaMiataNA94` | `config/engines/mazda/mazda_miata_1_6.cpp` (295) | Partial | guard: HW_HELLEN; cefi CE_PRESET_NA8_94 |
-| 82 | 81 `HELLEN_121_VAG_8_CYL` -> `setHellen121Vag_8_cyl` | `config/engines/vw.cpp` (85) | Missing | guard: defined(HW_HELLEN_121_VAG) \|\| EFI_SIMULATOR |
-| 83 | 82 `HELLEN_154_HYUNDAI_COUPE_BK1` -> `setGenesisCoupeBK1` | `config/engines/hyundai.cpp` (450) | Missing | guard: HW_HELLEN_HYUNDAI |
-| 84 | 83 `MAZDA_MIATA_NB1` -> `setMazdaMiataNB1` | `config/engines/mazda/mazda_miata_vvt.cpp` (494) | Partial | guard: HW_HELLEN; cefi CE_PRESET_NB1 |
-| 85 | 84 `HELLEN_121_NISSAN_4_CYL` -> `setHellen121nissanQR` | `config/engines/nissan_vq.cpp` (87) | Missing | guard: HW_HELLEN_NISSAN |
+| 78 | 77 `VAG_5_CYL` -> `setVag_5_cyl` | `config/engines/vw.cpp` (85) | Done | guard: defined(HW_HELLEN_121_VAG) \|\| defined(HW_HELLEN_UAEFI) \|\| defined(HW_HELLEN_UAEFI121) \|\| E; `ce_etype.c` row 77 (pages 2/4 in `ce_etype_p2.c`) |
+| 79 | 78 `HELLEN_121_VAG_V6_CYL` -> `setHellen121Vag_v6_cyl` | `config/engines/vw.cpp` (85) | Done | guard: defined(HW_HELLEN_121_VAG) \|\| EFI_SIMULATOR; `ce_etype.c` row 78 (pages 2/4 in `ce_etype_p2.c`) |
+| 80 | 79 `HELLEN_121_VAG_VR6_CYL` -> `setHellen121Vag_vr6_cyl` | `config/engines/vw.cpp` (85) | Done | guard: defined(HW_HELLEN_121_VAG) \|\| EFI_SIMULATOR; `ce_etype.c` row 79 (pages 2/4 in `ce_etype_p2.c`) |
+| 81 | 80 `MAZDA_MIATA_NA94` -> `setMazdaMiataNA94` | `config/engines/mazda/mazda_miata_1_6.cpp` (295) | Done | guard: HW_HELLEN; cefi CE_PRESET_NA8_94; `ce_etype.c` row 80 (pages 2/4 in `ce_etype_p2.c`) |
+| 82 | 81 `HELLEN_121_VAG_8_CYL` -> `setHellen121Vag_8_cyl` | `config/engines/vw.cpp` (85) | Done | guard: defined(HW_HELLEN_121_VAG) \|\| EFI_SIMULATOR; `ce_etype.c` row 81 (pages 2/4 in `ce_etype_p2.c`) |
+| 83 | 82 `HELLEN_154_HYUNDAI_COUPE_BK1` -> `setGenesisCoupeBK1` | `config/engines/hyundai.cpp` (450) | Done | guard: HW_HELLEN_HYUNDAI; `ce_etype.c` row 82 (pages 2/4 in `ce_etype_p2.c`) |
+| 84 | 83 `MAZDA_MIATA_NB1` -> `setMazdaMiataNB1` | `config/engines/mazda/mazda_miata_vvt.cpp` (494) | Done | guard: HW_HELLEN; cefi CE_PRESET_NB1; `ce_etype.c` row 83 (pages 2/4 in `ce_etype_p2.c`) |
+| 85 | 84 `HELLEN_121_NISSAN_4_CYL` -> `setHellen121nissanQR` | `config/engines/nissan_vq.cpp` (87) | Done | guard: HW_HELLEN_NISSAN; `ce_etype.c` row 84 (pages 2/4 in `ce_etype_p2.c`) |
 | 86 | 85 `HELLEN_121_NISSAN_8_CYL` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
-| 87 | 86 `MAZDA_MIATA_NB2_36` -> `setMazdaMiataNB2_36` | `config/engines/mazda/mazda_miata_vvt.cpp` (494) | Partial | guard: HW_HELLEN; NB2 on a 36-1 wheel (TT_TOOTHED_WHEEL_36_1); cefi decodes the wheel, no preset |
+| 87 | 86 `MAZDA_MIATA_NB2_36` -> `setMazdaMiataNB2_36` | `config/engines/mazda/mazda_miata_vvt.cpp` (494) | Done | guard: HW_HELLEN; NB2 on a 36-1 wheel (TT_TOOTHED_WHEEL_36_1); `ce_etype.c` row 86 (pages 2/4 in `ce_etype_p2.c`) |
 | 88 | 87 `HELLEN_121_NISSAN_ALMERA_N16` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
-| 89 | 88 `HELLEN_128_MERCEDES_6_CYL` -> `setHellenMercedes128_6_cyl` | `config/engines/mercedes.cpp` (39) | Missing | guard: defined(HW_HELLEN_MERCEDES) \|\| EFI_SIMULATOR |
-| 90 | 89 `HELLEN_128_MERCEDES_8_CYL` -> `setHellenMercedes128_8_cyl` | `config/engines/mercedes.cpp` (39) | Missing | guard: defined(HW_HELLEN_MERCEDES) \|\| EFI_SIMULATOR |
-| 91 | 90 `HONDA_K` -> `setHondaK` | `config/engines/honda_k_dbc.cpp` (115) | Missing | guard: HW_PROTEUS \|\| HW_HELLEN_HONDA |
-| 92 | 91 `HONDA_OBD2A` -> `setProteusHondaOBD2A` | `config/engines/honda_k_dbc.cpp` (115) | Missing | guard: HW_PROTEUS \|\| EFI_SIMULATOR |
+| 89 | 88 `HELLEN_128_MERCEDES_6_CYL` -> `setHellenMercedes128_6_cyl` | `config/engines/mercedes.cpp` (39) | Done | guard: defined(HW_HELLEN_MERCEDES) \|\| EFI_SIMULATOR; `ce_etype.c` row 88 (pages 2/4 in `ce_etype_p2.c`) |
+| 90 | 89 `HELLEN_128_MERCEDES_8_CYL` -> `setHellenMercedes128_8_cyl` | `config/engines/mercedes.cpp` (39) | Done | guard: defined(HW_HELLEN_MERCEDES) \|\| EFI_SIMULATOR; `ce_etype.c` row 89 (pages 2/4 in `ce_etype_p2.c`) |
+| 91 | 90 `HONDA_K` -> `setHondaK` | `config/engines/honda_k_dbc.cpp` (115) | Done | guard: HW_PROTEUS \|\| HW_HELLEN_HONDA; `ce_etype.c` row 90 (pages 2/4 in `ce_etype_p2.c`); needs a board with a second cam input (hellen-honda-k runs it) |
+| 92 | 91 `HONDA_OBD2A` -> `setProteusHondaOBD2A` | `config/engines/honda_k_dbc.cpp` (115) | Done | guard: HW_PROTEUS \|\| EFI_SIMULATOR; `ce_etype.c` row 91 (pages 2/4 in `ce_etype_p2.c`) |
 | 93 | 92 `SIMULATOR_CONFIG` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
 | 94 | 93 `TEST_ISSUE_6451` -> `testEngine6451` | `config/engines/custom_engine.cpp` (687) | N/A | no board guard; test/bench/QC/body-control or placeholder value |
 | 95 | 94 `UNUSED94` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
-| 96 | 95 `HELLEN_154_HYUNDAI_COUPE_BK2` -> `setGenesisCoupeBK2` | `config/engines/hyundai.cpp` (450) | Missing | guard: HW_HELLEN_HYUNDAI |
+| 96 | 95 `HELLEN_154_HYUNDAI_COUPE_BK2` -> `setGenesisCoupeBK2` | `config/engines/hyundai.cpp` (450) | Done | guard: HW_HELLEN_HYUNDAI; `ce_etype.c` row 95 (pages 2/4 in `ce_etype_p2.c`) |
 | 97 | 96 `WASTEGATE_PROTEUS_TEST` -> `proteusDcWastegateTest` | `config/engines/custom_engine.cpp` (687) | N/A | guard: HW_PROTEUS \|\| EFI_SIMULATOR; test/bench/QC/body-control or placeholder value |
 | 98 | 97 `UNUSED_97` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
-| 99 | 98 `GM_SBC` -> `setGmSbc` | `config/engines/gm_sbc.cpp` (310) | Missing | guard: defined(HW_HELLEN_UAEFI) \|\| defined(HW_HELLEN_UAEFI121) \|\| defined(HW_HELLEN_SUPER_UAEFI)  |
+| 99 | 98 `GM_SBC` -> `setGmSbc` | `config/engines/gm_sbc.cpp` (310) | Partial | guard: defined(HW_HELLEN_UAEFI) \|\| defined(HW_HELLEN_UAEFI121) \|\| defined(HW_HELLEN_SUPER_UAEFI); `ce_etype.c` row 98 (pages 2/4 in `ce_etype_p2.c`); 8 teeth on the cam, none missing: the command refuses it |
 | 100 | 99 `MINIMAL_PINS` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
 | 101 | 100 `TEST_100` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
 | 102 | 101 `TEST_101` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
 | 103 | 102 `UNUSED102` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
-| 104 | 103 `PROTEUS_NISSAN_VQ35` -> `setProteusNissanVQ` | `config/engines/nissan_vq.cpp` (87) | Missing | guard: HW_PROTEUS \|\| EFI_SIMULATOR |
-| 105 | 104 `HYUNDAI_PB` -> `setHyundaiPb` | `config/engines/hyundai.cpp` (450) | Missing | guard: HW_PROTEUS \|\| HW_HELLEN_4CHAN \|\| HW_HELLEN_8CHAN \|\| HW_HELLEN_4K_GDI |
+| 104 | 103 `PROTEUS_NISSAN_VQ35` -> `setProteusNissanVQ` | `config/engines/nissan_vq.cpp` (87) | Done | guard: HW_PROTEUS \|\| EFI_SIMULATOR; `ce_etype.c` row 103 (pages 2/4 in `ce_etype_p2.c`) |
+| 105 | 104 `HYUNDAI_PB` -> `setHyundaiPb` | `config/engines/hyundai.cpp` (450) | Done | guard: HW_PROTEUS \|\| HW_HELLEN_4CHAN \|\| HW_HELLEN_8CHAN \|\| HW_HELLEN_4K_GDI; `ce_etype.c` row 104 (pages 2/4 in `ce_etype_p2.c`) |
 | 106 | 105 `UNUSED_105` -> `(none: board defaults only)` | `controllers/algo/engine_type_impl.cpp` (462) | N/A | no board guard; no case in applyEngineType(): nothing to port beyond the board defaults |
 | 107 | Lua scripts shipped with presets | `config/engines/bmw_6hp_mim.lua` (244)<br>`config/engines/canam_2021.lua` (22)<br>`config/engines/nissan_vq.lua` (203)<br>`config/engines/vw_b6.lua` (486) | Missing | cluster/TCU/CAN glue; cefi plans data-defined CAN instead (ROADMAP M6) |
 | 108 | Canned tune tables | `config/engines/canam_canned.cpp` (86)<br>`config/engines/harley_canned.cpp` (0)<br>`config/engines/honda_obd1_canned_tables.cpp` (28)<br>`config/engines/hyundai_coupe_canned_tables.cpp` (74)<br>`config/engines/hyundai_pb_canned.cpp` (12)<br>`config/engines/hyundai_pb_canned_tables.cpp` (127)<br>`config/engines/mazda/mazda_miata_base_maps.cpp` (78) | Missing | pure data |

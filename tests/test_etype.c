@@ -34,6 +34,7 @@
 #include "t.h"
 #include "ce_etype.h"
 #include "ce_tt.h"
+#include "ce_tcam.h"
 
 typedef struct {
     int id, cyl, cc, trig, cam, teeth, skip, off, ign, inj, flow, rev, crank, v0, vo0, invp, invc, map;
@@ -46,6 +47,8 @@ typedef struct {
 static const xr rx[] = {
     { 0, 4, 2000, 16, 0, 0, 0, 0, 0, 1, 200, 7000, 550, 0, 0, 0, 0, 2, { 0, 0, 0, 0 }, 6, 6, 92, 88, 0, 3000, 0, 1000, 1, 0, 0,
       "trig load" },
+    { 1, 4, 2000, 0, 0, 10, 0, 0, 0, 1, 200, 7000, 550, 0, 0, 0, 0, 2, { 0, 0, 0, 0 }, 6, 6, 92, 88, 0, 3000, 0, 1000, 1, 0, 0,
+      "trig" },
     { 2, 4, 2000, 2, 0, 0, 0, 137, 2, 1, 200, 7000, 550, 0, 0, 0, 0, 2, { 0, 0, 0, 0 }, 0, 6, 92, 88, 0, 3000, 0, 1000, 1, 2, 0,
       "cyl fo trig off ign inj load cadv cltT" },
     { 3, 4, 2000, 1, 0, 0, 0, 175, 0, 1, 200, 7000, 550, 0, 0, 0, 0, 2, { 0, 0, 0, 0 }, -37, 6, 92, 88, 0, 3000, 0, 1000, 1, 0, 0,
@@ -70,6 +73,8 @@ static const xr rx[] = {
       "disp trig off ign load cadv" },
     { 16, 6, 3000, 8, 0, 0, 0, 90, 1, 1, 200, 7000, 550, 17, 0, 0, 0, 2, { 0, 0, 0, 0 }, 6, 6, 92, 88, 0, 3000, 909, 116, 4, 0, 0,
       "cyl disp fo trig off ign v0 tpsmin" },
+    { 17, 4, 2000, 8, 0, 0, 0, 0, 0, 1, 200, 7000, 550, 0, 0, 0, 0, 2, { 0, 0, 0, 0 }, 6, 6, 92, 88, 0, 3000, 0, 1000, 1, 0, 0,
+      "" },
     { 20, 4, 2000, 23, 0, 0, 0, 0, 1, 1, 210, 7000, 550, 22, 0, 0, 0, 2, { 0, 0, 0, 0 }, 6, 4, 92, 88, 1, 3800, 0, 1000, 1, 0, 0,
       "cyl disp fo trig ign inj flow load v0 dwell fpm" },
     { 22, 6, 3000, 8, 0, 0, 0, 0, 2, 1, 200, 7000, 550, 0, 0, 0, 0, 2, { 0, 0, 0, 0 }, 6, 6, 92, 88, 0, 3000, 0, 1000, 4, 0, 0,
@@ -174,6 +179,19 @@ static const xr rx[] = {
       "cyl disp fo trig off ign inj flow load v0 vo0 map fpm tpsmin knock" }
 };
 
+/* vvtMode[1] (what 0) and vvtOffsets[1] (what 1) of the functions that assign them, from the same run */
+static int cam2(int id, int what)
+{
+    static const int v[][3] = { { 16, 17, 0 }, { 47, 5, 0 }, { 55, 5, 0 }, { 56, 5, 0 }, { 67, 5, 0 },
+                                { 82, 0, 335 }, { 90, 16, 183 }, { 95, 0, 335 }, { 104, 1, 50 } };
+    unsigned i;
+
+    for (i = 0; i < sizeof(v) / sizeof(v[0]); i++)
+        if (v[i][0] == id)
+            return v[i][1 + what];
+    return 0;
+}
+
 static ce_cfg c;
 /* every stored page of a tune: settings 1 and 2, the second tables */
 #define ALL_PAGES (CE_PAGE_SIZE + CE_PAGE2_SIZE + CE_P4_RECORD_SIZE)
@@ -193,7 +211,7 @@ static void board_none(ce_cfg *b)
 }
 
 /* a board that forces a thermistor pull-up (rusEFI's custom_board_ConfigOverrides): 0 = none */
-static int fresh_pu(int id, unsigned pu)
+static int fresh_pu(int id, p_u32 pu)
 {
     ce_cfg_defaults(&c);
     return ce_etype_apply(&c, id, board_none, pu, 0);
@@ -307,11 +325,15 @@ static void check_row(const xr *x)
     EQ(c.inj_flow, x->flow);
     EQ(c.rev_limit, x->rev);
     EQ(c.crank_rpm, x->id == 8 ? 1000 : x->crank);
-    /* VVT_MAP_V_TWIN (13, Harley) has no cefi counterpart */
-    EQ(c.vvt_cam_mode1, x->id == 6 ? 0 : x->v0);
-    EQ(c.vvt_cam_in1, x->id == 6 ? 0 : (x->v0 ? 1 : 0));
+    /* VVT_MAP_V_TWIN (13, Harley) is the MAP signal: no cam input */
+    EQ(c.vvt_cam_mode1, x->v0);
+    EQ(c.vvt_cam_in1, x->v0 == 13 ? 0 : x->v0 != 0);
     EQ(c.vvt_cam_off1, x->vo0 * 10);
-    EQ(c.vvt_cam_mode2, 0);               /* the second cam is not applied */
+    EQ(c.vvt_cam_mode2, cam2(x->id, 0));
+    EQ(c.vvt_cam_in2, x->v0 != 0 && cam2(x->id, 0) != 0 && CE_BOARD_CAM_INPUTS >= 2);
+    EQ(c.vvt_cam_off2, cam2(x->id, 1) * 10);
+    EQ(c.vvt_cam_off3, x->id == 72 || x->id == 103 ? -2030 : 0);     /* vvtOffsets[2], Nissan VQ */
+    EQ(c.vvt_cam_sync, x->id == 90);      /* engineSyncCam SC_Exhaust_First, Honda K */
     a = x->invp;
     if (x->id == 5 || x->id == 27)
         a = 1;
@@ -443,14 +465,21 @@ static void check_curve(const curve *k, long pu)
 /* the loaded front end of miata-ecus (2302 ohm behind 4262 mV): vth * R / (R + pu) */
 static void test_etype_thevenin(void)
 {
+    p_s16 lim[16];
+
     ce_cfg_defaults(&c);
     CHECK(ce_etype_apply(&c, 10, board_none, 2302, 4262));
     EQ(c.clt_mv[14], 3730);   /* -20 C, 16150 ohm */
     EQ(c.clt_mv[9], 1420);    /* 40 C, 1150 ohm */
     EQ(c.clt_mv[5], 534);     /* 80 C, 330 ohm */
-    /* out-of-range sources are clamped, not wrapped */
-    CHECK(ce_etype_apply(&c, 10, board_none, 4000000000u, 60000u));
-    CHECK(c.clt_mv[9] >= 0 && c.clt_mv[9] <= 5000);
+    /* out-of-range sources are clamped to 80000 ohm and 5000 mV, not wrapped */
+    CHECK(ce_etype_apply(&c, 10, board_none, 80000UL, 5000UL));
+    memcpy(lim, c.clt_mv, sizeof(lim));
+    EQ(lim[9], 71);           /* 1150 ohm behind 80000: 5000 * 1150 / 81150 */
+    CHECK(ce_etype_apply(&c, 10, board_none, 4000000000UL, 60000UL));
+    CHECK(memcmp(lim, c.clt_mv, sizeof(lim)) == 0);
+    EQ(c.clt_bias_resistor, 80000);
+    EQ(c.iat_bias_resistor, 80000);
 }
 
 static void test_etype_ntc(void)
@@ -500,7 +529,7 @@ static void test_etype_ntc(void)
 
     ce_cfg_defaults(&d);
     for (k = 0; k < (int)(sizeof(cv) / sizeof(cv[0])); k++) {
-        static const unsigned boards[3] = { 0u, 4700u, 2700u };
+        static const p_u32 boards[3] = { 0UL, 4700UL, 2700UL };
 
         /* a board that forces no pull-up: the preset's own, else 2700; a Hellen board 4700; a
            hellen88bmw/Proteus 2700 */
@@ -682,8 +711,8 @@ static void check_set(const xr *x, int which)
     else
         EQ(c.load_mode, pz ? CE_LOAD_MAF : CE_LOAD_ALPHAN);
     if (has(s, "v0")) {
-        EQ(c.vvt_cam_mode1, x->id == 6 ? 0 : x->v0);
-        EQ(c.vvt_cam_in1, x->id == 6 ? 0 : (x->v0 ? 1 : 0));
+        EQ(c.vvt_cam_mode1, x->v0);
+        EQ(c.vvt_cam_in1, x->v0 == 13 ? 0 : 1);
     } else {
         EQ(c.vvt_cam_mode1, pz ? 4 : 3);
         EQ(c.vvt_cam_in1, pz ? 0 : 1);
@@ -1052,7 +1081,7 @@ void test_etype(void)
             CHECK(fresh(id));
         }
         why = ce_cfg_check(&c);
-        if (id == 7 || id == 8 || id == 29 || id == 90 || id == 98) {
+        if (id == 1 || id == 7 || id == 8 || id == 98 || (id == 90 && CE_BOARD_CAM_INPUTS < 2)) {
             /* rusEFI runs these triggers, cefi's decoder does not (see ce_etype.c) */
             CHECK(why != 0);
             continue;
@@ -1115,10 +1144,11 @@ void test_etype(void)
     EQ(c.trig_rusefi, CE_TT_36_2_2_2);    /* EXPECT_EQ(TT_36_2_2_2, trigger.type) */
     EQ(c.vvt_cam_mode1, 22);              /* VVT_MAZDA_L */
 
-    /* the second cam is never applied, but its modes are listed per row */
+    /* Honda K: the engine syncs on the exhaust cam (honda_k_dbc.cpp), which needs a board with a second input */
     CHECK(fresh(90));
     EQ(c.vvt_cam_mode1, 10);
-    EQ(c.vvt_cam_mode2, 0);
+    EQ(c.vvt_cam_mode2, 16);
+    CHECK((ce_cfg_check(&c) == 0) == (CE_BOARD_CAM_INPUTS >= 2));
 
     /* firing orders (rusEFI firing_order_e) */
     CHECK(fresh(27));

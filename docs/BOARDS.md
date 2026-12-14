@@ -131,7 +131,9 @@ engine preset of that number, in the order of rusEFI's `resetConfigurationExt()`
 3. what the preset's function sets, for the fields cefi has (cylinders, displacement, firing order,
    trigger shape and offset, ignition and injection mode, injector flow, rpm limit, cranking rpm,
    advance and dwell, load model, first cam mode and offset, MAP and TPS calibration, thermistor
-   curves, fixed rail pressure, fan temperatures, software knock). Each preset row carries the set
+   curves, fixed rail pressure, fan temperatures, software knock, and the settings of tune pages 2
+   and 4: throttle and pedal calibration, ETB, idle, cranking, injector dead time, GDI, gears, VSS,
+   CAN, wall wetting, transmission, general purpose PWM, `ce_etype_p2.c`). Each preset row carries the set
    of fields its rusEFI function assigns, found with a rusEFI harness that poisons the fields
    between the base engine and `applyEngineType` (tests/test_etype.c asserts it for every preset):
    an assignment wins over the board even when it equals the base (`setHondaObd1`,
@@ -158,7 +160,9 @@ a preset (test and bench types, body-control nodes, types for which rusEFI appli
 reason (`ce_etype_norow_why`). Five presets keep rusEFI's trigger although cefi's decoder refuses
 it (`ce_cfg_check` says why; the command then answers out of range and leaves the page as it was;
 the TunerStudio menu does not list them): Ford inline 6 (6 teeth, none missing), GM SBC (8 teeth
-on the cam), GY6 and Sachs (one cylinder), Honda K (syncs on the exhaust cam).
+on the cam), the Miata TCU test (10 teeth, a transmission controller with no engine), GY6 (one
+cylinder on a crank wheel, which needs a cam signal), and Honda K on a board without a second cam
+input (it syncs on the exhaust cam).
 
 The Hellen boards' factory tunes carry the settings of rusEFI's `*_boardDefaultConfiguration` that
 cefi has fields for: software knock (uaefi, uaefi121, hellen-112-17, hellen-gm-e67, hellen-honda-k,
@@ -166,9 +170,14 @@ hellen121nissan, hellen121vag, hellen88bmw, the four Miata boards), fixed rail p
 compensation (uaefi, hellen-112-17, hellen-honda-k), hellen121nissan's alpha-N, 400 rpm cranking and
 fan 85/81, ignition and injection modes, hellen121vag's trigger offset 93 and Bosch quick start cam
 (engine type 71, which rusEFI applies nothing for, is that board's own tune). hellen-gm-e67's tune is rusEFI's LS4 V8 (`setGmLs4()`).
-Not carried: hellen-honda-k's `setHondaK()` trigger (12+1 crank with exhaust-cam sync, which cefi's
-decoder cannot run) and cams, and the default engine types rusEFI's boards name (121nissan 72,
-Miata NA96 10) beyond what the board file sets.
+hellen-honda-k's tune is rusEFI's `setHondaK()` (12+1 crank wheel, intake and exhaust cams, sync
+on the exhaust cam, `PIN_CAM2`) with the board's own calibration on top.
+Not carried: the default engine types rusEFI's boards name (121nissan 72, Miata NA96 10) beyond
+what the board file sets.
+
+Cam inputs: `PIN_CAM2` .. `PIN_CAM4` are rusEFI's `camInputs[1..3]` (hellen154hyundai 2 inputs,
+uaefi and uaefi121 2, hellen-honda-k 2, hellen-alphax-8chan 4). A preset's second cam (`vvtMode[1]`,
+`vvtOffsets[1]`) is always set, and its input connected when the board has one.
 
 ## Adding a board
 

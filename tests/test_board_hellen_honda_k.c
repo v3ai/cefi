@@ -85,6 +85,18 @@ void test_board_hellen_honda_k(void)
         EQ(c.inj_mode, CE_INJ_SEQ);
         EQ(c.tps_v0, 500);
         EQ(c.tps_v1, 3250);
+        /* setHondaK()'s trigger: 12+1 crank teeth, offset 303, K intake and exhaust cams, sync on the exhaust cam,
+           which the board wires (camInputs[1] = F10) */
+        EQ(c.trigger_offset, -3030);
+        EQ(c.vvt_cam_mode1, 10);
+        EQ(c.vvt_cam_mode2, 16);
+        EQ(c.vvt_cam_sync, 1);
+        EQ(c.vvt_cam_in2, 1);
+        {
+            static const pin p_cam2 = PIN_CAM2;
+            static const pin x_cam2 = { GPIOF, 10 };
+            CHECK(same_pin(p_cam2, x_cam2));
+        }
 
         CHECK(ce_etype_apply(&c, 22, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
         EQ(c.knock_on, 1);

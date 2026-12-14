@@ -73,6 +73,8 @@ void test_board_hellen121nissan(void)
         EQ(c.crank_rpm, 400);
         EQ(c.fan_on, 850);
         EQ(c.fan_off, 810);
+        EQ(c.fanOnTemperature, 85);
+        EQ(c.fanOffTemperature, 81);
         EQ(c.inj_flow, 296);
         EQ(c.ign_mode, CE_IGN_COP);
         EQ(c.inj_mode, CE_INJ_SEQ);
@@ -83,6 +85,8 @@ void test_board_hellen121nissan(void)
         EQ(c.load_mode, CE_LOAD_ALPHAN);
         EQ(c.crank_rpm, 400);
         EQ(c.fan_on, 850);
+        EQ(c.fanOnTemperature, 85);
+        EQ(c.fanOffTemperature, 81);
         EQ(c.inj_flow, 296);
 
         /* a function that assigns a value equal to rusEFI's base wins over the board: speed
@@ -102,6 +106,8 @@ void test_board_hellen121nissan(void)
             CHECK(ce_etype_apply(&c, 46, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV));
             EQ(c.fan_on, 920);
             EQ(c.fan_off, 890);
+            EQ(c.fanOnTemperature, 92);
+            EQ(c.fanOffTemperature, 89);
         }
     }
 }

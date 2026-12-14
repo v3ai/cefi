@@ -80,6 +80,8 @@
         (c)->map_v0 = 204; (c)->map_p0 = 200; (c)->map_v1 = 4896; (c)->map_p1 = 2500; \
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
         HELLEN_TUNE(c, 4700); \
+        (c)->vvt_cam_mode1 = 1; (c)->vvt_cam_in1 = 1;   /* vvtMode[0], [1] VVT_SINGLE_TOOTH */ \
+        (c)->vvt_cam_mode2 = 1; (c)->vvt_cam_in2 = 1; \
     } while (0)
 
 /* inputs (each on its own EXTI line number). rusEFI picks the trigger pins by board ID at run
@@ -89,6 +91,7 @@
    { GPIOB, 1 } / { GPIOA, 6 } for it. */
 #define PIN_CRANK   { GPIOF, 4 }    /* rusEFI triggerInputPins[0] */
 #define PIN_CAM     { GPIOF, 5 }    /* camInputs[0] */
+#define PIN_CAM2    { GPIOA, 7 }    /* camInputs[1] H144_ORIGINAL_MCU_IN_D_AUX4 (exhaust) */
 #define PIN_VSS     { GPIOF, 11 }    /* vehicleSpeedSensorInputPin */
 #define PIN_SW_AC   { GPIOF, 9 }    /* acSwitch */
 #define PIN_KNOCK   { GPIOF, 7 }    /* software knock: ADC3 channel 5 (rusEFI knock_config.h) */
@@ -112,7 +115,8 @@
 #define PIN_LED_ERR  { GPIOG, 0 }
 
 /* ADC1 channels in the core's CE_AN_* order: VBAT, VIGN, TPS, MAP, CLT, IAT, AFR, AUX1..3
-   (Hellen standard analog inputs; MAP sensor MT_MPX4250) */
-#define BOARD_ADC_CH { 5, 5, 4, 10, 12, 13, 0, 8, 14, 7 }
+   (Hellen standard analog inputs; MAP sensor MT_MPX4250). The standard AUX3 (channel 7, A7) is the
+   exhaust cam input on this board: AUX3 reads AUX2's channel. */
+#define BOARD_ADC_CH { 5, 5, 4, 10, 12, 13, 0, 8, 14, 14 }
 
 #endif

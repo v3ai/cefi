@@ -1,4 +1,13 @@
 /* board_check_post.h - after a board.h: the optional pins it defines, as list items */
+#if defined(PIN_CAM4)
+#define PIN_CAMS_ PIN_CAM2, PIN_CAM3, PIN_CAM4,
+#elif defined(PIN_CAM3)
+#define PIN_CAMS_ PIN_CAM2, PIN_CAM3,
+#elif defined(PIN_CAM2)
+#define PIN_CAMS_ PIN_CAM2,
+#else
+#define PIN_CAMS_
+#endif
 #ifdef PIN_VSS
 #define PIN_VSS_ PIN_VSS,
 #else

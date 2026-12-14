@@ -81,6 +81,7 @@
 /* inputs (each on its own EXTI line number) */
 #define PIN_CRANK   { GPIOE, 1 }    /* rusEFI triggerInputPins[0] */
 #define PIN_CAM     { GPIOE, 12 }    /* camInputs[0] */
+#define PIN_CAM2    { GPIOE, 13 }    /* camInputs[1] HALL2 */
 #define PIN_VSS     { GPIOE, 14 }    /* vehicleSpeedSensorInputPin */
 #define PIN_KNOCK   { GPIOA, 2 }    /* software knock: ADC3 channel 2 (rusEFI knock_config.h) */
 #define BOARD_KNOCK_CH 2u

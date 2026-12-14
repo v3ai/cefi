@@ -102,11 +102,16 @@
         (c)->map_v0 = 204; (c)->map_p0 = 200; (c)->map_v1 = 4896; (c)->map_p1 = 2500; \
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
         HELLEN_TUNE(c, 4700); \
+        (c)->vvt_cam_mode1 = 1; (c)->vvt_cam_mode2 = 1;   /* vvtMode[0], [1] VVT_SINGLE_TOOTH */ \
+        (c)->vvt_cam_in1 = 1; (c)->vvt_cam_in2 = 1; (c)->vvt_cam_in3 = 1; (c)->vvt_cam_in4 = 1; \
     } while (0)
 
 /* inputs (each on its own EXTI line number) */
 #define PIN_CRANK   { GPIOA, 10 }    /* rusEFI triggerInputPins[0] */
 #define PIN_CAM     { GPIOE, 12 }    /* camInputs[0] */
+#define PIN_CAM2    { GPIOE, 13 }    /* camInputs[1] MM176_IN_D2 */
+#define PIN_CAM3    { GPIOE, 14 }    /* camInputs[2] MM176_IN_D3 */
+#define PIN_CAM4    { GPIOE, 15 }    /* camInputs[3] MM176_IN_D4 */
 #define PIN_KNOCK   { GPIOF, 7 }    /* software knock: ADC3 channel 5 (rusEFI knock_config.h) */
 #define BOARD_KNOCK_CH 5u
 

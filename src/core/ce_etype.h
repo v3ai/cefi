@@ -16,9 +16,10 @@
  * thermistor curves (with the board's pull-up), fixed rail pressure, fan temperatures, software
  * knock. A preset applies exactly the fields its rusEFI function assigns (a per-row set mask
  * derived from rusEFI's functions), including a value equal to the base.
- * What a preset sets in rusEFI that cefi's tune has no field for (pins, ETB, GDI, gear
- * ratios, Lua, canned VE/ignition tables, ...) is listed per preset in ce_etype.c; the
- * tables stay cefi's.
+ * The fields of tune pages 2 and 4 (ETB, idle, sensors, gears, GDI, transmission, fans ...) are
+ * set too (ce_etype_p2.c). What a preset sets in rusEFI that cefi's tune has no field for (pins,
+ * Lua scripts, canned VE/ignition tables, ...) is listed per preset in ce_etype.c; the tables of
+ * page 1 stay cefi's.
  */
 #ifndef CE_ETYPE_H
 #define CE_ETYPE_H
@@ -45,8 +46,8 @@ const char *ce_etype_norow_why(int engine_type);
    whose rusEFI board configuration calls a preset function (the GM e67's setGmLs4) does.
    Only the fields rusEFI's function assigns are touched (see ce_etype.c). Returns 0 if
    cefi has no preset for the type. board_pullup as below. */
-int         ce_etype_preset(ce_cfg *c, int engine_type, unsigned board_pullup,
-                           unsigned board_vsup_mv);
+int         ce_etype_preset(ce_cfg *c, int engine_type, p_u32 board_pullup,
+                           p_u32 board_vsup_mv);
 /* board_pullup: the CLT/IAT pull-up resistor of the board in ohm where rusEFI's board forces one
    after every load (Hellen and uaEFI boards 4700, hellen88bmw/hellen128 and Proteus 2700), 0 if
    the board forces none (Frankenso: the preset's own pull-up, else 2700). A
@@ -61,7 +62,11 @@ int         ce_etype_preset(ce_cfg *c, int engine_type, unsigned board_pullup,
    `board` (may be 0) is called on the reset tune first, as ce_cfg_load does. Returns 0 and
    leaves the tune unchanged if cefi has no preset for it (see ce_etype_norow_why). */
 int         ce_etype_apply(ce_cfg *c, int engine_type, void (*board)(ce_cfg *),
-                           unsigned board_pullup, unsigned board_vsup_mv);
+                           p_u32 board_pullup, p_u32 board_vsup_mv);
+
+/* the preset's fields on tune pages 2 and 4 (ce_etype_p2.c; ce_etype_preset calls it): 1, or 0 if the engine
+   type has none */
+int         ce_etype_page2(ce_cfg *c, int engine_type);
 
 P_END_DECLS
 

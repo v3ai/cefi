@@ -92,7 +92,7 @@ static void board_check(const char *name, const pin *outs, int nout, const pin *
 /* expands in a function body after board.h */
 #define BOARD_CHECK() do { \
         static const pin outs_[] = BOARD_OUTS; \
-        static const pin others_[] = { PIN_CRANK, PIN_CAM, PIN_VSS_ PIN_FLEX_ PIN_SW_AC_ \
+        static const pin others_[] = { PIN_CRANK, PIN_CAM, PIN_CAMS_ PIN_VSS_ PIN_FLEX_ PIN_SW_AC_ \
                                        PIN_SW_CLU_ PIN_N2O_ PIN_KNOCK_ PIN_DRV_EN_ PIN_PWR_EN_ \
                                        PIN_LEDS_ PIN_CAN_ PIN_SD_ PIN_NONE }; \
         static const unsigned char adc_[] = BOARD_ADC_CH; \
