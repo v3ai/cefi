@@ -2433,7 +2433,7 @@
       field = "A14 Tachometer Output Pull-Up Voltage", boardSelTachPullUp
       field = "Hall1 Pull-Up", boardEnHall1PullUp
       field = "Hall2 Pull-Up", boardEnHall2PullUp
-      field = "Hall3, Hall4 Pull-Up (Silver)", boardEnHall34PullUp
+      field = "Hall3 and Hall4 Pull-Up (Silver)", boardEnHall34PullUp
       field = "Hall3 Pull-Up (rev A)", boardEnHall3PullUp
       field = "Hall4 Pull-Up (rev A)", boardEnHall4PullUp
    dialog = mc33816Dialog, "MC33816 injector driver"
