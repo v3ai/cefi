@@ -397,7 +397,6 @@ unsigned char sa_sd[sizeof(struct sd_all) - sizeof(ce_log)];
 /* steps 10a to 10c, integrated on their branches and not merged here: what each adds to the linked firmware (but for sa_xd), from its .elf
    against this base's (nm; docs/TUNE_LAYOUT.md, "RAM"). Each goes when its step merges. */
 unsigned char sa_xd[4276];                  /* 10a: ce_extdev, the external devices: the size of the object, which no firmware instances there yet (its platform side, ce_xd_io, is not written and not counted) */
-unsigned char sa_xd_ccm[52] CCM;            /* 10a: the sensor layer (its hold with 96 ranges is here already) */
 unsigned char sa_blt[96];                   /* 10b: the wideband update over CAN */
 unsigned char sa_tscan[sizeof(ce_ts) + 756 + 64 + 4];      /* 10b: TunerStudio over CAN (BOARD_TS_CAN, rusEFI's EFI_CAN_SERIAL, on wherever there is
                                                                   CAN): a protocol object, its ce_tscan 756, the buffer between them 64 + 4 */
@@ -411,7 +410,7 @@ unsigned char sa_uart_ccm[212] CCM;         /* 10c: the Bluetooth setup */
 unsigned char sa_caches[3000];              /* the libraries' derived caches (computed values only, rule R4; the libraries' run-time state has its own rows) */
 EOF
     KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb
-    KEEP=$KEEP,sa_act,sa_chips,sa_xd,sa_xd_ccm,sa_gdi,sa_trigio,sa_sniffer,sa_sd,sa_blt,sa_tscan,sa_console,sa_console_ccm,sa_conn,sa_caches
+    KEEP=$KEEP,sa_act,sa_chips,sa_xd,sa_gdi,sa_trigio,sa_sniffer,sa_sd,sa_blt,sa_tscan,sa_console,sa_console_ccm,sa_conn,sa_caches
     # the boards that get the TunerStudio UART with step 10c (BOARD_TS_UART1 in their board.h there)
     SADEF=
     case $BOARD in proteus-f4*) SADEF=-DSA_TS_UART1; KEEP=$KEEP,sa_uart,sa_uart_ccm ;; esac

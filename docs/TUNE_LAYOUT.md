@@ -196,21 +196,21 @@ curves about 2 KB, the Lua script 8000 bytes.
   | Item | Bytes | |
   |---|---:|---|
   | `cfg`, the one tune, 18128 today, grown to the cap `CE_CFG_RAM_MAX` (`sa_cfg_growth` 1328) | 19456 | cap |
-  | `tune` (`ce_tune`: the 768-byte hold, 80 ranges, counters) | 1444 | real |
-  | `eng` (`ce_engine`; 18720 of it the rusEFI trigger `ce_trigrf`; 28984 before lever 1) | 24504 | real |
-  | `sens_rt` (the sensor layer) | 8576 | real |
+  | `tune` (`ce_tune`: the 768-byte hold, 96 ranges, counters; 1444 with 80) | 1572 | real |
+  | `eng` (`ce_engine`; 18720 of it the rusEFI trigger `ce_trigrf`; 28984 before lever 1; 48 for the spin-up and the first speed) | 24552 | real |
+  | `sens_rt` (the sensor layer; 52 for the SENT throttle and fuel pressure hooks) | 8628 | real |
   | `lua` (the Lua runtime, `ce_lua_eng`) | 4672 | real |
   | `cyl_view` (the per-cylinder view) 120, alignment | 128 | real |
-  | step 10a: the hold with 96 ranges 128, the sensor layer 52 (`sa_xd_ccm`); step 10b: 8 in `eng` (`sa_console_ccm`) | 188 | branch |
-  | Lua heap, region 1 (what is left) | 6568 | measured |
-  | proteus-f4: the Bluetooth setup of step 10c (`sa_uart_ccm` 212, 4 of alignment), which leaves region 1 6352 | 216 | branch |
+  | step 10b: 8 in `eng` (`sa_console_ccm`) | 8 | branch |
+  | Lua heap, region 1 (what is left) | 6528 | measured |
+  | proteus-f4: the Bluetooth setup of step 10c (`sa_uart_ccm` 212, 4 of alignment), which leaves region 1 6312 | 216 | branch |
 
   **SRAM, 131072**
 
   | Item | Bytes | |
   |---|---:|---|
   | big buffer `bb` (`ce_bigbuf.c`: tooth log 2 x 4024, trigger scope, Lua edit buffer, trigger-check scratch) | 8192 | real |
-  | `canio` 4124, `kn_buf` (the software knock's samples) 4096, `con` 2080, `ltft_st` 2056, `logger` 1996 (3492 before lever 2), `ts` 1076 (2804 before lever 3), all other statics 3800 | 19228 | real |
+  | `canio` 4544 (4124 before the AEM sensors were in the registry), `kn_buf` (the software knock's samples) 4096, `con` 2080, `ltft_st` 2056, `logger` 1996 (3492 before lever 2), `ts` 1076 (2804 before lever 3), all other statics 3800 | 19648 | real |
   | ignidle 2632 (`ce_igx` 176, `ce_bx` 316, `ce_ix` 704, four `ce_vx` 276, two `ce_vl` 32, `ce_ignidle_out` 264) | 2632 | object |
   | fuel2 and protfuel (`ce_limp` 164, `ce_launch` 40, `ce_trq` 40, `ce_nos` 36, `ce_als` 60, `ce_dfco` 32, `ce_stft` 72, `ce_lmon` 24, `ce_roll` 60, `ce_stage` 8, two `ce_inj_model` 24, twelve `ce_injev` 12) | 728 | object |
   | transient (`ce_accel` 636, `ce_fuelout` 228, `ce_pmap` 60, the views 276) | 1200 | object |
@@ -229,16 +229,18 @@ curves about 2 KB, the Lua script 8000 bytes.
   | alignment | 8 | measured |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
   | `ce_ram_margin`, never allocated (4096 in the plan; 3840 since step 4d, L7 in part) | 3840 | design |
-  | Lua heap, region 0 (what is left) | 55112 | measured |
-  | proteus-f4: the TunerStudio UART of step 10c (`sa_uart`: the channel 1492, the DMA ring 512, 4; 3736 before lever 3), which leaves region 0 53104 | 2008 | branch |
+  | Lua heap, region 0 (what is left) | 54696 | measured |
+  | proteus-f4: the TunerStudio UART of step 10c (`sa_uart`: the channel 1492, the DMA ring 512, 4; 3736 before lever 3), which leaves region 0 52688 | 2008 | branch |
 
   | Lua heap, every branch merged | SRAM | CCM | Total | over `CE_LUA_HEAP_MIN` 55296 |
   |---|---:|---:|---:|---:|
   | step 9d, both boards (the link failed) | 52680 | 2280 | 54960 | -336 |
   | lever 1 in part (no `nx`), the stand-ins measured again, miata-ecus | 56216 | 4328 | 60544 | +5248 |
   | the same, proteus-f4 | 52480 | 4112 | 56592 | +1296 |
-  | now, the SD card and TunerStudio over CAN counted too, miata-ecus | 55112 | 6568 | 61680 | +6384 |
-  | now, proteus-f4 (proteus-f4-vr, not linked yet, takes the same stand-ins) | 53104 | 6352 | 59456 | +4160 |
+  | the SD card and TunerStudio over CAN counted too, miata-ecus | 55112 | 6568 | 61680 | +6384 |
+  | the same, proteus-f4 (proteus-f4-vr, not linked yet, takes the same stand-ins) | 53104 | 6352 | 59456 | +4160 |
+  | now, with the CAN-fed sensors in the registry and the spin-up (tune revision 23), miata-ecus | 54696 | 6528 | 61224 | +5928 |
+  | now, proteus-f4 | 52688 | 6312 | 59000 | +3704 |
 
   55296 is the measured need of an 8270-byte dense script (an 8000-byte one needs about 54.1 KB). Off on the F405, as in rusEFI: the
   knock spectrogram, the perf trace, the histograms (11176 + 3616) and `ce_net`. Step 10d takes the conservative chip set (856) away on the boards
