@@ -546,6 +546,27 @@ static void t_logger_restart(void)
     EQ(restarts, 1);
     EQ(c.trig_rf_teeth, 44);
     EQ(ce_tune_burn_check(&t) == 0, 1);
+
+    /* a TunerStudio host that does not read on has only a lent one: the edit does not wait for it */
+    {
+        p_u32 stamp;
+
+        EQ(ce_tlog_enable(&rtl, CE_TLM_FULL), 1);
+        for (i = 0; i < CE_TL_ENTRIES; i++)
+            ce_tlog_tdc(&rtl, 3000u + (p_u32)i * 10u);
+        held = ce_tlog_lend(&rtl, &stamp);
+        CHECK(held != 0);
+        EQ(ce_tune_set(&t, f, 0, 52.0f, ms), CE_TUNE_HELD);
+        restarts = 0;
+        for (i = 0; i < 6 && restarts == 0; i++, ms += 2)
+            restarts += ce_tune_tick(&t, ms, 1) == CE_TUNE_RESTART;
+        EQ(restarts, 1);
+        EQ(c.trig_rf_teeth, 52);
+        EQ(ce_tune_burn_check(&t) == 0, 1);
+        EQ(ce_tlog_lent(&rtl, stamp), 0);
+        ce_tlog_lent_back(&rtl, held, stamp);               /* no effect */
+        EQ(ce_bigbuf_owner(), CE_BB_NONE);
+    }
     ce_bigbuf_set_stop(0);
     ce_tlog_init(&rtl);
 }

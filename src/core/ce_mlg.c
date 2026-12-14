@@ -261,8 +261,10 @@ static void tooth_release(ce_log *l)
 
 static void tooth_stop(ce_log *l)
 {
+    /* also when the file was not begun in a tooth mode (tl_on 0): sdLoggerMode is live, and the
+       writer takes a buffer as soon as it is a tooth mode and the log runs */
+    tooth_release(l);
     if (l->tl_on) {
-        tooth_release(l);
         ce_tlog_disable(l->tl, l->tl->mode);
         l->tl_on = 0;
     }

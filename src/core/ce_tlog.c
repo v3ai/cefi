@@ -26,6 +26,7 @@
 #define BS_CUR    1
 #define BS_FILLED 2
 #define BS_HELD   3
+#define BS_LENT   4      /* out with ce_tlog_lend: a stop takes it back */
 
 /* ---------------------------------------------------------------- rings */
 
@@ -54,13 +55,18 @@ static void unlock(ce_tlog *t, unsigned s)
         t->unlock(s);
 }
 
-/* ToothLoggerBufferPool::startI: every buffer on the free list, nothing filled */
-static void pool_start(ce_tlog *t)
+/* ToothLoggerBufferPool::startI: every buffer on the free list, nothing filled. keep: the memory
+   was not let go since the stop, and a buffer a consumer still holds stays out of the pool until
+   it is returned */
+static void pool_start(ce_tlog *t, int keep)
 {
     int i;
 
+    t->gen++;
     t->free_h = t->free_n = t->fill_h = t->fill_n = 0;
     for (i = 0; i < CE_TL_BUFS; i++) {
+        if (keep && t->buf[i].state == BS_HELD)
+            continue;
         t->buf[i].n = 0;
         t->buf[i].state = BS_FREE;
         q_push(t->freeq, &t->free_h, &t->free_n, i);
@@ -70,11 +76,13 @@ static void pool_start(ce_tlog *t)
 
 /* ToothLoggerBufferPool::stopI: both queues emptied; a buffer a consumer holds stays its own
    until it is returned (the big buffer is kept until then, see ce_tlog_return), and its
-   return does not put it back on a queue */
+   return does not put it back on a queue. A lent one is taken back at once: its borrower finds
+   out by ce_tlog_lent */
 static void pool_stop(ce_tlog *t)
 {
     int i;
 
+    t->gen++;
     t->free_h = t->free_n = t->fill_h = t->fill_n = 0;
     for (i = 0; i < CE_TL_BUFS; i++)
         if (t->buf[i].state != BS_HELD)
@@ -110,16 +118,15 @@ int ce_tlog_enable(ce_tlog *t, int mode)
 {
     unsigned s = lock(t);
     int user = mode == CE_TLM_PRIMARY ? CE_BB_TOOTH : CE_BB_COMPOSITE;
+    int keep = t->release;                  /* off, with a buffer still out: the memory is still the logger's */
     ce_bigbuf *bb;
 
     if (t->enabled) {
         unlock(t, s);
         return 0;
     }
-    if (t->release) {                       /* off, with a buffer still out: that consumer is forgotten */
-        t->held = 0;
+    if (keep)                               /* (the user id can change with the mode) */
         drop_buf(t);
-    }
     bb = ce_bigbuf_take(user);
     if (!bb) {                              /* the script editor or the scope has it */
         unlock(t, s);
@@ -127,7 +134,7 @@ int ce_tlog_enable(ce_tlog *t, int mode)
     }
     t->buf = bb->tl;
     t->user = user;
-    pool_start(t);
+    pool_start(t, keep);
     t->mode = mode;
     t->circular = mode == CE_TLM_BACKGROUND;
     t->enabled = 1;
@@ -501,6 +508,38 @@ void ce_tlog_return(ce_tlog *t, ce_tl_buf *b)
             if (t->fill_n == 0 && !t->circular)
                 t->ready = 0;
         }
+    }
+    unlock(t, s);
+}
+
+ce_tl_buf *ce_tlog_lend(ce_tlog *t, p_u32 *stamp)
+{
+    ce_tl_buf *b = ce_tlog_get(t);
+    unsigned s = lock(t);
+
+    if (b) {
+        b->state = BS_LENT;
+        t->held--;
+    }
+    *stamp = t->gen;
+    unlock(t, s);
+    return b;
+}
+
+int ce_tlog_lent(const ce_tlog *t, p_u32 stamp)
+{
+    return t->gen == stamp;
+}
+
+void ce_tlog_lent_back(ce_tlog *t, ce_tl_buf *b, p_u32 stamp)
+{
+    unsigned s = lock(t);
+
+    if (t->gen == stamp && b->state == BS_LENT) {
+        b->state = BS_FREE;
+        q_push(t->freeq, &t->free_h, &t->free_n, (int)(b - t->buf));
+        if (t->fill_n == 0 && !t->circular)
+            t->ready = 0;
     }
     unlock(t, s);
 }

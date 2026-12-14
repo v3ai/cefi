@@ -45,6 +45,7 @@ P_BEGIN_DECLS
 #define CE_TS_TXMAX 300       /* a piece of a response (up to CE_TS_BLOCK bytes of data) or a short one whole */
 #define CE_TS_BLOCK 256       /* largest read/write chunk (the .ini's blockingFactor) */
 #define CE_TS_READ_MAX 2040   /* the most one 'R' or '(' reads */
+#define CE_TS_STALL_MS 1000   /* a piece not taken for this long ends its response (rusEFI BINARY_IO_TIMEOUT) */
 #define CE_TS_KCHUNK 256      /* bytes of a page CRC worked on per ce_ts_tick */
 #define CE_TS_SCATTER_COUNT 128   /* TS_SCATTER_OFFSETS_COUNT */
 #define CE_TS_NPAGES 6        /* wire page identifiers 0x0000 .. 0x0500 (CE_NPAGES in ce_cfg.h) */
@@ -68,7 +69,7 @@ typedef struct ce_ts_hooks {
     void *ctx;
     size_t page_size[CE_TS_NPAGES];      /* bytes of each tune page, by wire identifier >> 8; 0: no such page */
     const char *signature;
-    /* fill `n` bytes of output channels starting at `off` (n <= CE_TS_OCHMAX) */
+    /* fill `n` bytes of output channels starting at `off` (n <= CE_TS_BLOCK) */
     void (*och)(void *ctx, unsigned char *buf, size_t off, size_t n);
     /* The tune pages are not in RAM as bytes (ce_tune.h): a window of page `pg` is produced
        on demand and a write is applied as it comes. page_read fills out[0..n); page_write
@@ -127,9 +128,13 @@ typedef struct ce_ts {
        next is made when the caller has sent it, and no input is taken meanwhile */
     unsigned char m_src;            /* CE_TS_M_*, 0 none */
     unsigned char m_pg;
+    unsigned char m_crcd;           /* m_crc is the whole response's already (a long tune read) */
+    p_u16 m_stall;                  /* ms the piece in tx has waited (CE_TS_STALL_MS) */
     size_t m_off, m_end;
-    p_u32 m_crc;
-    ce_tl_buf *m_tb;                /* the tooth buffer being sent: given back when its last piece is in tx */
+    p_u32 m_crc, m_ms;
+    ce_tl_buf *m_tb;                /* the tooth buffer being sent, lent by the logger: given back when its
+                                       last piece is in tx, and not touched once the logger was stopped */
+    p_u32 m_stamp;
 } ce_ts;
 
 void   ce_ts_init(ce_ts *s, const ce_ts_hooks *h);
@@ -139,12 +144,15 @@ void   ce_ts_init(ce_ts *s, const ce_ts_hooks *h);
    Returns how many bytes were taken: input stops being taken while a response is pending, so
    keep the rest and feed it again. */
 size_t ce_ts_rx(ce_ts *s, const unsigned char *data, size_t n, p_u32 ms);
-/* 1 while the response in tx (or just sent) has another piece to come */
+/* 1 while the response in tx (or just sent) has another piece to come. It can still end early: the
+   next call leaves txn 0 when the tooth log was stopped meanwhile. */
 int    ce_ts_more(const ce_ts *s);
 /* the link went away: forget the response, what is left of it and the buffered input */
 void   ce_ts_drop(ce_ts *s);
-/* drop a partial frame after 200 ms of silence; make the next piece of a long response; work on a pending 'k' (CE_TS_KCHUNK bytes
-   per call: call it every main-loop pass); run a command that was waiting */
+/* Call it every main-loop pass, also while a piece is in tx. Drops a partial frame after 200 ms
+   of silence; makes the next piece of a long response, or gives up what is left of one whose
+   piece in tx was not taken for CE_TS_STALL_MS (tx itself stays the caller's); works on a pending
+   'k' (CE_TS_KCHUNK bytes per call); runs a command that was waiting. */
 void   ce_ts_tick(ce_ts *s, p_u32 ms);
 
 P_END_DECLS
