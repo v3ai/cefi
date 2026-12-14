@@ -2033,10 +2033,10 @@ static void test_can_starve(void)
    rest). On the host the objects are larger (64-bit pointers), so only "no crash, a clean error"
    is checked. The probe script follows tools in the RAM plan (judge/ls/stack.c). */
 #define PROBE_HEAP_MIN 55296u
-/* the firmware's regions as the budget link prints them: region 1 is the CCM leftover (4112 on proteus-f4, the
-   smaller of the two boards; 4328 on miata-ecus), region 0 the
+/* the firmware's regions as the budget link prints them: region 1 is the CCM leftover (6352 on proteus-f4, the
+   smaller of the two boards; 6568 on miata-ecus), region 0 the
    rest of 55296 (build.sh, docs/TUNE_LAYOUT.md) */
-#define PROBE_R1 4112u
+#define PROBE_R1 6352u
 #define PROBE_R0 (PROBE_HEAP_MIN - PROBE_R1)
 static union { double d; unsigned char b[PROBE_HEAP_MIN]; } probe_mem;
 static char probe_buf[12 * 1024];
@@ -2065,6 +2065,25 @@ static const char *probe_dense(size_t target)
         probe_buf[n] = '\0';
     }
     return probe_buf;
+}
+
+/* getOutput() at the bottom of d nested calls: the hook keeps a whole output-channel block on the
+   stack (ce_lua_eng_output). A script has no pcall, metatable or coroutine, so its own calls take no
+   C stack and the hook is always as near the top. */
+static const char *probe_output_deep(int d)
+{
+    (void)sprintf(probe_buf,
+                  "setTickRate(100)\nfunction f(n)\n  if n <= 0 then return getOutput('rpm') or 0 end\n"
+                  "  local v = f(n - 1)\n  return v\nend\nfunction onTick() f(%d) end\n", d);
+    return probe_buf;
+}
+
+static int probe_out_calls;
+static int probe_output(void *ctx, const char *name, float *v)
+{
+    (void)ctx;
+    probe_out_calls++;
+    return ce_lua_eng_output(&EENG, name, v);
 }
 
 static const char *probe_nested_fn(int d)
@@ -2119,6 +2138,7 @@ static unsigned long probe_run(const char *script, int *ok)
     h.now_us = k_now;
     h.print = k_print;
     h.warning = k_warn;
+    h.output = probe_output;
     reg[0].p = probe_mem.b;
     reg[0].n = PROBE_R0;
     reg[1].p = probe_mem.b + PROBE_R0;
@@ -2192,6 +2212,28 @@ static void test_memory_plan(void)
         CHECK(!ok);                            /* "too many C levels", not a crash */
 #if defined(__arm__)
         CHECK(used <= 10240u);
+#endif
+    }
+    /* a script that reads an output channel, from the top and from 40 calls down: the same stack */
+    {
+        unsigned long near_top;
+
+        ce_cfg_defaults(&ECFG);
+        ce_engine_init(&EENG, &ECFG);
+        probe_out_calls = 0;
+        near_top = probe_run(probe_output_deep(0), &ok);
+        CHECK(ok);
+        CHECK(probe_out_calls > 0);
+        probe_out_calls = 0;
+        used = probe_run(probe_output_deep(40), &ok);
+        CHECK(ok);
+        CHECK(probe_out_calls > 0);
+#if defined(__arm__)
+        printf("lua stack: getOutput %lu bytes, under 40 calls %lu\n", near_top, used);
+        CHECK(used <= near_top + 64u);
+        CHECK(used <= 4096u + CE_OCH_SIZE);     /* far from the parser's worst above */
+#else
+        (void)near_top;
 #endif
     }
     /* first fit goes to region 0, and a block too big for either region is refused, not split */

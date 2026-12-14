@@ -186,9 +186,9 @@ curves about 2 KB, the Lua script 8000 bytes.
   Placement is `src/plat/stm32f4/board_ram.h`: `CE_RAM_CPU` is the CCM (CPU only: **no DMA can
   reach it, interrupts may use it**; `.ccm` is NOLOAD, so `main()` initialises what lives there),
   `CE_RAM_DMA` is the SRAM. Nothing in a `CE_RAM_CPU` object is ever a DMA source or target.
-  **The table is the budget link** (`./build.sh fw`, `build/fw/<board>/budget/budget.map`) of the tree after step 9d with the trigger
-  lever below: the linked firmware, a stand-in for what is not merged or not instanced yet, the tune at its cap. *real* is an object of the
-  firmware, *object* a library's own state type that no platform instances yet (so each link measures it as it is now), *branch* what a
+  **The table is the budget link** (`./build.sh fw`, `build/fw/<board>/budget/budget.map`) of the tree after step 9d with the
+  levers below: the linked firmware, a stand-in for what is not merged or not instanced yet, the tune at its cap. *real* is an object of the
+  firmware, *object* a library's own state type that no platform instances yet (so each link measures it as it is now; the platform code that will drive it is not counted), *branch* what a
   step integrated on its own branch adds to the firmware there. miata-ecus; proteus-f4 is the same but for its UART row.
 
   **CCM, 65536 (CPU only)**
@@ -197,20 +197,20 @@ curves about 2 KB, the Lua script 8000 bytes.
   |---|---:|---|
   | `cfg`, the one tune, 18128 today, grown to the cap `CE_CFG_RAM_MAX` (`sa_cfg_growth` 1328) | 19456 | cap |
   | `tune` (`ce_tune`: the 768-byte hold, 80 ranges, counters) | 1444 | real |
-  | `eng` (`ce_engine`; 20960 of it the rusEFI trigger `ce_trigrf`; 28984 before the lever) | 26744 | real |
+  | `eng` (`ce_engine`; 18720 of it the rusEFI trigger `ce_trigrf`; 28984 before lever 1) | 24504 | real |
   | `sens_rt` (the sensor layer) | 8576 | real |
   | `lua` (the Lua runtime, `ce_lua_eng`) | 4672 | real |
   | `cyl_view` (the per-cylinder view) 120, alignment | 128 | real |
   | step 10a: the hold with 96 ranges 128, the sensor layer 52 (`sa_xd_ccm`); step 10b: 8 in `eng` (`sa_console_ccm`) | 188 | branch |
-  | Lua heap, region 1 (what is left) | 4328 | measured |
-  | proteus-f4: the Bluetooth setup of step 10c (`sa_uart_ccm` 212), which leaves region 1 4112 | 212 | branch |
+  | Lua heap, region 1 (what is left) | 6568 | measured |
+  | proteus-f4: the Bluetooth setup of step 10c (`sa_uart_ccm` 212, 4 of alignment), which leaves region 1 6352 | 216 | branch |
 
   **SRAM, 131072**
 
   | Item | Bytes | |
   |---|---:|---|
   | big buffer `bb` (`ce_bigbuf.c`: tooth log 2 x 4024, trigger scope, Lua edit buffer, trigger-check scratch) | 8192 | real |
-  | `canio` 4124, `kn_buf` (the software knock's samples) 4096, `logger` 3492, `ts` 2804, `con` 2080, `ltft_st` 2056, all other statics 3800 | 22452 | real |
+  | `canio` 4124, `kn_buf` (the software knock's samples) 4096, `con` 2080, `ltft_st` 2056, `logger` 1996 (3492 before lever 2), `ts` 1076 (2804 before lever 3), all other statics 3800 | 19228 | real |
   | ignidle 2632 (`ce_igx` 176, `ce_bx` 316, `ce_ix` 704, four `ce_vx` 276, two `ce_vl` 32, `ce_ignidle_out` 264) | 2632 | object |
   | fuel2 and protfuel (`ce_limp` 164, `ce_launch` 40, `ce_trq` 40, `ce_nos` 36, `ce_als` 60, `ce_dfco` 32, `ce_stft` 72, `ce_lmon` 24, `ce_roll` 60, `ce_stage` 8, two `ce_inj_model` 24, twelve `ce_injev` 12) | 728 | object |
   | transient (`ce_accel` 636, `ce_fuelout` 228, `ce_pmap` 60, the views 276) | 1200 | object |
@@ -220,39 +220,67 @@ curves about 2 KB, the Lua script 8000 bytes.
   | trigio (`ce_logan` 220, `ce_tadc` 156, `ce_temu` 152, `ce_tcomp` 64, `ce_tscope` 40) | 632 | object |
   | the engine sniffer (`ce_wchart`, rusEFI `WAVE_LOGGING_SIZE` 5000; a buffer of its own, as on rusEFI's F4) | 5076 | object |
   | smart chips (`ce_chips`: the board's, or for a board that declares none a TLE8888, an MC33810 and a TLE6240, at least as big as any single real F4 board's set) | 856 | object |
-  | step 10a, the external devices (`ce_extdev`; the plan's drv-io 3492 + drv-sens 1208) | 4276 | branch |
-  | step 10b, blt 96 (the wideband update over CAN; TunerStudio over CAN, `BOARD_TS_CAN`, is on no board) and console 4984 (32 log lines 4928, rusEFI has 64; errors 1048; dyno 280; its `ce_con` is 1272 smaller than today's); the plan had 1232 + 6664 and counted today's `con` twice | 5080 | branch |
-  | step 10c, the USB drives (`sa_conn`; the plan 2064) | 1240 | branch |
-  | output channels growth to rusEFI's 2252 | 152 | estimate |
+  | the SD card (`sa_sd`), what it adds to the `logger` it replaces: `ce_sdm` 2876 (the file system 1712 of it), `ce_dtc_past` 76, the largest of the three writers 1000 (DTC freeze frame: `ce_sdw_dtc` 920 and `ce_dtcm` 80; tooth log 820; MLG 820), `ce_wbsd` 616, less 1996 | 2572 | object |
+  | step 10a, the external devices (`ce_extdev`; the plan's drv-io 3492 + drv-sens 1208). Its size only: no firmware instances it yet, and the platform side (`ce_xd_io`) is not written and **not counted** | 4276 | object |
+  | step 10b, blt 96 (the wideband update over CAN) and console 4988 (32 log lines 4928, rusEFI has 64; errors 1048; dyno 280; its `ce_con` is 1272 smaller than today's); the plan had 1232 + 6664 and counted today's `con` twice | 5084 | branch |
+  | step 10b, TunerStudio over CAN (`BOARD_TS_CAN`; rusEFI's F4 `efifeatures.h` sets `EFI_CAN_SERIAL` wherever there is CAN): a `ce_ts` 1076, `ce_tscan` 756, the buffer between them 68 (3628 before lever 3) | 1900 | object |
+  | step 10c, the USB drives (`sa_conn`; the plan 2064) | 1244 | branch |
   | derived caches of all the libraries (computed values only, rule R4; their run-time state has its own rows) | 3000 | estimate |
   | alignment | 8 | measured |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
   | `ce_ram_margin`, never allocated (4096 in the plan; 3840 since step 4d, L7 in part) | 3840 | design |
-  | Lua heap, region 0 (what is left) | 56216 | measured |
-  | proteus-f4: the TunerStudio UART of step 10c (`sa_uart`: the channel 3220, the DMA ring 512, 4), which leaves region 0 52480 | 3736 | branch |
+  | Lua heap, region 0 (what is left) | 55112 | measured |
+  | proteus-f4: the TunerStudio UART of step 10c (`sa_uart`: the channel 1492, the DMA ring 512, 4; 3736 before lever 3), which leaves region 0 53104 | 2008 | branch |
 
   | Lua heap, every branch merged | SRAM | CCM | Total | over `CE_LUA_HEAP_MIN` 55296 |
   |---|---:|---:|---:|---:|
   | step 9d, both boards (the link failed) | 52680 | 2280 | 54960 | -336 |
-  | now, miata-ecus | 56216 | 4328 | 60544 | +5248 |
-  | now, proteus-f4 | 52480 | 4112 | 56592 | +1296 |
+  | lever 1 in part (no `nx`), the stand-ins measured again, miata-ecus | 56216 | 4328 | 60544 | +5248 |
+  | the same, proteus-f4 | 52480 | 4112 | 56592 | +1296 |
+  | now, the SD card and TunerStudio over CAN counted too, miata-ecus | 55112 | 6568 | 61680 | +6384 |
+  | now, proteus-f4 (and proteus-f4-vr) | 53104 | 6352 | 59456 | +4160 |
 
   55296 is the measured need of an 8270-byte dense script (an 8000-byte one needs about 54.1 KB). Off on the F405, as in rusEFI: the
-  knock spectrogram, the perf trace, the histograms (11176 + 3616) and `ce_net`.
+  knock spectrogram, the perf trace, the histograms (11176 + 3616) and `ce_net`. Step 10d takes the conservative chip set (856) away on the boards
+  without smart chips, these two among them.
 
-  **The lever: `ce_trigrf` keeps no table of the way to the next event** (`nx`, 560 x 4 = 2240 bytes of `eng`). `ce_trigrf_next_gap`
-  works it out from the event phases `ph` at each edge, as rusEFI's `findNextTriggerToothAngle` does at each tooth (rusEFI keeps
-  only `eventAngles`); the values are the same integers as before, and an edge costs at most 30 instructions more (`./build.sh bench`: 2857 to 2887 a tooth,
-  60-2 with a cam, 12 cylinders). The plan's form of this lever (`ph` and `nx` as `p_s16`, also 2240) does not
-  work: an event phase goes up to 71999 cdeg, past 16 bits. Not taken: 16 console lines (+2464, but rusEFI has 64 and cefi is at 32
-  already) and the sniffer on the big buffer (+5076, but rusEFI's F4 has both at once). Without the lever proteus-f4 would be 944 short with
-  the stand-ins as measured.
+  Three levers, each the way rusEFI does it:
 
-  **The stand-ins were measured again** (step 9d tree): steps 10a, 10b and 10c from the firmware each branch links (prep-p10a c3d1742, prep-p10b
-  391537c, prep-p10c 452683f) against this base's, object by object; the libraries through their state types instead of numbers from before they read the tune in
-  place (ignidle 2160, fuel2 524, etb 1428, gdi 450, trigio 592). **Not counted**: the SD manager and its writers (`ce_sdm` 2876 with the file system in it,
-  `ce_sdw_log` 644), which no platform instances; they are to replace `logger` (3492). TunerStudio over CAN on a board, and a second UART (3732),
-  would come on top.
+  1. **`ce_trigrf` keeps no table of phases** (`ph` and `nx`, 560 x 4 bytes each: 4480 bytes of `eng`). `ce_trigrf_phase` and `ce_trigrf_next_gap`
+     work the phase of an event and the way to the next one out of the event angles at each edge, as rusEFI does at each tooth
+     (`currentEngineDecodedPhase`, `findNextTriggerToothAngle`; `eventAngles` is its only table). The values are the same integers as before. The cost
+     (`./build.sh bench`, both tables gone): 143 to 159 instructions a tooth, 5 to 8 %, about 1 us at 168 MHz; the set-up of a shape is 3 to 18 % shorter. The plan's form of this lever (`ph` and `nx` as `p_s16`) does not work: an event phase goes up to 71999 cdeg,
+     past 16 bits.
+  2. **An MLG record is written in pieces** (`ce_mlg_piece`), not from a buffer of a whole one: rusEFI's `writeSdBlock` goes field by field through 16
+     bytes. `ce_log` 3492 to 1996, `ce_sdw_dtc` 4240 to 920, and neither grows with `CE_OCH_SIZE`. The channels are read when a piece is made, once a
+     call, so a record the card keeps waiting goes on with newer values, as rusEFI's does; a value is never cut and the sum is of what was written.
+  3. **A long TunerStudio response goes out in pieces** (`CE_TS_TXMAX` 300, was 2048; `more_step` in `ce_ts.c`): header, data, CRC, as rusEFI's
+     `writeCrcPacketLarge`. The bytes on the wire are the same; `ce_ts` 2804 to 1076, for every channel there is (USB, CAN, UART), and the output channels can
+     grow to rusEFI's 2252 without it (the `sa_och` estimate is gone). A buffer shared by the channels was not taken: a host that stops reading, or a slow
+     link, would hold up the others.
+
+  Not taken: 16 console lines (+2464, but rusEFI has 64 and cefi is at 32 already) and the sniffer on the big buffer (+5076, but rusEFI's F4 has both at
+  once).
+
+  **The stand-ins were measured again** (step 9d tree): steps 10b and 10c from the firmware each branch links (prep-p10b 391537c, prep-p10c 452683f) against
+  this base's, object by object; the libraries, the SD card and `ce_extdev` (prep-p10a c3d1742) through their state types. **Not counted**: a second
+  UART (2004 with its DMA ring); the DTC mode's tooth ring, which is the big buffer in cefi (rusEFI has four static buffers of its own when
+  `MODULE_DTC_MANAGER` is on); and these drivers, which no platform instances:
+
+  | Driver | Bytes | rusEFI's F4 default |
+  |---|---:|---|
+  | `ce_gps` | 340 | off (`EFI_UART_GPS` FALSE) |
+  | `ce_hip` (HIP9011) | 172 | off (`EFI_HIP_9011` is defined nowhere) |
+  | `ce_protgpio` | 140 | built in, but only the tdg-pdm8 board adds one |
+  | `ce_hbridge` | 88 | off (`BOARD_HBRIDGE_GPIO_COUNT` 0; uaEFI has 1) |
+  | `ce_tle9201` | 76 | off (`BOARD_TLE9201_COUNT` 0; hellen154hyundai_f7 has 1) |
+
+  **A whole channel block on the stack** (1664 bytes, 2252 with rusEFI's channels) is kept by `ts_och` (`main.c`), `ce_lua_eng_output`, and the two record writers
+  (`rec_pieces` in `ce_mlg.c`, `dtc_record` in `ce_sdw.c`). They run from the main loop one after the other, never inside the Lua parser, so they do not
+  add to its 8.4 to 8.7 KB (by build; the worst the reserve has to hold). With `main`'s own frame of 560 bytes: an output channel read over TunerStudio
+  about 3150 bytes (gcc's `-fcallgraph-info`, the bytes of `ts_och` 1704), a script's `getOutput` about 3160 (2596 measured by `test_memory_plan`, the same from any
+  depth of script calls: a script has no `pcall` or metatable, so its calls take no C stack), a record writer about 2450 plus the file system under it. Each grows by
+  588 with rusEFI's channels and stays under half of the parser's. The reserve stays 12288.
 
   Step 1 of the RAM plan (one copy of the tune) took the SRAM `end` from 49864 to 37048 and the
   CCM from 36808 to 22004. **Step 3 (platform memory)**: `eng` moved to the CCM, the trigger-check
@@ -344,7 +372,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   (`ce_lua_region`, first fit, a block remembers its region), the script is read from its flash record in
   place (`ce_lua_start_reader`) or from the edit buffer, `LUAI_MAXCCALLS` is 32 (`luaconf.h`), and
   `tests/test_lua.c` `test_memory_plan` paints the stack on the Cortex-M4: the dense script of about 8100 bytes starts in
-  55296 bytes (region 1 the link's CCM leftover, 4112 on proteus-f4 in the table above, region 0 the rest of the 55296 minimum) and the stack used stays under 10240 bytes; the script is the
+  55296 bytes (region 1 the link's CCM leftover, 6352 on proteus-f4 in the table above, region 0 the rest of the 55296 minimum) and the stack used stays under 10240 bytes; the script is the
   page's full 8191 bytes, and nesting depths 28 (the deepest that loads), 30 (the most stack used) and past the
   limit are all measured.
   A factory reset or a preset empties the script page (`ce_p3_defaults`, rusEFI `resetExtraPages`) without
@@ -610,7 +638,8 @@ curves about 2 KB, the Lua script 8000 bytes.
     `ASSERT`s that they add up to `ce_lua_heap_min` (0 until the Lua port is linked; the budget
     link sets 55296) and that the stack reserve and the margin fit. The stack reserve is 12288
     (Lua's worst C stack at `LUAI_MAXCCALLS` 32 is 8380 B, the main loop about 1.5 KB, interrupts
-    about 1.2 KB, about 1 KB spare). An MPU no-access region of 32 bytes at `__lua_ram_end` (the
+    about 1.2 KB, about 1 KB spare; the functions that keep a whole channel block on it are in the
+    table's notes above). An MPU no-access region of 32 bytes at `__lua_ram_end` (the
     bottom of the margin, `hw_mpu_guard`) turns a stack overrun into a fault. It is a lock-up, not a clean
     reset: MemManage is not enabled, the HardFault entry stacks into the same region, so
     `Default_Handler` (outputs off) does not run and the watchdog (about 250 ms) resets the chip.
@@ -805,8 +834,8 @@ logs every channel in `ce_och_fields`) and CAN. Bytes 0-127 are the base list `C
 the block, inside the area's channel range) and fill the bytes in `ce_p2_<area>_och(e, b)`; the
 engine calls it from `ce_engine_och`. The `.ini` outputs and datalog entries come from the same
 list. Bytes not claimed read as zero. 1024 bytes is rusEFI's order of size; one `O` read
-returns the whole block (`CE_TS_TXMAX` 1100, `CE_TS_OCHMAX` 1024, the USB transmit buffer),
-so a bigger block needs those three raised together with `CE_OCH_SIZE` and the signature.
+returns the whole block, in pieces (`ce_ts_more`), so no buffer depends on its size: a bigger block
+needs `CE_OCH_SIZE` and the signature changed.
 
 ## Reserved ranges
 

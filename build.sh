@@ -361,6 +361,11 @@ firmware() {
 #include "ce_tcomp.h"
 #include "ce_tscope.h"
 #include "ce_wchart.h"
+#include "ce_ts.h"
+#include "ce_mlg.h"
+#include "ce_sdm.h"
+#include "ce_sdw.h"
+#include "ce_wbsd.h"
 #define CCM __attribute__((section(".ccm"), aligned(8)))
 /* the one tune (cfg, in the CCM) grown to CE_CFG_RAM_MAX (the worst case a tune may declare) */
 unsigned char sa_cfg_growth[CE_CFG_RAM_MAX - sizeof(ce_cfg)] __attribute__((section(".ccm"), aligned(4)));
@@ -375,27 +380,41 @@ ce_chips sa_chips;                          /* the board's smart chips, or the c
 struct { ce_pt2001 pt; ce_gdi_status status; ce_hpfp hpfp; ce_gdi_out out; ce_gdi_comms comms; ce_gdi_tx tx; ce_gdi_lag lag; } sa_gdi;
 struct { ce_logan logan; ce_tadc tadc; ce_temu temu; ce_tcomp tcomp; ce_tscope scope; } sa_trigio;
 ce_wchart sa_sniffer;                       /* the engine sniffer (WAVE_LOGGING_SIZE 5000), a buffer of its own as on rusEFI's F4 */
-/* steps 10a to 10c, integrated on their branches and not merged here: what each adds to the linked firmware, from its .elf
+/* the SD card as rusEFI's F4 has it, less the simple logger it replaces (`logger`, which is in the link): the manager with its
+   file system, the writer of the one mode the card is in (sdLoggerMode: MLG, tooth log or DTC freeze frame; rusEFI shares them in a
+   union too, mmc_card.cpp "resources"), and the wideband update from a file, which can run beside a log */
+struct sd_all {
+    ce_sdm sdm;
+    ce_dtc_past past;                       /* the past codes it keeps in a file */
+    union {
+        struct { ce_sdw_log log; ce_mlg_rec rec; unsigned char buf[CE_SDW_PIECE]; } mlg;
+        ce_sdw_tooth tooth;
+        struct { ce_dtcm dtcm; ce_sdw_dtc w; } dtc;
+    } writer;
+    ce_wbsd wbsd;
+};
+unsigned char sa_sd[sizeof(struct sd_all) - sizeof(ce_log)];
+/* steps 10a to 10c, integrated on their branches and not merged here: what each adds to the linked firmware (but for sa_xd), from its .elf
    against this base's (nm; docs/TUNE_LAYOUT.md, "RAM"). Each goes when its step merges. */
-unsigned char sa_xd[4276];                  /* 10a: ce_extdev, the external devices */
+unsigned char sa_xd[4276];                  /* 10a: ce_extdev, the external devices: the size of the object, which no firmware instances there yet (its platform side, ce_xd_io, is not written and not counted) */
 unsigned char sa_xd_ccm[180] CCM;           /* 10a: the tune's hold with 96 ranges 128, the sensor layer 52 */
-unsigned char sa_blt[96];                   /* 10b: the wideband update over CAN; TunerStudio over CAN (BOARD_TS_CAN) is on no board */
-unsigned char sa_console[4984];             /* 10b: the log of 32 lines 4928, errors 1048, dyno 280, less what its ce_con saves (2080 to 808) */
+unsigned char sa_blt[96];                   /* 10b: the wideband update over CAN */
+unsigned char sa_tscan[sizeof(ce_ts) + 756 + 64 + 4];      /* 10b: TunerStudio over CAN (BOARD_TS_CAN, rusEFI's EFI_CAN_SERIAL, on wherever there is
+                                                                  CAN): a protocol object, its ce_tscan 756, the buffer between them 64 + 4 */
+unsigned char sa_console[4988];             /* 10b: the log of 32 lines 4928, errors 1048, dyno 280, other statics 4, less what its ce_con saves (2080 to 808) */
 unsigned char sa_console_ccm[8] CCM;        /* 10b: in eng */
-unsigned char sa_conn[1240];                /* 10c: the USB drives */
+unsigned char sa_conn[1244];                /* 10c: the USB drives */
 #ifdef SA_TS_UART1
-unsigned char sa_uart[3736];                /* 10c: the TunerStudio UART: its channel 3220, the DMA ring 512 */
+unsigned char sa_uart[sizeof(ce_ts) + 932]; /* 10c: the TunerStudio UART: its channel (a protocol object and 416), the DMA ring 512, 4 */
 unsigned char sa_uart_ccm[212] CCM;         /* 10c: the Bluetooth setup */
 #endif
-unsigned char sa_och[152];                  /* the output channels grown to rusEFI's 2252: the plan's 2048 less the 1896 of the TunerStudio and USB
-                                                 transmit buffers (1100 to 2048 each), which are real since the tslog merge */
 unsigned char sa_caches[3000];              /* the libraries' derived caches (computed values only, rule R4; the libraries' run-time state has its own rows) */
 EOF
     KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb
-    KEEP=$KEEP,sa_act,sa_chips,sa_xd,sa_xd_ccm,sa_gdi,sa_trigio,sa_sniffer,sa_blt,sa_console,sa_console_ccm,sa_conn,sa_och,sa_caches
+    KEEP=$KEEP,sa_act,sa_chips,sa_xd,sa_xd_ccm,sa_gdi,sa_trigio,sa_sniffer,sa_sd,sa_blt,sa_tscan,sa_console,sa_console_ccm,sa_conn,sa_caches
     # the boards that get the TunerStudio UART with step 10c (BOARD_TS_UART1 in their board.h there)
     SADEF=
-    case $BOARD in proteus-f4) SADEF=-DSA_TS_UART1; KEEP=$KEEP,sa_uart,sa_uart_ccm ;; esac
+    case $BOARD in proteus-f4*) SADEF=-DSA_TS_UART1; KEEP=$KEEP,sa_uart,sa_uart_ccm ;; esac
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core $CHIPSDEF $SADEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
     U=
