@@ -909,5 +909,4 @@ void test_gpio(void)
     test_misc_gpio();
     test_protected();
     test_smartcs();
-    t_mix_u32((p_u32)t_pass);
 }
