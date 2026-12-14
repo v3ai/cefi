@@ -52,7 +52,8 @@
  *   - the next position is the next reported event (index + 1, + 2 with
  *     useOnlyRisingEdges), not findNextTriggerToothAngle's next event at another
  *     angle, which on two-wheel rising-only shapes can name a fall that is never
- *     reported (TT_FORD_ASPIRE, TT_MAZDA_DOHC_1_4);
+ *     reported (one event of the cycle in TT_FORD_ASPIRE, TT_MAZDA_DOHC_1_4,
+ *     TT_JEEP_18_2_2_2, TT_JEEP_4_CYL and TT_GM_60_2_2_2);
  *   - two-stroke (ce_tsk_cfg.two_stroke, rusEFI twoStroke): the engine cycle is one crank
  *     turn (360 degrees, getEngineCycle), positions are in [0, 36000) and the sync level
  *     is full at once (the shape's cycle is the engine cycle, getCrankDivider 1). The
@@ -120,6 +121,14 @@ void ce_trigrf_cams(ce_trig *t, const ce_tcam_cfg *k, int cylinders);
    (any of the four inputs, but one the board has: ce_tcam_cfg.board_inputs) connected
    and with a VVT mode, or the MAP cam, which needs no pin. */
 int ce_trigrf_has_cam(const ce_tcam_cfg *k);
+
+/* The engine phase of event k of the cycle (0 .. t->rf.len - 1), cdeg after TDC 1 before the
+   offset, 0 up to the engine cycle (rusEFI's currentEngineDecodedPhase); and the cdeg from it to
+   the next event the decoder reports, over 0 and at most the engine cycle (rusEFI's
+   findNextTriggerToothAngle). Both are worked out from the event angles at each edge, as
+   rusEFI does: no tables of them are kept (2240 bytes each on the Cortex-M4). */
+p_s32 ce_trigrf_phase(const ce_trigrf *r, int k);
+p_s32 ce_trigrf_next_gap(const ce_trigrf *r, int k);
 
 /* used by ce_trig.c */
 int  ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now);

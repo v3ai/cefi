@@ -7,8 +7,11 @@
  * contributors, GPL v3.
  *
  * Deviations from rusEFI:
- * - one channel, no threads: bytes are fed in and one response is built at a time in tx
- *   (a long response, the composite logger buffer, is built whole: CE_TS_TXMAX);
+ * - no threads: bytes are fed in and one response at a time is built in tx. A long one goes out
+ *   in pieces, header, data and CRC, as writeCrcPacketLarge writes it, and like there the data is
+ *   read as it is sent: pieces of one output channel read can be from different passes of the main
+ *   loop (a value is never cut in two). rusEFI sends what fits its 1 KB scratch buffer, and
+ *   the scattered read, from one copy;
  * - 'Q' and 'F' are also answered framed, and 'A', 'T', 't' framed (rusEFI's
  *   isKnownCommand lacks them); 'Q' and 'S' answer the signature without the terminating NUL that
  *   rusEFI's handleQueryCommand sends (strlen + 1), in the plain and the framed mode alike;
@@ -90,6 +93,91 @@ static void tx_raw(ce_ts *s, const char *str)
         n = CE_TS_TXMAX;
     memcpy(s->tx, str, n);
     s->txn = n;
+}
+
+/* --- long responses --- */
+#define CE_TS_M_OCH     1
+#define CE_TS_M_PAGE    2
+#define CE_TS_M_SCATTER 3       /* m_off, m_end: entries of the offset page, not bytes */
+#define CE_TS_M_TOOTH   4
+
+static void pg_read(ce_ts *s, int pg, size_t off, unsigned char *out, size_t n);
+static size_t scatter_fill(ce_ts *s, unsigned char *out, size_t cap);
+
+static void more_end(ce_ts *s)
+{
+    if (s->m_tb) {
+        ce_tlog_return(s->h.tlog, s->m_tb);
+        s->m_tb = 0;
+    }
+    s->m_src = 0;
+}
+
+/* the next piece, behind what is in tx already (the header, in the first): up to CE_TS_BLOCK bytes
+   of the data, and the CRC behind the last */
+static void more_step(ce_ts *s)
+{
+    unsigned char *o = s->tx + s->txn;
+    size_t n = s->m_end - s->m_off;
+
+    if (s->m_src == CE_TS_M_SCATTER) {
+        n = scatter_fill(s, o, CE_TS_BLOCK);
+    } else {
+        if (n > CE_TS_BLOCK) {
+            n = CE_TS_BLOCK;
+            if (s->m_src == CE_TS_M_OCH)
+                n -= (s->m_off + n) & 3u;       /* the block's values are aligned: cut between them */
+        }
+        if (n != 0) {
+            if (s->m_src == CE_TS_M_OCH)
+                s->h.och(s->h.ctx, o, s->m_off, n);
+            else if (s->m_src == CE_TS_M_PAGE)
+                pg_read(s, s->m_pg, s->m_off, o, n);
+            else
+                memcpy(o, s->m_tb->ent + s->m_off, n);
+        }
+        s->m_off += n;
+    }
+    s->m_crc = ce_crc32(s->m_crc, o, n);
+    s->txn += n;
+    if (s->m_off >= s->m_end) {
+        p_store_u32be(s->tx + s->txn, s->m_crc);
+        s->txn += 4;
+        more_end(s);
+    }
+}
+
+/* a response of cnt bytes of data from src; its first piece */
+static void more_begin(ce_ts *s, int src, size_t off, size_t end, size_t cnt)
+{
+    ce_wr16be(s->tx, (p_u32)cnt + 1u);
+    s->tx[2] = CE_TS_OK;
+    s->txn = 3;
+    s->m_crc = ce_crc32(0, s->tx + 2, 1);
+    s->m_src = (unsigned char)src;
+    s->m_off = off;
+    s->m_end = end;
+    more_step(s);
+}
+
+int ce_ts_more(const ce_ts *s)
+{
+    return s->m_src != 0;
+}
+
+void ce_ts_drop(ce_ts *s)
+{
+    more_end(s);
+    s->k_on = 0;
+    s->txn = 0;
+    s->rxn = 0;
+    s->in_sync = 0;
+}
+
+/* a response is pending or being worked on: no command is looked at */
+static p_bool busy(const ce_ts *s)
+{
+    return (p_bool)(s->txn != 0 || s->k_on || s->m_src != 0);
 }
 
 static size_t put_str(char *o, size_t at, size_t cap, const char *str)
@@ -197,23 +285,14 @@ static p_bool args32(const unsigned char *p, size_t n, p_u32 *page, p_u32 *off, 
 static void do_read(ce_ts *s, p_u32 page, p_u32 off, p_u32 cnt)
 {
     int pg;
-    size_t done = 0, n;
 
     s->st.read_page++;
-    if (!get_range(s, page, off, cnt, &pg) || cnt > CE_TS_TXMAX - 8u) {
+    if (!get_range(s, page, off, cnt, &pg) || cnt > CE_TS_READ_MAX) {
         tx_status(s, CE_TS_RANGE);
         return;
     }
-    tx_begin(s, CE_TS_OK);
-    while (done < cnt) {                /* the page hooks work on windows of 256 bytes */
-        n = cnt - done;
-        if (n > CE_TS_BLOCK)
-            n = CE_TS_BLOCK;
-        pg_read(s, pg, off + done, s->tx + s->txn, n);
-        s->txn += n;
-        done += n;
-    }
-    tx_end(s);
+    s->m_pg = (unsigned char)pg;
+    more_begin(s, CE_TS_M_PAGE, (size_t)off, (size_t)off + (size_t)cnt, (size_t)cnt);
 }
 
 /* handleCrc32Check: the range is worked on CE_TS_KCHUNK bytes per ce_ts_tick, the reply follows
@@ -262,38 +341,24 @@ static void do_write(ce_ts *s, const unsigned char *p, size_t n)
     tx_status(s, s->h.page_write(s->h.ctx, pg, off, p + 7, cnt));
 }
 
-/* cmdOutputChannels. rusEFI has no size limit here: the block is built straight into the
-   frame, in chunks of CE_TS_BLOCK for the output-channel callback. */
+/* cmdOutputChannels. rusEFI has no size limit here; without an och_size to check against, cefi
+   refuses what one tune read may not have either. */
 static void do_och(ce_ts *s, size_t off, size_t cnt)
 {
-    size_t done = 0, n;
-
-    if ((s->h.och_size && (off > s->h.och_size || cnt > s->h.och_size - off)) ||
-        cnt > CE_TS_TXMAX - 7u) {
+    if (s->h.och_size ? (off > s->h.och_size || cnt > s->h.och_size - off) : cnt > CE_TS_READ_MAX) {
         tx_status(s, CE_TS_RANGE);
         return;
     }
     s->st.output++;
-    tx_begin(s, CE_TS_OK);
-    while (done < cnt) {
-        n = cnt - done;
-        if (n > CE_TS_BLOCK)
-            n = CE_TS_BLOCK;
-        s->h.och(s->h.ctx, s->tx + s->txn, off + done, n);
-        s->txn += n;
-        done += n;
-    }
-    tx_end(s);
+    more_begin(s, CE_TS_M_OCH, off, off + cnt, cnt);
 }
 
 /* handleScatteredReadCommand: page 2 holds up to 128 entries, a 3-bit type (0 unused,
    1..4 = 1/2/4/8 bytes) in the top bits and a 13-bit output channel offset */
 static void do_scatter(ce_ts *s)
 {
-    unsigned char buf[8];
-    size_t i, size, off;
+    size_t i, cnt = 0;
     unsigned type;
-    p_u32 packed;
 
     s->st.scatter++;
     for (i = 0; i < CE_TS_SCATTER_COUNT; i++) {
@@ -302,23 +367,36 @@ static void do_scatter(ce_ts *s)
             tx_status(s, CE_TS_RANGE);
             return;
         }
+        if (type != 0u)
+            cnt += (size_t)1 << (type - 1u);
     }
-    tx_begin(s, CE_TS_OK);
-    for (i = 0; i < CE_TS_SCATTER_COUNT; i++) {
-        packed = ce_rd16le(s->scatter + 2u * i);
+    more_begin(s, CE_TS_M_SCATTER, 0u, CE_TS_SCATTER_COUNT, cnt);
+}
+
+/* the values of the next entries, as many as fit in cap whole; returns their bytes */
+static size_t scatter_fill(ce_ts *s, unsigned char *out, size_t cap)
+{
+    size_t size, off, n = 0;
+    unsigned type;
+    p_u32 packed;
+
+    for (; s->m_off < s->m_end; s->m_off++) {
+        packed = ce_rd16le(s->scatter + 2u * s->m_off);
         type = (unsigned)(packed >> 13);
         off = (size_t)(packed & 0x1FFFu);
         if (type == 0u)
             continue;
         size = (size_t)1 << (type - 1u);
+        if (n + size > cap)
+            break;
         /* rusEFI copyRange() reads whatever the live data has there; outside it: zeros */
         if (s->h.och_size && off + size > s->h.och_size)
-            memset(buf, 0, sizeof(buf));
+            memset(out + n, 0, size);
         else
-            s->h.och(s->h.ctx, buf, off, size);
-        tx_bytes(s, buf, size);
+            s->h.och(s->h.ctx, out + n, off, size);
+        n += size;
     }
-    tx_end(s);
+    return n;
 }
 
 /* handleTestCommand: a text line, unframed */
@@ -372,8 +450,8 @@ static void send_tooth_buffer(ce_ts *s)
         tx_status(s, CE_TS_RANGE);
         return;
     }
-    tx_data(s, b->ent, (size_t)b->n * CE_TL_PACKET);
-    ce_tlog_return(s->h.tlog, b);
+    s->m_tb = b;
+    more_begin(s, CE_TS_M_TOOTH, 0u, (size_t)b->n * CE_TL_PACKET, (size_t)b->n * CE_TL_PACKET);
 }
 
 /* handleCrcCommand: p[0] is the command, n the payload length */
@@ -597,7 +675,7 @@ static p_bool parse(ce_ts *s)
 {
     size_t len;
 
-    if (s->rxn == 0 || s->txn != 0 || s->k_on)
+    if (s->rxn == 0 || busy(s))
         return P_FALSE;
     /* frame lengths are < 0x0200, so a first byte of 'Q' (0x51) etc. is a plain probe */
     if (s->rx[0] >= 2u) {
@@ -645,9 +723,13 @@ size_t ce_ts_rx(ce_ts *s, const unsigned char *data, size_t n, p_u32 ms)
 {
     size_t used = 0, k;
 
-    while (s->txn == 0 && !s->k_on && parse(s))      /* a command still buffered from before */
+    if (s->m_src != 0 && s->txn == 0) {
+        more_step(s);
+        s->rx_ms = ms;                  /* what came in meanwhile is not a stalled frame */
+    }
+    while (!busy(s) && parse(s))        /* a command still buffered from before */
         ;
-    while (used < n && s->txn == 0 && !s->k_on) {
+    while (used < n && !busy(s)) {
         k = CE_TS_RXMAX - s->rxn;
         if (k > n - used)
             k = n - used;
@@ -659,7 +741,7 @@ size_t ce_ts_rx(ce_ts *s, const unsigned char *data, size_t n, p_u32 ms)
         s->rxn += k;
         used += k;
         s->rx_ms = ms;
-        while (s->txn == 0 && !s->k_on && parse(s))
+        while (!busy(s) && parse(s))
             ;
     }
     return used;
@@ -691,7 +773,11 @@ void ce_ts_tick(ce_ts *s, p_u32 ms)
 {
     if (s->k_on && s->txn == 0)
         k_step(s);
-    if (s->rxn != 0 && !s->k_on && ce_time_since(ms, s->rx_ms) > 200u) {
+    if (s->m_src != 0 && s->txn == 0) {
+        more_step(s);
+        s->rx_ms = ms;
+    }
+    if (s->rxn != 0 && !s->k_on && s->m_src == 0 && ce_time_since(ms, s->rx_ms) > 200u) {
         /* "not enough bytes in stream": an underrun, but only if we were in sync */
         if (s->in_sync && s->rx[0] < 2u && s->txn == 0) {
             s->in_sync = 0;
@@ -699,6 +785,6 @@ void ce_ts_tick(ce_ts *s, p_u32 ms)
         }
         s->rxn = 0;
     }
-    while (s->txn == 0 && !s->k_on && parse(s))
+    while (!busy(s) && parse(s))
         ;
 }

@@ -105,27 +105,51 @@ int ce_mlg_hdr(int i, unsigned char *out)
     return CE_MLG_FIELD;
 }
 
-int ce_mlg_record(unsigned char *out, const unsigned char *och, unsigned counter, p_u32 t_us)
+void ce_mlg_rec_begin(ce_mlg_rec *r, unsigned counter, p_u32 t_us)
 {
-    int i, k, sz, n = 4;
-    unsigned sum = 0;
+    r->i = -1;
+    r->sum = 0;
+    r->counter = counter;
+    r->t_us = t_us;
+}
+
+int ce_mlg_piece(ce_mlg_rec *r, unsigned char *out, int cap, const unsigned char *och)
+{
+    int k, sz, n = 0;
     const ce_och_field *f;
 
-    out[0] = 0;
-    out[1] = (unsigned char)(counter & 0xFFu);
-    ce_wr16be(out + 2, (t_us / 10u) & 0xFFFFu);
-    for (i = 0; i < ce_och_nfields; i++) {
-        f = &ce_och_fields[i];
+    if (r->i < 0) {
+        out[0] = 0;
+        out[1] = (unsigned char)(r->counter & 0xFFu);
+        ce_wr16be(out + 2, (r->t_us / 10u) & 0xFFFFu);
+        n = 4;
+        r->i = 0;
+    }
+    for (; r->i < ce_och_nfields; r->i++) {
+        f = &ce_och_fields[r->i];
         (void)type_code(f->type, &sz);
+        if (n + sz > cap)
+            return n;
         /* the channel block is little-endian; the log big-endian */
         for (k = 0; k < sz; k++) {
             unsigned char v = och[f->offset + sz - 1 - k];
             out[n++] = v;
-            sum += v;
+            r->sum += v;
         }
     }
-    out[n++] = (unsigned char)(sum & 0xFFu);
+    if (r->i == ce_och_nfields && n < cap) {
+        out[n++] = (unsigned char)(r->sum & 0xFFu);
+        r->i++;
+    }
     return n;
+}
+
+int ce_mlg_record(unsigned char *out, const unsigned char *och, unsigned counter, p_u32 t_us)
+{
+    ce_mlg_rec r;
+
+    ce_mlg_rec_begin(&r, counter, t_us);
+    return ce_mlg_piece(&r, out, CE_OCH_SIZE + 8, och);
 }
 
 /* ---------------------------------------------------------------- logger */
@@ -303,11 +327,41 @@ static void fail(ce_log *l, ce_engine *e, int r)
     tooth_stop(l);
 }
 
-/* finish the record in hand: pend 1 writing it, 2 syncing after it */
-static int rec_step(ce_log *l)
+/* write the MLG record in hand to its end, a piece at a time (n == 0: the next piece is to be
+   made). The channels are read once a call, when a piece needs them. */
+static int rec_pieces(ce_log *l, const ce_engine *e)
+{
+    unsigned char och[CE_OCH_SIZE];
+    int r, have = 0;
+
+    for (;;) {
+        if (l->n == 0) {
+            if (!have)
+                ce_engine_och(e, och);
+            have = 1;
+            l->n = ce_mlg_piece(&l->rec, l->buf, (int)sizeof(l->buf), och);
+            if (l->n == 0)
+                return CE_FAT_OK;
+        }
+        r = ce_fat_write(&l->fat, l->buf, (p_u32)l->n);
+        if (r)
+            return r;
+        l->n = 0;
+    }
+}
+
+/* finish the record in hand: pend 3 an MLG record in pieces, 1 writing what wp and n say,
+   2 syncing after it */
+static int rec_step(ce_log *l, const ce_engine *e)
 {
     int r;
 
+    if (l->pend == 3) {
+        r = rec_pieces(l, e);
+        if (r)
+            return r;
+        l->pend = l->do_sync ? 2 : 0;
+    }
     if (l->pend == 1) {
         r = ce_fat_write(&l->fat, l->wp, (p_u32)l->n);
         if (r)
@@ -374,7 +428,7 @@ static void tooth_on(ce_log *l, ce_engine *e, p_u32 ms)
                 l->pend = 1;
             }
         }
-        r = rec_step(l);
+        r = rec_step(l, e);
         if (r == CE_FAT_BUSY)
             return;
         if (r != CE_FAT_OK) {
@@ -392,7 +446,6 @@ static void tooth_on(ce_log *l, ce_engine *e, p_u32 ms)
 /* run the logger until it has to wait for the card, has nothing to do, or is off */
 static void log_step(ce_log *l, ce_engine *e, p_u32 ms, p_u32 now_us, int start_only)
 {
-    unsigned char och[CE_OCH_SIZE];
     int r;
 
     for (;;) {
@@ -444,7 +497,7 @@ static void log_step(ce_log *l, ce_engine *e, p_u32 ms, p_u32 now_us, int start_
                 l->pend = 1;
                 l->do_sync = 0;
             }
-            r = rec_step(l);
+            r = rec_step(l, e);
             if (r == CE_FAT_BUSY)
                 return;
             if (r != CE_FAT_OK) {
@@ -475,15 +528,14 @@ static void log_step(ce_log *l, ce_engine *e, p_u32 ms, p_u32 now_us, int start_
                 if (l->paused || ce_time_before(ms, l->next_ms))
                     return;
                 l->next_ms = ms + period_ms(l);     /* sdCardLogFrequency */
-                ce_engine_och(e, och);
-                l->n = ce_mlg_record(l->buf, och, l->counter++, now_us);
-                l->wp = l->buf;
+                ce_mlg_rec_begin(&l->rec, l->counter++, now_us);
+                l->n = 0;
                 l->do_sync = !ce_time_before(ms, l->sync_ms);
                 if (l->do_sync)
                     l->sync_ms = ms + 1000u;
-                l->pend = 1;
+                l->pend = 3;
             }
-            r = rec_step(l);
+            r = rec_step(l, e);
             if (r == CE_FAT_BUSY)
                 return;
             if (r != CE_FAT_OK) {
@@ -495,7 +547,7 @@ static void log_step(ce_log *l, ce_engine *e, p_u32 ms, p_u32 now_us, int start_
             return;                     /* one record a call */
         case LP_STOP:
             if (l->pend) {
-                r = rec_step(l);
+                r = rec_step(l, e);
                 if (r == CE_FAT_BUSY)
                     return;
                 l->pend = 0;            /* a failed record is dropped; the sync follows */

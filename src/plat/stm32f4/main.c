@@ -567,16 +567,20 @@ static void ts_service(void)
     }
     if (slcan_req && !ts.txn && !ts_sent)
         slcan_begin();
+    if (!usb_configured()) {               /* no host, or it went away in the middle of a response */
+        ts_sent = 0;
+        ce_ts_drop(&ts);
+        return;
+    }
     /* the response goes out of ts.tx itself (no copy, the transmit buffer is shared with the
        USB driver): ts.txn stays set until the driver has read the last byte */
     if (ts_sent) {
-        if (usb_tx_idle() && usb_configured()) {
+        if (usb_tx_idle()) {
             ts_sent = 0;
             ts.txn = 0;
             comm_blink = 30;
-        } else if (!usb_configured()) {
-            ts_sent = 0;
-            ts.txn = 0;
+            if (ce_ts_more(&ts))
+                ce_ts_tick(&ts, ms_now);       /* the next piece of a long response goes out at once */
         } else {
             return;
         }
