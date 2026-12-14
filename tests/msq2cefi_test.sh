@@ -220,6 +220,35 @@ report_has rejected "$T/bad.rep" 'wasted spark needs an even number'
 SIM=tests/fixtures/rusefi_simulator_tune.msq
 run $SIM $T/sim4.out $T/sim4.rep
 eq "twoStroke Four Stroke" "$(val $T/sim4.out twoStroke)" "Four Stroke"
+# the 32-bit fields, all four bytes: rusEFI's UART speeds are above 65535 (115200 read back as 49664 once)
+eq "uartConsoleSerialSpeed" "$(val $T/sim4.out uartConsoleSerialSpeed)" 115200
+eq "tunerStudioSerialSpeed" "$(val $T/sim4.out tunerStudioSerialSpeed)" 38400
+# and the secondary UART's pins, PC10 and PC11 there
+eq "binarySerialTxPin" "$(val $T/sim4.out binarySerialTxPin)" 43
+eq "binarySerialRxPin" "$(val $T/sim4.out binarySerialRxPin)" 44
+eq "UART speeds without a constant" "$(val $M uartConsoleSerialSpeed) $(val $M tunerStudioSerialSpeed)" "115200 38400"
+uart() {  # speed speed count txpin rxpin (the pins as the file has them)
+    printf '<msq><page><constant name="uartConsoleSerialSpeed">%s</constant><constant name="tunerStudioSerialSpeed">%s</constant><constant name="benchTestCount">%s</constant><constant name="binarySerialTxPin">%s</constant><constant name="binarySerialRxPin">%s</constant></page></msq>\n' "$@" > $T/uart.msq
+    run $T/uart.msq $T/uart.out $T/uart.rep
+}
+uart 921600 65536 9999999 '"NONE"' '"NONE"'
+eq "uart status" "$rc" 0
+eq "921600 baud" "$(val $T/uart.out uartConsoleSerialSpeed)" 921600
+eq "65536 baud" "$(val $T/uart.out tunerStudioSerialSpeed)" 65536
+eq "benchTestCount 9999999" "$(val $T/uart.out benchTestCount)" 9999999
+eq "no secondary UART" "$(val $T/uart.out binarySerialTxPin) $(val $T/uart.out binarySerialRxPin)" "0 0"
+uart 2000000 0 1 '"PA0"' '"PI15"'
+eq "baud clamped" "$(val $T/uart.out uartConsoleSerialSpeed) $(val $T/uart.out tunerStudioSerialSpeed)" "1000000 0"
+report_has "baud clamped" "$T/uart.rep" 'uartConsoleSerialSpeed: 2e+06 -> 1e+06'
+eq "first and last pin" "$(val $T/uart.out binarySerialTxPin) $(val $T/uart.out binarySerialRxPin)" "1 144"
+uart 0 0 1 49 '"D5 - Serial"'
+eq "pin by number, name unknown" "$(val $T/uart.out binarySerialTxPin) $(val $T/uart.out binarySerialRxPin)" "49 44"
+report_has "pin name unknown" "$T/uart.rep" 'not carried over: binarySerialRxPin'
+uart 0 0 1 '"PC16"' '"PC1x"'
+eq "pins that are none" "$(val $T/uart.out binarySerialTxPin) $(val $T/uart.out binarySerialRxPin)" "43 44"
+# what the tool wrote, read back
+run $T/sim4.out $T/simb.out $T/simb.rep
+eq "UART fields read back" "$(val $T/simb.out uartConsoleSerialSpeed) $(val $T/simb.out tunerStudioSerialSpeed) $(val $T/simb.out binarySerialTxPin) $(val $T/simb.out binarySerialRxPin)" "115200 38400 43 44"
 sed 's|name="twoStroke">"Four Stroke"|name="twoStroke">"Two Stroke"|' $SIM > $T/sim2.msq
 cmp -s $SIM $T/sim2.msq && bad "twoStroke: the simulator tune was not edited"
 run $T/sim2.msq $T/sim2.out $T/sim2.rep

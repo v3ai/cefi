@@ -632,13 +632,14 @@ static void raw_limits(const char *type, long *lo, long *hi)
     } else if (!strcmp(type, "S16")) {
         *lo = -32768L; *hi = 32767L;
     } else {
-        *lo = 0; *hi = 2147483647L;
+        *lo = 0; *hi = 2147483647L;      /* U32, kept to what a 32-bit long holds: no field goes further */
     }
 }
 
 static long raw_get(const ce_field *f, int idx)
 {
     const unsigned char *p = page_of(f) + f->offset + idx * ce_type_size(f->type);
+    unsigned long u;
     long v;
     if (f->ty == CE_T_BIT)
         return (p[0] >> f->bit) & 1;
@@ -646,6 +647,11 @@ static long raw_get(const ce_field *f, int idx)
         return p[0];
     if (!strcmp(f->type, "S08"))
         return p[0] >= 128 ? (long)p[0] - 256 : (long)p[0];
+    if (ce_type_size(f->type) == 4) {
+        u = (unsigned long)p[0] | ((unsigned long)p[1] << 8) | ((unsigned long)p[2] << 16) |
+            ((unsigned long)p[3] << 24);
+        return u > 2147483647UL ? 2147483647L : (long)u;      /* as raw_limits */
+    }
     v = (long)p[0] | ((long)p[1] << 8);
     if (!strcmp(f->type, "S16") && v >= 32768L)
         v -= 65536L;
@@ -655,14 +661,14 @@ static long raw_get(const ce_field *f, int idx)
 static void raw_put(const ce_field *f, int idx, long v)
 {
     unsigned char *p = page_of(f) + f->offset + idx * ce_type_size(f->type);
-    unsigned long u = (unsigned long)(v < 0 ? v + 65536L : v);
+    unsigned long u = (unsigned long)v;     /* two's complement, whatever the width */
+    int k;
     if (f->ty == CE_T_BIT) {            /* one bit of the byte: its neighbours stay */
         p[0] = (unsigned char)((p[0] & ~(1u << f->bit)) | ((unsigned)(v & 1) << f->bit));
         return;
     }
-    p[0] = (unsigned char)(u & 0xFFu);
-    if (ce_type_size(f->type) > 1)
-        p[1] = (unsigned char)((u >> 8) & 0xFFu);
+    for (k = 0; k < ce_type_size(f->type); k++)
+        p[k] = (unsigned char)((u >> (8 * k)) & 0xFFu);
 }
 
 /* An F32 field holds the float itself (rusEFI's float, copied via strtod then (float), no
@@ -2304,6 +2310,31 @@ static void map_lua_script(void)
    tune prepared by hand), with the field's limits applied. */
 static int p4_carried;                  /* page-4 constants taken from the file */
 
+/* a pin of the controller itself, which rusEFI names ("PC10", "NONE") and cefi numbers: 1 + 16 x port
+   (A = 0) + bit, 0 for none. s is lower case (get_str). -1: not such a name. */
+static int mcu_pin(const char *s)
+{
+    int bit;
+
+    if (!strcmp(s, "none"))
+        return 0;
+    if (s[0] != 'p' || s[1] < 'a' || s[1] > 'i' || !isdigit((unsigned char)s[2]))
+        return -1;
+    bit = s[2] - '0';
+    if (s[3] != 0) {
+        if (bit != 1 || !isdigit((unsigned char)s[3]) || s[4] != 0)
+            return -1;
+        bit = 10 + (s[3] - '0');
+    }
+    return bit > 15 ? -1 : 1 + 16 * (s[1] - 'a') + bit;
+}
+
+/* the fields that hold such a pin: the secondary TunerStudio UART's */
+static int is_mcu_pin(const char *name)
+{
+    return !strcmp(name, "binarySerialTxPin") || !strcmp(name, "binarySerialRxPin");
+}
+
 static void map_page2(void)
 {
     int i, j;
@@ -2389,6 +2420,17 @@ static void map_page2(void)
                         break;
                     }
                 }
+        } else if (is_mcu_pin(f->name) && !get_num(f->name, &v)) {
+            if (!get_str(f->name, s, sizeof(s)))
+                continue;
+            j = mcu_pin(s);
+            if (j < 0) {
+                rpt(&r_notes, "not carried over: %s \"%s\" is not a pin of the controller (PA0 .. PI15 or NONE); it stays %g",
+                    f->name, s, cur(f->name, 0));
+                continue;
+            }
+            store(f->name, 0, (double)j);
+            mapped(f->name, f->name, j ? "the pin's number, 1 + 16 x port + bit" : "none");
         } else if (get_num(f->name, &v)) {
             const kv *k = find(f->name);
             /* a rusEFI thermistor point in the file's temperature unit (tempC_1..3 shown in F) */
@@ -2437,7 +2479,7 @@ static void report_unmapped(void)
     for (i = 0; i < nconst; i++) {
         size_t n = strlen(consts[i].name);
         if (n > 3 && !strcmp(consts[i].name + n - 3, "Pin") && consts[i].text[0] != 0 &&
-            strcmp(consts[i].text, "\"NONE\"") != 0)
+            strcmp(consts[i].text, "\"NONE\"") != 0 && !is_mcu_pin(consts[i].name))
             pins++;
     }
     if (pins)
