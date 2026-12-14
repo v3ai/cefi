@@ -43,6 +43,26 @@ static void since_lists(void)
                 wbad++;
         EQ(wbad, 0);
     }
+    /* the lists against the field table by name: the table above goes by the enum's order */
+    {
+#define X_NAMED(name, rev) { #name, rev },
+        static const struct { const char *name; int rev; } named[] = {
+            CE_CFG_SINCE(X_NAMED)
+            CE_CFG2_SINCE(X_NAMED)
+            CE_P4_SINCE(X_NAMED)
+            { 0, 0 }
+        };
+#undef X_NAMED
+        int nbad = 0;
+
+        for (i = 0; named[i].name != 0; i++) {
+            j = ce_tune_find(named[i].name);
+            if (j < 0 || ce_field_since(j) != named[i].rev)
+                nbad++;
+        }
+        EQ(nbad, 0);
+        EQ(i, ce_since_n);
+    }
     CHECK(n1 > 0);
     for (i = 0; i < ce_cfg_nfields; i++) {
         f = &ce_cfg_fields[i];

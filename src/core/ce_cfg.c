@@ -297,9 +297,9 @@ static void run_copy(ce_cfg *dst, const ce_cfg *src, int first, int end)
         if (f->ty == CE_T_BIT)
             ce_cfg_bit_set(dst, f->member, src != 0 ? (int)ce_field_get(src, f, 0) : 0);
         else if (src != 0)
-            memcpy((unsigned char *)dst + f->member, (const unsigned char *)src + f->member, n);
+            memmove((unsigned char *)dst + f->member, (const unsigned char *)src + f->member, n);    /* dst may be src */
         else
-            memset((unsigned char *)dst + f->member, 0, n);      /* an F32 too: binary32 (asserted above) */
+            memset((unsigned char *)dst + f->member, 0, n);      /* an F32 too: 0.0f is all zero bits in IEEE binary32 */
     }
 }
 
