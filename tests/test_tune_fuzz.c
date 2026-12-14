@@ -1008,8 +1008,8 @@ static p_u32 fz_act_run(const ce_cfg *c, p_u32 seed)
     ce_fpid_cfg vpid;
     p_u32 acc = 0, s = seed;
     p_u16 save[CEA_LTIT_N];
-    float acc_f = 0.0f;
-    int i, k;
+    float acc_f = 0.0f, l_rpm, l_clt, l_tps, l_a, l_b, l_c;
+    int i, k, l_b1, l_b2;
 
     memset(&fz_act_eng, 0, sizeof(fz_act_eng));
     cea_rt_init(&fz_art);
@@ -1109,9 +1109,15 @@ static p_u32 fz_act_run(const ce_cfg *c, p_u32 seed)
         }
         cea_ltit_view(&lv, c);
         cea_ltit_ignition(&fz_art.ltit, (int)((s >> 22) & 1u), now);
-        cea_ltit_update(&fz_art.ltit, &lv, fz_af(&s, 1500.0f), (int)((s >> 23) & 1u), (int)((s >> 24) & 1u),
-                        fz_af(&s, 200.0f) - 40.0f, 900.0f, fz_af(&s, 30.0f) - 10.0f, now * 40u);
-        acc_f += cea_ltit_factor(&fz_art.ltit, &lv, fz_af(&s, 200.0f) - 40.0f);
+        /* every random draw is made into a local first: C leaves argument evaluation order unspecified */
+        l_rpm = fz_af(&s, 1500.0f);
+        l_b1 = (int)((s >> 23) & 1u);
+        l_b2 = (int)((s >> 24) & 1u);
+        l_clt = fz_af(&s, 200.0f) - 40.0f;
+        l_tps = fz_af(&s, 30.0f) - 10.0f;
+        cea_ltit_update(&fz_art.ltit, &lv, l_rpm, l_b1, l_b2, l_clt, 900.0f, l_tps, now * 40u);
+        l_clt = fz_af(&s, 200.0f) - 40.0f;
+        acc_f += cea_ltit_factor(&fz_art.ltit, &lv, l_clt);
         if (cea_ltit_check_save(&fz_art.ltit, &lv, save, now * 40u))
             acc += save[0];
         if ((i & 15) == 0)
@@ -1125,9 +1131,12 @@ static p_u32 fz_act_run(const ce_cfg *c, p_u32 seed)
             vpid.min_v = -100.0f;
             vpid.max_v = 100.0f;
             cea_vvt_adv_view(&vv, c, k);
-            (void)cea_vvt_adv_allow(&fz_art.vvt[k], &vv, k, fz_af(&s, 80.0f) - 40.0f);
-            acc_f += cea_vvt_adv_closed_loop(&fz_art.vvt[k], &vv, &vpid, k, fz_af(&s, 80.0f) - 40.0f, fz_af(&s, 80.0f) - 40.0f,
-                                             fz_af(&s, 1000.0f));
+            l_a = fz_af(&s, 80.0f) - 40.0f;
+            (void)cea_vvt_adv_allow(&fz_art.vvt[k], &vv, k, l_a);
+            l_a = fz_af(&s, 80.0f) - 40.0f;
+            l_b = fz_af(&s, 80.0f) - 40.0f;
+            l_c = fz_af(&s, 1000.0f);
+            acc_f += cea_vvt_adv_closed_loop(&fz_art.vvt[k], &vv, &vpid, k, l_a, l_b, l_c);
         }
         cea_acr_view(&rv, c);
         rin.engine_moved_recently = (int)((s >> 25) & 1u);
