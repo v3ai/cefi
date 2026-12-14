@@ -116,8 +116,8 @@ for the chip, what differs from the STM32F4 and how little of it was checked. A 
 - `at_start_f435`: Artery's evaluation board, rusEFI's `at_start_f435` (LEDs, USB, 8 MHz
   crystal; the engine pins are cefi's choice).
 - `m74_9`: Itelma M74.9, an AT32F435 with an L9779 engine driver; the outputs are the L9779's
-  direct input pins and only switch once the L9779 is enabled over SPI (that driver is not
-  ported yet). No USB, so no tuner link yet.
+  direct input pins and only switch once the L9779 is enabled over SPI (its driver is in the core,
+  `ce_l9779`, but no platform runs it yet). No USB, so no tuner link yet.
 
 ## Adding a board
 
@@ -130,5 +130,5 @@ for the chip, what differs from the STM32F4 and how little of it was checked. A 
 3. Run `./build.sh test` and `./build.sh boards`.
 
 Boards on another MCU family need their own `src/plat/<name>/` directory and a one-line
-`src/boards/<board>/plat` file naming it (the AT32F435 is the first; see AT32F435.md).
+`src/boards/<board>/plat` file naming it (as the AT32F435 boards have; see AT32F435.md).
 See also docs/ROADMAP.md.

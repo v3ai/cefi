@@ -381,7 +381,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   **Output channels: the block is 1536 bytes now (`CE_OCH_SIZE`; signature `och1536`)**: an area may own a second range past 1024
   (`CE_P2_<AREA>_OCH2_OFF` / `_SIZE`): knock 1024 - 1087 (the 16 spectrum words), ign2 1088 - 1103 (burst knock), prot 1104 - 1135
   (misfire), sys 1136 - 1159 (warningCounter, lastErrorCode, recentErrorCode1..8); the knock controller's own channels (`m_knockLevel`,
-  `m_knockCyl1..12`, `m_knockRetard`, ..., rusEFI's names) are in its 128 - 175, `instantRpm` and `instantRpmRange` in misc 496 - 499.
+  `m_knockCyl1..12`, `m_knockRetard`, ..., rusEFI's names) are in its 128 - 175, `instantRpm` and `instantRpmRange` in misc 496 - 499 (`internalVref` 500 and `internalMcuTemperature` 502 since step 11c).
   1160 - 1535 are for steps 7 - 11 (ignidle takes part of them). `test_page2` checks the ranges never overlap. The log record has every
   channel, so it is about 1.4 KB: the log tests' cards are bigger. Firmware: the engine carries the diagnostics (`ce_engine` 28360); the
   warning store, its lamp state and the 200 Hz knock controller run in the slow tick (the controller only with `enableSoftwareKnock`);
@@ -822,7 +822,7 @@ test fails otherwise); ask before borrowing from a neighbour.
 
 The Sensors area uses page-2 bytes 4352 - 5158 (207 fields, 4352 - 4991 the sensor layer and 4992 - 5158 MAP averaging and the gear detector; the rest of its 1024 is free) and output channels 336 - 406. Its fields carry rusEFI's names (`clt_tempC_1`, `oilPressure_v1`, `tpsMax`, ...), scaled integers where rusEFI has floats; `sens_en` (offset 4352) switches the whole layer on, `sens_use_*` let it replace the engine's own readings.
 
-Output channel bytes 1024 - 1535 are the areas' extension ranges (`CE_P2_<AREA>_OCH2_OFF`): knock 1024 - 1087, ign2 1088 - 1103, prot 1104 - 1135, sys 1136 - 1159, ign 1160 - 1239, idle 1240 - 1287, boost 1288 - 1359, vvt 1360 - 1423, accel 1424 - 1455, etb 1456 - 1535 (throttle 2 and the throttle model: 1456 - 1519). Bytes 992 - 1023 hold trigio's channels (992 - 1006). The areas for which the sizes were estimated
+Output channel bytes 1024 - 1535 are the areas' extension ranges (`CE_P2_<AREA>_OCH2_OFF`): knock 1024 - 1087, ign2 1088 - 1103, prot 1104 - 1135, sys 1136 - 1159 (full: `rtcUnixEpochTime` is 1156, step 11c), ign 1160 - 1239, idle 1240 - 1287, boost 1288 - 1359, vvt 1360 - 1423, accel 1424 - 1455, etb 1456 - 1535 (throttle 2 and the throttle model: 1456 - 1519). Bytes 992 - 1023 hold trigio's channels (992 - 1006). The areas for which the sizes were estimated
 (each from its branch's tune-field report and rusEFI's `rusefi_config.txt`):
 
 - ETB: rusEFI is about 1.5 KB for two throttles, the pedal map, PID x3 (20 bytes each), bias
@@ -860,6 +860,13 @@ page3[CE_PAGE3_SIZE]`, rusEFI's per-board size), `CE_CFG_RAM_MAX` is 24576, `ce_
 the console has 64 lines, and the Lua heap is the leftover (over 300 KB on the F767 and H743; the
 H7's records are padded to 32 bytes for its 256-bit flash words). Their CPU RAM is the DTCM and
 their DMA RAM a non-cacheable SRAM (MPU), as in rusEFI.
+
+The AT32F435 (`src/plat/at32f435`, step 11c) has one 384 KB SRAM (rusEFI's `AT32F435ZMxx.ld`) and no cache, so
+`CE_RAM_CPU` and `CE_RAM_DMA` are both plain `.bss` and the Lua heap is one region; `ce_stack_min` 16384, margin 4096,
+`CE_PLAT_CFG_RAM_MAX` 24576. Its tune store is two 128 KB sectors at the end of the flash (rusEFI's MFS bank size).
+Both its boards have rusEFI's default script size, so page 3 is the 8 KB one; it is edited in the big buffer, as on
+the F405, until the shared main has the F7's and H7's resident page 3 (`CE_PAGE3_RESIDENT` in `board_ram.h`). Measured (`at_start_f435`): text 455668, data 24, bss 94928, Lua heap 239720
+with every branch merged.
 
 ## Storage and the protocol, briefly
 
