@@ -169,15 +169,19 @@ void ce_bt_disconnect_notify(ce_bt *b, p_u32 ms)
     b->state = S_SILENT;
 }
 
+/* The script is not kept: make_step runs through it and leaves step b->step in b->cur (the
+   commands are made from the type, the speed, the name and the PIN, which stay), so the state
+   holds one command, not twenty. */
+
 /* ---- script ---------------------------------------------------------------------- */
 
 static void add(ce_bt *b, const char *a, const char *mid, const char *c, int kind, int fatal)
 {
     ce_bt_step *s;
 
-    if (b->nsteps >= CE_BT_SCRIPT)
+    if (b->nsteps++ != b->step)
         return;
-    s = &b->script[b->nsteps++];
+    s = &b->cur;
     s->cmd[0] = '\0';
     (void)p_strlcpy(s->cmd, a, sizeof(s->cmd));
     if (mid) {
@@ -206,7 +210,7 @@ static void dec(char *out, p_u32 v)
     out[n] = '\0';
 }
 
-static void build_script(ce_bt *b)
+static void make_step(ce_bt *b)
 {
     int jdy = b->type == CE_BT_JDY3X || b->type == CE_BT_JDY31;
     int jdy3 = b->type == CE_BT_JDY3X;
@@ -214,7 +218,6 @@ static void build_script(ce_bt *b)
     char num[12];
 
     b->nsteps = 0;
-    b->step = 0;
     if (jdy) {
         /* debug: version and current settings, answers not looked at */
         add(b, "AT+VERSION\r\n", 0, 0, K_ANY, 0);
@@ -288,14 +291,14 @@ static void send_probe(ce_bt *b, p_u32 ms)
 
 static void run_step(ce_bt *b, p_u32 ms)
 {
-    ce_bt_step *s;
+    const ce_bt_step *s = &b->cur;
 
+    make_step(b);
     if (b->step >= b->nsteps) {
         say(b, "SUCCESS! All commands passed to the Bluetooth module!");
         finish(b, CE_BT_OK);
         return;
     }
-    s = &b->script[b->step];
     if (s->kind == K_BAUD) {
         b->io.set_baud(b->io.ctx, rates[b->baud_i].rate);
         b->step++;
@@ -312,7 +315,7 @@ static void answered(ce_bt *b, p_u32 ms, int ok)
     if (b->after == A_PROBE) {                    /* still looking for the module's speed */
         if (ok) {
             b->after = A_STEP;
-            build_script(b);
+            b->step = 0;
             run_step(b, ms);
             return;
         }
@@ -334,13 +337,13 @@ static void answered(ce_bt *b, p_u32 ms, int ok)
         sleep_then(b, ms, A_PROBE);
         return;
     }
-    if (!ok && b->script[b->step].fatal) {
+    if (!ok && b->cur.fatal) {
         say(b, "FAIL! Command failed");
         finish(b, CE_BT_FAILED);
         return;
     }
-    if (!ok && b->script[b->step].kind == K_OK && b->type != CE_BT_HC05 &&
-        strncmp(b->script[b->step].cmd, "AT+RESET", 8) == 0)
+    if (!ok && b->cur.kind == K_OK && b->type != CE_BT_HC05 &&
+        strncmp(b->cur.cmd, "AT+RESET", 8) == 0)
         say(b, "JDY3x failed to reset");
     b->step++;
     run_step(b, ms);

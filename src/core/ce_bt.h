@@ -38,7 +38,6 @@ typedef struct ce_bt_io {
 } ce_bt_io;
 
 #define CE_BT_NAME_MAX 20
-#define CE_BT_SCRIPT   20
 
 /* ce_bt_request results */
 #define CE_BT_REQ_OK         0
@@ -72,7 +71,7 @@ typedef struct ce_bt {
     int baud_i;             /* speed being probed / found */
     int probe;              /* 0: "AT", 1: the module-specific second probe */
     int step, nsteps;
-    ce_bt_step script[CE_BT_SCRIPT];
+    ce_bt_step cur;         /* the command of step `step` */
     int expect;             /* what the answer to the command in flight must be */
     int after;              /* what to do when the short pause ends */
     unsigned char line[64];     /* bytes as received: a plain char could not hold 128..255 portably */

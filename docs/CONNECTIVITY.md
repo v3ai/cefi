@@ -89,7 +89,8 @@ A pin code of the tune that names a port above GPIOI is ignored. `./build.sh uar
 the secondary path on every board. The four settings are tune fields with rusEFI's names (system
 area, applied at the next power-up); a pin is `1 + 16 x port + bit` (PC10 is 43), as it is the
 controller's own pin and not one of the board's numbered outputs. RAM per channel: the protocol's
-buffers 2.6 KB, the ring 256 and the DMA buffer 512 bytes; the Bluetooth setup is 1 KB (CCM).
+buffers 2.6 KB, the ring 256 and the DMA buffer 512 bytes; the Bluetooth setup
+is 212 bytes (CCM): it makes each command when it is due.
 
 Pins as rusEFI's board files give them (hardware-correct: USART2 TX is PD5, RX PD6):
 

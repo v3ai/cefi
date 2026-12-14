@@ -55,7 +55,7 @@ typedef struct ce_tsch {
     size_t txpos;               /* how much of ts.tx has been taken by io.write */
     p_u32 last_rx_ms;           /* time the last received byte was noticed */
     size_t rx_seen;             /* rx.head at the last step */
-    ce_bt *bt;                  /* the Bluetooth setup state (about 1 kB, so only for the
+    ce_bt *bt;                  /* the Bluetooth setup state (212 bytes on ARM; only for the
                                    channel that has a module): 0 = none, see ce_tsch_bt_attach */
     int bt_on;                  /* a Bluetooth setup was requested on this channel */
     unsigned char btx[CE_TSCH_BTX];
