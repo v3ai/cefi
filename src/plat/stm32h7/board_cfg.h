@@ -16,7 +16,7 @@
  *   BOARD_TUNE_DEFAULTS(c)  statements adjusting the factory tune (ce_cfg *c) to the
  *                       board: output numbers, dividers
  * Optional, all as on the F4:
- *   BOARD_SAFE_LOW, PIN_DRV_EN, PIN_LED_RUN/COMM/WARN/ERR, PIN_VSS, PIN_FLEX,
+ *   BOARD_SAFE_LOW, PIN_DRV_EN, PIN_LED_RUN/COMM/WARN/ERR, PIN_CAM2..4, PIN_VSS, PIN_FLEX,
  *   PIN_SW_AC, PIN_SW_CLU, PIN_N2O
  *   PIN_KNOCK, BOARD_KNOCK_CH   knock input on ADC3 (the pin, and its ADC3_INPn number)
  *   BOARD_CAN 1 or 2 (FDCAN1/2), PIN_CAN_RX, PIN_CAN_TX
@@ -29,6 +29,7 @@
  *   BOARD_LED_INVERT    (defined) the LEDs light when their pin is low (rusEFI OM_INVERTED)
  *   BOARD_HSE_FIXED     (defined, any value) the crystal is BOARD_HSE_HZ: it is not measured against the HSI (rusEFI's
  *                       ENABLE_AUTO_DETECT_HSE=FALSE with STM32_HSECLK, uaEFI H7)
+ *   BOARD_LUA_SIZE      the Lua script page's size, rusEFI's LUA_SCRIPT_SIZE for the board (default 8192)
  * Optional wiring data, not used by the platform yet (what a smart chip or peripheral
  * driver needs, see docs/BOARDS.md): PIN_ETBn_PWM/DIR/DIS (TLE9201 bridges),
  * PIN_CANn_RX/TX, PIN_SPIn_SCK/MISO/MOSI, PIN_I2C_SCL/SDA with BOARD_I2C n (the I2C
@@ -77,6 +78,15 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #ifndef PIN_LED_ERR
 #define PIN_LED_ERR PIN_NONE
 #endif
+#ifndef PIN_CAM2
+#define PIN_CAM2 PIN_NONE
+#endif
+#ifndef PIN_CAM3
+#define PIN_CAM3 PIN_NONE
+#endif
+#ifndef PIN_CAM4
+#define PIN_CAM4 PIN_NONE
+#endif
 #ifndef PIN_VSS
 #define PIN_VSS PIN_NONE
 #endif
@@ -107,29 +117,27 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #endif
 
 
+/* The tune lives in the last two flash sectors, 128 KB each, two copies as in rusEFI (ce_store.h,
+   "two sectors"). A 256-bit flash word can be programmed once only, so a record is padded to whole
+   32-byte words and every word is written exactly once (ce_store2_map.fw). */
+#ifndef TUNE_SECTOR_A
 #ifdef STM32H723xx
-/* The H723's 1 MB flash is one bank of eight 128 KB sectors: the tune is the last one,
-   0x080E0000, and the code gets the 896 KB below it (stm32h723.ld asserts it). There is no
-   second bank to read from while this one is erased, so a burn stalls the CPU (and with it
-   the engine interrupts) for the length of the erase, as on the F4: burn with the engine
-   stopped. */
-#ifndef TUNE_SECTOR
+/* The H723's 1 MB flash is one bank of eight 128 KB sectors: the tune is in sectors 6 and 7 and the
+   code gets the 768 KB below them (stm32h723.ld). There is no second bank to read from while one is
+   erased, so an erase stalls the CPU (and with it the engine interrupts), as on the F4; a burn waits
+   for the engine to stop (main.c). */
 #define TUNE_BANK       1u
-#define TUNE_SECTOR     7u
-#define TUNE_ADDR       0x080E0000u
-#define TUNE_SIZE       0x20000u
-#endif
-#endif
-
-/* The tune lives in the last flash sector, 128 KB at 0x081E0000: sector 7 of bank 2.
-   The code is linked into bank 1 (the first 1 MB), so erasing and programming bank 2
-   never stalls the CPU (read-while-write between banks) and the engine interrupts
-   keep running during a burn. A 256-bit flash word can be programmed once only, so a
-   record is padded to whole 32-byte words and every word is written exactly once. */
-#ifndef TUNE_SECTOR
+#define TUNE_ADDR_A     0x080C0000u
+#define TUNE_ADDR_B     0x080E0000u
+#else
+/* The H743: sectors 6 and 7 of bank 2. The code is linked into bank 1 (the first 1 MB), so erasing and
+   programming bank 2 never stalls the CPU (read-while-write between banks). */
 #define TUNE_BANK       2u
-#define TUNE_SECTOR     7u
-#define TUNE_ADDR       0x081E0000u
+#define TUNE_ADDR_A     0x081C0000u
+#define TUNE_ADDR_B     0x081E0000u
+#endif
+#define TUNE_SECTOR_A   6u
+#define TUNE_SECTOR_B   7u
 #define TUNE_SIZE       0x20000u
 #endif
 

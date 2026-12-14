@@ -7,9 +7,12 @@
 #include "hw.h"
 #include "adc.h"
 #include "adc_pin.h"
+#include "board_ram.h"
 #include "ce_engine.h"
+#include "ce_tlog.h"
 
 extern ce_engine eng;      /* main.c */
+extern ce_tlog tlog;       /* main.c: the tooth / composite logger, fed from the interrupts below */
 
 static const pin outs[] = BOARD_OUTS;               /* board outputs 1..n */
 #define N_OUTS ((int)(sizeof(outs) / sizeof(outs[0])))
@@ -26,9 +29,11 @@ static const pin p_led[4] = { PIN_LED_RUN, PIN_LED_COMM, PIN_LED_WARN, PIN_LED_E
 #define LED_LV(on) ((on) ? 1 : 0)
 #endif
 static const pin p_crank = PIN_CRANK, p_cam = PIN_CAM, p_vss = PIN_VSS, p_flex = PIN_FLEX;
+/* cam inputs 2-4 (rusEFI camInputs[1..3]): a board that wires them defines PIN_CAM2..4 */
+static const pin p_cams[3] = { PIN_CAM2, PIN_CAM3, PIN_CAM4 };
 static const uint8_t adc_ch[CE_NAN] = BOARD_ADC_CH;
 /* DMA target: in SRAM1, the non-cacheable window (startup.c), 32-byte aligned */
-static volatile uint16_t adc_buf[CE_NAN] __attribute__((section(".dma"), aligned(32)));
+static volatile uint16_t adc_buf[CE_NAN] CE_RAM_DMA __attribute__((aligned(32)));
 
 /* The pin of each ADC1 input channel INP0..INP19 (adc_pin.h); the knock input (ADC3)
    is named by the board: PIN_KNOCK. */
@@ -39,6 +44,7 @@ static volatile uint8_t chan_out[CE_NPIN];          /* CE_OUT_INJ/IGN channels a
 static volatile uint8_t aux_out[CE_NAUX];
 /* EXTI line masks of the inputs (0 = not fitted or line already taken) */
 static uint32_t m_crank, m_cam, m_vss, m_flex;
+static uint32_t m_cams[3];
 
 /* a pin with port 0 is "not fitted": every helper ignores it */
 static void pin_write(pin p, int on)
@@ -109,6 +115,8 @@ void hw_init(void)
     /* trigger and frequency inputs: plain inputs (the board conditions them) */
     pin_mode(p_crank, 0u, 0u, 0u);
     pin_mode(p_cam, 0u, 0u, 0u);
+    for (i = 0; i < 3u; i++)
+        pin_mode(p_cams[i], 0u, 0u, 0u);
     pin_mode(p_vss, 0u, 0u, 0u);
     pin_mode(p_flex, 0u, 0u, 0u);
 
@@ -116,7 +124,7 @@ void hw_init(void)
     RCC_APB1LENR |= 1u << 0;
     (void)RCC_APB1LENR;
     TIM2_CR1 = 0;
-    TIM2_PSC = 199u;
+    TIM2_PSC = h7_tim_mhz() - 1u;                  /* 200, or what is left without PLL1 (clock.c) */
     TIM2_ARR = 0xFFFFFFFFu;
     TIM2_CCMR1 = 0;                                /* CC1: output compare, frozen */
     TIM2_EGR = 1u;                                 /* load the prescaler */
@@ -133,8 +141,12 @@ void hw_init(void)
     (void)adc_power_up(ADC1_BASE);                 /* regulator, calibration, ADEN */
     ADC_CFGR(ADC1_BASE) = 3u | (6u << 2) | (1u << 12) | (1u << 13);   /* DMNGT circular DMA, 12 bit, OVRMOD, CONT */
     ADC_CFGR2(ADC1_BASE) = 0;
-    ADC_SMPR1(ADC1_BASE) = 0x36DB6DB6u;            /* 387.5 cycles on channels 0-9: 24 us at the 16 MHz ADC clock, 48 us on revision V silicon (see periph.c KN_FS_NOM) */
-    ADC_SMPR2(ADC1_BASE) = 0x36DB6DB6u;            /* ... and 10-19 */
+    /* 64.5 cycles on every channel: 4 us at the 16 MHz ADC clock, 8 us on revision V silicon (see
+       periph.c KN_FS_NOM); with the 6.5 of the conversion a scan of the ten inputs takes 44 us
+       (revision V 89 us), so the MAP averaging callback (hw_map_adc) comes at 22 (11) kHz, rusEFI's
+       fast ADC at 10 kHz */
+    ADC_SMPR1(ADC1_BASE) = 0x2DB6DB6Du;            /* channels 0-9 */
+    ADC_SMPR2(ADC1_BASE) = 0x2DB6DB6Du;            /* ... and 10-19 */
     ADC_SQR1(ADC1_BASE) = (uint32_t)(CE_NAN - 1);  /* L */
     ADC_SQR2(ADC1_BASE) = 0;
     ADC_SQR3(ADC1_BASE) = 0;
@@ -216,6 +228,17 @@ void hw_map_outputs(const struct ce_cfg *c)
             pin_write(outs[k - 1], 0);
 }
 
+void hw_board_controls(const struct ce_cfg *c)
+{
+#ifdef BOARD_CONTROLS
+#define HW_CTL(port_, bit_, level_) do { pin p_; p_.port = (port_); p_.bit = (bit_); pin_write(p_, (level_)); } while (0)
+    BOARD_CONTROLS(c, HW_CTL);
+#undef HW_CTL
+#else
+    (void)c;
+#endif
+}
+
 void hw_aux_write(uint32_t mask)
 {
     int i;
@@ -226,6 +249,34 @@ void hw_aux_write(uint32_t mask)
     }
 }
 
+/* MAP averaging (ce_p2_sens.c): rusEFI's fast ADC callback runs after every scan of the fast
+   ADC; here the ADC1 scan DMA's transfer-complete interrupt does, once per scan of the ten
+   inputs. It is on only while MAP averaging runs (hw_map_adc, from the main loop), and has the
+   priority of the trigger and output timer interrupts, so none preempts another and the core
+   needs no lock (CE_MAPAVG_LOCK stays empty). */
+void hw_map_adc(int on)
+{
+    if (on) {
+        DMA2_LIFCR = 1u << 5;                      /* CTCIF0 */
+        DMA2_S0CR |= 1u << 4;                      /* TCIE */
+        nvic_enable(IRQ_DMA2_S0, 2u);
+    } else {
+        DMA2_S0CR &= ~(1u << 4);
+    }
+}
+
+void DMA2_Stream0_IRQHandler(void);
+void DMA2_Stream0_IRQHandler(void)
+{
+    int ch;
+
+    DMA2_LIFCR = 1u << 5;
+    dsb();                                         /* the clear must land before the handler returns */
+    ch = ce_p2_sens_map_ch(&eng);
+    if (ch > 0 && ch <= CE_NAN)
+        ce_p2_sens_map_adc(&eng, adc_buf[ch - 1]);
+}
+
 void hw_out(int idx, int on)
 {
     if (idx >= 0 && idx < CE_NPIN) {
@@ -234,6 +285,8 @@ void hw_out(int idx, int on)
             pin_write(outs[o - 1u], on);
     } else if (CE_IS_KNOCK(idx)) {
         hw_knock_window(idx - CE_OUT_KNOCK(0), on);   /* not a pin: a sampling window */
+    } else if (CE_IS_MAPW(idx)) {
+        ce_p2_sens_mapw(&eng, idx - CE_OUT_MAPW(0), on, TIM2_CNT);   /* not a pin: a MAP window */
     }
 }
 
@@ -266,6 +319,40 @@ void hw_timer_arm(void)
         TIM2_EGR = 1u << 1;
 }
 
+/* One-shot compare on TIM2 CC3 for the Lua time slice: hw_alarm(t) makes SysTick (priority
+   15, the callback of hw_systick_start) run when hw_us() reaches t, so a poll ends at its
+   limit and not at the next periodic SysTick. The TIM2 interrupt only clears its flag and
+   pends SysTick, so Lua work never delays the trigger or the output queue. */
+static uint32_t irq_save(void)
+{
+    uint32_t pm;
+
+    __asm__ volatile ("mrs %0, primask\n\tcpsid i" : "=r" (pm) :: "memory");
+    return pm;
+}
+
+static void irq_restore(uint32_t pm)
+{
+    __asm__ volatile ("msr primask, %0" :: "r" (pm) : "memory");
+}
+
+void hw_alarm(uint32_t at)
+{
+    /* TIM2_DIER is also read-modify-written by the priority-2 interrupts (hw_timer_arm sets
+       and clears CC1IE, pwm_apply CC2IE): this thread-mode update must not be interrupted
+       between its load and store (see ../stm32f4/hw.c). PRIMASK is saved and restored, so a
+       caller that already has interrupts off stays safe. */
+    uint32_t pm = irq_save();
+
+    TIM2_DIER &= ~(1u << 3);
+    TIM2_CCR3 = at;
+    TIM2_SR = ~(1u << 3);
+    TIM2_DIER |= 1u << 3;                          /* CC3IE */
+    if (!ce_time_before(TIM2_CNT, at))             /* already due: fire now */
+        TIM2_EGR = 1u << 3;
+    irq_restore(pm);
+}
+
 void TIM2_IRQHandler(void);
 void TIM2_IRQHandler(void)
 {
@@ -276,10 +363,17 @@ void TIM2_IRQHandler(void)
         TIM2_SR = ~(1u << 2); dsb();
         hw_pwm_irq();
     }
+    if (sr & (1u << 3)) {                          /* CC3: the Lua slice alarm (one shot) */
+        TIM2_SR = ~(1u << 3); dsb();
+        TIM2_DIER &= ~(1u << 3);
+        SCB_ICSR = 1u << 26;                       /* PENDSTSET: ce_lua_timer_isr runs at priority 15 */
+    }
     if (sr & (1u << 1)) {                          /* CC1: the engine output queue */
         TIM2_SR = ~(1u << 1); dsb();
-        while (ce_q_pop_due(&eng.q, TIM2_CNT, &a))
+        while (ce_q_pop_due(&eng.q, TIM2_CNT, &a)) {
             hw_out(a.out, a.on);
+            ce_tlog_out(&tlog, a.out, a.on, TIM2_CNT);   /* when it changed, as rusEFI's getTimeNowNt() */
+        }
         hw_timer_arm();
     }
 }
@@ -288,18 +382,28 @@ void TIM2_IRQHandler(void)
 static void exti_dispatch(void)
 {
     uint32_t now = TIM2_CNT;
-    uint32_t pr = EXTI_C1PR1 & (m_crank | m_cam | m_vss | m_flex);
+    uint32_t pr = EXTI_C1PR1 & (m_crank | m_cam | m_vss | m_flex | m_cams[0] | m_cams[1] | m_cams[2]);
+    int k;
 
     EXTI_C1PR1 = pr;
     dsb();                                         /* the clear must land before the handler returns (M7 write buffer) */
-    if (pr & m_vss)                                /* vehicle speed (rising edges) */
+    if (pr & m_vss) {                              /* vehicle speed (rising edges) */
         ce_freq_edge(&eng.vss, now);
+        ce_p2_sens_vss_edge(&eng, now);
+    }
     if (pr & m_flex)                               /* flex fuel sensor */
         ce_freq_edge(&eng.flex, now);
-    if (pr & m_cam)                                /* cam first: its level qualifies crank edges */
-        ce_engine_edge(&eng, 1, pin_read(p_cam), now);
-    if (pr & m_crank)
-        ce_engine_edge(&eng, 0, pin_read(p_crank), now);
+    if (pr & m_cam) {                              /* cam first: its level qualifies crank edges */
+        int lv = pin_read(p_cam);
+        ce_tlog_edge(&tlog, &eng.trig, 1, lv, ce_engine_edge(&eng, 1, lv, now), now);
+    }
+    if (pr & m_crank) {
+        int lv = pin_read(p_crank);
+        ce_tlog_edge(&tlog, &eng.trig, 0, lv, ce_engine_edge(&eng, 0, lv, now), now);
+    }
+    for (k = 0; k < 3; k++)                        /* cam inputs 2-4: engine phase, VVT position */
+        if (pr & m_cams[k])
+            ce_engine_cam_edge(&eng, k + 1, pin_read(p_cams[k]), now);
     if (pr & (m_cam | m_crank))
         hw_timer_arm();
 }
@@ -344,6 +448,7 @@ static uint32_t exti_route(pin p, int both_edges, uint32_t taken)
 void hw_trigger_start(void)
 {
     uint32_t a, b, c, d;
+    int k;
 
     RCC_APB4ENR |= 1u << 1;                        /* SYSCFG */
     (void)RCC_APB4ENR;
@@ -358,6 +463,11 @@ void hw_trigger_start(void)
     m_cam = b;
     m_vss = c;
     m_flex = d;
+    d = a | b | c | d;
+    for (k = 0; k < 3; k++) {                      /* cam inputs 2-4, if the board has them */
+        m_cams[k] = exti_route(p_cams[k], 1, d);
+        d |= m_cams[k];
+    }
     irq_enable();
     nvic_enable(IRQ_TIM2, 2u);
 }
@@ -409,10 +519,8 @@ void hw_wdg_start(void)
 
 /* the long watchdog for a flash erase that stalls the CPU (the H723: one flash bank, as on
    the F4): on = 8 s (/256, RLR 1000), off = the normal 250 ms. The F4 does the same around
-   its erase (not in rusEFI, which has no such guard). Deviation: does nothing before
-   hw_wdg_start. The torn-word recovery of ce_f256_boot erases at boot, before the IWDG
-   runs; writing PR/RLR then would wait on an LSI that is not running (and would not need
-   the stretch anyway: no watchdog is counting) */
+   its erase (not in rusEFI, which has no such guard). Does nothing before hw_wdg_start: writing
+   PR/RLR then would wait on an LSI that is not running, and no watchdog is counting. */
 void hw_wdg_long(int on)
 {
     if (!wdg_on)
@@ -426,4 +534,47 @@ void hw_wdg_long(int on)
 void hw_wdg_feed(void)
 {
     IWDG_KR = 0xAAAAu;
+}
+
+/* The stack guard: a 32-byte MPU region with no access at __stack_guard (stm32h743.ld), the bottom
+   of the never-allocated margin below the stack reserve at the top of the DTCM: a stack that
+   overruns its reserve (Lua's recursion is the one deep user) and then the margin faults instead of
+   silently overwriting the Lua heap region below it. What the fault then does is in ../stm32f4/hw.c
+   (hw_mpu_guard). Region 7, beside the DMA window of startup.c (region 0): the MPU is already on and
+   stays on, as the ADC's DMA buffer is in that window. */
+extern uint32_t __stack_guard;
+
+void hw_mpu_guard(void)
+{
+    uint32_t a = (uint32_t)(uintptr_t)&__stack_guard;
+
+    dsb();
+    MPU_RNR = 7u;
+    MPU_RASR = 0u;                                 /* off while it is set up */
+    MPU_RBAR = a & ~31u;
+    MPU_RASR = (1u << 28) | (4u << 1) | 1u;        /* XN, AP 000 (no access), SIZE 4 = 32 B, enable */
+    dsb();
+    isb();
+}
+
+/* A 1 ms interrupt for the Lua time slice (ce_lua_timer_isr): SysTick at the lowest
+   priority, so it never delays the trigger or the output timers. Without PLL1 the core runs
+   on the 64 MHz HSI and the tick is about 6 times slower, which only makes the slice check
+   coarser; it is only the fallback of the CC3 alarm (hw_alarm). */
+static void (*systick_cb)(void);
+
+void SysTick_Handler(void);
+void SysTick_Handler(void)
+{
+    if (systick_cb != NULL)
+        systick_cb();
+}
+
+void hw_systick_start(void (*cb)(void))
+{
+    systick_cb = cb;
+    SCB_SHPR3 |= 0xF0000000u;                      /* SysTick: priority 15 */
+    SYST_RVR = 400000u - 1u;
+    SYST_CVR = 0u;
+    SYST_CSR = 7u;                                 /* core clock, interrupt, enable */
 }

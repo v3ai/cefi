@@ -76,7 +76,7 @@
    UART8_TX pad PE1, "the safer default"), cam on HALL1 (MM100_IN_D1, PE12), vehicle speed
    on HALL3 (MM100_IN_D3, PE14). cefi's choices, where rusEFI sets none: flex fuel on
    MM100_IN_VSS (PE11, the mega-uaefi's flex pin MEGA_UAEFI_IN_FLEX), clutch switch on
-   MM100_IN_D4 (PE15). HALL2 (PE13) is rusEFI's second cam input: wiring below.
+   MM100_IN_D4 (PE15). HALL2 (PE13) is the second cam input, rusEFI's camInputs[1].
    NOTE: the VR2 trigger needs the VR threshold output: rusEFI sets the MAX9924's threshold
    with a PWM / DAC pin, vrThreshold[0].pin = MM100_OUT_PWM6 (PD14, PIN_VR_THRESH below).
    That output is PENDING (no VR-threshold library yet): until it exists PD14 is only a
@@ -85,6 +85,7 @@
    until then. */
 #define PIN_CRANK   { GPIOE, 1 }    /* VR2, EXTI1 */
 #define PIN_CAM     { GPIOE, 12 }   /* HALL1, EXTI12 */
+#define PIN_CAM2    { GPIOE, 13 }   /* HALL2 (MM100_IN_D2), EXTI13 */
 #define PIN_VSS     { GPIOE, 14 }   /* HALL3, EXTI14 */
 #define PIN_FLEX    { GPIOE, 11 }   /* EXTI11 (cefi's choice) */
 #define PIN_SW_CLU  { GPIOE, 15 }   /* HALL4, EXTI15 (cefi's choice) */
@@ -139,12 +140,10 @@
 #define PIN_CAN2_TX { GPIOB, 13 }
 #define PIN_CAN3_RX { GPIOD, 12 }
 #define PIN_CAN3_TX { GPIOD, 13 }
-/* the VR threshold DAC output (vrThreshold[0].pin = MM100_OUT_PWM6, PD14), the second cam
-   input HALL2 (MM100_IN_D2, PE13), the LPS25 barometer I2C (setHellenMMbaro: SCL PB10,
+/* the VR threshold DAC output (vrThreshold[0].pin = MM100_OUT_PWM6, PD14), the LPS25 barometer I2C (setHellenMMbaro: SCL PB10,
    SDA PB11, I2C2 AF4), the serial port TunerStudio can use (setHellenUart2: RX PD5, TX PD6,
    USART2), the 5 V peripheral diagnostic input (DIAG_5VP_PIN = SPI3_MOSI, PC12) */
 #define PIN_VR_THRESH { GPIOD, 14 }
-#define PIN_CAM2      { GPIOE, 13 }
 #define BOARD_I2C     2                      /* I2C2, AF4 */
 #define PIN_I2C_SCL   { GPIOB, 10 }
 #define PIN_I2C_SDA   { GPIOB, 11 }
@@ -159,6 +158,7 @@
 /* the knock input: PA2, ADC2_INP14 (knock_config.h). Not a cefi input on the H723 (see the
    top), so it is not PIN_KNOCK */
 #define PIN_KNOCK_ADC2 { GPIOA, 2 }
+/* (PIN_CAM2 is a live input; it is in the list for the test's clash check) */
 #define BOARD_WIRING_PINS { \
     PIN_ETB1_PWM, PIN_ETB1_DIR, PIN_ETB1_DIS, PIN_ETB2_PWM, PIN_ETB2_DIR, PIN_ETB2_DIS, \
     PIN_SPI3_SCK, PIN_SPI3_MISO, PIN_EGT_CS, PIN_CAN2_RX, PIN_CAN2_TX, \

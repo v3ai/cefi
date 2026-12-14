@@ -56,9 +56,13 @@ p_u32 ce_h7_pll_rge(p_u32 in_mhz, p_u32 m)
     return 3u;                                     /* 8..16 */
 }
 
-p_u32 ce_h7_pll_vcosel(p_u32 vco_mhz)
+/* Deviation from ChibiOS (hal_lld_type1.h picks by the VCO frequency alone, medium up to 420 MHz):
+   RM0433 (RCC, the PLLs) and the datasheet give the medium-range VCO (150..420 MHz) for a reference
+   of 1..2 MHz and the wide-range one (192..836 MHz) for 2..16 MHz. Both ranges hold PLL3's
+   48 x Q >= 192 MHz. */
+p_u32 ce_h7_pll_vcosel(p_u32 in_mhz, p_u32 m)
 {
-    return vco_mhz <= 420u ? 1u : 0u;              /* ChibiOS hal_lld_type1.h: medium range up to 420 MHz */
+    return in_mhz < 2u * m ? 1u : 0u;
 }
 
 /* rusEFI's NBTP words for an 80 MHz FDCAN clock (hw_layer/ports/stm32/stm32_can.cpp,

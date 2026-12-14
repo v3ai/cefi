@@ -1,22 +1,23 @@
 /* test_h7.c - the STM32H7 platform's portable parts: PLL dividers, FDCAN bit timing and
- * message elements (ce_h7.c), and the flash tune store (ce_flash256.c) run against a
- * model of the H7 flash that fails on a double program of a 256-bit word.
+ * message elements (ce_h7.c), and the tune store in 256-bit flash words (ce_store.c) run
+ * against a model of the H7 flash.
  *
  * rusEFI has no unit tests for its STM32H7 port (its H7 hardware layer, ports/stm32/
  * stm32h7, is not in the 4185dc5 checkout, and its tests build for the host). The
  * expected values here come from rusEFI's own H7 settings where it has them:
  *   - the FDCAN nominal bit timing words of firmware/hw_layer/ports/stm32/stm32_can.cpp
- *     for the 80 MHz H7 kernel clock (CAN_NBTP_250 / _500 / _1k0), compared but for the
- *     synchronisation jump width: rusEFI writes 4 quanta with a 2-quantum phase buffer 2
- *     (NSJW field 3, bits 31:25), ST's HAL requires SJW <= seg2, so cefi uses 2 there;
- *   - the PLL1 setting of ChibiOS's H743 Nucleo demo (8 MHz crystal: M 4, N 400, P 2),
- *     the configuration rusEFI's H7 builds start from.
- * The rest (the flash model, the message element layout against ChibiOS's FDCANv2 driver)
- * is cefi's own. Results go into the digest. */
+ *     for the 80 MHz H7 kernel clock, all nine rates, compared but for the synchronisation
+ *     jump width: rusEFI writes 4 quanta (NSJW field 3, bits 31:25) with a phase buffer 2
+ *     of as few as 2; CAN (ISO 11898-1) wants SJW <= Phase_Seg2, so cefi uses
+ *     min(4, seg2) there.
+ * The rest is cefi's own: the PLL settings (a reference nearest 5 MHz, where ChibiOS's H743
+ * Nucleo demo has M 4, N 400 for the same 800 MHz VCO), the flash model, the message element
+ * layout against ChibiOS's FDCANv2 driver. Results go into the digest. */
 #include <string.h>
 #include "t.h"
 #include "ce_h7.h"
-#include "ce_flash256.h"
+#include "ce_cbus.h"
+#include "ce_store.h"
 #include "ce_math.h"
 #include "p_util.h"
 
@@ -57,10 +58,10 @@ static void test_pll(void)
     EQ(ce_h7_pll_rge(8UL, 4UL), 1UL);      /* 2 MHz */
     EQ(ce_h7_pll_rge(8UL, 2UL), 2UL);      /* 4 MHz */
     EQ(ce_h7_pll_rge(16UL, 1UL), 3UL);     /* 16 MHz */
-    EQ(ce_h7_pll_vcosel(192UL), 1UL);      /* PLL3 at 48 x 4: medium range */
-    EQ(ce_h7_pll_vcosel(420UL), 1UL);
-    EQ(ce_h7_pll_vcosel(421UL), 0UL);
-    EQ(ce_h7_pll_vcosel(800UL), 0UL);
+    EQ(ce_h7_pll_vcosel(25UL, 25UL), 1UL); /* a 1 MHz reference: the medium-range VCO */
+    EQ(ce_h7_pll_vcosel(25UL, 13UL), 1UL);
+    EQ(ce_h7_pll_vcosel(8UL, 4UL), 0UL);   /* 2 MHz and up: the wide-range one */
+    EQ(ce_h7_pll_vcosel(8UL, 2UL), 0UL);
     /* a crystal that cannot make 800 MHz inside the divider ranges */
     CHECK(!ce_h7_pll_fit(7UL, 800UL, &m, &n));
     CHECK(!ce_h7_pll_fit(0UL, 800UL, &m, &n));
@@ -149,6 +150,11 @@ static void test_fdcan_timing(void)
             t_mix_u32(0UL);
         }
     }
+    /* every rate the tune can name (can_baudrate_e) is one of them */
+    for (i = 0; i <= (unsigned)CE_CB_B1M; i++) {
+        CHECK(ce_cb_bps((int)i) != 0UL && ce_h7_fdcan_nbtp(80000000UL, ce_cb_bps((int)i), &v));
+        CHECK(80000000UL / ((((v >> 16) & 0x1FFUL) + 1UL) * (((v >> 8) & 0xFFUL) + (v & 0x7FUL) + 3UL)) == ce_cb_bps((int)i));
+    }
     CHECK(!ce_h7_fdcan_nbtp(80000000UL, 0UL, &v));
     CHECK(!ce_h7_fdcan_nbtp(80000000UL, 100000000UL, &v));
     CHECK(!ce_h7_fdcan_nbtp(80000000UL, 7919UL, &v));      /* no whole quanta */
@@ -222,390 +228,246 @@ static void test_fdcan_element(void)
 
 /* ------------------------------------------------------------ flash store */
 
-#define FSIZE  ((p_u32)4096UL)
-#define FBASE  ((p_u32)0x081E0000UL)
+/* The tune store in 256-bit flash words (ce_store.h, ce_store2_map.fw 32; tests/test_store2.c has the
+   32-bit one) against a model of the H7's flash: a word is programmed once after an erase, and a power
+   cut can leave the word (or a sector half erased) in a state of its own:
+     cut 0  the word was not begun
+     cut 1  half programmed: it reads garbage (an ECC error; the platform ignores the bus fault)
+     cut 2  it reads blank, but is not: programming it fails
+   `silent`: programming a word that is not blank reports no error and leaves garbage. */
+#define FS 1792u                 /* a small sector: the three pages, and room for one more save of page 2 or 3 */
+#define FW 32u
+#define FP 3
+enum { W_BLANK, W_PROG, W_TORN };
 
-static unsigned char fmem[FSIZE];
-static unsigned char fprog[FSIZE / CE_F256_WORD];   /* flash word programmed since the erase */
-static unsigned char ftorn[FSIZE / CE_F256_WORD];   /* flash word whose programming was cut short */
-static int f_errors, f_erases, f_programs, f_dead, f_unlocked, f_faults, f_resets;
-static int f_jb_set;                                /* inside boot_load: a torn read is a reset */
-static int f_pending;                               /* the CPU has "reset": the rest of the call is void */
-static ce_f256_guard f_snap;                        /* the guard words at the instant of the reset */
-static volatile ce_f256_guard gd;                   /* the no-init RAM words: they survive the "reset" */
-static long f_fail_at;                              /* the program call (0-based) that dies */
-static int f_fail_mode;                             /* 0 nothing written, 1 half written + garbage */
+static unsigned char fm[2][FS];
+static unsigned char fst[2][FS / FW];
+static long f_budget;                               /* operations until the power fails; < 0: no limit */
+static int f_dead, f_cut, f_silent, f_errors, f_erases, f_open;
 
-static p_u32 m_rd(void *ctx, p_u32 a)
+static void f_begin(void *ctx)
 {
-    p_u32 o = a - FBASE;
     (void)ctx;
-    if (a < FBASE || o + 4UL > FSIZE || (a & 3UL) != 0UL) {
-        f_errors++;
-        return 0xFFFFFFFFUL;
-    }
-    if (f_pending)
-        return 0xFFFFFFFFUL;                        /* after the reset: nothing of this run counts */
-    if (ftorn[o / CE_F256_WORD]) {
-        /* a half-programmed flash word fails its ECC: the read faults and the CPU resets
-           (the platform's Default_Handler). The RAM at that instant is what the next start
-           sees; the rest of this call (no flash operation works any more, reads return
-           blanks) is thrown away by boot_load. */
-        if (f_jb_set) {
-            f_faults++;
-            f_pending = 1;
-            f_snap.magic = gd.magic;
-            f_snap.slot = gd.slot;
-            f_snap.strike_magic = gd.strike_magic;
-            f_snap.strike_slot = gd.strike_slot;
-        } else {
-            f_errors++;                             /* a read of a torn word outside the guarded boot */
-        }
-        return 0xFFFFFFFFUL;
-    }
-    return p_load_u32le(fmem + o);
+    f_open = 1;
 }
 
-static int m_begin(void *ctx)
+static void f_end(void *ctx)
 {
     (void)ctx;
-    if (f_pending)
-        return 0;
-    f_unlocked = 1;
-    return 1;
+    f_open = 0;
 }
 
-static void m_end(void *ctx)
+/* 1: the operation may run; 0: the power is (or goes) off. *now: it goes off in this operation */
+static int f_power(int *now)
 {
-    (void)ctx;
-    f_unlocked = 0;
-}
-
-static int m_erase(void *ctx)
-{
-    (void)ctx;
-    if (f_pending)
-        return 0;
-    if (!f_unlocked || f_dead) {
-        f_errors += f_unlocked ? 0 : 1;
-        return 0;
-    }
-    memset(fmem, 0xFF, sizeof(fmem));
-    memset(fprog, 0, sizeof(fprog));
-    memset(ftorn, 0, sizeof(ftorn));
-    f_erases++;
-    return 1;
-}
-
-static int m_program(void *ctx, p_u32 a, const p_u32 *w)
-{
-    p_u32 o = a - FBASE;
-    unsigned k;
-    (void)ctx;
-    if (f_pending)
-        return 0;
-    if (!f_unlocked) {
-        f_errors++;
-        return 0;
-    }
+    *now = 0;
     if (f_dead)
         return 0;
-    if (a < FBASE || o + CE_F256_WORD > FSIZE || (a & (CE_F256_WORD - 1UL)) != 0UL) {
-        f_errors++;                                 /* outside the region or not word aligned */
+    if (f_budget == 0) {
+        f_dead = *now = 1;
         return 0;
     }
-    if (fprog[o / CE_F256_WORD]) {
-        f_errors++;                                 /* a second program of the word: an ECC error on the chip */
-        return 0;
-    }
-    if (f_fail_at >= 0 && (long)f_programs == f_fail_at) {
-        f_dead = 1;                                 /* the power goes while this word is written */
-        if (f_fail_mode == 1) {
-            fprog[o / CE_F256_WORD] = 1;
-            ftorn[o / CE_F256_WORD] = 1;
-            for (k = 0; k < 8u; k++)
-                p_store_u32le(fmem + o + 4UL * k, k < 3u ? w[k] : 0x5A5A5A5AUL);
-        }
-        return 0;
-    }
-    fprog[o / CE_F256_WORD] = 1;
-    for (k = 0; k < 8u; k++)
-        p_store_u32le(fmem + o + 4UL * k, w[k]);
-    f_programs++;
+    if (f_budget > 0)
+        f_budget--;
     return 1;
 }
 
-static const ce_f256_ops mops = { 0, m_rd, m_begin, m_end, m_erase, m_program, &gd };
-
-static void f_reset(void)
+static int f_erase(void *ctx, int s)
 {
-    memset(fmem, 0xFF, sizeof(fmem));
-    memset(fprog, 0, sizeof(fprog));
-    memset(ftorn, 0, sizeof(ftorn));
-    f_errors = f_erases = f_programs = f_dead = f_unlocked = 0;
-    f_faults = f_resets = 0;
-    f_pending = f_jb_set = 0;
-    ce_f256_guard_init(&gd);
-    f_fail_at = -1;
-    f_fail_mode = 0;
-}
+    int now, on = f_power(&now);
 
-static void fill_page(unsigned char *p, size_t n, int seed)
-{
-    size_t k;
-    for (k = 0; k < n; k++)
-        p[k] = (unsigned char)(seed * 7 + (int)k * 3 + (int)(k >> 8));
-}
-
-static int save(const unsigned char *p, size_t n)
-{
-    return ce_f256_save(&mops, FBASE, FSIZE, p, n);
-}
-
-static int load_is(const unsigned char *want, size_t n)
-{
-    static unsigned char got[2048];
-    memset(got, 0, sizeof(got));
-    if (!ce_f256_load(&mops, FBASE, FSIZE, got, n))
-        return 0;
-    return memcmp(got, want, n) == 0;
-}
-
-/* the firmware's start: ce_f256_boot, and every fault is a reset that starts it again (RAM
-   kept). kept is 0 for the first start after a power cut. Returns what the last start
-   returned, 0 and an error if it never settled. */
-static size_t b_n;
-static unsigned char *b_page;
-static int b_kept, b_ok, b_tries;
-
-static int boot_load(unsigned char *page, size_t n, int kept)
-{
-    b_page = page;
-    b_n = n;
-    b_kept = kept;
-    b_tries = 0;
-    for (;;) {
-        f_jb_set = 1;
-        f_pending = 0;
-        b_ok = ce_f256_boot(&mops, FBASE, FSIZE, b_page, b_n, b_kept);
-        f_jb_set = 0;
-        if (!f_pending)
-            return b_ok;
-        f_pending = 0;
-        gd.magic = f_snap.magic;                    /* the reset: RAM is what it was at the fault */
-        gd.slot = f_snap.slot;
-        gd.strike_magic = f_snap.strike_magic;
-        gd.strike_slot = f_snap.strike_slot;
-        f_resets++;
-        b_kept = 1;                                 /* a software reset: RAM is kept */
-        if (++b_tries > 6) {
-            f_errors++;                             /* a reset loop */
-            return 0;
-        }
+    (void)ctx;
+    if (!f_open || s < 0 || s > 1)
+        f_errors++;
+    if (on || now) {
+        memset(fm[s], 0xFF, f_cut == 1 && now ? FS / 2u : FS);
+        memset(fst[s], W_BLANK, sizeof(fst[s]));
+        if (now)                                    /* cut short: the second half is not erased yet, whatever it reads */
+            memset(fst[s] + FS / FW / 2u, W_TORN, FS / FW / 2u);
+        f_erases++;
     }
+    return on;
+}
+
+static int f_fword(void *ctx, int s, size_t off, const p_u32 *w)
+{
+    int now, on = f_power(&now), k;
+    unsigned char *p;
+
+    (void)ctx;
+    if (!f_open || s < 0 || s > 1 || off % FW != 0u || off + FW > FS) {
+        f_errors++;
+        return 0;
+    }
+    if (!on && (!now || f_cut == 0))
+        return 0;
+    p = fm[s] + off;
+    if (fst[s][off / FW] == W_PROG)
+        f_errors++;                                 /* a second programming of the same word: never */
+    if (now) {
+        if (f_cut == 1)
+            for (k = 0; k < 32; k++)
+                p[k] = (unsigned char)((w[k / 4] >> (8 * (k % 4))) ^ (k < 16 ? 0x24 : 0xFF));
+        fst[s][off / FW] = W_TORN;
+        return 0;
+    }
+    if (fst[s][off / FW] == W_TORN) {
+        if (!f_silent)
+            return 0;
+        for (k = 0; k < 32; k++)
+            p[k] = (unsigned char)(0x5A + k);
+        return 1;
+    }
+    for (k = 0; k < 8; k++)
+        p_store_u32le(p + 4 * k, w[k]);
+    fst[s][off / FW] = W_PROG;
+    return 1;
+}
+
+static const ce_store2_io fio = { 0, f_begin, f_end, f_erase, 0, f_fword };
+static const ce_store2_map fmap = { { fm[0], fm[1] }, FS, FW };
+
+static unsigned char fpg[FP][512];
+static const size_t fplen[FP] = { 512, 256, 384 };
+
+static void f_fill(int id, unsigned seed)
+{
+    size_t i;
+
+    for (i = 0; i < fplen[id]; i++)
+        fpg[id][i] = (unsigned char)(i * 7u + seed * 31u + (unsigned)id * 101u + (i >> 5));
+}
+
+static size_t f_len(void *ctx, int id)
+{
+    (void)ctx;
+    return fplen[id];
+}
+
+static void f_read(void *ctx, int id, size_t off, unsigned char *buf, size_t n)
+{
+    (void)ctx;
+    memcpy(buf, fpg[id] + off, n);
+}
+
+static const ce_store_src fsrc = { 0, f_len, f_read };
+
+static int f_save(int id, unsigned seed)
+{
+    f_fill(id, seed);
+    return ce_store2_save(&fmap, &fio, id, &fsrc);
+}
+
+static int f_has(int id, unsigned seed)
+{
+    size_t n = 0;
+    const unsigned char *p = ce_store2_find(&fmap, id, &n);
+
+    f_fill(id, seed);
+    return p != 0 && n == fplen[id] && memcmp(p, fpg[id], n) == 0;
+}
+
+static void f_blank(void)
+{
+    memset(fm, 0xFF, sizeof(fm));
+    memset(fst, W_BLANK, sizeof(fst));
+    f_budget = -1;
+    f_dead = f_cut = f_silent = f_erases = 0;
+}
+
+/* a power cut at every operation of a save of page id, in every way a word can be left: each page is its
+   old or (the saved one) its new self, and the next save works */
+static void flash_cuts(int full, int id)
+{
+    static unsigned char m0[2][FS], t0[2][FS / FW];
+    long total, k;
+    int cut, silent, p, ok, bad = 0;
+
+    f_blank();
+    for (p = 0; p < FP; p++)
+        EQ(f_save(p, 1), 1);
+    if (full)
+        EQ(f_save(2, 1), 1);                        /* the next save of any page compacts */
+    EQ(f_erases, 0);
+    memcpy(m0, fm, sizeof(fm));
+    memcpy(t0, fst, sizeof(fst));
+    f_budget = 100000L;
+    EQ(f_save(id, 9), 1);
+    total = 100000L - f_budget;
+    CHECK(f_has(id, 9));
+    for (cut = 0; cut < 3; cut++)
+        for (silent = 0; silent < 2; silent++)
+            for (k = 0; k < total; k++) {
+                f_blank();
+                memcpy(fm, m0, sizeof(fm));
+                memcpy(fst, t0, sizeof(fst));
+                f_cut = cut;
+                f_silent = silent;
+                f_budget = k;
+                ok = f_save(id, 9) == 0;            /* a save cut short never reports success */
+                f_dead = 0;                         /* the power is back */
+                f_budget = -1;
+                for (p = 0; p < FP; p++)
+                    ok = ok && (f_has(p, 1) || (p == id && f_has(p, 9)));
+                ok = ok && f_save(id, 11) == 1 && f_has(id, 11);
+                for (p = 0; p < FP; p++)
+                    ok = ok && (p == id || f_has(p, 1));
+                ok = ok && f_save((id + 1) % FP, 12) == 1 && f_has((id + 1) % FP, 12) && f_has(id, 11);
+                if (!ok) {
+                    bad++;
+                    printf("  h7 store: cut %d of kind %d (silent %d), page %d, full %d\n", (int)k, cut, silent, id, full);
+                }
+            }
+    EQ(bad, 0);
 }
 
 static void test_flash_store(void)
 {
-    static unsigned char a[1024], b[1024], c[1024], d[1024], got[1024];
-    static unsigned char blank[1024];
-    unsigned char odd[10] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
-    p_u32 last, rec, free_slot;
-    int i, k, words;
+    size_t n = 0;
+    const unsigned char *p;
+    int i, k;
 
-    /* record sizes: 12 bytes of framing, padded to whole 32-byte flash words */
-    EQ(ce_f256_rec_size(12), 32);
-    EQ(ce_f256_rec_size(20), 32);
-    EQ(ce_f256_rec_size(24), 64);
-    EQ(ce_f256_rec_size(1024), 1056);
-    EQ(ce_f256_rec_size(4096), 4128);
+    /* where the records go: the sequence word has a flash word of its own, every record whole ones
+       (12 bytes of framing: 512 + 12 bytes take 544, 256 + 12 take 288) */
+    f_blank();
+    CHECK(ce_store2_find(&fmap, 0, &n) == 0);
+    EQ(ce_store2_active(&fmap), -1);
+    EQ(f_save(0, 1), 1);
+    EQ(f_save(1, 1), 1);
+    EQ(f_save(2, 1), 1);
+    EQ(ce_store2_active(&fmap), 0);
+    p = ce_store2_find(&fmap, 0, &n);
+    CHECK(p == fm[0] + 32 + 8 && n == 512u);
+    p = ce_store2_find(&fmap, 1, &n);
+    CHECK(p == fm[0] + 32 + 544 + 8 && n == 256u);
+    p = ce_store2_find(&fmap, 2, &n);
+    CHECK(p == fm[0] + 32 + 544 + 288 + 8 && n == 384u);
+    EQ(f_erases, 0);
+    /* many saves: the newest of every page stays, the sectors take turns, no word is programmed twice */
+    for (i = 2; i < 40; i++) {
+        EQ(f_save(i % FP, (unsigned)i), 1);
+        for (k = 0; k < FP; k++) {
+            int v = i - (i - k + FP) % FP;
 
-    /* a blank flash has no tune; odd lengths and oversize pages are refused */
-    f_reset();
-    memset(blank, 0, sizeof(blank));
-    CHECK(!ce_f256_load(&mops, FBASE, FSIZE, blank, 1024));
-    CHECK(!ce_f256_save(&mops, FBASE, FSIZE, odd, 10));
-    CHECK(!ce_f256_load(&mops, FBASE, FSIZE, odd, 10));
-    CHECK(!ce_f256_save(&mops, FBASE, FSIZE, blank, 4096));
-    EQ(f_errors, 0);
-    EQ(f_programs, 0);
-
-    /* saves one after the other: each reads back, the region is erased when full (three
-       1056-byte records fit 4096 bytes), no flash word is ever programmed twice */
-    f_reset();
-    for (i = 0; i < 12; i++) {
-        fill_page(a, 1024, i);
-        CHECK(save(a, 1024));
-        CHECK(load_is(a, 1024));
-    }
-    EQ(f_errors, 0);
-    EQ(f_erases, 3);                                /* before saves 3, 6 and 9 */
-    EQ(f_programs, 12 * 33);                        /* 33 flash words a record */
-    free_slot = ce_f256_scan(&mops, FBASE, FSIZE, 1024, &last);
-    EQ(last, FBASE + 2UL * 1056UL);                 /* the 12th save: the 3rd record after the last erase */
-    EQ(free_slot, FBASE + 3UL * 1056UL);
-    t_mix_u32((p_u32)f_programs);
-    t_mix_u32(ce_crc32(0, fmem, sizeof(fmem)));
-
-    /* small pages: one flash word a record, 128 to a region */
-    f_reset();
-    for (i = 0; i < 300; i++) {
-        fill_page(a, 12, i);
-        CHECK(save(a, 12));
-        CHECK(load_is(a, 12));
-    }
-    EQ(f_errors, 0);
-    EQ(f_erases, 2);
-    EQ(f_programs, 300);
-    t_mix_u32(ce_crc32(0, fmem, sizeof(fmem)));
-
-    /* a page of the exact size that leaves 8 bytes of padding is still one record */
-    f_reset();
-    fill_page(a, 20, 5);
-    CHECK(save(a, 20));
-    CHECK(load_is(a, 20));
-    EQ(ce_f256_rec_size(20), 32);
-
-    /* A power failure at every flash word of a save. Mode 0: the word is not written at
-       all (the record is short, its CRC fails, the scan skips it). Mode 1: the word is
-       half programmed and faults when read, as on the chip: the first start dies in the
-       scan (reset), the second dies at the same slot, the third keeps the record before it,
-       erases the region and writes it back. Either way the previous tune survives, the
-       next save works, and no word is programmed twice. */
-    rec = ce_f256_rec_size(1024);
-    words = (int)(rec / CE_F256_WORD);
-    for (k = 0; k < 2; k++) {
-        for (i = 0; i < words; i++) {
-            f_reset();
-            fill_page(a, 1024, 1);
-            fill_page(b, 1024, 2);
-            fill_page(c, 1024, 3);
-            CHECK(save(a, 1024));
-            f_programs = 0;
-            f_fail_at = i;
-            f_fail_mode = k;
-            CHECK(!save(b, 1024));
-            f_dead = 0;                             /* power back */
-            f_fail_at = -1;
-            memset(got, 0, sizeof(got));
-            CHECK(boot_load(got, 1024, 0));         /* first start after the power cut */
-            CHECK(memcmp(got, a, 1024) == 0);       /* the old tune, not the torn one */
-            if (k == 0) {
-                EQ(f_resets, 0);
-                EQ(f_faults, 0);
-                EQ(f_erases, 0);
-            } else {
-                EQ(f_resets, 2);                    /* the scan died twice at the torn slot */
-                EQ(f_faults, 2);
-                EQ(f_erases, 1);                    /* the recovery's erase */
-                EQ(gd.magic, 0UL);
-                EQ(gd.strike_magic, 0UL);
-                CHECK(load_is(a, 1024));            /* the region holds it again, at the base */
-                free_slot = ce_f256_scan(&mops, FBASE, FSIZE, 1024, &last);
-                EQ(last, FBASE);
-                EQ(free_slot, FBASE + rec);
-            }
-            CHECK(save(c, 1024));
-            CHECK(load_is(c, 1024));
-            EQ(f_errors, 0);
-            f_resets = 0;
-            CHECK(boot_load(got, 1024, 1));         /* and the next start is quiet */
-            CHECK(memcmp(got, c, 1024) == 0);
-            EQ(f_resets, 0);
+            CHECK(f_has(k, v >= 2 ? (unsigned)v : 1u));
         }
     }
-    /* the first save ever torn: nothing before it to keep, the region is erased and the
-       start finds no tune (the defaults) */
-    f_reset();
-    fill_page(b, 1024, 2);
-    f_programs = 0;
-    f_fail_at = 3;
-    f_fail_mode = 1;
-    CHECK(!save(b, 1024));
-    f_dead = 0;
-    f_fail_at = -1;
-    CHECK(!boot_load(got, 1024, 0));
-    EQ(f_resets, 2);
-    EQ(f_erases, 1);
-    EQ(ftorn[0], 0);
-    fill_page(c, 1024, 3);
-    CHECK(save(c, 1024));
-    CHECK(load_is(c, 1024));
-    EQ(f_errors, 0);
-    /* a tear in the middle of a region of three records, the third slot being the last that
-       fits: mode 0 leaves it skipped and the next save erases; mode 1 recovers b */
-    f_reset();
-    fill_page(a, 1024, 1);
-    fill_page(b, 1024, 2);
-    fill_page(c, 1024, 3);
-    fill_page(d, 1024, 4);
-    CHECK(save(a, 1024));
-    CHECK(save(b, 1024));
-    f_programs = 0;
-    f_fail_at = 5;
-    f_fail_mode = 0;
-    CHECK(!save(c, 1024));
-    f_dead = 0;
-    f_fail_at = -1;
-    CHECK(boot_load(got, 1024, 0));
-    CHECK(memcmp(got, b, 1024) == 0);
-    EQ(f_resets, 0);
-    CHECK(save(d, 1024));                           /* no room behind the torn slot: erased */
-    CHECK(load_is(d, 1024));
-    EQ(f_errors, 0);
-    EQ(f_erases, 1);
-    f_reset();
-    CHECK(save(a, 1024));
-    CHECK(save(b, 1024));
-    f_programs = 0;
-    f_fail_at = 5;
-    f_fail_mode = 1;
-    CHECK(!save(c, 1024));
-    f_dead = 0;
-    f_fail_at = -1;
-    CHECK(boot_load(got, 1024, 0));
-    CHECK(memcmp(got, b, 1024) == 0);
-    EQ(f_resets, 2);
-    CHECK(save(d, 1024));                           /* b was written back at the base: room */
-    CHECK(load_is(d, 1024));
-    EQ(f_errors, 0);
-    EQ(f_erases, 1);
+    CHECK(f_erases > 5);
+    t_mix_u32((p_u32)f_erases);
+    for (i = 0; i < FP; i++) {
+        flash_cuts(0, i);
+        flash_cuts(1, i);
+    }
+    /* a flash word wider than the store knows, or not of whole 32-bit words, is refused */
+    {
+        ce_store2_map m = fmap;
 
-    /* a reset that has nothing to do with the flash, while a scan was reading slot 1: the
-       scan is tried again, comes through, and nothing is erased */
-    f_reset();
-    CHECK(save(a, 1024));
-    CHECK(save(b, 1024));
-    gd.magic = CE_F256_GUARD_MAGIC;
-    gd.slot = FBASE + rec;
-    CHECK(boot_load(got, 1024, 1));
-    CHECK(memcmp(got, b, 1024) == 0);
-    EQ(f_resets, 0);
-    EQ(f_erases, 0);
-    EQ(gd.magic, 0UL);
-    EQ(gd.strike_magic, 0UL);
-    /* the same with garbage in the guard words after a power-on: they are not read */
-    gd.magic = CE_F256_GUARD_MAGIC;
-    gd.slot = FBASE + 12345UL;
-    gd.strike_magic = CE_F256_GUARD_MAGIC;
-    gd.strike_slot = FBASE + 12345UL;
-    CHECK(boot_load(got, 1024, 0));
-    CHECK(memcmp(got, b, 1024) == 0);
-    EQ(f_erases, 0);
-    EQ(gd.strike_magic, 0UL);
-    t_mix_u32(ce_crc32(0, fmem, sizeof(fmem)));
-
-    /* a flipped bit in the newest page: its CRC fails, the one before it is the tune */
-    f_reset();
-    fill_page(a, 1024, 1);
-    fill_page(b, 1024, 2);
-    CHECK(save(a, 1024));
-    CHECK(save(b, 1024));
-    CHECK(load_is(b, 1024));
-    fmem[1056 + 8 + 100] = 0x00;                    /* a programmed 1 can only turn to 0 (this byte was 58) */
-    CHECK(load_is(a, 1024));
-    /* a page of another size is not this record */
-    CHECK(!ce_f256_load(&mops, FBASE, FSIZE, c, 512));
+        f_blank();
+        m.fw = 64;
+        EQ(ce_store2_save(&m, &fio, 0, &fsrc), 0);
+        m.fw = 10;
+        EQ(ce_store2_save(&m, &fio, 0, &fsrc), 0);
+    }
     EQ(f_errors, 0);
 }
 

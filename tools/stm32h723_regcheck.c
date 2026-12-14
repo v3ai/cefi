@@ -35,7 +35,8 @@ enum {
     M_QW = FLASH_SR_QW, M_WBNE = FLASH_SR_WBNE, M_BSY = FLASH_SR_BSY,
     M_PHYSEL = USB_OTG_GUSBCFG_PHYSEL, M_PWRDWN = USB_OTG_GCCFG_PWRDWN, M_VBDEN = USB_OTG_GCCFG_VBDEN,
     I_EXTI0 = EXTI0_IRQn, I_EXTI4 = EXTI4_IRQn, I_EXTI9_5 = EXTI9_5_IRQn, I_TIM2 = TIM2_IRQn,
-    I_EXTI15_10 = EXTI15_10_IRQn, I_FDCAN1_IT0 = FDCAN1_IT0_IRQn, I_FDCAN2_IT0 = FDCAN2_IT0_IRQn
+    I_EXTI15_10 = EXTI15_10_IRQn, I_FDCAN1_IT0 = FDCAN1_IT0_IRQn, I_FDCAN2_IT0 = FDCAN2_IT0_IRQn,
+    I_DMA2_S0 = DMA2_Stream0_IRQn
 };
 #undef RCC_BASE
 #undef PWR_BASE
@@ -135,7 +136,7 @@ BIT(S_SRAM1, 0x30000000u);
 BIT(S_SRAM2, 0x30004000u);                 /* contiguous with SRAM1: the 32 KB DMA window */
 BIT(S_DTCM, 0x20000000u);
 BIT(S_FLASH1, 0x08000000u);
-BIT(S_FLASH_END, 0x080FFFFFu);             /* one 1 MB bank: the tune sector is 0x080E0000 */
+BIT(S_FLASH_END, 0x080FFFFFu);             /* one 1 MB bank: the tune sectors are 0x080C0000 and 0x080E0000 */
 
 /* the bits clock.c / flash.c write by number */
 BIT(M_LDOEN, 1u << 1);
@@ -160,6 +161,7 @@ BIT(IRQ_TIM2, I_TIM2);
 BIT(IRQ_EXTI15_10, I_EXTI15_10);
 BIT(IRQ_FDCAN1_IT0, I_FDCAN1_IT0);
 BIT(IRQ_FDCAN2_IT0, I_FDCAN2_IT0);
+BIT(IRQ_DMA2_S0, I_DMA2_S0);
 
 /* the peripherals the same on both parts keep their addresses */
 _Static_assert(ADC1_BASE == S_ADC1, "ADC1");

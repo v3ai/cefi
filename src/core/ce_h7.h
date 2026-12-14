@@ -22,9 +22,9 @@ int ce_h7_pll_fit(p_u32 in_mhz, p_u32 vco_mhz, p_u32 *m, p_u32 *n);
    4..8, 3 for 8..16 */
 p_u32 ce_h7_pll_rge(p_u32 in_mhz, p_u32 m);
 
-/* the PLLxVCOSEL bit for a VCO of vco_mhz: 1 (medium range, 150..420 MHz) up to 420, else
-   0 (wide, 192..836 MHz), as ChibiOS's hal_lld_type1.h picks it */
-p_u32 ce_h7_pll_vcosel(p_u32 vco_mhz);
+/* the PLLxVCOSEL bit for a reference of in_mhz / m MHz: 1 (medium range, 150..420 MHz) for 1..2 MHz, 0 (wide,
+   192..836 MHz) for 2..16 MHz */
+p_u32 ce_h7_pll_vcosel(p_u32 in_mhz, p_u32 m);
 
 /* The FDCAN NBTP register value for a bit rate. At the 80 MHz clock cefi uses, rusEFI's own
    words for 33.3k, 50k, 83.3k, 100k, 125k, 250k, 500k, 666k and 1M (within 0.5 %), with

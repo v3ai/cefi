@@ -1,44 +1,37 @@
-/* flash.c - the tune in flash on the STM32H743 / H723: records appended in the last sector
- * (128 KB; sector 7 of bank 2 on the H743, sector 7 of the one bank on the H723), the last
- * valid one wins. Platform code (C99). The record
- * logic is the core's ce_flash256.c (tested on the host against a model of this flash);
- * this file is its hardware operations, with the H7's flash rules from ST RM0433
- * chapter 4:
+/* flash.c - the tune in flash on the STM32H743 / H723: ce_store.c's record log in two 128 KB
+ * sectors, A and B (ce_store.h, "two sectors", with 256-bit flash words). Platform code (C99).
+ * The H743 keeps it in sectors 6 and 7 of bank 2, the H723 in sectors 6 and 7 of its one bank.
+ * The log is the core's (tested on the host against a model of this flash); this file is its
+ * hardware operations, with the H7's flash rules from ST RM0433 chapter 4:
  *
- *  - the flash is programmed in 256-bit (32-byte) flash words, each exactly once (the
- *    ECC covers the whole word): the core pads a record to whole words and writes each
- *    once; here a word is eight 32-bit stores to consecutive addresses with PG set;
- *  - the sector is erased as a whole (the bank register set is picked by TUNE_BANK) and
- *    the H743's code lives in bank 1 and the tune in bank 2, so a burn does not stall the
- *    CPU or the engine interrupts. The H723 has ONE bank: the tune sector is in the same
- *    bank as the code, and any fetch (instruction, literal, vector) that misses the cache
- *    stalls until the erase ends, so fl_wait cannot feed the watchdog in that time. As the
- *    F4 does, the erase there runs with the IWDG stretched to 8 s (hw_wdg_long, only once the
- *    watchdog runs: the boot-time recovery erase happens before hw_wdg_start, with no
- *    watchdog to stretch); the
- *    programming of a word is short and keeps the normal 250 ms;
- *  - the data cache sits in front of the flash: it is invalidated over the sector after
- *    every erase or program, or a read would return the old contents;
- *  - a power loss inside a word's programming can leave it with an ECC error that
- *    faults on read. The scan of the core keeps the address of the slot it reads in
- *    no-init RAM (kept over a software reset) while it reads flash; ce_f256_boot, at the
- *    next start, retries once and, if the same slot kills the CPU again, keeps the last
- *    valid record before it, erases the sector and writes that record back (the
- *    previous tune survives; only with no record before the torn one does the board
- *    boot on defaults). The guard covers the flash reads only, not the erase or the
- *    programming;
- *  - as rusEFI's flash_int.cpp (intFlashWrite, intFlashErase) does, the programmable
- *    voltage detector is armed (PLS level 5) and the supply checked before the erase
- *    and before every flash word; at low voltage the burn fails and nothing more is
- *    written. */
+ *  - the flash is programmed in 256-bit (32-byte) flash words, each exactly once (the ECC covers
+ *    the whole word): the core pads a record to whole words, writes each once and a record's first
+ *    word last (ce_store2_map.fw); here a word is eight 32-bit stores to consecutive addresses
+ *    with PG set;
+ *  - a sector is erased as a whole (the bank register set is picked by TUNE_BANK). The H743's code
+ *    lives in bank 1 and the tune in bank 2, so an erase does not stall the CPU or its interrupts.
+ *    The H723 has ONE bank: any fetch (instruction, literal, vector) that misses the cache stalls
+ *    until the erase ends, so fl_wait cannot feed the watchdog in that time. As the F4 does, the
+ *    erase there runs with the IWDG stretched to 8 s (hw_wdg_long); the programming of a word is
+ *    short and keeps the normal 250 ms;
+ *  - the data cache sits in front of the flash: it is invalidated over both sectors after every
+ *    erase and at the end of a save, or a read would return the old contents;
+ *  - a power loss inside a word's programming can leave it with an ECC error, and a read of it is
+ *    then a bus fault. The store is scanned (boot, save) with bus faults on data reads ignored
+ *    (CCR.BFHFNMIGN, which acts at the priority FAULTMASK gives): the read returns whatever the bus
+ *    gives, no CRC accepts it, and the walk steps over the word. Nothing is erased for it and the
+ *    tune before it stays. Records are only used through pointers the scan has accepted, so the
+ *    ordinary reads of the tune (with faults on) never touch such a word;
+ *  - as rusEFI's flash_int.cpp (intFlashWrite, intFlashErase) does, the programmable voltage
+ *    detector is armed (PLS level 5) and the supply checked before the erase and before every
+ *    flash word; at low voltage the burn fails and nothing more is written. */
 #include "board_cfg.h"
 #include "hw.h"
 #include "ce_engine.h"
-#include "ce_flash256.h"
-#include "adc.h"                    /* h7_ram_kept */
+#include "ce_store.h"
 
 #if TUNE_BANK == 1u && !defined(HW_HAS_WDG_LONG)
-#error "a tune sector in the code's bank stalls the CPU during the erase: hw_wdg_long is required"
+#error "tune sectors in the code's bank stalls the CPU during the erase: hw_wdg_long is required"
 #endif
 
 #if TUNE_BANK == 2u
@@ -62,18 +55,28 @@
 #define SR_ERRORS  0x07EE0000u            /* WRPERR PGSERR STRBERR INCERR OPERR RDPERR RDSERR SNECCERR DBECCERR */
 #define CCR_ALL    0x0FEF0000u            /* EOP + every error flag */
 
-/* the scan guard (ce_flash256.h): while a flash read is in progress its magic and the
-   slot being read are in no-init RAM */
-__attribute__((section(".noinit"))) static volatile ce_f256_guard scan_guard;
-
-/* from hw_dfu_check at the first start after power-on (the RAM has never been written) */
-void h7_scan_guard_init(void)
+/* Data bus faults ignored (on) while the store is read, see the top: BFHFNMIGN only acts at the
+   priority of a hard fault, which FAULTMASK gives the running code (interrupts wait meanwhile: a
+   scan is some milliseconds, at boot or in a burn with the engine stopped). Off again around an
+   erase or a word's programming, which take far longer. */
+static void store_quiet(int on)
 {
-    ce_f256_guard_init(&scan_guard);
+    if (on) {
+        __asm__ volatile ("cpsid f" ::: "memory");
+        SCB_CCR |= 1u << 8;                        /* BFHFNMIGN */
+        dsb();
+        isb();
+    } else {
+        dsb();
+        SCB_CCR &= ~(1u << 8);
+        dsb();
+        isb();
+        __asm__ volatile ("cpsie f" ::: "memory");
+    }
 }
 
 /* the programmable voltage detector, as rusEFI's intFlashSetPVD / intFlashGetPVDStatus:
-   threshold level 5 (PLS = 0b101, about 2.8 V), enabled; 1 if the supply is above it */
+   threshold level 5 (PLS = 0b101, about 2.7 V), enabled; 1 if the supply is above it */
 #define PWR_PLS5  (5u << 5)
 #define PWR_PVDEN (1u << 4)
 #define PVDO      (1u << 4)
@@ -93,31 +96,28 @@ static int pvd_ok(void)
     return (PWR_CSR1 & PVDO) == 0u;
 }
 
-/* drop the data cache's copy of the tune sector (a clean line: nothing is written back) */
+/* drop the data cache's copy of the tune sectors (clean lines: nothing is written back) */
 static void invalidate_tune(void)
 {
     uint32_t a;
 
     dsb();
-    for (a = TUNE_ADDR; a < TUNE_ADDR + TUNE_SIZE; a += 32u)
-        SCB_DCIMVAC = a;
-    dsb();
-    SCB_ICIALLU = 0;                               /* and the code cache, should the sector ever hold code */
+    for (a = 0; a < TUNE_SIZE; a += 32u) {
+        SCB_DCIMVAC = TUNE_ADDR_A + a;
+        SCB_DCIMVAC = TUNE_ADDR_B + a;
+    }
     dsb();
     isb();
 }
 
-static int fl_unlock(void)
+/* the bank unlocked, the supply good, no error flag left over (a scan over a torn word sets
+   DBECCERR): an operation may start */
+static int fl_ready(void)
 {
-    pvd_arm();
-    if (!pvd_ok())
-        return 0;                                  /* low voltage: refuse to burn */
-    if (FL_CR & CR_LOCK) {
-        FL_KEYR = 0x45670123u;
-        FL_KEYR = 0xCDEF89ABu;
-    }
+    if (!pvd_ok() || (FL_CR & CR_LOCK) != 0u)
+        return 0;
     FL_CCR = CCR_ALL;
-    return (FL_CR & CR_LOCK) == 0u;
+    return 1;
 }
 
 /* wait for the operation to finish, feeding the watchdog; 1 on success */
@@ -138,95 +138,114 @@ static int fl_wait(uint32_t timeout_us)
     return ok;
 }
 
-static int fl_erase(void)
-{
-    int ok;
+/* ---- the core's operations (ce_store2_io): called with store_quiet(1) in effect ---- */
 
-    if (!pvd_ok())
-        return 0;
-#if TUNE_BANK == 1u
-    hw_wdg_long(1);                                /* the CPU stalls for the erase (see the top) */
-#endif
-    FL_CR = CR_PSIZE | CR_SER | (TUNE_SECTOR << 8);
-    FL_CR |= CR_START;
-    dsb();
-    ok = fl_wait(7000000u);                        /* a 128 KB sector: up to a few seconds (under the 8 s watchdog) */
-#if TUNE_BANK == 1u
-    hw_wdg_long(0);
-#endif
-    return ok;
-}
-
-/* one flash word: eight 32-bit stores to consecutive addresses, with interrupts held
-   off for those few stores (a gap in the write buffer would leave the word unwritten) */
-static int fl_program(uint32_t a, const uint32_t *w)
-{
-    unsigned k;
-
-    if (!pvd_ok())                                 /* as rusEFI: checked before every word */
-        return 0;
-    FL_CR = CR_PSIZE | CR_PG;
-    isb();
-    dsb();
-    irq_disable();
-    for (k = 0; k < 8u; k++)
-        *(volatile uint32_t *)(uintptr_t)(a + 4u * k) = w[k];
-    irq_enable();
-    isb();
-    dsb();
-    return fl_wait(100000u);
-}
-
-/* ---- the core's operations ---- */
-
-static p_u32 op_rd32(void *ctx, p_u32 a)
+static void tune_begin(void *ctx)
 {
     (void)ctx;
-    return (p_u32)*(volatile const uint32_t *)(uintptr_t)a;
+    pvd_arm();
+    if (FL_CR & CR_LOCK) {
+        FL_KEYR = 0x45670123u;
+        FL_KEYR = 0xCDEF89ABu;
+    }
+    FL_CCR = CCR_ALL;
 }
 
-static int op_begin(void *ctx)
-{
-    (void)ctx;
-    return fl_unlock();
-}
-
-static void op_end(void *ctx)
+static void tune_end(void *ctx)
 {
     (void)ctx;
     FL_CR = CR_LOCK;
     invalidate_tune();
 }
 
-static int op_erase(void *ctx)
+static int tune_erase(void *ctx, int sec)
 {
-    int ok;
+    int ok = 0;
 
     (void)ctx;
-    ok = fl_erase();
+    store_quiet(0);
+    if (fl_ready()) {
+#if TUNE_BANK == 1u
+        hw_wdg_long(1);                            /* the CPU stalls for the erase (see the top) */
+#endif
+        FL_CR = CR_PSIZE | CR_SER | ((sec ? TUNE_SECTOR_B : TUNE_SECTOR_A) << 8);
+        FL_CR |= CR_START;
+        dsb();
+        ok = fl_wait(7000000u);                    /* a 128 KB sector: up to a few seconds (under the 8 s watchdog) */
+        FL_CR = CR_PSIZE;
+#if TUNE_BANK == 1u
+        hw_wdg_long(0);
+#endif
+    }
     invalidate_tune();
+    store_quiet(1);
     return ok;
 }
 
-static int op_program(void *ctx, p_u32 a, const p_u32 *w)
+/* one flash word: eight 32-bit stores to consecutive addresses, with interrupts held
+   off for those few stores (a gap in the write buffer would leave the word unwritten) */
+static int tune_fword(void *ctx, int sec, size_t off, const p_u32 *w)
 {
-    uint32_t x[8];                                 /* the core's p_u32 is int, uint32_t is long here */
+    uint32_t a = (sec ? TUNE_ADDR_B : TUNE_ADDR_A) + (uint32_t)off;
     unsigned k;
+    int ok = 0;
 
     (void)ctx;
-    for (k = 0; k < 8u; k++)
-        x[k] = w[k];
-    return fl_program(a, x);
+    store_quiet(0);
+    if (fl_ready()) {                              /* as rusEFI: the supply is checked before every word */
+        FL_CR = CR_PSIZE | CR_PG;
+        isb();
+        dsb();
+        irq_disable();
+        for (k = 0; k < 8u; k++)
+            *(volatile uint32_t *)(uintptr_t)(a + 4u * k) = w[k];
+        irq_enable();
+        isb();
+        dsb();
+        ok = fl_wait(100000u);
+        FL_CR = CR_PSIZE;
+    }
+    store_quiet(1);
+    return ok;
 }
 
-static const ce_f256_ops ops = { 0, op_rd32, op_begin, op_end, op_erase, op_program, &scan_guard };
+static const ce_store2_map tune_map = {
+    { (const unsigned char *)(uintptr_t)TUNE_ADDR_A, (const unsigned char *)(uintptr_t)TUNE_ADDR_B },
+    TUNE_SIZE, 32                                  /* 256-bit flash words */
+};
 
-int hw_tune_load(uint8_t *page, size_t n)
+/* the newest valid record of page pg, as mapped flash (no copy; valid until the next burn), NULL if none */
+const uint8_t *hw_tune_map(int pg, size_t *len)
 {
-    return ce_f256_boot(&ops, TUNE_ADDR, TUNE_SIZE, page, n, h7_ram_kept());
+    const uint8_t *p;
+
+    store_quiet(1);
+    p = ce_store2_find(&tune_map, pg, len);
+    store_quiet(0);
+    return p;
 }
 
-int hw_tune_save(const uint8_t *page, size_t n)
+/* where the records are, for ce_page3.h: built at boot and after every hw_tune_save */
+void hw_tune_index(ce_store2_index *x)
 {
-    return ce_f256_save(&ops, TUNE_ADDR, TUNE_SIZE, page, n);
+    store_quiet(1);
+    ce_store2_index_build(&tune_map, x);
+    store_quiet(0);
+}
+
+int hw_tune_save(int id, const ce_store_src *src)
+{
+    ce_store2_io io;
+    int ok;
+
+    io.ctx = 0;
+    io.begin = tune_begin;
+    io.end = tune_end;
+    io.erase = tune_erase;
+    io.word = 0;                                   /* this flash has no 32-bit word programming */
+    io.fword = tune_fword;
+    store_quiet(1);
+    ok = ce_store2_save(&tune_map, &io, id, src);
+    store_quiet(0);
+    return ok;
 }

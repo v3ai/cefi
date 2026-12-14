@@ -1,17 +1,18 @@
 /* startup.c - vector table and reset for the STM32H743 (Cortex-M7). Platform code.
  *
- * Memory use (stm32h743.ld): code in flash bank 1, variables and the stack in the 128 KB
- * DTCM (zero wait states, never cached, not reachable by DMA), the DMA buffers in
- * SRAM1 at 0x30000000. The caches are on for flash and AXI SRAM; the MPU makes the SRAM1
+ * Memory use (stm32h743.ld): code in flash bank 1, the CPU-only objects (CE_RAM_CPU) and the
+ * stack in the 128 KB DTCM (zero wait states, never cached, not reachable by the DMA used),
+ * the other variables and most of the Lua heap in the AXI SRAM, the DMA buffers (CE_RAM_DMA)
+ * in SRAM1 at 0x30000000. The caches are on for flash and AXI SRAM; the MPU makes the SRAM1
  * window the DMA buffers live in non-cacheable, so no cache maintenance is needed for
- * DMA. The only data that is both cached and written behind the CPU's back is the tune
- * flash sector, which hw.c invalidates after a burn. */
+ * DMA. The only data that is both cached and written behind the CPU's back is the tune's
+ * flash sectors, which flash.c invalidates. */
 /* The cache invalidation follows ARM CMSIS core_cm7.h (SCB_InvalidateDCache, Apache
  * License 2.0). The MPU window and the vector layout are cefi's own. */
 #include "stm32h7.h"
 #include "hw.h"
 
-extern uint32_t _sidata, _sdata, _edata, _sbss, _ebss, _sdma, _edma, _estack;
+extern uint32_t _sidata, _sdata, _edata, _sbss, _ebss, _sdma, _edma, _sccm, __ccm_end, _estack;
 int main(void);
 
 void Reset_Handler(void);
@@ -88,6 +89,10 @@ void Reset_Handler(void)
         *dst++ = *src++;
     for (dst = &_sbss; dst < &_ebss; dst++)
         *dst = 0;
+    /* the CPU-only objects: main() clears what it needs to, as on the F4, but the H7's RAM has
+       ECC and no word of it may be read before it was written */
+    for (dst = &_sccm; dst < &__ccm_end; dst++)
+        *dst = 0;
     /* the D2 SRAM clocks (SRAM1..3, RCC_AHB2ENR bits 29..31; the H723 has SRAM1/2) are gated at reset on some
        silicon: on before the first store to SRAM1, as ChibiOS's STM32H7xx hal_lld_init
        (rccEnableSRAM1/2/3) and ST's SystemInit do */
@@ -114,6 +119,7 @@ void Default_Handler(void)
 }
 
 /* the engine firmware defines these (hw.c, periph.c) */
+void SysTick_Handler(void) __attribute__((weak, alias("Default_Handler")));
 void EXTI0_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void EXTI1_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void EXTI2_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
@@ -124,6 +130,7 @@ void FDCAN2_IT0_IRQHandler(void) __attribute__((weak, alias("Default_Handler")))
 void EXTI9_5_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void TIM2_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void EXTI15_10_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
+void DMA2_Stream0_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 
 #define D Default_Handler
 /* 16 core vectors + the 150 interrupts of the H743 (RM0433 table 144); every one not
@@ -136,6 +143,7 @@ static void (*const vectors[16 + N_IRQ])(void) = {
     [0 ... 16 + N_IRQ - 1] = D,
     [0] = (void (*)(void))&_estack,
     [1] = Reset_Handler,
+    [15] = SysTick_Handler,
     [16 + 6]  = EXTI0_IRQHandler,
     [16 + 7]  = EXTI1_IRQHandler,
     [16 + 8]  = EXTI2_IRQHandler,
@@ -145,6 +153,7 @@ static void (*const vectors[16 + N_IRQ])(void) = {
     [16 + 20] = FDCAN2_IT0_IRQHandler,
     [16 + 23] = EXTI9_5_IRQHandler,
     [16 + 28] = TIM2_IRQHandler,
-    [16 + 40] = EXTI15_10_IRQHandler
+    [16 + 40] = EXTI15_10_IRQHandler,
+    [16 + 56] = DMA2_Stream0_IRQHandler
 };
 #pragma GCC diagnostic pop

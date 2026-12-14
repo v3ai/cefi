@@ -102,7 +102,10 @@ void test_board_hellen81(void)
             EQ(c.inj_pin[k], 1 + k);
             EQ(c.ign_pin[k], 9 + k);
         }
-        EQ(c.inj_pin[8], 0);
+        for (k = 4; k < 12; k++) {              /* rusEFI assigns injectionPins[0..3] and ignitionPins[0..3] only */
+            EQ(c.inj_pin[k], 0);
+            EQ(c.ign_pin[k], 0);
+        }
         EQ(c.pin_fp, 17);
         EQ(c.pin_fan, 18);
         EQ(c.pin_mainrly, 19);

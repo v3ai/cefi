@@ -12,8 +12,10 @@
 #include "board_cfg.h"
 #include "hw.h"
 #include "adc.h"
+#include "board_ram.h"
 #include "ce_engine.h"
 #include "ce_can.h"
+#include "ce_cbus.h"
 #include "ce_h7.h"
 
 extern ce_engine eng;      /* main.c */
@@ -110,14 +112,15 @@ uint32_t hw_din(uint32_t idle)
    (software_knock.cpp: KNOCK_SAMPLE_RATE / (isStm32H7revisionV() ? 2 : 1)): on
    revision V silicon (DBGMCU_IDC REV_ID 0x2003) the ADC runs at half this rate, so the
    nominal rate is halved there. Beyond rusEFI, the rate is also measured per window (the
-   samples taken over the microseconds the window was open) and used when it is within
-   25 % of the nominal one, so a wrong guess about the silicon cannot skew the bands. */
+   samples taken over the microseconds the window was open): the nearer of the full and the
+   half rate is taken, whatever the revision says, and then refined to the measured rate when
+   that is within 25 % of it. A window too short to measure uses the revision's rate. */
 #define KN_FS_NOM  225352u
 #define KN_REV_V   0x2003u
 static uint32_t kn_fs_nom = KN_FS_NOM;
 static volatile uint32_t kn_t0[2], kn_us[2];
 /* DMA targets: the non-cacheable SRAM1 window (startup.c) */
-static uint16_t kn_buf[2][KN_MAX] __attribute__((section(".dma"), aligned(32)));
+static uint16_t kn_buf[2][KN_MAX] CE_RAM_DMA __attribute__((aligned(32)));
 static volatile int kn_cur, kn_active, kn_pos;
 static volatile int kn_ready[2], kn_rpos[2];
 static volatile uint32_t kn_n[2];
@@ -202,6 +205,7 @@ void hw_knock_poll(void)
             if (n < KN_MAX && us >= 100u) {        /* a full buffer ended before the close: no rate */
                 uint32_t m = n * 1000000u / us;    /* n < 1024: no overflow */
 
+                fs = m > KN_FS_NOM * 3u / 4u ? KN_FS_NOM : KN_FS_NOM / 2u;
                 if (m >= fs - fs / 4u && m <= fs + fs / 4u)
                     fs = m;
             }
@@ -211,7 +215,7 @@ void hw_knock_poll(void)
     }
 }
 
-/* ================================================================ FDCAN, classic CAN 500 kbit/s */
+/* ================================================================ FDCAN, classic CAN */
 
 #if BOARD_CAN == 2
 #define CAN_IRQ IRQ_FDCAN2_IT0
@@ -222,7 +226,6 @@ void hw_knock_poll(void)
 #endif
 
 #define CAN_KERNEL_HZ 80000000UL   /* PLL1_Q (clock.c) */
-#define CAN_BITRATE   500000UL
 
 /* The message RAM (10 KB, shared by both controllers; cefi uses one) holds: RX FIFO 0 at
    word 0, 16 elements; the TX FIFO at word 128, 8 elements. An element is 4 words for
@@ -251,33 +254,41 @@ static int can_wait(uint32_t mask, uint32_t want)
     return 1;
 }
 
-int hw_can_init(void)
+int hw_can_init(int baud, int silent)
 {
 #if BOARD_CAN
     static const pin rx = PIN_CAN_RX, tx = PIN_CAN_TX;
     uint32_t w;
-    p_u32 nbtp;
+    p_u32 nbtp, bps = ce_cb_bps(baud);
 
-    if (!ce_h7_fdcan_nbtp(CAN_KERNEL_HZ, CAN_BITRATE, &nbtp))
+    can_ok = 0;                                    /* set again only when the controller joined the bus */
+    /* the bit timing of the tune's rate, rusEFI's table (ce_h7_fdcan_nbtp); an unknown rate is 500 kbit/s,
+       as rusEFI's findCanConfig() */
+    if (!ce_h7_fdcan_nbtp(CAN_KERNEL_HZ, bps ? bps : 500000UL, &nbtp))
         return 0;
     pin_af(rx, 9u, 2u);
     pin_af(tx, 9u, 2u);
     RCC_APB1HENR |= 1u << 8;                       /* FDCAN (both controllers) */
     (void)RCC_APB1HENR;
-    for (w = 0; w < SRAMCAN_WORDS; w++)            /* clear the message RAM (ECC) */
-        REG(SRAMCAN_BASE + 4u * w) = 0;
     FDCAN_CCCR(CANX) &= ~(1u << 4);                /* CSR = 0: clock running */
     if (!can_wait(1u << 3, 0u))                    /* CSA = 0 */
         return 0;
-    FDCAN_CCCR(CANX) |= 1u;                        /* INIT */
+    FDCAN_CCCR(CANX) |= 1u;                        /* INIT: off the bus (a restart with other settings) */
     if (!can_wait(1u, 1u))
         return 0;
+    for (w = 0; w < SRAMCAN_WORDS; w++)            /* clear the message RAM (ECC) */
+        REG(SRAMCAN_BASE + 4u * w) = 0;
     FDCAN_CCCR(CANX) |= 1u << 1;                   /* CCE: configuration change */
     /* Deviation from nothing: like ChibiOS's FDCANv2 and rusEFI, the clock calibration
        unit (FDCAN_CCFG) is left at its reset value (bypass, CDIV /1), so the kernel clock
        PLL1_Q = 80 MHz is the time-quantum clock. An earlier version wrote 0 there, which
        clears BCC (bypass) and could have switched to the calibration unit. */
-    FDCAN_NBTP(CANX) = nbtp;                       /* 16 quanta of 125 ns, sample point 87.5 % */
+    FDCAN_NBTP(CANX) = nbtp;                       /* 500 kbit/s: 16 quanta of 125 ns, sample point 87.5 % */
+    /* listen-only mode (can1ListenMode) is bus monitoring: CCCR.MON, writable with INIT and CCE set */
+    if (silent)
+        FDCAN_CCCR(CANX) |= 1u << 5;
+    else
+        FDCAN_CCCR(CANX) &= ~(1u << 5);
     FDCAN_GFC(CANX) = 3u;                          /* RRFS, RRFE: drop remote frames; the rest to FIFO 0 */
     FDCAN_SIDFC(CANX) = 0;                         /* no filter elements */
     FDCAN_XIDFC(CANX) = 0;
@@ -299,6 +310,8 @@ int hw_can_init(void)
     can_ok = 1;
     return 1;
 #else
+    (void)baud;
+    (void)silent;
     return 0;                                      /* no CAN on this board */
 #endif
 }
@@ -340,13 +353,14 @@ int hw_can_rx(ce_can_frame *f)
     return 1;
 }
 
-void hw_can_tx(const ce_can_frame *f)
+int hw_can_tx(const ce_can_frame *f)
 {
     uint32_t n = (ctx_h + 1u) % CTX;
     if (!can_ok || n == ctx_t)
-        return;
+        return 0;
     ctx_q[ctx_h] = *f;
     ctx_h = n;
+    return 1;
 }
 
 /* main loop: move queued frames into the TX FIFO */
@@ -896,18 +910,12 @@ void hw_reboot(int dfu)
 }
 
 /* The H7's RAMs carry ECC and are not initialised by hardware: after a power-on reset
-   reading a word never written can raise an ECC error, so the no-init words (dfu_magic,
-   flash.c's scan guard) are read only if the reset was not a power-on or brown-out one.
-   The reset flags accumulate until cleared, so they are read and cleared on every start. */
+   reading a word never written can raise an ECC error, so the no-init word (dfu_magic) is
+   read only if the reset was not a power-on or brown-out one. The reset flags accumulate
+   until cleared, so they are read and cleared on every start. */
 #define RSR_RMVF (1u << 16)
 #define RSR_BOR  (1u << 21)
 #define RSR_POR  (1u << 23)
-__attribute__((section(".noinit"))) static volatile uint32_t ram_kept;
-
-int h7_ram_kept(void)
-{
-    return ram_kept == 1u;
-}
 
 /* from Reset_Handler, before anything is set up (the caches are still off): jump to the
    ROM bootloader if asked. The STM32H742/743/753/750 system memory bootloader starts at
@@ -917,10 +925,8 @@ void hw_dfu_check(void)
     uint32_t rsr = RCC_RSR;
 
     RCC_RSR = RSR_RMVF;
-    ram_kept = (rsr & (RSR_POR | RSR_BOR)) != 0u ? 0u : 1u;
-    if (!ram_kept) {                               /* first start: write the words (initialises their ECC) */
+    if ((rsr & (RSR_POR | RSR_BOR)) != 0u) {       /* first start: write the word (initialises its ECC) */
         dfu_magic = 0;
-        h7_scan_guard_init();
         return;
     }
     if (dfu_magic != DFU_MAGIC)

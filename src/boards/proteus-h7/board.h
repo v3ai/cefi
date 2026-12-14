@@ -103,6 +103,9 @@
     PIN_CAN2_RX, PIN_CAN2_TX, PIN_SPI5_SCK, PIN_SPI5_MISO, PIN_SPI5_MOSI, \
     PIN_I2C_SCL, PIN_I2C_SDA, PIN_VR1, PIN_VR2, PIN_KNOCK2 }
 
+/* the Lua script page: rusEFI's LUA_SCRIPT_SIZE for this board (prepend_proteus_h7.txt) */
+#define BOARD_LUA_SIZE 13500
+
 /* LEDs (rusEFI: error PE3, comms PE4, running PE5, warning PE6); active high (board.mk sets
    no LED_PIN_MODE, so rusEFI's default OM_DEFAULT) */
 #define PIN_LED_RUN  { GPIOE, 5 }

@@ -18,7 +18,7 @@
 #define BOARD_HSE_HZ 8000000u
 
 /* outputs as the tune numbers them (all active high; connector pin in brackets, main.yaml):
-    1..8   INJ1..INJ8: G7 (27), G8 (6), D11 (7), D10 (51), D9, F12 (25), F13, F14
+    1..8   INJ1..INJ8: G7 (27), G8 (6), D11 (7), D10 (47), D9, F12 (25), F13, F14
     9..16  IGN1..IGN8: I8 (5), E5 (1), E4 (2), E3 (4), E2 (24), B8 (23), B9 (22), E6 (21)
    17..20  rusEFI's defaults: fuel pump G2 (OUT_IO9), fan D12 (OUT_PWM8), main relay I2
            (OUT_LOW3), tach D14 (OUT_PWM6, pin 8)
@@ -36,7 +36,8 @@
     { GPIOH, 14 }, { GPIOI, 1 }, { GPIOI, 0 }, { GPIOD, 13 }, { GPIOH, 13 } }
 
 /* Factory tune, hellen81_boardDefaultConfiguration + hellen81_boardConfigOverrides:
-   injectors 1..4 and coils 1..4 on their own outputs, fuel pump, fan, main relay, tach.
+   injectors 1..4 and coils 1..4 on their own outputs (injectionPins[0..3], ignitionPins[0..3]: an
+   engine with more cylinders names the others in the tune), fuel pump, fan, main relay, tach.
    setHellenAnalogDividers: the sensor inputs divide by 2.0 (4.7k/4.7k) and the battery by
    (33k + 6.8k) / 6.8k = 5.853. setDefaultHellenAtPullUps: CLT and IAT bias resistor
    HELLEN_DEFAULT_AT_PULLUP = 4700 ohm: the 16-point table is the one of the uaEFI board
@@ -52,8 +53,8 @@
             (c)->iat_mv[k_] = ntc_[k_]; \
         } \
         for (k_ = 0; k_ < 12; k_++) { \
-            (c)->inj_pin[k_] = (p_u8)(k_ < 8 ? 1 + k_ : 0); \
-            (c)->ign_pin[k_] = (p_u8)(k_ < 8 ? 9 + k_ : 0); \
+            (c)->inj_pin[k_] = (p_u8)(k_ < 4 ? 1 + k_ : 0); \
+            (c)->ign_pin[k_] = (p_u8)(k_ < 4 ? 9 + k_ : 0); \
         } \
         (c)->pin_fp = 17; (c)->pin_fan = 18; (c)->pin_mainrly = 19; (c)->pin_tach = 20; \
         (c)->pin_iacv = 0; (c)->pin_vvt = 0; (c)->pin_boost = 0; (c)->pin_alt = 0; \
@@ -101,6 +102,8 @@
 #define BOARD_WIRING_PINS { PIN_STEP_A1, PIN_STEP_A2, PIN_STEP_B1, PIN_STEP_B2 }
 
 /* ADC1 channels in the core's CE_AN_* order (ADC1_INPn numbers of the pins):
+   rusEFI's comments call the CLT and IAT pins ADC3_0 and ADC3_1, the analog-only pads PC2_C and PC3_C;
+   cefi reads PC2 and PC3 through ADC1, see docs/STM32H7.md, "Verification".
    VBAT and VIGN: PA5 (H144_IN_VBATT = EFI_ADC_5, INP19); TPS: PA4 (EFI_ADC_4, INP18);
    MAP: PC0 (EFI_ADC_10, INP10); CLT: PC2 (H144_IN_CLT = EFI_ADC_12, INP12); IAT: PC3
    (H144_IN_IAT = EFI_ADC_13, INP13); AFR: PA0 (EFI_ADC_0, INP16); cefi's choices for

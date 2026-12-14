@@ -14,9 +14,11 @@
 #include "stm32h7.h"
 #include "board.h"
 #include "hw.h"
+#include "adc.h"                  /* h7_tim_mhz */
 #include "ce_h7.h"                /* the PLL arithmetic: tested on the host */
 
 static unsigned hse_mhz;
+static uint32_t tim_mhz = 200u;                  /* the APB1 timer clock */
 
 #define HSI_HZ 64000000u                       /* HSIDIV = /1 after reset */
 
@@ -66,7 +68,7 @@ int hw_clock_init(void)
 {
     uint32_t n, use3;
     p_u32 in_mhz, m1 = 0, n1 = 0, m3 = 0, n3 = 0, q3;      /* the core's type: uint32_t is long here */
-    int hse = 1, pll_ok;
+    int hse = 1, pll_ok, usb_ok;
 
     /* supply and voltage scale: LDO on, USB regulator and its 3.3 V detector on, then
        VOS1 (what 400 MHz needs) and wait until it is reached. ChibiOS writes the LDO
@@ -121,7 +123,7 @@ int hw_clock_init(void)
     }
 
     RCC_PLLCKSELR = (m3 << 20) | (m1 << 4) | (hse ? 2u : 0u);   /* DIVM3, DIVM1, PLLSRC */
-    RCC_PLLCFGR = (ce_h7_pll_vcosel(48u * q3) << 9) | (ce_h7_pll_rge(in_mhz, m3) << 10) |   /* PLL3: VCOSEL, RGE */
+    RCC_PLLCFGR = (ce_h7_pll_vcosel(in_mhz, m3) << 9) | (ce_h7_pll_rge(in_mhz, m3) << 10) |   /* PLL3: VCOSEL, RGE */
                   (ce_h7_pll_rge(in_mhz, m1) << 2) |   /* PLL1 (800 MHz: the wide VCO) */
                   (1u << 16) | (1u << 17) | (1u << 23);   /* DIVP1EN, DIVQ1EN, DIVQ3EN */
     RCC_PLL1FRACR = 0;
@@ -131,10 +133,12 @@ int hw_clock_init(void)
     RCC_CR |= (1u << 24) | (use3 ? (1u << 28) : 0u);   /* PLL1ON, PLL3ON */
     for (n = 0; (RCC_CR & ((1u << 25) | (use3 ? (1u << 29) : 0u))) != ((1u << 25) | (use3 ? (1u << 29) : 0u)) && n < 2000000u; n++)
         ;
-    /* Deviation from ChibiOS (which waits without end): a PLL that does not lock is
-       reported (the return value, CE_ST_HSE_FAIL) and the core is not switched to PLL1,
-       so the board keeps running on the HSI instead of hanging or running on a dead clock. */
-    pll_ok = (RCC_CR & (1u << 25)) != 0u && (!use3 || (RCC_CR & (1u << 29)) != 0u);
+    /* Deviation from ChibiOS (which waits without end): a PLL that does not lock is reported (the
+       return value: CE_ST_HSE_FAIL, no USB). Without PLL3 the rest runs as usual; without PLL1 the
+       core stays on the HSI instead of hanging or running on a dead clock, and the microsecond
+       timer is set for that (h7_tim_mhz). */
+    pll_ok = (RCC_CR & (1u << 25)) != 0u;
+    usb_ok = use3 && (RCC_CR & (1u << 29)) != 0u;
 
     /* AHB, APB: HCLK = SYSCLK / 2 = 200 MHz, every APB = HCLK / 2 = 100 MHz */
     RCC_D1CFGR = (0u << 8) | (4u << 4) | 8u;       /* D1CPRE /1, D1PPRE /2, HPRE /2 */
@@ -157,11 +161,17 @@ int hw_clock_init(void)
             ;
         pll_ok = ((RCC_CFGR >> 3) & 7u) == 3u;
     }
+    tim_mhz = pll_ok ? 200u : HSI_HZ / 2000000u;   /* SYSCLK / 2 (HCLK) / 2 (APB1) x 2 (timers) */
     /* cefi uses no 32 kHz crystal, and on some boards PC14 is an output: an LSE left on
        by older firmware owns that pin whatever its GPIO mode, so clear it. */
     PWR_CR1 |= 1u << 8;                            /* DBP: backup domain write access */
     RCC_BDCR &= ~1u;                               /* LSEON = 0 */
-    return hse && pll_ok;
+    return hse && pll_ok && usb_ok;
+}
+
+uint32_t h7_tim_mhz(void)
+{
+    return tim_mhz;
 }
 
 unsigned hw_hse_mhz(void)
