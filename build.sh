@@ -592,7 +592,7 @@ armtest7() {
     fi
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c89 $ARMFLAGS_M7D -O2 -g -Isrc/core $TESTDEF -Itests $LUAFLAGS \
-        -nostartfiles --specs=rdimon.specs -T src/plat/qemu/mps2.ld \
+        -nostartfiles --specs=rdimon.specs -T src/plat/qemu/mps2.ld -Wl,--defsym=ce_psram=0x60000000 \
         -DFUZZ_TUNES=20 src/plat/qemu/start.c $CORE $TESTS $LUA_CE $LUAOBJ -o build/armtest7/cefi_test.elf -lm -lrdimon
     qemu-system-arm -M mps2-an500 -nographic -monitor none -serial none \
         -semihosting-config enable=on,target=native \
