@@ -19,8 +19,8 @@ SECTIONS
     .ARM.exidx : { __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; } > ROM   /* libm (Lua) pulls in the unwinder */
     _sidata = LOADADDR(.data);
     .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > ROM
+    end = .;                               /* the C library's heap: from here up to the stack. newlib's _sbrk refuses */
+    _end = .;                              /* memory above the stack pointer, so it cannot start behind .bss (PSRAM) */
     .bss (NOLOAD) : { _sbss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > PSRAM
-    end = .;
-    _end = .;
     _estack = ORIGIN(RAM) + LENGTH(RAM);   /* the stack: the top of the 4 MB SRAM */
 }
