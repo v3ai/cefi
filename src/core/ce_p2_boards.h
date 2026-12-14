@@ -27,9 +27,9 @@ P_BEGIN_DECLS
 
 #define CE_P2_BOARDS_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
  X(i2c1_enabled, 14630, 0, "no", "yes", 23) \
- X(i2c2_enabled, 14630, 1, "no", "yes", 23) \
- X(i2c3_enabled, 14630, 2, "no", "yes", 23) \
- X(i2c4_enabled, 14630, 3, "no", "yes", 23)
+ X(i2c2_enabled, 14631, 0, "no", "yes", 23) \
+ X(i2c3_enabled, 14632, 0, "no", "yes", 23) \
+ X(i2c4_enabled, 14633, 0, "no", "yes", 23)
 #define CE_P2_BOARDS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
  X(i2c1_enabled) X(i2c2_enabled) X(i2c3_enabled) X(i2c4_enabled)
 #define CE_P2_BOARDS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
@@ -56,7 +56,7 @@ P_BEGIN_DECLS
  X(i2c4_speed, U08, 14625, "", "1", "0", "4", 0, "\"Standart mode 100K\", \"Fast mode 400K\", \"Fast mode plus 1M\", \"High-Speed mode 3.4M\", \"Ultra Fast-mode 5M\"") \
  X(lps25BaroSensorScl, U16, 14626, "", "1", "0", "32", 0, "") \
  X(lps25BaroSensorSda, U16, 14628, "", "1", "0", "32", 0, "") \
- X(hondaKcltGaugeAdder, U08, 14631, "deg C", "1", "0", "255", 0, "")
+ X(hondaKcltGaugeAdder, U08, 14634, "deg C", "1", "0", "255", 0, "")
 #define CE_P2_BOARDS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
  X(triggerSimulatorPins) X(camSimulatorPin) X(logicAnalyzerPins) \
  X(i2c1_sclPin) X(i2c1_sdaPin) X(i2c2_sclPin) X(i2c2_sdaPin) \

@@ -200,9 +200,11 @@ static size_t io_krx(void *ctx, p_u8 *buf, size_t max)
 
 static int io_ktx(void *ctx, const p_u8 *buf, size_t n)
 {
+    size_t i;
+
     P_UNUSED(ctx);
-    M.nkout = n < sizeof(M.kout) ? n : sizeof(M.kout);
-    memcpy(M.kout, buf, M.nkout);
+    for (i = 0; i < n && M.nkout < sizeof(M.kout); i++)     /* the frame, then its CRC */
+        M.kout[M.nkout++] = buf[i];
     return 0;
 }
 
@@ -285,7 +287,7 @@ static void t_nothing(void)
     EQ(X.repo.err.count, 0);
     EQ(s16(878), CE_XD_ST_IGN);
     for (i = 774; i < 792; i++)
-        EQ(O[i], 0);
+        EQ(O[i], i >= 784 && i < 788 ? CE_EGT_NOT_ENABLED * 17 : 0);        /* egtChipStates: four bits each */
 
     /* everything configured on a platform that has nothing: all stays off */
     C.i2c1_sclPin = 1; C.i2c1_sdaPin = 2;
@@ -464,8 +466,8 @@ static void t_stepper(void)
     C.etbFreq = 800;
     ce_xd_start(&X, &E, &io);
     EQ(X.step_kind, 2);
-    EQ(M.w[0].type, CE_DCM_PWM_ENABLE_PIN);
     run(10);
+    EQ(M.w[0].type, CE_DCM_PWM_ENABLE_PIN);
     EQ(M.w[0].hz, 800);
     CHECK(ce_dcm_out(&M.w[0], 1) > 0.5f || ce_dcm_out(&M.w[0], 2) > 0.5f);
     CHECK(ce_dcm_out(&M.w[1], 1) > 0.5f || ce_dcm_out(&M.w[1], 2) > 0.5f);
@@ -579,6 +581,9 @@ static void t_misc(void)
     EQ(X.ign, 0);
     ce_engine_slow(&E, ms, ms * 1000u, adc);
     EQ(E.key_on, 0);
+    EQ(E.main_on, 1);                           /* held main_off_delay after the key went off */
+    ms += C.main_off_delay;
+    ce_engine_slow(&E, ms, ms * 1000u, adc);
     EQ(E.main_on, 0);
     M.level[8] = 1;
     run(1);
@@ -597,7 +602,7 @@ static void t_misc(void)
     C.dacOutputPins1 = 7;
     ce_xd_start(&X, &E, &io);
     EQ(M.dac_started[0], 1);
-    EQ(M.dac_started[1], 0);
+    EQ(M.dac_started[1], 1);                    /* initDac starts both with either output */
     ce_xd_dac(&X, 0, 1.5f);
     EQ(M.dac[0], 2047);
     ce_xd_dac(&X, 1, 1.5f);

@@ -45,7 +45,7 @@ P_BEGIN_DECLS
  X(mc33810Gpgd3Mode, 11538, 6, "no", "yes", 20) \
  X(mc33810DisableRecoveryMode, 11538, 7, "no", "yes", 20) \
  X(pca96851_inverted, 11554, 0, "Normal", "Inverted", 23) \
- X(pca96851_od, 11554, 1, "Push-Pull", "Open Drain", 23)
+ X(pca96851_od, 11555, 0, "Push-Pull", "Open Drain", 23)
 #define CE_P2_CHIPS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
  X(pca96851_inverted) X(pca96851_od)
 #define CE_P2_CHIPS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \

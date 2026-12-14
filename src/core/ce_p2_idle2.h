@@ -30,9 +30,9 @@ P_BEGIN_DECLS
  X(modeledFlowIdle, 17961, 0, "no", "yes", 15) \
  X(ltitEnabled, 17962, 0, "no", "yes", 21) \
  X(useStepperIdle, 18045, 0, "no", "yes", 23) \
- X(useRawOutputToDriveIdleStepper, 18045, 1, "no", "yes", 23) \
- X(stepper_dc_use_two_wires, 18045, 2, "no", "yes", 23) \
- X(stepperForceParkingEveryRestart, 18050, 0, "no", "yes", 23)
+ X(useRawOutputToDriveIdleStepper, 18046, 0, "no", "yes", 23) \
+ X(stepper_dc_use_two_wires, 18047, 0, "no", "yes", 23) \
+ X(stepperForceParkingEveryRestart, 18052, 0, "no", "yes", 23)
 #define CE_P2_IDLE2_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
  X(useStepperIdle) X(useRawOutputToDriveIdleStepper) X(stepper_dc_use_two_wires)
 #define CE_P2_IDLE2_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
@@ -87,9 +87,9 @@ P_BEGIN_DECLS
  X(stepperDirectionPinMode, U08, 18042, "", "1", "0", "3", 0, "\"default\", \"default inverted\", \"open collector\", \"open collector inverted\"") \
  X(stepperEnablePinMode, U08, 18043, "", "1", "0", "3", 0, "\"default\", \"default inverted\", \"open collector\", \"open collector inverted\"") \
  X(stepperNumMicroSteps, U08, 18044, "", "1", "0", "8", 0, "\"Full-Step (Default)\", \"INVALID\", \"Half-Step\", \"INVALID\", \"1/4 Micro-Step\", \"INVALID\", \"INVALID\", \"INVALID\", \"1/8 Micro-Step\"") \
- X(stepperParkingExtraSteps, S16, 18046, "%", "1", "0", "3000", 0, "") \
- X(stepperMinDutyCycle, U08, 18048, "%", "1", "0", "100", 0, "") \
- X(stepperMaxDutyCycle, U08, 18049, "%", "1", "0", "100", 0, "")
+ X(stepperParkingExtraSteps, S16, 18048, "%", "1", "0", "3000", 0, "") \
+ X(stepperMinDutyCycle, U08, 18050, "%", "1", "0", "100", 0, "") \
+ X(stepperMaxDutyCycle, U08, 18051, "%", "1", "0", "100", 0, "")
 #define CE_P2_IDLE2_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
  X(idleStepperReactionTime) X(idleStepperTotalSteps) X(idle_stepperStepPin) X(idle_stepperDirectionPin) \
  X(stepperEnablePin) X(stepperDcIo1_directionPin1) X(stepperDcIo1_directionPin2) X(stepperDcIo1_controlPin) \

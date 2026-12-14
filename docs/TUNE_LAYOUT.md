@@ -690,11 +690,11 @@ curves about 2 KB, the Lua script 8000 bytes.
 
 - **Step 10a (drv-io, drv-sens, accel2)**: tune revisions 23 (`tests/tune_fields_rev23.txt`, 57 fields) and 24 (`tests/tune_fields_rev24.txt`, 28 fields), rusEFI's names,
   storage types and limits; the pins are the board's output and input numbers (U16, 0 - 32). **boards**: `i2c1..4_sclPin/sdaPin` 14606 - 14621, `i2c1..4_speed`
-  14622 - 14625, `lps25BaroSensorScl/Sda` 14626 - 14629, `i2c1..4_enabled` (bits of 14630), `hondaKcltGaugeAdder` 14631 (40 of 64 bytes used). **chips**:
-  `mc33972_*`, `drv8860_*`, `pca96851_*` 11540 - 11554 (34 of 40). **idle2**: the stepper, 18004 - 18050. **sys**: `ignitionKeyDigitalPin` and its mode, 8104 - 8106. **sens**:
+  14622 - 14625, `lps25BaroSensorScl/Sda` 14626 - 14629, `i2c1..4_enabled` 14630 - 14633, `hondaKcltGaugeAdder` 14634 (40 of 64 bytes used). **chips**:
+  `mc33972_*`, `drv8860_*`, `pca96851_*` 11540 - 11555 (34 of 40). **idle2**: the stepper, 18004 - 18052. **sys**: `ignitionKeyDigitalPin` and its mode, 8104 - 8106. **sens**:
   `adcVcc`, the SENT throttle, `sentInputPins1`, the accelerometer, DAC and MAX3185x pins, 5320 - 5356. **misc**: the K-line, 7976 - 7981. All but `adcVcc`,
   `customSentTpsMin/Max`, the stepper's parking steps and duties, `stepperForceParkingEveryRestart`, `kLinePeriodUs`, `kLineDoHondaSend`, `verboseKLine` and
-  `hondaKcltGaugeAdder` are restart fields, in one run per area. Defaults are rusEFI's (200 steps, 3 ms, forced parking, 10400 baud, 300 us, adcVcc 3.0). **Read in
+  `hondaKcltGaugeAdder` are restart fields (74, 273 in all), in runs so that a whole tune sent while the engine runs is held: 77 of the 80 ranges and 616 of the 768 bytes of `ce_tune_hold`. Defaults are rusEFI's (200 steps, 3 ms, forced parking, 10400 baud, 300 us, adcVcc 3.0). **Read in
   place**: `ce_extdev` (one object a board instances and the platform points `ce_engine.xd` at) fills the drivers' small settings from the tune at its
   start and refreshes the live ones every pass. It replaces the RAM stand-ins of both branches in `build.sh` (3492 + 1208 bytes): the real object is 4276 bytes; `ce_sensors` grows by 48 (the SENT throttle), `ce_scfg` by 4, `ce_cfg` by 128 inside its cap. **Duplicates unified**: the I2C
   and SPI interfaces are `ce_i2c_bus` and `ce_spi_ops` (drv-sens's `ce_i2c` and `ce_spi` are gone), the accelerometer driver is
