@@ -8,7 +8,8 @@
  * low-side chips (SPI2, direct inputs on the OUT_IO pins), an MC33816 for the direct
  * injectors and the high-pressure pump (not in cefi yet), one TLE9201 ETB bridge.
  *
- * Outputs as the tune numbers them (all active high):
+ * Outputs as the tune numbers them (active high; the TLE9104 inputs are active low, which the
+ * platform turns round, smart.h CHIP_LOW_ON):
  *    1.. 4  LS 1..4 (rusEFI's default injectors, LS_1..LS_4)
  *    5      LS 6 (rusEFI's hpfpValvePin), 6 LS 5 (free)
  *    7..10  ignition 1..4 (IGN_1..IGN_4)
@@ -47,8 +48,9 @@
 
 /* chips on SPI2 (H_SPI2_* = PB13/14/15), 16-bit frames, rusEFI tle9104_cfg[] / mc33816
    settings. TLE9104 EN (PE0, UART8_RX) and RESN (PE1, UART8_TX) are driven high by the
-   rusEFI board code and shared by the four chips; in cefi the TLE9104 library must do it
-   (not done yet: until then the TLE9104 outputs 11..24 are dead) (the driver's own en/resn are Unassigned). */
+   rusEFI board code and shared by the four chips (the driver's own en/resn are Unassigned):
+   here from reset (BOARD_INIT_HIGH), and by the first TLE9104 driver. Nothing drives the
+   MC33816 yet: it is held in reset and deselected (BOARD_SAFE_LOW, BOARD_SAFE_HIGH). */
 #define BOARD_CHIPS { \
     { CHIP_TLE9104, 0, 2, H144_GP_IO1, H144_UART8_RX, H144_UART8_TX, PIN_NONE, \
       IO4(H144_OUT_IO1, H144_OUT_IO2, H144_OUT_IO3, H144_OUT_IO4) }, \
@@ -59,6 +61,17 @@
     { CHIP_TLE9104, 3, 2, H144_GP_IO4, H144_UART8_RX, H144_UART8_TX, PIN_NONE, \
       IO2(H144_OUT_IO13, H144_GP_IO7) }, \
     { CHIP_MC33816, 0, 2, H_SPI2_CS, H144_LS_7, H144_LS_8, H144_IN_RES3, IO0 } }
+#define BOARD_CHIPS_SPI 2
+#define PIN_CHIPS_SCK  H_SPI2_SCK
+#define PIN_CHIPS_MISO H_SPI2_MISO
+#define PIN_CHIPS_MOSI H_SPI2_MOSI
+
+/* the chips the firmware has (ce_chips.h): build.sh passes these lines to every translation unit, so plain digits */
+#define CE_CHIPS_N_TLE9104 4
+#define CE_CHIPS_HAVE_TLE8888 0
+#define CE_CHIPS_HAVE_MC33810 0
+#define CE_CHIPS_HAVE_L9779 0
+#define CE_CHIPS_HAVE_TLE6240 0
 
 /* TLE9201 ETB: setupTLE9201(PWM H144_OUT_PWM2, dir H144_OUT_PWM3, disable H144_OUT_PWM1);
    its two SPI-mode chip selects GP_IO5 / GP_IO6 are held high by the board */
@@ -69,7 +82,8 @@
    the accelerometer CS2. The chip and ETB pins are in BOARD_CHIPS / BOARD_ETBS. */
 /* ADC_MUX_PIN (hellen-common-mega144/176.mk): driven low from reset = the base ADC channels,
    which are the only ones cefi reads (the +16 pseudo-channels are not) */
-#define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN, H144_USB1ID }
+#define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN, H144_USB1ID, H144_LS_7, H144_LS_8 }
+#define BOARD_INIT_HIGH { H144_UART8_RX, H144_UART8_TX }
 /* Deviation / rusEFI quirk: rusEFI sets boardUseTempPullUp = true here but never writes the
    "Temp PullUp" pin (tempPullUp.initPin on USB1ID only), so OutputPin leaves it LOW; cefi
    does the same (BOARD_SAFE_LOW) and the CLT/IAT pull-up switch is off, exactly as on a rusEFI
@@ -78,7 +92,7 @@
     H144_USB1ID, HELLEN_ACCEL_CS,
 
 #define BOARD_SAFE_HIGH { H144_GP_IO1, H144_GP_IO2, H144_GP_IO3, H144_GP_IO4, \
-    H144_GP_IO5, H144_GP_IO6, HELLEN_ACCEL_CS }
+    H144_GP_IO5, H144_GP_IO6, H_SPI2_CS, HELLEN_ACCEL_CS }
 #define PIN_PWR_EN   HELLEN_PWR_EN
 
 /* Factory tune: port injector 1..4 on LS 1..4, coil n on ignition n; rusEFI sets the TLE9104
@@ -98,6 +112,7 @@
         (c)->map_v0 = 204; (c)->map_p0 = 200; (c)->map_v1 = 4896; (c)->map_p1 = 2500; \
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
         HELLEN_TUNE(c, 4700); \
+        CE_SETB(c, boardUseTempPullUp, 1); /* no BOARD_CONTROLS: see the quirk above */ \
     } while (0)
 
 /* inputs (default config: triggerInputPins[0] = H144_IN_CRANK "max9924 is the safer

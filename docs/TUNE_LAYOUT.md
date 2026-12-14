@@ -147,7 +147,10 @@ curves about 2 KB, the Lua script 8000 bytes.
 - **Page 3 is the Lua script, 8192 bytes** (`CE_PAGE3_SIZE`), not a field of `ce_cfg`: 8000 bytes
   of text in `ce_cfg` would waste 8 KB, and the Lua port wants the text
   as one string in one place anyway. On the F405 it is **not resident**: it is read from its flash record and edited in the big
-  buffer (`ts_page_write` in `main.c`); the F7, H7 and AT32 keep a plain byte buffer (`page3`). The `.ini` string is `CE_PAGE3_SIZE - 1` bytes, so TunerStudio never writes the last
+  buffer (`ts_page_write` in `main.c`); a platform with the RAM (`CE_PAGE3_RESIDENT` in its `board_ram.h`: the F7) keeps
+  a plain byte buffer (`page3` in `main.c`, `ce_p3_resident`), so a write never waits for the big buffer, and a board there has rusEFI's `LUA_SCRIPT_SIZE` for it (`BOARD_LUA_SIZE` in
+  `board.h`, up to 49000): `build.sh` passes it as `CE_PAGE3_SIZE` to every unit of the firmware, the signature carries it, and the board's own `.ini`
+  (`build/fw/<board>/cefi.ini`, `mkini -l <size>`) and `msq2cefi` (built with `BOARD=`) have it too. The `.ini` string is `CE_PAGE3_SIZE - 1` bytes, so TunerStudio never writes the last
   byte. A raw `W`/`C` write from another client can still reach byte 8191 (`ce_ts` bounds writes
   by the page size), so `ts_page_write` in `main.c` forces it back to 0 after every page-3 write,
   and **the Lua port must read at most `CE_PAGE3_SIZE - 1` bytes** of the script. `msq2cefi`
@@ -687,6 +690,10 @@ curves about 2 KB, the Lua script 8000 bytes.
   tcuEnabled; the solenoid and PWM outputs, the buttons and the digital range pins are not mapped to pins (the tune's ids are not mapped by any platform), and the shaft edges
   need the platform to call `ce_sensors_iss_edge` / `ce_sensors_oss_edge`. **Channels** 1600 - 1620 (tcu_controller_s, `ISSValue`, `issEdgeCounter`, `outputShaftSpeed`).
   Output block 1664 bytes. The restart fields are 199 and **`CE_HOLD_RANGES` is 80** (`ce_tune` +64 bytes of CCM). Not done: the range ADC's rusEFI low-pass, the tcusolbench console command, a Lua TCU binding.
+- **Step 11a (f7, f7boards)**: tune revision 23 (`tests/tune_fields_rev23.txt`), 27 BITs in the boards area, bytes 14636 - 14639: rusEFI's board switches (`board_engine_configuration.txt`,
+  `board_config.txt`) of the alphaX boards: the seven of the alphaX Silver and rev A at 14636 (the Gold has five of them, the 4chan and 8chan one), then the 4chan's, the 8chan's and the Gold's. They are live: `hw_board_controls`
+  writes a board's pins (`BOARD_CONTROLS` in its `board.h`) when a checked tune is taken over; a switch on a pin that is also an output with a job is left to the output. Not added: rusEFI's
+  `etbIo` pins (no platform drives an H-bridge yet; the bridges are board data, `BOARD_ETBS`).
 
 ## Adding a field
 
@@ -855,10 +862,12 @@ A platform gives the core: `board_ram.h` (`CE_RAM_CPU`, `CE_RAM_DMA`), the page 
 `ce_store2_*` (two sectors, or the one sector's `ce_store_save` where the flash has only one that
 can be spared), the big buffer's placement, and a linker script with the heap regions and
 `ce_stack_min`. The F7, H7 and AT32 have far more RAM: page 3 is resident there (`static char
-page3[CE_PAGE3_SIZE]`, rusEFI's per-board size), `CE_CFG_RAM_MAX` is 24576, `ce_stack_min` 16384,
+page3[CE_PAGE3_SIZE]`, rusEFI's per-board size), the tune's cap (`CE_PLAT_CFG_RAM_MAX` in `board_ram.h`) is 24576, `ce_stack_min` 16384,
 the console has 64 lines, and the Lua heap is the leftover (over 300 KB on the F767 and H743; the
 H7's records are padded to 32 bytes for its 256-bit flash words). Their CPU RAM is the DTCM and
-their DMA RAM a non-cacheable SRAM (MPU), as in rusEFI.
+their DMA RAM a non-cacheable SRAM (MPU), as in rusEFI. The F7 port (`src/plat/stm32f7`) leaves the data
+cache off instead, so its SRAM needs no such region. The heap a board must have (`ce_lua_heap_min`) grows with
+its script: 55296 bytes for the 8192-byte page, 4.77 bytes more for each byte above it (245180 for the Proteus F7's 48000).
 
 ## Storage and the protocol, briefly
 

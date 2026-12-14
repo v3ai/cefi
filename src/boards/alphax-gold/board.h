@@ -7,7 +7,8 @@
  * (SPI2 for diagnostics; the chip selects are the SPI3 pins C10/C11/C12/A15, EN is PA10,
  * RESN is PB12), driven through their direct inputs, two TLE9201 ETB bridges.
  *
- * Outputs as the tune numbers them (all active high):
+ * Outputs as the tune numbers them (active high; the TLE9104 inputs are active low, which the
+ * platform turns round, smart.h CHIP_LOW_ON):
  *    1.. 4  TLE9104 #0 OUT_0..3: injector 1..4 (direct pins LS_1..LS_4)
  *    5.. 8  TLE9104 #1 OUT_0..3: LS_5..LS_8 pins; rusEFI wires injector 8,7,6,5 to
  *           OUT_0..3, so injector 5 is output 8 and injector 8 is output 5
@@ -53,6 +54,17 @@
       IO4(H144_OUT_IO1, H144_OUT_IO2, H144_OUT_IO3, H144_OUT_IO4) }, \
     { CHIP_TLE9104, 3, 2, H_SPI3_CS, H144_USB1ID, H_SPI2_CS, PIN_NONE, \
       IO4(H144_OUT_IO5, H144_OUT_IO6, H144_OUT_IO7, H144_OUT_IO8) } }
+#define BOARD_CHIPS_SPI 2
+#define PIN_CHIPS_SCK  H_SPI2_SCK
+#define PIN_CHIPS_MISO H_SPI2_MISO
+#define PIN_CHIPS_MOSI H_SPI2_MOSI
+
+/* the chips the firmware has (ce_chips.h): build.sh passes these lines to every translation unit, so plain digits */
+#define CE_CHIPS_N_TLE9104 4
+#define CE_CHIPS_HAVE_TLE8888 0
+#define CE_CHIPS_HAVE_MC33810 0
+#define CE_CHIPS_HAVE_L9779 0
+#define CE_CHIPS_HAVE_TLE6240 0
 
 /* setupTLE9201IncludingStepper: (PWM1 control, PWM6 direction, PWM5 disable) and
    (PWM2, PWM4, PWM3) */
@@ -67,12 +79,24 @@
    which are the only ones cefi reads (the +16 pseudo-channels are not) */
 #define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN, H144_GP_IO4, H144_GP_IO5, H144_OUT_IO9, H144_OUT_IO10, \
     H144_OUT_IO12, H144_OUT_IO13, H144_GP_IO2, H144_GP_IO1 }
-/* The boardUse... / boardEn... tune bits are fixed at rusEFI's defaults here (they need tune page 2):
-   the pins below are driven to those defaults from reset by BOARD_INIT_HIGH / BOARD_SAFE_LOW.
-   rusEFI's Gold default: boardEnTempPullUp = true (GP_IO3 high: the CLT/IAT pull-ups are in
-   circuit) and boardEnHall2PullUp = true (OUT_IO11 high); knock 1/2, tach select and the
-   other Halls off. */
-#define BOARD_INIT_HIGH { H144_GP_IO3, H144_OUT_IO11 }
+/* The board switches follow the tune's boardEn... / boardSel... bits (page 2, BOARD_CONTROLS): the
+   pins below have rusEFI's defaults from reset until the tune is read. rusEFI's Gold default:
+   boardEnTempPullUp = true (GP_IO3 high: the CLT/IAT pull-ups are in circuit) and
+   boardEnHall2PullUp = true (OUT_IO11 high); knock 1/2, tach select and the other Halls off.
+   EN and RESN of the four TLE9104 are high from reset too. */
+#define BOARD_CONTROLS(c, W) do { \
+        W(GPIOG, 10, CE_B(c, boardEnTempPullUp));      /* GP_IO3 */ \
+        W(GPIOG, 9, CE_B(c, boardEnKnock1PullUp));     /* GP_IO4 */ \
+        W(GPIOG, 15, CE_B(c, boardEnKnock2PullUp));    /* GP_IO5 */ \
+        W(GPIOG, 13, CE_B(c, boardSelTachPullUp));     /* OUT_IO9 */ \
+        W(GPIOG, 12, CE_B(c, boardEnHall1PullUp));     /* OUT_IO10 */ \
+        W(GPIOG, 2, CE_B(c, boardEnHall2PullUp));      /* OUT_IO11 */ \
+        W(GPIOA, 8, CE_B(c, boardEnHall3PullUp));      /* OUT_IO12 */ \
+        W(GPIOG, 6, CE_B(c, boardEnHall4PullUp));      /* OUT_IO13 */ \
+        W(GPIOD, 7, CE_B(c, boardEnHall5PullUp));      /* GP_IO2 */ \
+        W(GPIOD, 4, CE_B(c, boardEnHall6PullUp));      /* GP_IO1 */ \
+    } while (0)
+#define BOARD_INIT_HIGH { H144_GP_IO3, H144_OUT_IO11, H144_USB1ID, H_SPI2_CS }
 #define BOARD_EXTRA_PINS HELLEN_ADC_MUX_PIN, H_SPI2_MOSI, H_SPI2_MISO, H_SPI2_SCK, H144_GP_IO3, H144_GP_IO4, \
     H144_GP_IO5, H144_OUT_IO9, H144_OUT_IO10, H144_OUT_IO11, H144_OUT_IO12, H144_OUT_IO13, \
     H144_GP_IO2, H144_GP_IO1, H144_OUT_PWM7, H144_OUT_PWM8, HELLEN_ACCEL_CS,
@@ -105,6 +129,8 @@
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
         HELLEN_TUNE(c, 2700); \
         (c)->knock_on = 1;            /* enableSoftwareKnock = true */ \
+        CE_SETB(c, boardEnTempPullUp, 1); \
+        CE_SETB(c, boardEnHall2PullUp, 1); \
     } while (0)
 
 /* inputs: triggerInputPins[0] = H144_IN_VSS ("VR input 3, MAX9924"), camInputs[0] =

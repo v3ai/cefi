@@ -12,8 +12,8 @@
  * Outputs as the tune numbers them (all active high):
  *    1.. 4  TLE8888 OUT1..4: injectors 1..4 (MRE_INJ_1..4, pins PE14 PE13 PE12 PE11)
  *    5.. 8  ignition 1..4 (PD4 PD3 PD2 PD1): MCU pins, but they only feed the TLE8888's IGN
- *           pre-drivers, which also need IGN_EN (PD10) driven by the TLE8888 driver. Until
- *           that chip library is connected the MRE has no working outputs except 14 (PB1).
+ *           pre-drivers, which also need IGN_EN (PD10): low until the TLE8888 driver has
+ *           set the chip up, like the injectors' INJ_EN (PD11)
  *    9      TLE8888 OUT5 "lowside 2" (MRE_LS_2, idle solenoid, pin PE10)
  *   10      TLE8888 OUT6 "open drain 4.5 A" (MRE_LS_1, pin PE9)
  *   11, 12  TLE8888 OUT21 / OUT22: GP out 1 fuel pump, GP out 2 fan (pins PE8, PE7)
@@ -48,6 +48,20 @@
     { CHIP_TLE8888, 0, 1, { GPIOD, 5 }, { GPIOD, 10 }, PIN_NONE, { GPIOD, 11 }, \
       { { GPIOE, 14 }, { GPIOE, 13 }, { GPIOE, 12 }, { GPIOE, 11 }, \
         { GPIOE, 10 }, { GPIOE, 9 }, { GPIOE, 8 }, { GPIOE, 7 } } } }
+#define BOARD_CHIPS_SPI 1
+#define PIN_CHIPS_SCK  { GPIOB, 3 }
+#define PIN_CHIPS_MISO { GPIOB, 4 }
+#define PIN_CHIPS_MOSI { GPIOB, 5 }
+
+/* the chips the firmware has (ce_chips.h): build.sh passes these lines to every translation unit, so plain digits */
+#define CE_CHIPS_N_TLE9104 0
+#define CE_CHIPS_HAVE_TLE8888 1
+#define CE_CHIPS_HAVE_MC33810 0
+#define CE_CHIPS_HAVE_L9779 0
+#define CE_CHIPS_HAVE_TLE6240 0
+
+/* the TLE8888 chip select stays deselected from reset (rusEFI starts it as an output pin) */
+#define BOARD_SAFE_HIGH { { GPIOD, 5 } }
 
 /* setupEtb: setupTLE9201(PWM control PC7, direction PA8, disable PC8) */
 #define BOARD_ETBS { { { GPIOC, 7 }, { GPIOA, 8 }, { GPIOC, 8 } } }

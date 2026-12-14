@@ -40,4 +40,43 @@ void test_board_alphax_8chan_f7(void)
     EQ(N7(etbs), 2);
     CHECK(etbs[1].pwm.port == GPIOI && etbs[1].pwm.bit == 0u);
     EQ(BOARD_STATIC_ID, 0xF000u + 11u);
+    /* the tune's board switches (board_configuration.cpp): the pins each bit moves, in BOARD_CONTROLS order */
+    {
+        b7_ctl a, b;
+
+        b7_ctl_get(&a, &c);
+        EQ(a.n, 8);
+        CE_SETB(&c, boardUseCrankPullUp, !CE_B(&c, boardUseCrankPullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x1u);
+        CE_SETB(&c, boardUseCrankPullUp, !CE_B(&c, boardUseCrankPullUp));
+        CE_SETB(&c, boardUseH1PullDown, !CE_B(&c, boardUseH1PullDown));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x2u);
+        CE_SETB(&c, boardUseH1PullDown, !CE_B(&c, boardUseH1PullDown));
+        CE_SETB(&c, boardUseH2PullDown, !CE_B(&c, boardUseH2PullDown));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x4u);
+        CE_SETB(&c, boardUseH2PullDown, !CE_B(&c, boardUseH2PullDown));
+        CE_SETB(&c, boardUseH3PullDown, !CE_B(&c, boardUseH3PullDown));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x8u);
+        CE_SETB(&c, boardUseH3PullDown, !CE_B(&c, boardUseH3PullDown));
+        CE_SETB(&c, boardUseH4PullDown, !CE_B(&c, boardUseH4PullDown));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x10u);
+        CE_SETB(&c, boardUseH4PullDown, !CE_B(&c, boardUseH4PullDown));
+        CE_SETB(&c, boardUseH5PullDown, !CE_B(&c, boardUseH5PullDown));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x20u);
+        CE_SETB(&c, boardUseH5PullDown, !CE_B(&c, boardUseH5PullDown));
+        CE_SETB(&c, boardUseFlexPullDown, !CE_B(&c, boardUseFlexPullDown));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x40u);
+        CE_SETB(&c, boardUseFlexPullDown, !CE_B(&c, boardUseFlexPullDown));
+        CE_SETB(&c, boardUseTempPullUp, !CE_B(&c, boardUseTempPullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x80u);
+        CE_SETB(&c, boardUseTempPullUp, !CE_B(&c, boardUseTempPullUp));
+    }
 }

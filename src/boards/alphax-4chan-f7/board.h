@@ -64,16 +64,30 @@
    temp OUT_IO4, crank +/- OUT_IO2 / OUT_IO5, 2-step OUT_IO7, cam VR OUT_IO9, cam GP_IO4,
    D3 OUT_IO8, D4 LS_7, D5 LS_8; VR threshold PWMs PWM6 / PWM4; accelerometer CS2. Not listed:
    the D2 pull-down on OUT_IO13 (G6), which is also output 21 ("A4old", the tach of revisions up
-   to F that rusEFI no longer detects): the factory tune leaves output 21 unassigned, and a
-   tune that uses it must leave the D2 pull-down off. */
+   to F that rusEFI no longer detects): the factory tune leaves output 21 unassigned. */
 /* ADC_MUX_PIN (hellen-common-mega144/176.mk): driven low from reset = the base ADC channels,
    which are the only ones cefi reads (the +16 pseudo-channels are not) */
 #define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN, H144_OUT_IO1, H144_OUT_IO2, H144_OUT_IO5, \
     H144_OUT_IO7, H144_OUT_IO9, H144_GP_IO4, H144_OUT_IO8, H144_LS_7, H144_LS_8 }
-/* The boardUse... / boardEn... tune bits are fixed at rusEFI's defaults here (they need tune page 2):
-   the pins below are driven to those defaults from reset by BOARD_INIT_HIGH / BOARD_SAFE_LOW.
+/* The board switches follow the tune's boardUse... bits (page 2, BOARD_CONTROLS): the pins below
+   have rusEFI's defaults from reset until the tune is read.
    rusEFI's 4chan default: boardUseTempPullUp = true (OUT_IO4 high: the CLT/IAT pull-ups are in
-   circuit, which HELLEN_TUNE 4700 assumes); tach, crank, 2-step, cam, cam VR and D3..D5 off. */
+   circuit, which HELLEN_TUNE 4700 assumes); tach, crank, 2-step, cam, cam VR and D2..D5 off. The D2
+   pull-down (OUT_IO13) shares its pin with output 21: the platform leaves a pin with an
+   output's job to the output. */
+#define BOARD_CONTROLS(c, W) do { \
+        W(GPIOD, 3, CE_B(c, boardUseTachPullUp));      /* OUT_IO1 */ \
+        W(GPIOG, 5, CE_B(c, boardUseTempPullUp));      /* OUT_IO4 */ \
+        W(GPIOA, 9, CE_B(c, boardUseCrankPullUp));     /* OUT_IO2: crank + */ \
+        W(GPIOD, 2, CE_B(c, boardUseCrankPullUp));     /* OUT_IO5: crank - */ \
+        W(GPIOG, 3, CE_B(c, boardUse2stepPullDown));   /* OUT_IO7 */ \
+        W(GPIOG, 9, CE_B(c, boardUseCamPullDown));     /* GP_IO4 */ \
+        W(GPIOG, 13, CE_B(c, boardUseCamVrPullUp));    /* OUT_IO9 */ \
+        W(GPIOG, 6, CE_B(c, boardUseD2PullDown));      /* OUT_IO13 */ \
+        W(GPIOG, 4, CE_B(c, boardUseD3PullDown));      /* OUT_IO8 */ \
+        W(GPIOF, 13, CE_B(c, boardUseD4PullDown));     /* LS_7 */ \
+        W(GPIOF, 14, CE_B(c, boardUseD5PullDown));     /* LS_8 */ \
+    } while (0)
 #define BOARD_INIT_HIGH { H144_OUT_IO4 }
 #define BOARD_EXTRA_PINS HELLEN_ADC_MUX_PIN, H144_OUT_IO1, H144_OUT_IO4, H144_OUT_IO2, H144_OUT_IO5, \
     H144_OUT_IO7, H144_OUT_IO9, H144_GP_IO4, H144_OUT_IO8, H144_LS_7, \
@@ -112,6 +126,7 @@
         (c)->map_v0 = 200; (c)->map_p0 = 200; (c)->map_v1 = 4800; (c)->map_p1 = 4000; \
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
         HELLEN_TUNE(c, 4700); \
+        CE_SETB(c, boardUseTempPullUp, 1); \
     } while (0)
 
 /* inputs (each on its own EXTI line number); rusEFI sets no cam input */

@@ -77,10 +77,20 @@
    which are the only ones cefi reads (the +16 pseudo-channels are not) */
 #define BOARD_SAFE_LOW { HELLEN_ADC_MUX_PIN, MM176_GP16, MM176_OUT_IO10, MM176_GP21, MM176_GP22, \
     MM176_GP23, MM176_GP24, MM176_GP25 }
-/* The boardUse... / boardEn... tune bits are fixed at rusEFI's defaults here (they need tune page 2):
-   the pins below are driven to those defaults from reset by BOARD_INIT_HIGH / BOARD_SAFE_LOW.
+/* The board switches follow the tune's boardUse... bits (page 2, BOARD_CONTROLS): the pins below
+   have rusEFI's defaults from reset until the tune is read.
    rusEFI's 8chan default: boardUseTempPullUp = true (OUT_IO12 high: the CLT/IAT pull-ups are in
    circuit, which HELLEN_TUNE 4700 assumes); crank, Hall 1..5 and flex pull-downs off. */
+#define BOARD_CONTROLS(c, W) do { \
+        W(GPIOH, 7, CE_B(c, boardUseCrankPullUp));     /* GP16 */ \
+        W(GPIOG, 12, CE_B(c, boardUseH1PullDown));     /* OUT_IO10 */ \
+        W(GPIOI, 11, CE_B(c, boardUseH2PullDown));     /* GP21 */ \
+        W(GPIOI, 10, CE_B(c, boardUseH3PullDown));     /* GP22 */ \
+        W(GPIOI, 9, CE_B(c, boardUseH4PullDown));      /* GP23 */ \
+        W(GPIOI, 8, CE_B(c, boardUseH5PullDown));      /* GP24 */ \
+        W(GPIOI, 4, CE_B(c, boardUseFlexPullDown));    /* GP25 */ \
+        W(GPIOA, 8, CE_B(c, boardUseTempPullUp));      /* OUT_IO12 */ \
+    } while (0)
 #define BOARD_INIT_HIGH { MM176_OUT_IO12 }
 #define BOARD_EXTRA_PINS HELLEN_ADC_MUX_PIN, MM176_GP16, MM176_OUT_IO10, MM176_GP21, MM176_GP22, MM176_GP23, \
     MM176_GP24, MM176_GP25, MM176_OUT_IO12, MM176_OUT_PWM11, MM176_OUT_PWM12, HELLEN_ACCEL_CS,
@@ -129,6 +139,7 @@
         (c)->map_v0 = 204; (c)->map_p0 = 200; (c)->map_v1 = 4896; (c)->map_p1 = 2500; \
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
         HELLEN_TUNE(c, 4700); \
+        CE_SETB(c, boardUseTempPullUp, 1); \
     } while (0)
 
 /* inputs (each on its own EXTI line number) */

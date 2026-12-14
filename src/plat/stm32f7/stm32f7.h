@@ -186,6 +186,7 @@ static inline void nvic_enable(unsigned irq, unsigned prio)
 #define SPI_CR1(b)      REG((b) + 0x00u)
 #define SPI_CR2(b)      REG((b) + 0x04u)
 #define SPI_SR(b)       REG((b) + 0x08u)
+#define SPI_DR16(b)     (*(volatile uint16_t *)(uintptr_t)((b) + 0x0Cu))  /* 16-bit frames: halfword access */
 #define SPI_DR8(b)      (*(volatile uint8_t *)(uintptr_t)((b) + 0x0Cu))   /* 8-bit frames: byte access */
 
 /* ---- TIM11: input 1 can be the HSE / RTCPRE clock, to measure the crystal ---- */

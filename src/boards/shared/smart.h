@@ -2,11 +2,14 @@
  * TLE8888, TLE6240, MC33972) and its ETB H-bridges, as data. Included by a board.h after
  * board_cfg.h (platform) or board_check.h (host test) has defined `pin`, PIN_NONE and GPIOx.
  *
- * The chip drivers are libraries on other branches; this file and the board.h tables are
- * the wiring they will read. Nothing here runs yet: a slot that belongs to a chip is
- * driven by its direct MCU pin when it has one (what rusEFI's `direct_io`/`direct_gpio`
- * does), but the chip also needs its SPI set-up before the output stage works (to be
- * connected: the driver library's init for the chips listed in BOARD_CHIPS).
+ * The drivers are src/core/ce_chips.h (TLE8888, TLE9104, MC33810, L9779, TLE6240); the
+ * platform's chips.c gives them the SPI bus and the pins named here. A slot that belongs to
+ * a chip is driven by its direct MCU pin when it has one (rusEFI's `direct_io` /
+ * `direct_gpio`), at the level the chip wants (CHIP_LOW_ON), else over SPI.
+ *
+ * Besides BOARD_CHIPS and BOARD_SMART_OUTS such a board defines BOARD_CHIPS_SPI (the bus, 1..3)
+ * and PIN_CHIPS_SCK / MISO / MOSI, and, as plain digits for build.sh, the CE_CHIPS_* counts of
+ * ce_chips.h.
  *
  * rusEFI source of the model: hw_layer/drivers/gpio/{tle9104,mc33810,mc33816,tle8888,
  * tle6240,mc33972}.h and hw_layer/smart_gpio.cpp, at 4185dc5. */
@@ -20,7 +23,16 @@
 #define CHIP_TLE6240 4      /* TLE6240_PIN_1..16 = ch 1..16 */
 #define CHIP_MC33972 5      /* 22 switch inputs, MC33972_PIN_1..22 (no outputs) */
 #define CHIP_MC33816 6      /* GDI controller: SPI + RSTB, DRIVEN, FLAG0 pins (no outputs) */
-#define CHIP_NKINDS  7
+#define CHIP_L9779   7      /* OUT_0..32 (ce_l9779.h) */
+#define CHIP_NKINDS  8
+
+/* the chip's channel as its driver numbers it (ce_chips_write): from 0 */
+#define CHIP_PIN(kind, ch) ((unsigned)(ch) - ((kind) == CHIP_TLE8888 || (kind) == CHIP_TLE6240 ? 1u : 0u))
+/* the direct input turns the output on when it is low (rusEFI tle9104.cpp writePad: "Inverted since TLE9104 is
+   active low"); the other chips' inputs are active high */
+#define CHIP_LOW_ON(kind) ((kind) == CHIP_TLE9104)
+/* the chip shifts its frames least significant bit first (smart_gpio.cpp tle8888_cfg: SPI_CR1_LSBFIRST) */
+#define CHIP_LSB_FIRST(kind) ((kind) == CHIP_TLE8888)
 
 /* one chip: where it sits. spi = SPI bus number 1..6 (STM32 SPIx). For the MC33816
    rst is RSTB, en is DRIVEN, aux1 is FLAG0; for the MC33810 aux1 is the SCK pin the

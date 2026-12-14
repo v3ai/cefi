@@ -38,13 +38,25 @@
     { 15, CHIP_MC33810, 0, 6, 1 }, { 16, CHIP_MC33810, 0, 7, 1 } }
 
 /* mc33810 config of the rusEFI board: SPI3 (PC10 SCK, PC11 MISO, PC12 MOSI), CS PD13
-   (= H144_OUT_PWM1), EN PG9 (H144_GP_IO4), sck PC10. The EN pin is chip data only: rusEFI's
-   board drives it high, in cefi the MC33810 library must (not done yet), so the injectors and
-   coils on outputs 1..4 and 13..16 are dead until it is connected. */
+   (= H144_OUT_PWM1), EN PG9 (H144_GP_IO4, active low: high until the driver has set the chip up),
+   sck PC10. The bus runs at 1/128 of 54 MHz with CPHA 0, as the rusEFI board sets it. */
 #define BOARD_CHIPS { \
     { CHIP_MC33810, 0, 3, H144_OUT_PWM1, H144_GP_IO4, PIN_NONE, H_SPI3_SCK, \
       IO8(H144_LS_1, H144_LS_2, H144_LS_3, H144_LS_4, \
           H144_OUT_IO4, H144_OUT_IO5, H144_OUT_IO6, H144_OUT_IO11) } }
+#define BOARD_CHIPS_SPI 3
+#define PIN_CHIPS_SCK  H_SPI3_SCK
+#define PIN_CHIPS_MISO H_SPI3_MISO
+#define PIN_CHIPS_MOSI H_SPI3_MOSI
+#define BOARD_CHIPS_BR 6u
+#define BOARD_CHIPS_CPHA 0u
+
+/* the chips the firmware has (ce_chips.h): build.sh passes these lines to every translation unit, so plain digits */
+#define CE_CHIPS_N_TLE9104 0
+#define CE_CHIPS_HAVE_TLE8888 0
+#define CE_CHIPS_HAVE_MC33810 1
+#define CE_CHIPS_HAVE_L9779 0
+#define CE_CHIPS_HAVE_TLE6240 0
 
 /* TLE9201 bridges: setupTLE9201(PWM2 control, PWM3 direction, OUT_IO12 disable) and
    (PWM4, PWM5, OUT_IO13); stepperDcInvertedPins is set. Their SPI3 chip selects: PA15 for the

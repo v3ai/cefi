@@ -25,7 +25,38 @@ P_BEGIN_DECLS
 #define CE_P2_BOARDS_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
 #define CE_P2_BOARDS_OCH2_SIZE 0
 
-#define CE_P2_BOARDS_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
+#define CE_P2_BOARDS_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
+ X(boardUseTempPullUp, 14636, 0, "Piggyback Mode", "With Pull Ups", 23) \
+ X(boardSelTachPullUp, 14636, 1, "+5V", "+12V", 23) \
+ X(boardEnHall1PullUp, 14636, 2, "Disable", "Enable", 23) \
+ X(boardEnHall2PullUp, 14636, 3, "Disable", "Enable", 23) \
+ X(boardEnHall34PullUp, 14636, 4, "Disable", "Enable", 23) \
+ X(boardEnHall3PullUp, 14636, 5, "Disable", "Enable", 23) \
+ X(boardEnHall4PullUp, 14636, 6, "Disable", "Enable", 23) \
+ X(boardUseTachPullUp, 14637, 0, "5v", "12v", 23) \
+ X(boardUseCrankPullUp, 14637, 1, "VR", "Hall", 23) \
+ X(boardUse2stepPullDown, 14637, 2, "With Pull Up", "With Pull Down", 23) \
+ X(boardUseCamPullDown, 14637, 3, "With Pull Up", "With Pull Down", 23) \
+ X(boardUseCamVrPullUp, 14637, 4, "VR", "Hall", 23) \
+ X(boardUseD2PullDown, 14637, 5, "With Pull Up", "With Pull Down", 23) \
+ X(boardUseD3PullDown, 14637, 6, "With Pull Up", "With Pull Down", 23) \
+ X(boardUseD4PullDown, 14637, 7, "With Pull Up", "With Pull Down", 23) \
+ X(boardUseD5PullDown, 14638, 0, "With Pull Up", "With Pull Down", 23) \
+ X(boardUseH1PullDown, 14638, 1, "With Pull Up", "With Pull Down", 23) \
+ X(boardUseH2PullDown, 14638, 2, "With Pull Up", "With Pull Down", 23) \
+ X(boardUseH3PullDown, 14638, 3, "With Pull Up", "With Pull Down", 23) \
+ X(boardUseH4PullDown, 14638, 4, "With Pull Up", "With Pull Down", 23) \
+ X(boardUseH5PullDown, 14638, 5, "With Pull Up", "With Pull Down", 23) \
+ X(boardUseFlexPullDown, 14638, 6, "With Pull Up", "With Pull Down", 23) \
+ X(boardEnTempPullUp, 14638, 7, "Piggyback Mode", "With Pull Ups", 23) \
+ X(boardEnKnock1PullUp, 14639, 0, "Disable", "Enable", 23) \
+ X(boardEnKnock2PullUp, 14639, 1, "Disable", "Enable", 23) \
+ X(boardEnHall5PullUp, 14639, 2, "Disable", "Enable", 23) \
+ X(boardEnHall6PullUp, 14639, 3, "Disable", "Enable", 23)
+/* the bits above: the board switches (pull-ups, pull-downs, the tachometer's supply) of the boards that have them, rusEFI's
+   board_engine_configuration.txt and board_config.txt, live (BOARD_CONTROLS in their board.h); other boards ignore them.
+   Byte 14636: the alphaX Silver (Hall 3+4 together) and rev A, and shared names. Bytes 14637 - 14639: the alphaX 4chan, 8chan
+   and Gold */
 #define CE_P2_BOARDS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
 #define CE_P2_BOARDS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
  X(triggerSimulatorPins, 4) X(camSimulatorPin, 4) X(logicAnalyzerPins, 4)

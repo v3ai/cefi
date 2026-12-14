@@ -15,11 +15,15 @@ void test_board_alphax_gold(void)
     {
         static const pin hi_[] = BOARD_INIT_HIGH;
         static const pin lo_[] = BOARD_SAFE_LOW;
-        EQ(N7(hi_), 2);
+        EQ(N7(hi_), 4);                     /* and EN (USB1ID = PA10), RESN (SPI2 CS = PB12) of the TLE9104s */
         EQ(hi_[0].port, GPIOG);
         EQ(hi_[0].bit, 10);
         EQ(hi_[1].port, GPIOG);
         EQ(hi_[1].bit, 2);
+        EQ(hi_[2].port, GPIOA);
+        EQ(hi_[2].bit, 10);
+        EQ(hi_[3].port, GPIOB);
+        EQ(hi_[3].bit, 12);
         EQ(N7(lo_), 9);                     /* mux + knock 1/2, tach select, Hall 1/3/4/5/6 */
     }
     /* ADC_MUX_PIN PF2 is driven low from reset (hellen-common-mega144/176.mk) */
@@ -51,4 +55,51 @@ void test_board_alphax_gold(void)
     EQ(chips[3].cs.port, GPIOA);
     EQ(chips[3].cs.bit, 15);
     EQ(BOARD_STATIC_ID, 0xF000u + 54u);
+    /* the tune's board switches (board_configuration.cpp): the pins each bit moves, in BOARD_CONTROLS order */
+    {
+        b7_ctl a, b;
+
+        b7_ctl_get(&a, &c);
+        EQ(a.n, 10);
+        CE_SETB(&c, boardEnTempPullUp, !CE_B(&c, boardEnTempPullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x1u);
+        CE_SETB(&c, boardEnTempPullUp, !CE_B(&c, boardEnTempPullUp));
+        CE_SETB(&c, boardEnKnock1PullUp, !CE_B(&c, boardEnKnock1PullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x2u);
+        CE_SETB(&c, boardEnKnock1PullUp, !CE_B(&c, boardEnKnock1PullUp));
+        CE_SETB(&c, boardEnKnock2PullUp, !CE_B(&c, boardEnKnock2PullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x4u);
+        CE_SETB(&c, boardEnKnock2PullUp, !CE_B(&c, boardEnKnock2PullUp));
+        CE_SETB(&c, boardSelTachPullUp, !CE_B(&c, boardSelTachPullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x8u);
+        CE_SETB(&c, boardSelTachPullUp, !CE_B(&c, boardSelTachPullUp));
+        CE_SETB(&c, boardEnHall1PullUp, !CE_B(&c, boardEnHall1PullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x10u);
+        CE_SETB(&c, boardEnHall1PullUp, !CE_B(&c, boardEnHall1PullUp));
+        CE_SETB(&c, boardEnHall2PullUp, !CE_B(&c, boardEnHall2PullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x20u);
+        CE_SETB(&c, boardEnHall2PullUp, !CE_B(&c, boardEnHall2PullUp));
+        CE_SETB(&c, boardEnHall3PullUp, !CE_B(&c, boardEnHall3PullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x40u);
+        CE_SETB(&c, boardEnHall3PullUp, !CE_B(&c, boardEnHall3PullUp));
+        CE_SETB(&c, boardEnHall4PullUp, !CE_B(&c, boardEnHall4PullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x80u);
+        CE_SETB(&c, boardEnHall4PullUp, !CE_B(&c, boardEnHall4PullUp));
+        CE_SETB(&c, boardEnHall5PullUp, !CE_B(&c, boardEnHall5PullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x100u);
+        CE_SETB(&c, boardEnHall5PullUp, !CE_B(&c, boardEnHall5PullUp));
+        CE_SETB(&c, boardEnHall6PullUp, !CE_B(&c, boardEnHall6PullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x200u);
+        CE_SETB(&c, boardEnHall6PullUp, !CE_B(&c, boardEnHall6PullUp));
+    }
 }

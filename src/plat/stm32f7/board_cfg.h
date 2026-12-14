@@ -6,7 +6,8 @@
  *   BOARD_NAME          "name"
  *   BOARD_HSE_HZ        the crystal, used if measuring it at start-up fails
  *   BOARD_OUTS          { pin, ... }  every switchable output, numbered 1..n in the
- *                       tune (inj_pin, ign_pin, pin_* settings); all active high
+ *                       tune (inj_pin, ign_pin, pin_* settings); all active high, except a slot
+ *                       BOARD_SMART_OUTS names as a TLE9104 channel (its input is active low)
  *   PIN_CRANK, PIN_CAM  trigger inputs (each on its own EXTI line number)
  *   BOARD_ADC_CH        ADC1 channel for each CE_AN_* input (VBAT, VIGN, TPS, MAP, CLT,
  *                       IAT, AFR, AUX1..3); a channel may appear twice
@@ -21,6 +22,12 @@
  *                       devices that must stay deselected (Hellen: TLE9104 CS, accelerometer CS2)
  *   BOARD_INIT_HIGH     { pin, ... }  control pins rusEFI drives high from its defaults (board-switched
  *                       pull-ups): high from reset, like BOARD_SAFE_HIGH but not chip selects
+ *   BOARD_CONTROLS(c, W)  W(port, bit, level) for each board switch the tune sets (pull-ups and
+ *                       pull-downs): written when a checked tune is taken over
+ *   BOARD_CHIPS, BOARD_SMART_OUTS, BOARD_CHIPS_SPI, PIN_CHIPS_SCK/MISO/MOSI, CE_CHIPS_*
+ *                       the smart driver chips (src/boards/shared/smart.h, chips.c); BOARD_CHIPS_BR and
+ *                       BOARD_CHIPS_CPHA: the bus divider and phase when not /16 and 1. Without
+ *                       BOARD_CHIPS_SPI the chips are data only (nothing starts them)
  *   PIN_PWR_EN          Hellen "megaEn" peripheral power enable: low from reset and in a
  *                       fault, driven high by hw_init
  *   BOARD_LEDS_INVERTED 1  the LEDs light when the pin is low (Hellen: rusEFI LED_PIN_MODE=OM_INVERTED)
@@ -55,6 +62,9 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #endif
 #ifndef BOARD_SAFE_HIGH
 #define BOARD_SAFE_HIGH { PIN_NONE }
+#endif
+#if defined(BOARD_CHIPS) && defined(BOARD_CHIPS_SPI)
+#define HW_HAVE_CHIPS 1          /* chips.c runs them */
 #endif
 #ifndef BOARD_INIT_HIGH
 #define BOARD_INIT_HIGH { PIN_NONE }

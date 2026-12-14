@@ -193,6 +193,17 @@ void hw_map_outputs(const struct ce_cfg *c)
             pin_write(outs[k - 1], 0);
 }
 
+void hw_board_controls(const struct ce_cfg *c)
+{
+#ifdef BOARD_CONTROLS
+#define HW_CTL(port_, bit_, level_) do { pin p_; p_.port = (port_); p_.bit = (bit_); pin_write(p_, (level_)); } while (0)
+    BOARD_CONTROLS(c, HW_CTL);
+#undef HW_CTL
+#else
+    (void)c;
+#endif
+}
+
 void hw_aux_write(uint32_t mask)
 {
     int i;

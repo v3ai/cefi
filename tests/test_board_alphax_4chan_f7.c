@@ -45,4 +45,51 @@ void test_board_alphax_4chan_f7(void)
     EQ(c.vbat_div, 5853);
     EQ(BOARD_STATIC_ID, 0xF000u + 10u);
     EQ(BOARD_LEDS_INVERTED, 1);
+    /* the tune's board switches (board_configuration.cpp): the pins each bit moves, in BOARD_CONTROLS order */
+    {
+        b7_ctl a, b;
+
+        b7_ctl_get(&a, &c);
+        EQ(a.n, 11);
+        CE_SETB(&c, boardUseTachPullUp, !CE_B(&c, boardUseTachPullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x1u);
+        CE_SETB(&c, boardUseTachPullUp, !CE_B(&c, boardUseTachPullUp));
+        CE_SETB(&c, boardUseTempPullUp, !CE_B(&c, boardUseTempPullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x2u);
+        CE_SETB(&c, boardUseTempPullUp, !CE_B(&c, boardUseTempPullUp));
+        CE_SETB(&c, boardUseCrankPullUp, !CE_B(&c, boardUseCrankPullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0xcu);
+        CE_SETB(&c, boardUseCrankPullUp, !CE_B(&c, boardUseCrankPullUp));
+        CE_SETB(&c, boardUse2stepPullDown, !CE_B(&c, boardUse2stepPullDown));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x10u);
+        CE_SETB(&c, boardUse2stepPullDown, !CE_B(&c, boardUse2stepPullDown));
+        CE_SETB(&c, boardUseCamPullDown, !CE_B(&c, boardUseCamPullDown));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x20u);
+        CE_SETB(&c, boardUseCamPullDown, !CE_B(&c, boardUseCamPullDown));
+        CE_SETB(&c, boardUseCamVrPullUp, !CE_B(&c, boardUseCamVrPullUp));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x40u);
+        CE_SETB(&c, boardUseCamVrPullUp, !CE_B(&c, boardUseCamVrPullUp));
+        CE_SETB(&c, boardUseD2PullDown, !CE_B(&c, boardUseD2PullDown));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x80u);
+        CE_SETB(&c, boardUseD2PullDown, !CE_B(&c, boardUseD2PullDown));
+        CE_SETB(&c, boardUseD3PullDown, !CE_B(&c, boardUseD3PullDown));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x100u);
+        CE_SETB(&c, boardUseD3PullDown, !CE_B(&c, boardUseD3PullDown));
+        CE_SETB(&c, boardUseD4PullDown, !CE_B(&c, boardUseD4PullDown));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x200u);
+        CE_SETB(&c, boardUseD4PullDown, !CE_B(&c, boardUseD4PullDown));
+        CE_SETB(&c, boardUseD5PullDown, !CE_B(&c, boardUseD5PullDown));
+        b7_ctl_get(&b, &c);
+        EQ(b7_ctl_diff(&a, &b), 0x400u);
+        CE_SETB(&c, boardUseD5PullDown, !CE_B(&c, boardUseD5PullDown));
+    }
 }

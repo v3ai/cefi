@@ -70,6 +70,7 @@ static uint32_t sys_at;
 static uint32_t ms_now, us_last;
 static unsigned comm_blink;
 static int usb_on;
+static const struct ce_chips *chips;    /* the smart driver chips (chips.c); 0 on a board without them */
 
 /* Lua scripting (src/lua). The runtime is in the CCM (rusEFI keeps its Lua state there too); the heap is what
    the linker script leaves: region 0 in the SRAM above the data, region 1 in the CCM above .ccm
@@ -341,12 +342,14 @@ static void restart_engine(void)
     irq_disable();
     hw_engine_outs_off();
     hw_map_outputs(&cfg);
+    hw_board_controls(&cfg);
     ce_engine_reload(&eng, &cfg);     /* keeps the trigger emulator's self-stimulation across a tune change */
     eng.sr = &sens_rt;
     eng.tcu = &tcu_rt;
     eng.canio = &canio;
     ce_cyl_view(&cyl_view, &cfg);
     eng.cyl = &cyl_view;
+    eng.chips = chips;
     eng.lua = &lua.stat;                   /* the platform pointers: ce_engine_init cleared them */
     eng.ext_status = ext;
     ce_trig_level(&eng.trig, 0, hw_in(0));
@@ -447,6 +450,7 @@ static void tune_service(uint32_t ms)
         ce_p2_sens_configure(&eng, hw_us(), 0);   /* rebuilt from a checked tune; the library restarts only if what it uses changed
                                                      (and not again after the restart_engine of this pass: same settings) */
         can_configure();
+        hw_board_controls(&cfg);
         if (!tune.bad)
             eng.ext_status &= ~(uint32_t)CE_ST_TUNE_BAD;
     }
@@ -749,6 +753,10 @@ static void tick_1ms(void)
        slice of poll_limit_us, a longer onTick goes on next time, ce_lua.c), and its results join the next pass */
     ce_lua_eng_poll(&lua, hw_us(), ms_now);
     hw_aux(eng.aux_duty, eng.aux_hz);
+#ifdef HW_HAVE_CHIPS
+    /* rusEFI isIgnVoltage(): the ignition (or, without its own input, battery) voltage above 6 V */
+    hw_chips_step(hw_us(), (cfg.ign_sense ? eng.vign : eng.vbat) > 6000, eng.cur.cranking);
+#endif
     hw_drivers(eng.drivers);
     hw_knock_poll();
     tune_service(ms_now);
@@ -822,6 +830,9 @@ int main(void)
     ce_ltft_load_begin(&ltft_rt);
     ce_ltft_loaded(&ltft_rt, &ltft_st, ce_ltft_load_record(&ltft_st, rec[CE_PG_LTFT].p, rec[CE_PG_LTFT].n));   /* none or refused: zero trims */
     ce_tune_init(&tune, &cfg);
+#ifdef HW_HAVE_CHIPS
+    chips = hw_chips_init(&cfg);
+#endif
     if (load & CE_LOAD_DEFAULTS)
         ext |= CE_ST_DEFAULTS;
     if (load & (CE_LOAD_BAD | CE_LOAD_P2_BAD | CE_LOAD_P4_BAD))

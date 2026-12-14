@@ -9,11 +9,18 @@ void test_board_alphax_4kgdi(void)
     static const board_chip chips[] = BOARD_CHIPS;
 
     BOARD7_CHECK();
-    /* rusEFI never writes the temp pull-up pin (USB1ID = PA10): it stays low; nothing is
-       driven high from the defaults */
+    /* rusEFI never writes the temp pull-up pin (USB1ID = PA10): it stays low. The MC33816
+       (no driver yet) is held in reset: DRIVEN LS_7, RSTB LS_8. High: EN and RESN of the TLE9104s (UART8 RX / TX) */
     {
         static const pin lo_[] = BOARD_SAFE_LOW;
-        EQ(N7(lo_), 2);
+        static const pin hi_[] = BOARD_INIT_HIGH;
+        EQ(N7(lo_), 4);
+        EQ(lo_[2].bit, 13);
+        EQ(lo_[3].bit, 14);
+        EQ(N7(hi_), 2);
+        EQ(hi_[0].port, GPIOE);
+        EQ(hi_[0].bit, 0);
+        EQ(hi_[1].bit, 1);
         EQ(lo_[1].port, GPIOA);
         EQ(lo_[1].bit, 10);
     }

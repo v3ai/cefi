@@ -72,6 +72,31 @@ Peripherals: CAN1 (PD0/PD1) and SD on SPI3. The VR conditioners (PE7/PE8) are no
 yet. Sensor inputs follow rusEFI's defaults: MAP AV1, TPS AV2, CLT AT3, IAT AT2, AFR
 AV10, battery on its own divider (9.2).
 
+## STM32F7 boards
+
+| `BOARD=` | rusEFI board | Notes |
+|---|---|---|
+| `proteus-f7`, `proteus-f7-tcu` | Proteus | the F4 Proteus's outputs; the TCU build is the same wiring under rusEFI's second name |
+| `uaefi-pro`, `super-uaefi` | uaEFI PRO, super-uaEFI | |
+| `alphax-4chan-f7`, `alphax-8chan-f7` | alphaX 4chan, 8chan | the F4 builds' output numbers; board switches |
+| `alphax-gold` | alphaX Gold | outputs 1 - 16 on four TLE9104; board switches |
+| `alphax-4k-gdi` | alphaX 4K-GDI | outputs 11 - 24 on four TLE9104; the MC33816 direct injection driver is not supported |
+| `hellen154hyundai-f7` | Hellen 154 Hyundai, rev. D and later | injectors and coils through an MC33810 |
+| `microrusefi-f7` | microRusEFI | every output but 14 is a TLE8888 channel or needs its enables |
+| `subaru-eg33` | Subaru EG33 | pin map only: its driver chips are not supported, so no output works |
+| `nucleo-f767` | Nucleo-F767ZI | a development board |
+
+**None has been run on its board.** Each header has the pin table and says where it comes from. A board's `plat`
+file (one line, `stm32f7`; a second line `f746` selects the F74x/F75x linker script) chooses the platform.
+
+The smart driver chips (TLE9104, TLE8888, MC33810) are set up over SPI by `chips.c`; until a chip answers, and after a
+fault, its outputs are off. The *board switches* (pull-ups, pull-downs, the tachometer's supply) are settings of the tune,
+Chips > Board control, as in rusEFI. They apply at once, the engine running or not. On the alphaX 4chan the Digital
+Input 2 pull-down shares its pin with output 21, and an output with a job keeps the pin.
+
+These boards have rusEFI's script size (`BOARD_LUA_SIZE` in `board.h`), up to 49000 bytes. The tune's signature carries the
+size, so such a board has its own TunerStudio file: `build/fw/<board>/cefi.ini`, not `ini/cefi.ini`.
+
 ## Adding a board
 
 1. Copy a header to `src/boards/<name>/board.h` and fill it in from the board's own
@@ -82,5 +107,5 @@ AV10, battery on its own divider (9.2).
    listed twice.
 3. Run `./build.sh test` and `./build.sh boards`.
 
-Boards on other MCU families (STM32F7, H7) need their own `src/plat/` directory. See
+Boards on other MCU families (STM32H7) need their own `src/plat/` directory. See
 docs/ROADMAP.md.
