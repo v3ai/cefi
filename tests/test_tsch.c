@@ -237,7 +237,7 @@ static void test_two_channels(void)
     /* A: the junk drew the one error rusEFI sends for a length out of range while the link was
        in sync, and nothing more; what is left is one 0x00 byte waiting for the second byte of
        a length (the 200 ms timeout below clears it) */
-    EQ(take(&sa, 0, 0), CE_TS_OVERRUN);
+    EQ(take(&sa, 0, 0), CE_TS_RANGE);
     EQ(sa.out_n, 0);
     EQ(a.ts.rxn, 1);
     EQ(ce_ring_count(&a.rx), 0);
