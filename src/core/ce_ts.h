@@ -42,8 +42,9 @@
 P_BEGIN_DECLS
 
 #define CE_TS_RXMAX 300
-#define CE_TS_TXMAX 2048      /* one composite logger buffer: 250 * 8 bytes + framing; a whole output block fits */
+#define CE_TS_TXMAX 300       /* a piece of a response (up to CE_TS_BLOCK bytes of data) or a short one whole */
 #define CE_TS_BLOCK 256       /* largest read/write chunk (the .ini's blockingFactor) */
+#define CE_TS_READ_MAX 2040   /* the most one 'R' or '(' reads */
 #define CE_TS_KCHUNK 256      /* bytes of a page CRC worked on per ce_ts_tick */
 #define CE_TS_SCATTER_COUNT 128   /* TS_SCATTER_OFFSETS_COUNT */
 #define CE_TS_NPAGES 6        /* wire page identifiers 0x0000 .. 0x0500 (CE_NPAGES in ce_cfg.h) */
@@ -121,14 +122,28 @@ typedef struct ce_ts {
     unsigned char k_pg;
     size_t k_off, k_end;
     p_u32 k_crc;
+    /* a long response in progress (output channels, a tune read, the scattered read, a tooth
+       logger buffer), sent in pieces as rusEFI's writeCrcPacketLarge does: tx holds one piece, the
+       next is made when the caller has sent it, and no input is taken meanwhile */
+    unsigned char m_src;            /* CE_TS_M_*, 0 none */
+    unsigned char m_pg;
+    size_t m_off, m_end;
+    p_u32 m_crc;
+    ce_tl_buf *m_tb;                /* the tooth buffer being sent: given back when its last piece is in tx */
 } ce_ts;
 
 void   ce_ts_init(ce_ts *s, const ce_ts_hooks *h);
 /* Feed received bytes. A complete command leaves its response in s->tx / s->txn;
-   the caller sends it and sets s->txn = 0. Returns how many bytes were taken: input
-   stops being taken while a response is pending, so keep the rest and feed it again. */
+   the caller sends it and sets s->txn = 0. A long response comes in pieces: the next call of
+   ce_ts_rx or ce_ts_tick puts the next one there, until ce_ts_more says there is none.
+   Returns how many bytes were taken: input stops being taken while a response is pending, so
+   keep the rest and feed it again. */
 size_t ce_ts_rx(ce_ts *s, const unsigned char *data, size_t n, p_u32 ms);
-/* drop a partial frame after 200 ms of silence; work on a pending 'k' (CE_TS_KCHUNK bytes
+/* 1 while the response in tx (or just sent) has another piece to come */
+int    ce_ts_more(const ce_ts *s);
+/* the link went away: forget the response, what is left of it and the buffered input */
+void   ce_ts_drop(ce_ts *s);
+/* drop a partial frame after 200 ms of silence; make the next piece of a long response; work on a pending 'k' (CE_TS_KCHUNK bytes
    per call: call it every main-loop pass); run a command that was waiting */
 void   ce_ts_tick(ce_ts *s, p_u32 ms);
 

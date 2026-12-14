@@ -63,7 +63,7 @@ static int ask(ce_ts *s, const unsigned char *cmd, size_t n, unsigned char *out,
     ce_ts_rx(s, buf, n + 6, 1000u);
     for (i = 0; i < 100 && s->txn == 0 && s->k_on; i++)     /* a 'k' is worked on per tick */
         ce_ts_tick(s, 1000u);
-    if (s->txn < 7)
+    if (s->txn < 7 || ce_ts_more(s))                        /* its reads are short */
         return -1;
     len = (size_t)ce_rd16be(s->tx);
     memcpy(out, s->tx + 3, len - 1);

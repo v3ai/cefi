@@ -575,7 +575,7 @@ static void phase_hook(void)
     EQ(s->e.trig.sync, CE_SYNC_HALF);
     /* the true cycle angle of the last position against the one a full-sync decoder
        would give for each turn */
-    d = ce_wrap(angle_at(s, s->e.trig.t_tooth) - ce_wrap(s->e.trig.rf.ph[s->e.trig.idx] - 11400L, CE_CYCLE),
+    d = ce_wrap(angle_at(s, s->e.trig.t_tooth) - ce_wrap(ce_trigrf_phase(&s->e.trig.rf, s->e.trig.idx) - 11400L, CE_CYCLE),
                 CE_CYCLE);
     CHECK(d < 100 || d > CE_CYCLE - 100 || (d > CE_REV - 100 && d < CE_REV + 100));
     rem = s->e.trig.rf.d.sync_counter % 2;
@@ -791,7 +791,7 @@ static void add_cam(sim *s, int vvt_type, p_s32 at)
         CHECK(0);
         return;
     }
-    n = ce_trigrf_edges(&ct, at - ct.rf.ph[0], ce, 2 * CE_TW_MAX_PHASE);
+    n = ce_trigrf_edges(&ct, at - ce_trigrf_phase(&ct.rf, 0), ce, 2 * CE_TW_MAX_PHASE);
     for (i = 0; i < n && s->npat < MAXPAT; i++) {
         s->pat[s->npat] = ce[i];
         s->pat[s->npat++].ch = 1;
@@ -823,7 +823,7 @@ static int fires(const sim *s, int from)
 /* the engine angle of the crank shape's sync point (cdeg) */
 static p_s32 crank_sync(const sim *s)
 {
-    return ce_wrap(s->e.trig.rf.ph[0] + s->e.trig.offset, CE_CYCLE);
+    return ce_wrap(ce_trigrf_phase(&s->e.trig.rf, 0) + s->e.trig.offset, CE_CYCLE);
 }
 
 static p_s32 vvt10(const sim *s)
@@ -1166,6 +1166,54 @@ static void every_shape(void)
     CHECK(ran >= 80);
 }
 
+/* The way from each event to the next reported one (ce_trigrf_next_gap, worked out at each edge)
+   for every shape on both shafts, two-stroke too, the shapes without a sync tooth included: over 0
+   and at most a cycle, the phase of the next event reached, and the reported events together go
+   round the cycle once. The custom wheel is 36-1 and then 140-0,
+   the most events the tables hold. */
+static void next_gaps(void)
+{
+    static ce_trig t;
+    ce_tsk_cfg k;
+    int type, m, i, n, step, shapes = 0, bad = 0, most = 0;
+    p_s32 gap, sum;
+
+    for (type = 0; type < CE_TT_COUNT; type++)
+        for (m = 0; m < 6; m++) {
+            ce_tsk_defaults(&k);
+            k.allow_no_sync = 1;
+            k.two_stroke = (p_u8)(m % 3 == 2);
+            ce_trig_init(&t, CE_TRIG_RUSEFI, 0, 0, 0, 0);
+            if (ce_trig_rusefi_tsk(&t, type, m % 3 == 1, m < 3 ? 36 : 140, m < 3 ? 1 : 0, &k) != 0)
+                continue;
+            shapes++;
+            if (t.rf.len > most)
+                most = t.rf.len;
+            step = t.rf.s.only_rising ? 2 : 1;
+            sum = 0;
+            for (i = 0; i < t.rf.len; i++) {
+                gap = ce_trigrf_next_gap(&t.rf, i);
+                n = i + step;
+                if (n >= t.rf.len)
+                    n -= t.rf.len;
+                if (ce_trigrf_phase(&t.rf, i) < 0 || ce_trigrf_phase(&t.rf, i) >= t.rf.cyc)
+                    bad++;
+                if (gap <= 0 || gap > t.rf.cyc || (ce_trigrf_phase(&t.rf, i) + gap) % t.rf.cyc != ce_trigrf_phase(&t.rf, n))
+                    bad++;
+                if (i % step == 0)
+                    sum += gap;
+            }
+            if (sum != t.rf.cyc) {
+                bad++;
+                printf("  ^ rusEFI trigger %d %s: the gaps add up to %ld\n", type, ce_tt_name(type), (long)sum);
+            }
+            t_mix_u32((p_u32)sum);
+        }
+    EQ(bad, 0);
+    CHECK(shapes >= 200);
+    EQ(most, 2 * CE_TW_MAX_PHASE);
+}
+
 /* ---------------------------------------------------------------- decoder level */
 
 static void decoder(void)
@@ -1181,11 +1229,11 @@ static void decoder(void)
     EQ(t.rf.size, 116);
     EQ(t.rf.len, 232);
     EQ(t.rf.div, 2);
-    EQ(t.rf.ph[0], 0);
-    EQ(t.rf.nx[0], 600);                  /* a fall has its rise's angle: next is a rise */
-    EQ(t.rf.ph[2], 600);
-    EQ(t.rf.nx[114], 1800);               /* across the gap */
-    EQ(t.rf.ph[116], 36000);              /* the second turn */
+    EQ(ce_trigrf_phase(&t.rf, 0), 0);
+    EQ(ce_trigrf_next_gap(&t.rf, 0), 600);      /* a fall has its rise's angle: next is a rise */
+    EQ(ce_trigrf_phase(&t.rf, 2), 600);
+    EQ(ce_trigrf_next_gap(&t.rf, 114), 1800);   /* across the gap */
+    EQ(ce_trigrf_phase(&t.rf, 116), 36000);              /* the second turn */
     for (i = 0; i < 3 * 58; i++) {
         k = i % 58;
         now += k == 0 ? 500u : 167u;
@@ -1438,6 +1486,7 @@ static void spark_step(void)
 void test_trigrf(void)
 {
     decoder();
+    next_gaps();
     spark_step();
     engine_4g63();
     engine_60_2();

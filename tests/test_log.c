@@ -172,8 +172,10 @@ static void test_fat(void)
 
 static void test_mlg(void)
 {
-    unsigned char h[CE_MLG_FIELD], och[CE_OCH_SIZE], rec[CE_OCH_SIZE + 8];
-    int n, i, sum = 0;
+    unsigned char h[CE_MLG_FIELD], och[CE_OCH_SIZE], rec[CE_OCH_SIZE + 8], pc[CE_OCH_SIZE + 8];
+    static const int caps[6] = { 4, 5, 7, 89, CE_LOG_PIECE, CE_OCH_SIZE + 8 };
+    ce_mlg_rec mr;
+    int n, i, k, at, sum = 0;
 
     EQ(ce_float_bits("1"), 0x3F800000UL);
     EQ(ce_float_bits("0.1"), 0x3DCCCCCDUL);
@@ -202,6 +204,27 @@ static void test_mlg(void)
     for (i = 4; i < n - 1; i++)
         sum += rec[i];
     EQ(rec[n - 1], sum & 0xFF);
+
+    /* in pieces of any size it is the same record */
+    for (i = 0; i < CE_OCH_SIZE; i++)
+        och[i] = (unsigned char)(i * 7 + (i >> 5));
+    n = ce_mlg_record(rec, och, 255u, 0xFFFFFFFFUL);
+    for (i = 0; i < 6; i++) {
+        int over = 0;
+
+        ce_mlg_rec_begin(&mr, 255u, 0xFFFFFFFFUL);
+        at = 0;
+        while ((k = ce_mlg_piece(&mr, pc + at, caps[i], och)) > 0 && at + k <= n) {
+            over |= k > caps[i];
+            at += k;
+        }
+        CHECK(!over);
+        EQ(k, 0);                                  /* to the end, and then no more */
+        EQ(at, n);
+        CHECK(memcmp(pc, rec, (size_t)n) == 0);
+    }
+    /* the logger's buffer holds the CSV header line */
+    CHECK(ce_tlog_csv_header((char *)pc, CE_LOG_PIECE) > 0);
 }
 
 static void test_logger(void)
@@ -345,6 +368,8 @@ static void test_slow_logger(void)
     started = ce_log_start(&l, &e, slow_rd, slow_wr, 0);
     CHECK(!ce_log_idle(&l));
     for (ms = 1; ms <= 3000u; ms++) {
+        e.rpm = ms * 7u % 8000u;                       /* the engine goes on while the card is busy */
+        e.map10 = (p_s32)(ms % 1000u);
         ce_log_poll(&l, &e, ms, ms * 1000u);
         if (ms == 1500u && !started)
             CHECK(l.phase != 0);
@@ -364,8 +389,16 @@ static void test_slow_logger(void)
     EQ((size - hdr) % (p_u32)(ce_mlg_rec_len() + 5), 0);
     CHECK(recs >= 55u && recs <= 60u);                 /* 20 Hz for 3 s, a few late */
     EQ(read_back(PART, 1, ent, out, sizeof(out)), (long)size);
-    for (k = 0; k < recs; k++)
-        EQ(out[hdr + k * (p_u32)(ce_mlg_rec_len() + 5) + 1], (long)(k & 0xFFu));   /* counter */
+    for (k = 0; k < recs; k++) {
+        const unsigned char *rp = out + hdr + k * (p_u32)(ce_mlg_rec_len() + 5);
+        unsigned sum = 0;
+        int i;
+
+        EQ(rp[1], (long)(k & 0xFFu));              /* counter */
+        for (i = 0; i < ce_mlg_rec_len(); i++)
+            sum += rp[4 + i];
+        EQ(rp[4 + ce_mlg_rec_len()], sum & 0xFFu);   /* the sum of what was written, also of a record that waited */
+    }
 
     /* a stop asked while the card is still starting waits for the start, then closes */
     mkfs(PART, 1);
