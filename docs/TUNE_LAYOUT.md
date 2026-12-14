@@ -186,42 +186,73 @@ curves about 2 KB, the Lua script 8000 bytes.
   Placement is `src/plat/stm32f4/board_ram.h`: `CE_RAM_CPU` is the CCM (CPU only: **no DMA can
   reach it, interrupts may use it**; `.ccm` is NOLOAD, so `main()` initialises what lives there),
   `CE_RAM_DMA` is the SRAM. Nothing in a `CE_RAM_CPU` object is ever a DMA source or target.
-  Numbers are measured, from `./build.sh fw` and the ARM sizes of each branch against its own
-  base; the table is the plan's, with every branch merged, the worst board (smart chips present),
-  and the tune at its cap:
+  **The table is the budget link** (`./build.sh fw`, `build/fw/<board>/budget/budget.map`) of the tree after step 9d with the trigger
+  lever below: the linked firmware, a stand-in for what is not merged or not instanced yet, the tune at its cap. *real* is an object of the
+  firmware, *object* a library's own state type that no platform instances yet (so each link measures it as it is now), *branch* what a
+  step integrated on its own branch adds to the firmware there. miata-ecus; proteus-f4 is the same but for its UART row.
 
   **CCM, 65536 (CPU only)**
 
   | Item | Bytes | |
   |---|---:|---|
-  | `cfg`, the one tune (cap `CE_CFG_RAM_MAX`, 19456 since step 4d; `sizeof(ce_cfg)` 8512 today) | 19456 | cap |
-  | `tune` (`ce_tune`: the 768-byte hold (step 4d; 1024 before), **64 ranges** (plan: 32), counters) | 1316 | measured (see below) |
-  | `eng` (`ce_engine`, **moved here at step 3**; 28360 since step 7: diag's instant-rpm arrays 4960 inside `ce_trig`, `ce_knockc` 400, `ce_dtc` 1000, `ce_misfire`, `ce_burst`, `ce_swknock`, `ce_mil`) | 28360 | measured, step 7 |
-  | `sens_rt` (`ce_sensors` 7304 + `ce_scfg` 808 + 20 with the 4-byte settings hash, + 444 for the step 4b state: `ce_mapavg` 232, `ce_gear` 108, the Rpm and VehicleSpeed stand-ins, flags) | 8576 | measured |
-  | Lua runtime (`ce_lua_eng`, step 5: the settings are tune fields; 4816 before the review fix shrank the message ring) | 4672 | measured |
-  | Lua heap, region 1 (what is left) | 5320 | measured, step 5 (5280 at step 4d) |
+  | `cfg`, the one tune, 18128 today, grown to the cap `CE_CFG_RAM_MAX` (`sa_cfg_growth` 1328) | 19456 | cap |
+  | `tune` (`ce_tune`: the 768-byte hold, 80 ranges, counters) | 1444 | real |
+  | `eng` (`ce_engine`; 20960 of it the rusEFI trigger `ce_trigrf`; 28984 before the lever) | 26744 | real |
+  | `sens_rt` (the sensor layer) | 8576 | real |
+  | `lua` (the Lua runtime, `ce_lua_eng`) | 4672 | real |
+  | `cyl_view` (the per-cylinder view) 120, alignment | 128 | real |
+  | step 10a: the hold with 96 ranges 128, the sensor layer 52 (`sa_xd_ccm`); step 10b: 8 in `eng` (`sa_console_ccm`) | 188 | branch |
+  | Lua heap, region 1 (what is left) | 4328 | measured |
+  | proteus-f4: the Bluetooth setup of step 10c (`sa_uart_ccm` 212), which leaves region 1 4112 | 212 | branch |
 
   **SRAM, 131072**
 
   | Item | Bytes | |
   |---|---:|---|
-  | core and platform statics (today `end` is 20564 with the big buffer; the rest of the row is the branches below) | 12352 | measured |
-  | big buffer `bb` (`ce_bigbuf.c`: tooth log 2 x 4024, trigger scope, Lua edit buffer, trigger-check scratch) | 8192 | design |
-  | ignidle 2160, fuel2 + LTFT trims 2636, etb 1428, can 4556, candash 528 (diag is real since step 7, in `eng`; tslog is real since step 6: `con` 2080, `logger`, `tlog` 136, the transmit buffers) | 11308 | measured |
-  | smart chips (a conservative upper bound, not a real board: the real `ce_chips` object of step 9c sized to a TLE8888, an MC33810 and a TLE6240, at least as big as any single real F4 board's set - microRusEFI TLE8888 472, four TLE9104 808, an L9779 832; the superset of every chip is 2432 on the ARM build) 848, drv-io 3492, drv-sens 1208, gdi 450 | 5998 | measured |
-  | trigio 592 + engine sniffer 5076 (rusEFI `WAVE_LOGGING_SIZE` 5000) | 5668 | measured |
-  | blt 1232, console 6664 (`CE_LOG_LINES` 32; rusEFI 64), conn 2064 | 9960 | measured |
-  | output channels growth to rusEFI's 2252 (the plan's 2048 included the transmit buffers, 1896 of them real since step 6) | 152 | estimate |
-  | actuators: `cea_rt` (fuel pump, alternator, A/C, tach, speedometer, aux valves, CEL and MIL, GPPWM, LTIT, two advanced VVT, ACR, bench: 816 of the 1516 are the four `ce_fpid`, 204 each with the CIC buffer), step 9d; the transmission control's `tcu_rt` (204) is the platform's, in the core and platform row; `sa_act` stands in for the platform's `cea_rt` until the platform instantiates it and sets `ce_engine.act` | 1516 | measured |
-  | derived caches of all the libraries (computed values only, rule R4; the libraries' run-time state has its own rows, the actuators' above is new RAM and not part of this estimate) | 3000 | estimate |
+  | big buffer `bb` (`ce_bigbuf.c`: tooth log 2 x 4024, trigger scope, Lua edit buffer, trigger-check scratch) | 8192 | real |
+  | `canio` 4124, `kn_buf` (the software knock's samples) 4096, `logger` 3492, `ts` 2804, `con` 2080, `ltft_st` 2056, all other statics 3800 | 22452 | real |
+  | ignidle 2632 (`ce_igx` 176, `ce_bx` 316, `ce_ix` 704, four `ce_vx` 276, two `ce_vl` 32, `ce_ignidle_out` 264) | 2632 | object |
+  | fuel2 and protfuel (`ce_limp` 164, `ce_launch` 40, `ce_trq` 40, `ce_nos` 36, `ce_als` 60, `ce_dfco` 32, `ce_stft` 72, `ce_lmon` 24, `ce_roll` 60, `ce_stage` 8, two `ce_inj_model` 24, twelve `ce_injev` 12) | 728 | object |
+  | transient (`ce_accel` 636, `ce_fuelout` 228, `ce_pmap` 60, the views 276) | 1200 | object |
+  | etb and thrmodel (`ce_etbs` 1096, `ce_etb_env` 196, `ce_thr` 32, `ce_mfi` 44) | 1368 | object |
+  | actuators (`cea_rt`) | 1516 | object |
+  | gdi (`ce_pt2001` 136, `ce_gdi_status` 68, `ce_hpfp` 68, `ce_gdi_out` 20, `ce_gdi_tx` 12, `ce_gdi_comms` 8, `ce_gdi_lag` 8) | 320 | object |
+  | trigio (`ce_logan` 220, `ce_tadc` 156, `ce_temu` 152, `ce_tcomp` 64, `ce_tscope` 40) | 632 | object |
+  | the engine sniffer (`ce_wchart`, rusEFI `WAVE_LOGGING_SIZE` 5000; a buffer of its own, as on rusEFI's F4) | 5076 | object |
+  | smart chips (`ce_chips`: the board's, or for a board that declares none a TLE8888, an MC33810 and a TLE6240, at least as big as any single real F4 board's set) | 856 | object |
+  | step 10a, the external devices (`ce_extdev`; the plan's drv-io 3492 + drv-sens 1208) | 4276 | branch |
+  | step 10b, blt 96 (the wideband update over CAN; TunerStudio over CAN, `BOARD_TS_CAN`, is on no board) and console 4984 (32 log lines 4928, rusEFI has 64; errors 1048; dyno 280; its `ce_con` is 1272 smaller than today's); the plan had 1232 + 6664 and counted today's `con` twice | 5080 | branch |
+  | step 10c, the USB drives (`sa_conn`; the plan 2064) | 1240 | branch |
+  | output channels growth to rusEFI's 2252 | 152 | estimate |
+  | derived caches of all the libraries (computed values only, rule R4; their run-time state has its own rows) | 3000 | estimate |
+  | alignment | 8 | measured |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
   | `ce_ram_margin`, never allocated (4096 in the plan; 3840 since step 4d, L7 in part) | 3840 | design |
-  | Lua heap, region 0 (what is left) | 50360 | measured, step 4d |
+  | Lua heap, region 0 (what is left) | 56216 | measured |
+  | proteus-f4: the TunerStudio UART of step 10c (`sa_uart`: the channel 3220, the DMA ring 512, 4), which leaves region 0 52480 | 3736 | branch |
 
-  The Lua heap is the two leftovers added (the plan's figure; step 4d measured **55640**, below): **57000 bytes** against `CE_LUA_HEAP_MIN` 55296 (the
-  measured need of an 8270-byte dense script; an 8000-byte one needs about 54.1 KB). Off on the
-  F405, as in rusEFI: the knock spectrogram, the perf trace, the histograms (11176 + 3616) and
-  `ce_net`.
+  | Lua heap, every branch merged | SRAM | CCM | Total | over `CE_LUA_HEAP_MIN` 55296 |
+  |---|---:|---:|---:|---:|
+  | step 9d, both boards (the link failed) | 52680 | 2280 | 54960 | -336 |
+  | now, miata-ecus | 56216 | 4328 | 60544 | +5248 |
+  | now, proteus-f4 | 52480 | 4112 | 56592 | +1296 |
+
+  55296 is the measured need of an 8270-byte dense script (an 8000-byte one needs about 54.1 KB). Off on the F405, as in rusEFI: the
+  knock spectrogram, the perf trace, the histograms (11176 + 3616) and `ce_net`.
+
+  **The lever: `ce_trigrf` keeps no table of the way to the next event** (`nx`, 560 x 4 = 2240 bytes of `eng`). `ce_trigrf_next_gap`
+  works it out from the event phases `ph` at each edge, as rusEFI's `findNextTriggerToothAngle` does at each tooth (rusEFI keeps
+  only `eventAngles`); the values are the same integers as before, and an edge costs at most 30 instructions more (`./build.sh bench`: 2857 to 2887 a tooth,
+  60-2 with a cam, 12 cylinders). The plan's form of this lever (`ph` and `nx` as `p_s16`, also 2240) does not
+  work: an event phase goes up to 71999 cdeg, past 16 bits. Not taken: 16 console lines (+2464, but rusEFI has 64 and cefi is at 32
+  already) and the sniffer on the big buffer (+5076, but rusEFI's F4 has both at once). Without the lever proteus-f4 would be 944 short with
+  the stand-ins as measured.
+
+  **The stand-ins were measured again** (step 9d tree): steps 10a, 10b and 10c from the firmware each branch links (prep-p10a c3d1742, prep-p10b
+  391537c, prep-p10c 452683f) against this base's, object by object; the libraries through their state types instead of numbers from before they read the tune in
+  place (ignidle 2160, fuel2 524, etb 1428, gdi 450, trigio 592). **Not counted**: the SD manager and its writers (`ce_sdm` 2876 with the file system in it,
+  `ce_sdw_log` 644), which no platform instances; they are to replace `logger` (3492). TunerStudio over CAN on a board, and a second UART (3732),
+  would come on top.
 
   Step 1 of the RAM plan (one copy of the tune) took the SRAM `end` from 49864 to 37048 and the
   CCM from 36808 to 22004. **Step 3 (platform memory)**: `eng` moved to the CCM, the trigger-check
@@ -284,17 +315,10 @@ curves about 2 KB, the Lua script 8000 bytes.
   137 bytes of the .msq load is 649, so 768 keeps a margin of 119 bytes over the worst whole-load.
   **Second lever: `ce_ram_margin` 4096 to 3840** (the plan's L7 in part, +256 of SRAM; the margin is
   never allocated, the stack reserve `ce_stack_min` 12288 and the MPU guard are untouched).
-  Measured (`./build.sh fw`, miata-ecus): **Lua heap SRAM 50360 + CCM 5280 = 55640** against the least
+  Measured at step 4d (the table above is today's): **Lua heap SRAM 50360 + CCM 5280 = 55640** against the least
   allowed 55296: **+344 bytes** of headroom (the amendment's step-4d figure is +332: the plan's 332 less the
   496 of step 4b and the 28 of page tables, plus the 256 of `CE_HOLD_BYTES` and the 256 of the margin).
-  Against a full F405 Lua page (the page holds at most an 8191-byte script, whose estimated need is
-  54899) the headroom is +741. CCM: `sens_rt` 8576, `eng` 21188,
-  `cfg` + growth 19456, `tune` 1316, `sa_lua_ccm` 4716. The retirement ratchet (cap back to
-  18432 after batches R7 - R9, a separate commit) is worth +1024; the next levers are the plan's (L2 - L6).
-  **For step 5 (the Lua port)**: the real region sizes are region 0 (SRAM, `__lua_ram_base` to
-  `__lua_ram_end`) 50360 bytes and region 1 (CCM leftover) 5280 bytes at this tree; the armtest probe and
-  the real heap ASSERT (`ce_lua_heap_min` 55296) should use these, and any growth of a library's statics or
-  of the output channels eats the +344 directly.
+  The retirement ratchet (cap back to 18432 after batches R7 - R9, a separate commit) is worth +1024.
   Firmware (`./build.sh fw`): text 205248, data 8, bss 60248.
   **Step 5 (Lua)**: the Lua port is merged and linked in every firmware (no `LUA_FW` switch, no built-in
   script, no `LUA_HEAP`). The settings left the library: `ce_lua_cfg` (2612 bytes) is gone; the script
@@ -320,7 +344,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   (`ce_lua_region`, first fit, a block remembers its region), the script is read from its flash record in
   place (`ce_lua_start_reader`) or from the edit buffer, `LUAI_MAXCCALLS` is 32 (`luaconf.h`), and
   `tests/test_lua.c` `test_memory_plan` paints the stack on the Cortex-M4: the dense script of about 8100 bytes starts in
-  55296 bytes (region 1 the link's CCM leftover 5320, region 0 the rest of the 55296 minimum) and the stack used stays under 10240 bytes; the script is the
+  55296 bytes (region 1 the link's CCM leftover, 4112 on proteus-f4 in the table above, region 0 the rest of the 55296 minimum) and the stack used stays under 10240 bytes; the script is the
   page's full 8191 bytes, and nesting depths 28 (the deepest that loads), 30 (the most stack used) and past the
   limit are all measured.
   A factory reset or a preset empties the script page (`ce_p3_defaults`, rusEFI `resetExtraPages`) without
@@ -478,7 +502,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   STFT, staging, injection offset), accel 1424 - 1453 (`accelFlags` and the rusEFI `tps_accel_state_s`, the predictive MAP): published by
   `ce_fuelout_publish_*` into a `ce_fuelout` the platform points `ce_engine.fo` at (none: zero; the free bytes of the block are 1488 - 1535).
   **Not wired**: nothing runs `ce_limp`, `ce_launch`, `ce_dfco`, `ce_ltft` (learning), `ce_stft`, `ce_lmon`, `ce_roll`, `ce_inj` staging, `ce_accel`,
-  `ce_pmap` or `ce_crank_fuel3` in the engine yet (cefi's own limiter, DFCO, launch, trim and enrichment keep running); `sa_fuel2` (524 bytes: the protection, launch, trim and fuel states) and `sa_transient` (1200 bytes, ARM sizeof: `ce_accel` 636, `ce_fuelout` 228, `ce_pmap` 60 and the views
+  `ce_pmap` or `ce_crank_fuel3` in the engine yet (cefi's own limiter, DFCO, launch, trim and enrichment keep running); `sa_fuel2` (524 bytes then, 728 measured since: the protection, launch, trim and fuel states) and `sa_transient` (1200 bytes, ARM sizeof: `ce_accel` 636, `ce_fuelout` 228, `ce_pmap` 60 and the views
   `ce_accel_cfg` 72, `ce_crank_cfg` 44, `ce_inj_cfg` 160) stay in the budget link until wiring instances them. **Tests**: `tests/fx_prot.c` and `tests/fx_f2.c` (the old float structs, their defaults, the write into
   the tune and the wrappers: `test_prot`, `test_fuel2` keep their numbers; the differences are the storage's, listed in the merge commits);
   `test_fxdef_prot` / `test_fxdef_f2` compare the tune's defaults with the old ones; the libraries are in the tune fuzz. Firmware (miata-ecus)
@@ -522,7 +546,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   "GDI" prefix, `highFuelPressure`, `rawHighFuelPressure`, `gdiStatusFlags`) from a `ce_gdi_out` at `ce_engine.gdi`; none set: zero. The accel area's
   extension is 1424 - 1455 now (it uses 1424 - 1453); the block's free bytes are 1520 - 1535. **Not wired**: no engine or platform code runs `ce_etbs`, `ce_thr`,
   `ce_hpfp`, the GDI frames or the PT2001 driver (the engine's own throttle-less control, idle valve and fixed rail compensation run as before);
-  `sa_etb` (1428) and `sa_gdi` (450) stay in the budget link until wiring instances them. **Tests**: `tests/fx_etb.c` and `tests/fx_gdi.c` hold the old
+  `sa_etb` and `sa_gdi` (1428 and 450 then, 1368 and 320 measured since) stay in the budget link until wiring instances them. **Tests**: `tests/fx_etb.c` and `tests/fx_gdi.c` hold the old
   settings structs, their defaults and the write into the tune (every library call goes through a macro that writes the fixture first, rounded to the
   stored type); `t_defaults` and `test_defaults` compare the tune's defaults with them byte for byte; `idle_connection` (test_thrm.c) checks the
   idle library with and without the modeled flow on the same engine state; the libraries are in the tune fuzz. Firmware (./build.sh fw, miata-ecus)
@@ -593,7 +617,7 @@ curves about 2 KB, the Lua script 8000 bytes.
     A handler stack apart from the main loop's (PSP, MEMFAULTENA) would fix that; not done yet.
   - It is checked at link time: `./build.sh fw` links every firmware a second time with a
     stand-in object (`build/fw/<board>/budget/standin.c`) holding the measured RAM of **each
-    unmerged branch** (`sa_<branch>`, one line per branch, the table above) and `cfg` grown to
+    unmerged branch** and the state objects of the libraries no platform instances yet (`sa_<name>`, the table above) and `cfg` grown to
     `CE_CFG_RAM_MAX` (`sa_cfg_growth`, in the CCM), and `--defsym=ce_lua_heap_min=55296`; it
     fails if that does not fit and prints what is left for Lua. **When a branch merges, its real
     objects replace its stand-in: delete that branch's line in `build.sh`, and not before, even

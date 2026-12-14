@@ -2033,9 +2033,10 @@ static void test_can_starve(void)
    rest). On the host the objects are larger (64-bit pointers), so only "no crash, a clean error"
    is checked. The probe script follows tools in the RAM plan (judge/ls/stack.c). */
 #define PROBE_HEAP_MIN 55296u
-/* the firmware's regions as the budget link prints them: region 1 is the CCM leftover (5320), region 0 the
+/* the firmware's regions as the budget link prints them: region 1 is the CCM leftover (4112 on proteus-f4, the
+   smaller of the two boards; 4328 on miata-ecus), region 0 the
    rest of 55296 (build.sh, docs/TUNE_LAYOUT.md) */
-#define PROBE_R1 5320u
+#define PROBE_R1 4112u
 #define PROBE_R0 (PROBE_HEAP_MIN - PROBE_R1)
 static union { double d; unsigned char b[PROBE_HEAP_MIN]; } probe_mem;
 static char probe_buf[12 * 1024];

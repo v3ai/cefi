@@ -319,8 +319,8 @@ firmware() {
         exit 1
     fi
     # The merged firmware must still link: link this one once more with the measured RAM of every
-    # unmerged branch as a stand-in (docs/TUNE_LAYOUT.md, "RAM", has the table: one row per branch,
-    # sizes measured on the ARM build of that branch). It checks that, with everything merged, the
+    # unmerged branch, and of every library no platform instances yet, as a stand-in (docs/TUNE_LAYOUT.md,
+    # "RAM", has the table; the sizes are measured on the ARM build). It checks that, with everything merged, the
     # stack reserve and the margin still fit and the two Lua heap regions add up to the 55296 bytes
     # that an 8270-byte script needs (ce_lua_heap_min, stm32f405vg.ld). When a branch merges, its
     # real objects replace its stand-in: delete that branch's line, and not before. Lua is merged:
@@ -344,31 +344,60 @@ firmware() {
 #endif
 #include "ce_chips.h"
 #include "ce_act.h"
+#include "ce_igx.h"
+#include "ce_boostx.h"
+#include "ce_idlex.h"
+#include "ce_vvtx.h"
+#include "ce_ignidle_out.h"
+#include "ce_fuelout.h"
+#include "ce_etb.h"
+#include "ce_thrm.h"
+#include "ce_pt2001.h"
+#include "ce_gdi.h"
+#include "ce_hpfp.h"
+#include "ce_logan.h"
+#include "ce_tadc.h"
+#include "ce_temu.h"
+#include "ce_tcomp.h"
+#include "ce_tscope.h"
+#include "ce_wchart.h"
 #define CCM __attribute__((section(".ccm"), aligned(8)))
 /* the one tune (cfg, in the CCM) grown to CE_CFG_RAM_MAX (the worst case a tune may declare) */
 unsigned char sa_cfg_growth[CE_CFG_RAM_MAX - sizeof(ce_cfg)] __attribute__((section(".ccm"), aligned(4)));
-/* SRAM, one per unmerged branch */
-unsigned char sa_ignidle[2160];
-unsigned char sa_fuel2[524];                /* the protection, launch, trim, fuel and accel states (588 less what is real): the LTFT trims (2048, wire page 0x0200, CEF5) and ce_ltft are the platform's since step 8 */
-unsigned char sa_transient[1200];          /* the libraries not yet instanced by the platform (ARM sizeof): ce_accel 636, ce_fuelout 228, ce_pmap 60 and the views ce_accel_cfg 72, ce_crank_cfg 44, ce_inj_cfg 160 */
-unsigned char sa_etb[1428];
+/* the libraries no platform instances yet: their real state objects, so each link measures them as they are now */
+struct { ce_igx igx; ce_bx bx; ce_ix ix; ce_vx vx[4]; ce_vl vl[2]; ce_ignidle_out out; } sa_ignidle;
+struct { ce_limp limp; ce_launch launch; ce_trq trq; ce_nos nos; ce_als als; ce_dfco dfco; ce_stft stft; ce_lmon lmon; ce_roll roll;
+         ce_stage stage; ce_inj_model inj[2]; ce_injev ev[CE_MAXCYL]; } sa_fuel2;    /* ce_ltft and its trims are the platform's since step 8 */
+struct { ce_accel accel; ce_fuelout out; ce_pmap pmap; ce_accel_cfg accel_view; ce_crank_cfg crank_view; ce_inj_cfg inj_view; } sa_transient;
+struct { ce_etbs etbs; ce_etb_env env; ce_thr thr; ce_mfi mfi; } sa_etb;             /* its sensors are the sensor layer's since step 9a */
 cea_rt sa_act;                              /* the actuator libraries' state (step 9d): the real object; a stand-in for the platform's cea_rt until the platform instances it and sets ce_engine.act */
 ce_chips sa_chips;                          /* the board's smart chips, or the conservative bound above: the real object sized by the macros above (no firmware board declares chips yet) */
-unsigned char sa_drvio[3492];
-unsigned char sa_drvsens[1208];
-unsigned char sa_gdi[450];
-unsigned char sa_trigio[592 + 5076];        /* with the engine sniffer (WAVE_LOGGING_SIZE 5000) */
-unsigned char sa_blt[1232];
-unsigned char sa_console[6664];             /* CE_LOG_LINES 32 */
-unsigned char sa_conn[2064];
+struct { ce_pt2001 pt; ce_gdi_status status; ce_hpfp hpfp; ce_gdi_out out; ce_gdi_comms comms; ce_gdi_tx tx; ce_gdi_lag lag; } sa_gdi;
+struct { ce_logan logan; ce_tadc tadc; ce_temu temu; ce_tcomp tcomp; ce_tscope scope; } sa_trigio;
+ce_wchart sa_sniffer;                       /* the engine sniffer (WAVE_LOGGING_SIZE 5000), a buffer of its own as on rusEFI's F4 */
+/* steps 10a to 10c, integrated on their branches and not merged here: what each adds to the linked firmware, from its .elf
+   against this base's (nm; docs/TUNE_LAYOUT.md, "RAM"). Each goes when its step merges. */
+unsigned char sa_xd[4276];                  /* 10a: ce_extdev, the external devices */
+unsigned char sa_xd_ccm[180] CCM;           /* 10a: the tune's hold with 96 ranges 128, the sensor layer 52 */
+unsigned char sa_blt[96];                   /* 10b: the wideband update over CAN; TunerStudio over CAN (BOARD_TS_CAN) is on no board */
+unsigned char sa_console[4984];             /* 10b: the log of 32 lines 4928, errors 1048, dyno 280, less what its ce_con saves (2080 to 808) */
+unsigned char sa_console_ccm[8] CCM;        /* 10b: in eng */
+unsigned char sa_conn[1240];                /* 10c: the USB drives */
+#ifdef SA_TS_UART1
+unsigned char sa_uart[3736];                /* 10c: the TunerStudio UART: its channel 3220, the DMA ring 512 */
+unsigned char sa_uart_ccm[212] CCM;         /* 10c: the Bluetooth setup */
+#endif
 unsigned char sa_och[152];                  /* the output channels grown to rusEFI's 2252: the plan's 2048 less the 1896 of the TunerStudio and USB
                                                  transmit buffers (1100 to 2048 each), which are real since the tslog merge */
 unsigned char sa_caches[3000];              /* the libraries' derived caches (computed values only, rule R4; the libraries' run-time state has its own rows) */
 EOF
     KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb
-    KEEP=$KEEP,sa_act,sa_chips,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_blt,sa_console,sa_conn,sa_och,sa_caches
+    KEEP=$KEEP,sa_act,sa_chips,sa_xd,sa_xd_ccm,sa_gdi,sa_trigio,sa_sniffer,sa_blt,sa_console,sa_console_ccm,sa_conn,sa_och,sa_caches
+    # the boards that get the TunerStudio UART with step 10c (BOARD_TS_UART1 in their board.h there)
+    SADEF=
+    case $BOARD in proteus-f4) SADEF=-DSA_TS_UART1; KEEP=$KEEP,sa_uart,sa_uart_ccm ;; esac
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core $CHIPSDEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
+    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core $CHIPSDEF $SADEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
     U=
     for sym in $(echo "$KEEP" | tr , ' '); do U="$U -Wl,-u,$sym"; done
     # shellcheck disable=SC2086
