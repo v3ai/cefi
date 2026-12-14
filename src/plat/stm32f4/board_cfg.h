@@ -18,6 +18,10 @@
  *                       BOARD_TUNE_DEFAULTS applies a car: the Hellen Miata boards); default
  *                       BOARD_TUNE_DEFAULTS
  *   BOARD_SAFE_LOW      { pin, ... }  more pins to drive low from reset (LEDs, enables)
+ *   BOARD_SAFE_HIGH     { pin, ... }  pins to drive high from reset: chip selects of SPI
+ *                       devices that must stay deselected (TLE9104/TLE8888 CS, accelerometer CS2)
+ *   BOARD_INIT_HIGH     { pin, ... }  control pins rusEFI drives high from its defaults (board-switched
+ *                       pull-ups, chip enables): high from reset, like BOARD_SAFE_HIGH but not chip selects
  *   PIN_DRV_EN          open-drain driver enable, low = drivers on
  *   PIN_PWR_EN          board power-management enable (rusEFI setHellenEnPin/MegaEnPin:
  *                       PWR_EN, E10 on the Hellen mega modules): driven high in hw_init
@@ -66,6 +70,12 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #endif
 #ifndef BOARD_SAFE_LOW
 #define BOARD_SAFE_LOW { PIN_NONE }
+#endif
+#ifndef BOARD_SAFE_HIGH
+#define BOARD_SAFE_HIGH { PIN_NONE }
+#endif
+#ifndef BOARD_INIT_HIGH
+#define BOARD_INIT_HIGH { PIN_NONE }
 #endif
 #ifndef PIN_DRV_EN
 #define PIN_DRV_EN PIN_NONE

@@ -150,6 +150,10 @@ int main(void)
     test_board_hellen_alphax_8chan();
     test_board_hellen_alphax_4chan();
     test_board_hellen_alphax_2chan();
+    test_board_microrusefi_f4();
+    test_board_microrusefi_legacy_f4();
+    test_board_alphax_silver();
+    test_board_alphax_silver_reva();
     test_board_uaefi121();
     test_board_uaefi();
     printf("digest %08lx\n", (unsigned long)t_digest);

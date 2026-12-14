@@ -48,7 +48,9 @@ static void board_check(const char *name, const pin *outs, int nout, const pin *
     CHECK(c->pin_tach <= nout);
     /* no MCU pin twice, among the outputs or between outputs and the rest */
     for (i = 0; i < nout; i++) {
-        CHECK(outs[i].port != 0UL && outs[i].bit < 16u);
+        /* a slot without an MCU pin (port 0) is a smart-chip channel reached over SPI only;
+           board_check_smart.h checks that the board lists it as one */
+        CHECK(outs[i].port == 0UL || outs[i].bit < 16u);
         for (j = i + 1; j < nout; j++)
             if (same_pin(outs[i], outs[j])) {
                 printf("  %s: outputs %d and %d are the same pin\n", name, i + 1, j + 1);
