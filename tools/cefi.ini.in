@@ -246,6 +246,10 @@
    requiresPowerCycle = triggerCompSensorSatRpm
    requiresPowerCycle = vrThreshold1_pin
    requiresPowerCycle = isSdCardEnabled
+   requiresPowerCycle = uartConsoleSerialSpeed
+   requiresPowerCycle = tunerStudioSerialSpeed
+   requiresPowerCycle = binarySerialTxPin
+   requiresPowerCycle = binarySerialRxPin
    requiresPowerCycle = vrThreshold2_pin
    requiresPowerCycle = triggerSimulatorPins
    requiresPowerCycle = camSimulatorPin
@@ -1566,6 +1570,7 @@
       subMenu = benchTest,    "Bench test"
       subMenu = system,       "Controller: reboot, DFU, wideband firmware, SD log"
       subMenu = sdCardOptions, "SD card and logging"
+      subMenu = tsPorts,      "TunerStudio serial ports"
       subMenu = trigioPins,   "Trigger emulator, comparator and logic analyzer"
       subMenu = triggerDecoderOptions, "Trigger decoder options, kick-start, priming"
 
@@ -1977,7 +1982,8 @@
       field = "Cylinder 11", timing_offset_cylinder11
       field = "Cylinder 12", timing_offset_cylinder12
    ; the SD card manager and the log options (sdcard, tslog): the card starts at boot with isSdCardEnabled; the log
-   ; modes are rusEFI's SDLoggerMode. The manager is a library (the firmware still logs through ce_log and ce_fat)
+   ; modes are rusEFI's SDLoggerMode. The manager is a library (the firmware still logs through ce_log and ce_fat, and
+   ; gives the card to the PC by the manager's rule: USB connected and not alwaysWriteSdCard, or the button)
    dialog = sdCardOptions, "SD card and logging"
       field = "Enable SD card", isSdCardEnabled
       field = "Always write the card", alwaysWriteSdCard
@@ -2490,6 +2496,18 @@
       field = "Output 2", acrPin2
       field = "Revolutions", acrRevolutions
       field = "Disable phase", acrDisablePhase
+   ; rusEFI's "Connection" ports (tsuart): TunerStudio over the controller's UARTs. A pin is 1 + 16 x port + bit, as the
+   ; secondary UART's own pins are not board outputs: PC10 is 43
+   dialog = tsPortPri, "Calibration Primary Serial"
+      field = "uartConsoleSerialSpeed", uartConsoleSerialSpeed
+   dialog = tsPortSec, "Calibration Secondary Serial"
+      field = "tunerStudioSerialSpeed", tunerStudioSerialSpeed
+      field = "TX pin (1 + 16 x port + bit, 0: no port)", binarySerialTxPin
+      field = "RX pin (1 + 16 x port + bit)", binarySerialRxPin
+   dialog = tsPorts, "TunerStudio serial ports"
+      panel = tsPortPri
+      panel = tsPortSec
+      field = "#Bluetooth module: console bluetooth_hc05 (hc06, bk, jdy, jdy31) <baud> <name> <pincode>"
    dialog = benchDialog, "Bench test"
       field = "Pulse on time", benchTestOnTime
       field = "Pulse off time", benchTestOffTime
@@ -2788,6 +2806,7 @@
    indicator = { defaults },  "Tune", "FACTORY TUNE", white, black, yellow, black
    indicator = { hseFail },   "Clock", "NO CRYSTAL", white, black, red,   black
    indicator = { logging },   "SD log", "SD LOG",   white, black, green,  black
+   indicator = { (sdFlags & 16) > 0 }, "SD", "SD: PC", white, black, yellow, black
    indicator = { canOn },     "CAN", "CAN",         white, black, green,  black
    indicator = { benchOn },   "Bench", "BENCH TEST", white, black, yellow, black
    indicator = { acSwitch },  "A/C sw", "A/C sw",   white, black, green,  black

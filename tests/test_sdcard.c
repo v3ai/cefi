@@ -1903,12 +1903,29 @@ static void test_tune_fields(void)
     EQ(b[482], CE_SD_FL_PRESENT | CE_SD_FL_ACTIVE_WR);
     EQ(b[483], CE_WBO_RE_BUSY);
     EQ(b[484], CE_SDST_MOUNTED);
+    o.sd_active_wr = 0;
+    o.sd_mode = CE_SDMODE_PC;                               /* rusEFI's sd_msd */
+    ce_engine_och(&e, b);
+    EQ(b[482], CE_SD_FL_PRESENT | CE_SD_FL_MSD);
+}
+
+/* rusEFI's sdModeSelector, every branch in its order */
+static void test_select(void)
+{
+    EQ(ce_sdm_select(CE_SDMODE_ECU, 1, 1, 0, 1), CE_SDMODE_ECU);    /* a request wins over all */
+    EQ(ce_sdm_select(CE_SDMODE_PC, 0, 0, 1, 1), CE_SDMODE_PC);
+    EQ(ce_sdm_select(-1, 0, 0, 1, 1), CE_SDMODE_UNMOUNT);
+    EQ(ce_sdm_select(-1, 1, 1, 1, 1), CE_SDMODE_ECU);
+    EQ(ce_sdm_select(-1, 1, 0, 0, 1), CE_SDMODE_PC);
+    EQ(ce_sdm_select(-1, 1, 1, 0, 0), CE_SDMODE_ECU);               /* no mass storage on the board */
+    EQ(ce_sdm_select(-1, 0, 1, 0, 1), CE_SDMODE_ECU);
 }
 
 void test_sdcard(void)
 {
     bad_contract = 0;
     test_tune_fields();
+    test_select();
     test_format();
     test_match();
     test_busy_same();

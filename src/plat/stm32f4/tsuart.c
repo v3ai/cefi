@@ -15,11 +15,13 @@
  * TS frame, and the drain stops when the ring is full without consuming, so a stall of the
  * loop (flash write, SD access) of any length leaves the unread request intact in the DMA
  * buffer as long as the host waits for the response, which TS does.
- * Transmit: the response is copied into the channel's buffer and sent by a DMA stream;
- * a second write is refused (returns 0) until the first is out.
+ * Transmit: a DMA stream sends the response straight from the protocol's buffer (2 KB: a copy
+ * would cost it again for every channel); the channel leaves the buffer alone while io_busy
+ * says so, and a second write is refused (returns 0) until the first is out.
  * Reception errors (overrun, framing, noise) are left to the hardware (on the F4 an overrun
  * does not stop reception); the protocol's CRC catches the damage. */
 #include "board_cfg.h"
+#include "board_ram.h"
 #include "tsuart.h"
 
 #if defined(BOARD_TS_UART1) || defined(BOARD_TS_UART2)
@@ -29,7 +31,6 @@
                                           (flash erase on a burn, SD hand-off) the DMA cannot lap
                                           an unread request: the loop drains it in ring-sized
                                           pieces afterwards */
-#define TS_TX_BUFFER_SIZE  CE_TS_TXMAX
 
 #define DMA1_BASE 0x40026000u
 #define DMA2_BASE 0x40026400u
@@ -69,26 +70,32 @@ typedef struct chan {
     const usart_desc *u;
     uint8_t on;
     uint32_t dflt_baud;        /* used for a speed of 0 */
-    uint8_t *dma;              /* DMA-touched buffers are separate statics (RAM plan R7: they */
-    uint8_t *tx;               /* must sit in DMA-capable RAM, not CCM), see dma1/tx1, dma2/tx2 */
+    uint8_t *dma;              /* the circular receive buffer: dma1, dma2 */
     ce_tsch ch;
 } chan;
 
+/* the DMA reads the responses out of the channel itself (ch.ts.tx), so the channels are in
+   DMA-capable RAM like the receive buffers */
 #ifdef BOARD_TS_UART1
-static chan c1;
-static uint8_t dma1[TS_DMA_BUFFER_SIZE];   /* CE_RAM_DMA when the RAM plan lands */
-static uint8_t tx1[TS_TX_BUFFER_SIZE];
+static chan c1 CE_RAM_DMA;
+static uint8_t dma1[TS_DMA_BUFFER_SIZE] CE_RAM_DMA;
 #endif
 #ifdef BOARD_TS_UART2
-static chan c2;
-static uint8_t dma2[TS_DMA_BUFFER_SIZE];
-static uint8_t tx2[TS_TX_BUFFER_SIZE];
-static ce_bt bt2;
+static chan c2 CE_RAM_DMA;
+static uint8_t dma2[TS_DMA_BUFFER_SIZE] CE_RAM_DMA;
+static ce_bt bt2 CE_RAM_CPU;
 #else
 #ifdef BOARD_TS_UART1
-static ce_bt bt1;      /* no secondary channel: Bluetooth runs on the primary (rusEFI getBluetoothChannel) */
+static ce_bt bt1 CE_RAM_CPU;   /* no secondary channel: Bluetooth runs on the primary (rusEFI getBluetoothChannel) */
 #endif
 #endif
+
+static void (*log_line)(void *ctx, const char *line);
+
+void tsuart_log(void (*log)(void *ctx, const char *line))
+{
+    log_line = log;
+}
 
 static uint32_t dma_base(const usart_desc *u)
 {
@@ -134,13 +141,11 @@ static void set_baud(chan *c, uint32_t baud)
     const usart_desc *u = c->u;
     uint32_t clk = u->apb == 1u ? 42000000u : 84000000u;
 
-    /* the tune allows 0..1000000: 0 means the default, and BRR stays at 16 or more */
+    /* the tune allows 0..1000000: 0 means the default, the rest is kept to what BRR holds */
     if (baud == 0u)
         baud = c->dflt_baud;
-    if (baud > clk / 16u)
-        baud = clk / 16u;
     US_CR1(u->base) &= ~(1u << 13);                       /* UE off: stop at the old speed */
-    US_BRR(u->base) = (clk + baud / 2u) / baud;           /* 16x oversampling: BRR = fck / baud */
+    US_BRR(u->base) = ce_tsch_brr(clk, baud);
     US_CR1(u->base) |= 1u << 13;
 }
 
@@ -152,21 +157,37 @@ static void io_set_baud(void *ctx, p_u32 baud)
 static size_t io_write(void *ctx, const unsigned char *p, size_t n)
 {
     chan *c = (chan *)ctx;
-    uint32_t b = dma_base(c->u), s = c->u->tx_stream, k;
+    uint32_t b = dma_base(c->u), s = c->u->tx_stream;
 
     if (DMA_CR(b, s) & 1u)
         return 0u;                         /* the last response is still going out */
-    if (n > TS_TX_BUFFER_SIZE)
-        n = TS_TX_BUFFER_SIZE;
-    for (k = 0; k < n; k++)
-        c->tx[k] = p[k];
+    if (n > 65535u)
+        n = 65535u;                        /* NDTR */
     dma_clear(b, s);
     DMA_PAR(b, s) = c->u->base + 0x04u;
-    DMA_M0AR(b, s) = (uint32_t)(uintptr_t)c->tx;
+    DMA_M0AR(b, s) = (uint32_t)(uintptr_t)p;
     DMA_NDTR(b, s) = (uint32_t)n;
     (void)US_SR(c->u->base);               /* TC is cleared by SR read + DR write: the DMA writes DR */
     DMA_CR(b, s) |= 1u;
     return n;
+}
+
+static int io_busy(void *ctx)
+{
+    chan *c = (chan *)ctx;
+
+    return (int)(DMA_CR(dma_base(c->u), c->u->tx_stream) & 1u);
+}
+
+/* the settings a board or the tune gives are not trusted to be a UART: 1 - 6, and not the one
+   the on-board wideband controller's bootloader uses (USART3, polled, periph.c) */
+static int usart_usable(unsigned u)
+{
+#if BOARD_HAS_WBO
+    if (u == 3u)
+        return 0;
+#endif
+    return u >= 1u && u <= 6u;
 }
 
 static uint32_t sane_baud(uint32_t baud, uint32_t dflt)
@@ -224,21 +245,20 @@ static void chan_drain(chan *c)
 /* A conflict that a preprocessor test cannot see (the board gives the USART inside a brace
    initializer), so it is refused when the channel starts: the secondary shares the USART or
    its receive DMA stream with the primary (USART1 and USART6 both receive on DMA2 stream
-   2), or sits on USART3 on a board whose on-board wideband uses it (polled, periph.c). */
+   2), or is no usable USART at all. */
 static int uart2_conflict(unsigned u2)
 {
+    if (!usart_usable(u2))
+        return 1;
 #ifdef BOARD_TS_UART1
-    static const struct { unsigned u; pin tx, rx; } d1 = BOARD_TS_UART1;
+    if (c1.on) {
+        const usart_desc *a = c1.u, *b = &usarts[u2];
 
-    if (u2 == d1.u || (usarts[u2].dma == usarts[d1.u].dma && usarts[u2].rx_stream == usarts[d1.u].rx_stream)
-        || (usarts[u2].dma == usarts[d1.u].dma && usarts[u2].tx_stream == usarts[d1.u].tx_stream))
-        return 1;
+        if (a == b || (a->dma == b->dma && (a->rx_stream == b->rx_stream || a->tx_stream == b->tx_stream)))
+            return 1;
+    }
 #endif
-#if BOARD_HAS_WBO
-    if (u2 == 3u)
-        return 1;
-#endif
-    return u2 < 1u || u2 > 6u;
+    return 0;
 }
 
 /* code: 0 none, else 1 + 16 x port (A = 0) + bit. Ports above I (GPIOI, index 8) are not
@@ -289,10 +309,11 @@ int tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg)
         static const struct { unsigned u; pin tx, rx; } d1 = BOARD_TS_UART1;
 
         c1.dma = dma1;
-        c1.tx = tx1;
         io.ctx = &c1;
         io.write = io_write;
+        io.busy = io_busy;
         io.set_baud = io_set_baud;
+        io.log = log_line;
         ce_tsch_init(&c1.ch, h, &io);
 #ifndef BOARD_TS_UART2
         /* rusEFI getBluetoothChannel(): the secondary channel if there is one, else the
@@ -301,8 +322,10 @@ int tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg)
            would leave the primary channel at the wrong speed. */
         ce_tsch_bt_attach(&c1.ch, &bt1, sane_baud((uint32_t)cfg->console_speed, 115200u));
 #endif
-        chan_open(&c1, d1.u, d1.tx, d1.rx, (uint32_t)cfg->console_speed, 115200u);
-        n++;
+        if (usart_usable(d1.u)) {
+            chan_open(&c1, d1.u, d1.tx, d1.rx, (uint32_t)cfg->console_speed, 115200u);
+            n++;
+        }
     }
 #endif
 #ifdef BOARD_TS_UART2
@@ -315,10 +338,11 @@ int tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg)
            the default of the tune field (tsuart_cfg_defaults). */
         if (tx.port && !uart2_conflict(d2.u)) {
             c2.dma = dma2;
-            c2.tx = tx2;
             io.ctx = &c2;
             io.write = io_write;
+            io.busy = io_busy;
             io.set_baud = io_set_baud;
+            io.log = log_line;
             ce_tsch_init(&c2.ch, h, &io);
             ce_tsch_bt_attach(&c2.ch, &bt2, sane_baud((uint32_t)cfg->ts_speed, CE_TSCH_DEFAULT_TS_SPEED));
             chan_open(&c2, d2.u, tx, rx, (uint32_t)cfg->ts_speed, CE_TSCH_DEFAULT_TS_SPEED);
@@ -375,6 +399,7 @@ int tsuart_bt_active(void)
 #else  /* the board has no TunerStudio UART */
 
 int tsuart_init(const ce_ts_hooks *h, const ce_tsch_cfg *cfg) { (void)h; (void)cfg; return 0; }
+void tsuart_log(void (*log)(void *ctx, const char *line)) { (void)log; }
 void tsuart_cfg_defaults(ce_tsch_cfg *c) { ce_tsch_cfg_defaults(c); }
 int tsuart_service(uint32_t ms) { (void)ms; return 0; }
 int tsuart_bt_request(ce_bt_module type, uint32_t baud, const char *name, const char *pincode)

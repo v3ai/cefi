@@ -37,8 +37,14 @@ typedef struct ce_tsch_io {
     void *ctx;
     /* send up to n bytes; returns how many were taken (0 when the transmitter is busy) */
     size_t (*write)(void *ctx, const unsigned char *p, size_t n);
+    /* optional: 1 while the transmitter still reads the bytes it took. A DMA driver gives it
+       and sends straight from the buffer, which then stays as it is until this is 0; a driver
+       that copies in write() leaves it 0. */
+    int    (*busy)(void *ctx);
     /* stop and restart the UART at this speed (used by the Bluetooth setup) */
     void   (*set_baud)(void *ctx, p_u32 baud);
+    /* optional: the Bluetooth setup's progress lines (rusEFI: efiPrintf) */
+    void   (*log)(void *ctx, const char *line);
 } ce_tsch_io;
 
 typedef struct ce_tsch {
@@ -53,10 +59,11 @@ typedef struct ce_tsch {
                                    channel that has a module): 0 = none, see ce_tsch_bt_attach */
     int bt_on;                  /* a Bluetooth setup was requested on this channel */
     unsigned char btx[CE_TSCH_BTX];
-    size_t btx_n;
+    size_t btx_n, btx_pos;      /* bytes in btx, and how many of them io.write has taken */
     p_u32 bytes_in, bytes_out;
 } ce_tsch;
 
+struct ce_cfg;
 /* the TunerStudio UART settings of the tune (rusEFI field names in the comments) */
 typedef struct ce_tsch_cfg {
     p_u32 console_speed;        /* uartConsoleSerialSpeed: the primary UART, default 115200 */
@@ -68,8 +75,13 @@ typedef struct ce_tsch_cfg {
 #define CE_TSCH_DEFAULT_TS_SPEED 38400UL   /* TS_DEFAULT_SPEED */
 #define CE_TSCH_PIN(port_letter_index, bit) ((unsigned char)(1 + 16 * (port_letter_index) + (bit)))
 
+/* the settings as the tune has them (sys area) */
+void ce_tsch_cfg_tune(ce_tsch_cfg *c, const struct ce_cfg *tune);
 /* rusEFI's defaults: 115200, 38400, secondary UART pins C10 / C11 (setDefaultBasePins) */
 void ce_tsch_cfg_defaults(ce_tsch_cfg *c);
+/* The divisor of a UART that samples 16 times a bit (STM32 BRR: clock / baud, rounded) for a
+   speed from the tune, which may be anything: kept to 16 .. 65535, the register's range. */
+p_u32 ce_tsch_brr(p_u32 clk, p_u32 baud);
 /* hooks: the protocol hooks (shared with the other channels) */
 void ce_tsch_init(ce_tsch *c, const ce_ts_hooks *h, const ce_tsch_io *io);
 /* give the channel a Bluetooth setup (the caller owns the storage); ts_speed is the speed

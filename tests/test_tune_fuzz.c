@@ -49,6 +49,7 @@
 #ifdef CE_LUA
 #include "ce_lua.h"
 #include "ce_lua_eng.h"
+#include "ce_tsch.h"
 #endif
 
 #ifndef FUZZ_TUNES
@@ -1310,6 +1311,20 @@ static p_u32 fz_chips_run(const ce_cfg *c, p_u32 seed)
 }
 
 /* one simulated engine speed per tune: stopped, cranking, idle, running, high */
+/* the TunerStudio UARTs (tsuart): whatever the tune says, the divisor fits the register and the pins are pins */
+static p_u32 fz_conn_run(const ce_cfg *c)
+{
+    ce_tsch_cfg t;
+    p_u32 a, b;
+
+    ce_tsch_cfg_tune(&t, c);
+    a = ce_tsch_brr(84000000UL, t.console_speed);
+    b = ce_tsch_brr(42000000UL, t.ts_speed);
+    CHECK(a >= 16u && a <= 65535u && b >= 16u && b <= 65535u);
+    CHECK(t.tx_pin <= 144u && t.rx_pin <= 144u);
+    return a + b + t.tx_pin + t.rx_pin;
+}
+
 static const p_u32 fz_rev[] = { 0u, 400000u, 120000u, 40000u, 15000u, 6000u, 4000u };
 #define FZ_NREV ((int)(sizeof(fz_rev) / sizeof(fz_rev[0])))
 
@@ -1409,7 +1424,7 @@ void test_tune_fuzz(void)
             sum += tr;
         }
         {
-            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed) + fz_gdi_run(&fz_cfg, seed) + fz_can_run(&fz_cfg, seed) + fz_chips_run(&fz_cfg, seed) + fz_act_run(&fz_cfg, seed) + fz_tcu_run(&fz_cfg, seed);
+            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed) + fz_gdi_run(&fz_cfg, seed) + fz_can_run(&fz_cfg, seed) + fz_chips_run(&fz_cfg, seed) + fz_act_run(&fz_cfg, seed) + fz_tcu_run(&fz_cfg, seed) + fz_conn_run(&fz_cfg);
 
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(dr);

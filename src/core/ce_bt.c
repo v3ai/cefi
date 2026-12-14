@@ -45,7 +45,7 @@ int ce_bt_baud_code(int i)
 
 void ce_bt_cfg_defaults(ce_bt_cfg *c)
 {
-    c->ts_speed = 115200UL;       /* tunerStudioSerialSpeed default */
+    c->ts_speed = 38400UL;        /* TS_DEFAULT_SPEED, tunerStudioSerialSpeed's default */
 }
 
 void ce_bt_init(ce_bt *b, const ce_bt_io *io, const ce_bt_cfg *c)
@@ -108,10 +108,58 @@ int ce_bt_request(ce_bt *b, ce_bt_module type, p_u32 baud, const char *name, con
     return CE_BT_REQ_OK;
 }
 
+p_u32 ce_bt_parse_baud(const char *s)
+{
+    p_u32 v = 0;
+
+    if (*s == '\0')
+        return 0;
+    for (; *s != '\0'; s++) {
+        if (*s < '0' || *s > '9' || v > 100000u)
+            return 0;
+        v = v * 10u + (p_u32)(*s - '0');
+    }
+    return v;
+}
+
+const char *ce_bt_req_text(int result)
+{
+    switch (result) {
+    case CE_BT_REQ_OK:
+        return "";
+    case CE_BT_REQ_BUSY:
+        return "The Bluetooth module init procedure is already started!";
+    case CE_BT_REQ_BAUD:
+        return "Wrong <baud> parameter! " CE_BT_USAGE;
+    case CE_BT_REQ_NAME:
+        return "Wrong <name> parameter! Up to 20 characters expected! " CE_BT_USAGE;
+    case CE_BT_REQ_PIN:
+        return "Wrong <pincode> parameter! 4 digits expected! " CE_BT_USAGE;
+    default:
+        return "This firmware does not support bluetooth";
+    }
+}
+
+int ce_bt_command_module(const char *command)
+{
+    static const struct { const char *name; ce_bt_module type; } cmds[5] = {
+        { "bluetooth_hc05", CE_BT_HC05 }, { "bluetooth_hc06", CE_BT_HC06 },
+        { "bluetooth_bk", CE_BT_BK3231 }, { "bluetooth_jdy", CE_BT_JDY3X },
+        { "bluetooth_jdy31", CE_BT_JDY31 }
+    };
+    int i;
+
+    for (i = 0; i < 5; i++)
+        if (strcmp(command, cmds[i].name) == 0)
+            return (int)cmds[i].type;
+    return -1;
+}
+
 void ce_bt_disconnect_notify(ce_bt *b, p_u32 ms)
 {
     if (b->state != S_ARMED)
         return;
+    say(b, "*** Bluetooth module setup procedure ***");
     if (b->type != CE_BT_JDY3X && b->type != CE_BT_JDY31) {
         say(b, "!Warning! Please make sure you're not currently using the BT module for communication (not paired)!");
         say(b, "TO START THE PROCEDURE: PLEASE DISCONNECT YOUR PC COM-PORT FROM THE BOARD NOW!");

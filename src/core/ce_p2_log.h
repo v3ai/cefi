@@ -77,6 +77,7 @@ P_BEGIN_DECLS
 #define CE_SD_FL_FORMATING 0x02u
 #define CE_SD_FL_ACTIVE_WR 0x04u
 #define CE_SD_FL_ACTIVE_RD 0x08u
+#define CE_SD_FL_MSD       0x10u    /* rusEFI sd_msd: the PC has the card (mode PC) */
 
 struct ce_cfg;
 struct ce_engine;

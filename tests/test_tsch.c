@@ -8,6 +8,7 @@
 #include <string.h>
 #include "t.h"
 #include "ce_tsch.h"
+#include "ce_cfg.h"
 #include "p_util.h"
 
 #define PAGE 512
@@ -145,6 +146,8 @@ static void setup_one(ce_tsch *a, sim *sa)
     sa->per_call = 1000u;
     sa->ch = a;
     io.write = s_write;
+    io.busy = 0;
+    io.log = 0;
     io.set_baud = s_baud;
     io.ctx = sa;
     ce_tsch_init(a, &h, &io);
@@ -654,8 +657,124 @@ static void test_rerequest(void)
     t_mix_u32(s.baud);
 }
 
+/* a DMA transmitter (tsuart.c): it takes a whole block, keeps the pointer and reads from it at
+   its own pace; what comes out must be what was given, and a new block only fits when it is done */
+typedef struct dma_tx {
+    const unsigned char *p;
+    size_t n, at;
+    unsigned char out[3000];
+    size_t out_n;
+} dma_tx;
+
+static size_t d_write(void *ctx, const unsigned char *p, size_t n)
+{
+    dma_tx *d = (dma_tx *)ctx;
+
+    if (d->at < d->n)
+        return 0;
+    d->p = p;
+    d->n = n;
+    d->at = 0;
+    return n;
+}
+
+static int d_busy(void *ctx)
+{
+    const dma_tx *d = (const dma_tx *)ctx;
+
+    return d->at < d->n;
+}
+
+static void d_step(dma_tx *d, size_t k)
+{
+    while (k-- != 0u && d->at < d->n)
+        d->out[d->out_n++] = d->p[d->at++];
+}
+
+static void test_dma_tx(void)
+{
+    static ce_tsch c;
+    static dma_tx d;
+    ce_ts_hooks h;
+    ce_tsch_io io;
+    unsigned char f[64], cmd[8];
+    size_t n, at = 0, len;
+    p_u32 ms = 10;
+    int i, frames = 0;
+
+    hooks(&h);
+    memset(&d, 0, sizeof(d));
+    memset(&io, 0, sizeof(io));
+    io.ctx = &d;
+    io.write = d_write;
+    io.busy = d_busy;
+    ce_tsch_init(&c, &h, &io);
+    /* requests keep coming while the answers go out three bytes a pass */
+    for (i = 0; i < 2000; i++) {
+        if (i % 60 == 0 && i < 600) {
+            cmd[0] = 'O';
+            ce_wr16le(cmd + 1, (p_u32)(i / 60));
+            ce_wr16le(cmd + 3, 100);
+            n = frame(f, cmd, 5);
+            feed(&c, f, n);
+        }
+        (void)ce_tsch_service(&c, ms++);
+        if (d.at < d.n)
+            CHECK(c.ts.txn != 0u);             /* the buffer is not free while it is read */
+        d_step(&d, 3);
+    }
+    EQ(c.ts.txn, 0);
+    EQ(c.txpos, 0);
+    while (at + 7u <= d.out_n) {               /* ten whole answers, each the right bytes */
+        len = (size_t)ce_rd16be(d.out + at);
+        if (len != 101u)
+            break;
+        EQ(p_load_u32be(d.out + at + 2 + len), ce_crc32(0, d.out + at + 2, len));
+        EQ(d.out[at + 3], (unsigned)frames);
+        EQ(d.out[at + 2 + len - 1u], (unsigned)frames + 99u);
+        at += len + 6u;
+        frames++;
+    }
+    EQ(frames, 10);
+    EQ(at, d.out_n);
+    EQ(c.bytes_out, 1070);
+    t_mix(d.out, d.out_n);
+}
+
+static void test_settings(void)
+{
+    static ce_cfg c;
+    ce_tsch_cfg t;
+
+    /* 16x oversampling, rounded: RM0090 table 136 has 45.5625, 22.8125 and 11.375 as the
+       dividers of 42 MHz for 57600, 115200 and 230400 */
+    EQ(ce_tsch_brr(42000000UL, 57600UL), 729);
+    EQ(ce_tsch_brr(42000000UL, 115200UL), 365);
+    EQ(ce_tsch_brr(42000000UL, 230400UL), 182);
+    EQ(ce_tsch_brr(84000000UL, 38400UL), 2188);
+    EQ(ce_tsch_brr(42000000UL, 1000000UL), 42);
+    EQ(ce_tsch_brr(42000000UL, 9000000UL), 16);          /* the fastest there is */
+    EQ(ce_tsch_brr(84000000UL, 1281UL), 65535);
+    EQ(ce_tsch_brr(84000000UL, 1UL), 65535);             /* a speed BRR cannot hold */
+    EQ(ce_tsch_brr(84000000UL, 0UL), 65535);
+    /* the factory tune is rusEFI's: 115200, TS_DEFAULT_SPEED, C10 and C11 */
+    ce_cfg_defaults(&c);
+    ce_tsch_cfg_tune(&t, &c);
+    EQ(t.console_speed, 115200UL);
+    EQ(t.ts_speed, 38400UL);
+    EQ(t.tx_pin, 1 + 16 * 2 + 10);
+    EQ(t.rx_pin, 1 + 16 * 2 + 11);
+    c.tunerStudioSerialSpeed = 250000UL;
+    c.binarySerialTxPin = 0;
+    ce_tsch_cfg_tune(&t, &c);
+    EQ(t.ts_speed, 250000UL);
+    EQ(t.tx_pin, 0);
+}
+
 void test_tsch(void)
 {
+    test_dma_tx();
+    test_settings();
     test_two_channels();
     test_partial_tx();
     test_ring();

@@ -9,6 +9,7 @@
  * notices a readTimeout of one byte that returned nothing. */
 #include <string.h>
 #include "ce_tsch.h"
+#include "ce_cfg.h"
 
 void ce_tsch_cfg_defaults(ce_tsch_cfg *c)
 {
@@ -16,6 +17,26 @@ void ce_tsch_cfg_defaults(ce_tsch_cfg *c)
     c->ts_speed = CE_TSCH_DEFAULT_TS_SPEED;
     c->tx_pin = CE_TSCH_PIN(2, 10);         /* Gpio::C10 */
     c->rx_pin = CE_TSCH_PIN(2, 11);         /* Gpio::C11 */
+}
+
+void ce_tsch_cfg_tune(ce_tsch_cfg *c, const ce_cfg *tune)
+{
+    c->console_speed = tune->uartConsoleSerialSpeed;
+    c->ts_speed = tune->tunerStudioSerialSpeed;
+    c->tx_pin = (unsigned char)tune->binarySerialTxPin;      /* 144 at most (ce_cfg_check) */
+    c->rx_pin = (unsigned char)tune->binarySerialRxPin;
+}
+
+p_u32 ce_tsch_brr(p_u32 clk, p_u32 baud)
+{
+    p_u32 brr;
+
+    if (baud == 0u || baud < clk / 65535u)
+        return 65535u;
+    if (baud > clk / 16u)
+        return 16u;
+    brr = (clk + baud / 2u) / baud;
+    return brr > 65535u ? 65535u : brr < 16u ? 16u : brr;
 }
 
 void ce_tsch_init(ce_tsch *c, const ce_ts_hooks *h, const ce_tsch_io *io)
@@ -49,6 +70,7 @@ static void bt_write(void *ctx, const char *s, size_t n)
 {
     ce_tsch *c = (ce_tsch *)ctx;
 
+    /* appended behind what the transmitter may still be reading */
     if (n > sizeof(c->btx) - c->btx_n)
         n = sizeof(c->btx) - c->btx_n;      /* a command line is shorter than the buffer */
     memcpy(c->btx + c->btx_n, s, n);
@@ -58,6 +80,14 @@ static void bt_write(void *ctx, const char *s, size_t n)
 static int bt_getc(void *ctx)
 {
     return ce_ring_getc(&((ce_tsch *)ctx)->rx);
+}
+
+static void bt_log(void *ctx, const char *line)
+{
+    ce_tsch *c = (ce_tsch *)ctx;
+
+    if (c->io.log)
+        c->io.log(c->io.ctx, line);
 }
 
 static void bt_set_baud(void *ctx, p_u32 baud)
@@ -85,7 +115,7 @@ int ce_tsch_bt_request(ce_tsch *c, ce_bt_module type, p_u32 baud, const char *na
         io.write = bt_write;
         io.getc = bt_getc;
         io.set_baud = bt_set_baud;
-        io.log = 0;
+        io.log = bt_log;
         ce_bt_init(c->bt, &io, &cfg);
     }
     r = ce_bt_request(c->bt, type, baud, name, pin);
@@ -99,40 +129,29 @@ int ce_tsch_bt_active(const ce_tsch *c)
     return c->bt_on && ce_bt_busy(c->bt);
 }
 
-/* send what the transmitter takes of the Bluetooth command line */
-static int flush_btx(ce_tsch *c)
+/* give the transmitter what it takes of buf[*pos .. *n); both are 0 again once it has taken
+   everything and reads none of it any more. Returns 1 if it took something. */
+static int flush(ce_tsch *c, const unsigned char *buf, size_t *pos, size_t *n)
 {
-    size_t k;
+    size_t k = 0;
 
-    if (c->btx_n == 0u)
+    if (*n == 0u)
         return 0;
-    k = c->io.write(c->io.ctx, c->btx, c->btx_n);
-    if (k > c->btx_n)
-        k = c->btx_n;
-    if (k != 0u) {
-        memmove(c->btx, c->btx + k, c->btx_n - k);
-        c->btx_n -= k;
+    if (*pos < *n) {
+        k = c->io.write(c->io.ctx, buf + *pos, *n - *pos);
+        if (k > *n - *pos)
+            k = *n - *pos;
+        *pos += k;
         c->bytes_out += (p_u32)k;
     }
+    if (*pos >= *n && !(c->io.busy && c->io.busy(c->io.ctx)))
+        *pos = *n = 0;
     return k != 0u;
 }
 
 static int flush_tx(ce_tsch *c)
 {
-    size_t k;
-
-    if (c->ts.txn == 0u)
-        return 0;
-    k = c->io.write(c->io.ctx, c->ts.tx + c->txpos, c->ts.txn - c->txpos);
-    if (k > c->ts.txn - c->txpos)
-        k = c->ts.txn - c->txpos;
-    c->txpos += k;
-    c->bytes_out += (p_u32)k;
-    if (c->txpos >= c->ts.txn) {
-        c->ts.txn = 0;
-        c->txpos = 0;
-    }
-    return k != 0u;
+    return flush(c, c->ts.tx, &c->txpos, &c->ts.txn);
 }
 
 int ce_tsch_service(ce_tsch *c, p_u32 ms)
@@ -149,7 +168,7 @@ int ce_tsch_service(ce_tsch *c, p_u32 ms)
         if (ce_bt_running(c->bt)) {
             /* the setup owns the UART */
             (void)ce_bt_poll(c->bt, ms);
-            return flush_btx(c);
+            return flush(c, c->btx, &c->btx_pos, &c->btx_n);
         }
         /* armed: starts when the link has been quiet (rusEFI: a one-byte read timed out) */
         if (ce_time_since(ms, c->last_rx_ms) >= CE_TSCH_SILENT && c->ts.txn == 0u && c->ts.rxn == 0u)

@@ -29,6 +29,11 @@ P_BEGIN_DECLS
    Bytes 8064-8091 held the demo_* fields of the first page-2 firmware (rusefi-port): the fields are
    deleted, the bytes stay unused for good, since an older firmware reads them as the old fields
    (docs/TUNE_LAYOUT.md, "Revisions"). */
+/* TunerStudio over the UARTs (tsuart, tune revision 23): rusEFI's names, types, limits and defaults.
+   uartConsoleSerialSpeed is the primary UART's speed, tunerStudioSerialSpeed the secondary's and what a
+   Bluetooth module is set to; 0 means the default. The two pins are the secondary UART's, as 1 + 16 x port
+   (A = 0) + bit (PC10 = 43), 0 for no secondary UART: they are the controller's own pins, not the board's
+   output numbers, since a UART works only on the pins that carry it. */
 /* The two-stroke engine and the no-sync shapes (twostroke, tune revision 5): rusEFI's twoStroke (bit), and
    allow_no_sync, cefi's own opt-in for the shapes with no single sync tooth (rusEFI always runs them: its
    first edge is the sync point). Both rebuild the trigger: restart BITs, each in a byte of its own. */
@@ -41,15 +46,21 @@ P_BEGIN_DECLS
  X(tune2_rev, 1) X(warningPeriod, 7) \
  X(benchTestOnTime, 21) \
  X(benchTestOffTime, 21) \
- X(benchTestCount, 21)
+ X(benchTestCount, 21) \
+ X(uartConsoleSerialSpeed, 23) X(tunerStudioSerialSpeed, 23) X(binarySerialTxPin, 23) X(binarySerialRxPin, 23)
 #define CE_P2_SYS_SCALARS(X) \
  X(warningPeriod, S16, 8094, "seconds", "1", "0", "60", 0, "") \
  X(tune2_rev,       U16, 8188, "",      "1",     "0",    "65535", 0, "") \
  X(tune2_layout,    U16, 8190, "",      "1",     "0",    "65535", 0, "") \
  X(benchTestOnTime, U16, 8096, "ms", "0.01", "1", "500", 2, "") \
  X(benchTestOffTime, U16, 8098, "ms", "0.1", "5", "2000", 1, "") \
- X(benchTestCount, U32, 8100, "", "1", "1", "10000000", 0, "")
-#define CE_P2_SYS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+ X(benchTestCount, U32, 8100, "", "1", "1", "10000000", 0, "") \
+ X(uartConsoleSerialSpeed, U32, 8108, "BPs", "1", "0", "1000000", 0, "") \
+ X(tunerStudioSerialSpeed, U32, 8112, "BPs", "1", "0", "1000000", 0, "") \
+ X(binarySerialTxPin, U16, 8116, "", "1", "0", "144", 0, "") \
+ X(binarySerialRxPin, U16, 8118, "", "1", "0", "144", 0, "")
+#define CE_P2_SYS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
+ X(uartConsoleSerialSpeed) X(tunerStudioSerialSpeed) X(binarySerialTxPin) X(binarySerialRxPin)
 #define CE_P2_SYS_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
  X(benchTestOnTime, 0.01f) \
  X(benchTestOffTime, 0.1f)

@@ -33,7 +33,8 @@ void ce_p2_log_och(const ce_engine *e, unsigned char *b)
     b[480] = o->sd_error;
     b[481] = o->sd_mode;
     b[482] = (unsigned char)((o->sd_present ? CE_SD_FL_PRESENT : 0u) | (o->sd_formating ? CE_SD_FL_FORMATING : 0u) |
-                             (o->sd_active_wr ? CE_SD_FL_ACTIVE_WR : 0u) | (o->sd_active_rd ? CE_SD_FL_ACTIVE_RD : 0u));
+                             (o->sd_active_wr ? CE_SD_FL_ACTIVE_WR : 0u) | (o->sd_active_rd ? CE_SD_FL_ACTIVE_RD : 0u) |
+                             (o->sd_mode == CE_SDMODE_PC ? CE_SD_FL_MSD : 0u));
     b[483] = e->sd_wb_status;
     b[484] = o->sd_status;
 }

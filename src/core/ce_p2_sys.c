@@ -1,12 +1,22 @@
 /* ce_p2_sys.c - tune page 2, area "system": defaults, checks, output channels. */
 #include "ce_cfg.h"
 #include "ce_engine.h"
+#include "ce_tsch.h"
 
 void ce_p2_sys_defaults(ce_cfg *c)
 {
     c->benchTestOnTime = 400;              /* 4 ms in steps of 0.01 */
     c->benchTestOffTime = 5000;            /* 500 ms in steps of 0.1 */
     c->benchTestCount = 3;
+    {
+        ce_tsch_cfg ts;                    /* rusEFI: 115200, 38400, C10 / C11 */
+
+        ce_tsch_cfg_defaults(&ts);
+        c->uartConsoleSerialSpeed = ts.console_speed;
+        c->tunerStudioSerialSpeed = ts.ts_speed;
+        c->binarySerialTxPin = ts.tx_pin;
+        c->binarySerialRxPin = ts.rx_pin;
+    }
     c->tune2_layout = CE_CFG2_LAYOUT;
     c->tune2_rev = CE_TUNE_REV;
     c->warningPeriod = 10;                 /* rusEFI: default_base_engine.cpp */

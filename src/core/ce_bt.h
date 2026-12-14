@@ -26,7 +26,7 @@ typedef enum {
 /* the settings rusEFI keeps in engineConfiguration */
 typedef struct ce_bt_cfg {
     p_u32 ts_speed;         /* tunerStudioSerialSpeed: the UART speed to go back to when no
-                               module answers at any speed (default 115200) */
+                               module answers at any speed (default 38400, TS_DEFAULT_SPEED) */
 } ce_bt_cfg;
 
 typedef struct ce_bt_io {
@@ -85,6 +85,14 @@ void ce_bt_cfg_defaults(ce_bt_cfg *c);
 void ce_bt_init(ce_bt *b, const ce_bt_io *io, const ce_bt_cfg *c);
 /* rusEFI bluetoothStart: check the arguments and arm the setup. */
 int  ce_bt_request(ce_bt *b, ce_bt_module type, p_u32 baud, const char *name, const char *pin);
+/* The console's side of bluetoothStart: the <baud> word as a number (0, which no module has, when
+   it is not one), and the answer to print for a ce_bt_request result (rusEFI's lines; "" for
+   CE_BT_REQ_OK, which rusEFI says nothing to) */
+#define CE_BT_USAGE "Usage: bluetooth_<hc05/hc06/bk/jdy> <baud> <name> <pincode>"
+p_u32 ce_bt_parse_baud(const char *s);
+const char *ce_bt_req_text(int result);
+/* the module a console command is for ("bluetooth_hc05", ..._hc06, _bk, _jdy, _jdy31); -1 none */
+int  ce_bt_command_module(const char *command);
 /* the TunerStudio link has been quiet: start (needs a request) */
 void ce_bt_disconnect_notify(ce_bt *b, p_u32 ms);
 /* 1 while the setup runs or is armed, 0 otherwise (b->result says how it ended) */

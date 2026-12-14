@@ -132,12 +132,36 @@ static p_u32 run(ce_bt *b, p_u32 start, p_u32 limit)
     return 0;
 }
 
+/* the console's words: rusEFI's five commands and its messages */
+static void test_console(void)
+{
+    EQ(ce_bt_command_module("bluetooth_hc05"), CE_BT_HC05);
+    EQ(ce_bt_command_module("bluetooth_hc06"), CE_BT_HC06);
+    EQ(ce_bt_command_module("bluetooth_bk"), CE_BT_BK3231);
+    EQ(ce_bt_command_module("bluetooth_jdy"), CE_BT_JDY3X);
+    EQ(ce_bt_command_module("bluetooth_jdy31"), CE_BT_JDY31);
+    EQ(ce_bt_command_module("bluetooth"), -1);
+    EQ(ce_bt_parse_baud("38400"), 38400UL);
+    EQ(ce_bt_parse_baud("115200"), 115200UL);
+    EQ(ce_bt_parse_baud(""), 0);
+    EQ(ce_bt_parse_baud("9600x"), 0);
+    EQ(ce_bt_parse_baud("-1"), 0);
+    EQ(ce_bt_parse_baud("99999999999999999999"), 0);
+    CHECK(strcmp(ce_bt_req_text(CE_BT_REQ_OK), "") == 0);
+    CHECK(strcmp(ce_bt_req_text(CE_BT_REQ_BUSY), "The Bluetooth module init procedure is already started!") == 0);
+    CHECK(strncmp(ce_bt_req_text(CE_BT_REQ_BAUD), "Wrong <baud> parameter", 22) == 0);
+    CHECK(strncmp(ce_bt_req_text(CE_BT_REQ_NAME), "Wrong <name> parameter! Up to 20 characters", 43) == 0);
+    CHECK(strncmp(ce_bt_req_text(CE_BT_REQ_PIN), "Wrong <pincode> parameter! 4 digits", 35) == 0);
+    CHECK(strcmp(ce_bt_req_text(-5), "This firmware does not support bluetooth") == 0);
+}
+
 void test_bt(void)
 {
     static ce_bt b;
     static fake f;
     p_u32 t;
 
+    test_console();
     /* the argument checks of bluetoothStart */
     setup(&b, &f, 9600);
     EQ(ce_bt_request(&b, CE_BT_HC05, 1200, "cefi", "1234"), CE_BT_REQ_BAUD);
