@@ -210,7 +210,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   | Item | Bytes | |
   |---|---:|---|
   | big buffer `bb` (`ce_bigbuf.c`: tooth log 2 x 4024, trigger scope, Lua edit buffer, trigger-check scratch) | 8192 | real |
-  | `canio` 4124, `kn_buf` (the software knock's samples) 4096, `con` 2080, `ltft_st` 2056, `logger` 1996 (3492 before lever 2), `ts` 1076 (2804 before lever 3), all other statics 3800 | 19228 | real |
+  | `canio` 4124, `kn_buf` (the software knock's samples) 4096, `con` 2080, `ltft_st` 2056, `logger` 1996 (3492 before lever 2), `ts` 1088 (2804 before lever 3), all other statics 3800 | 19240 | real |
   | ignidle 2632 (`ce_igx` 176, `ce_bx` 316, `ce_ix` 704, four `ce_vx` 276, two `ce_vl` 32, `ce_ignidle_out` 264) | 2632 | object |
   | fuel2 and protfuel (`ce_limp` 164, `ce_launch` 40, `ce_trq` 40, `ce_nos` 36, `ce_als` 60, `ce_dfco` 32, `ce_stft` 72, `ce_lmon` 24, `ce_roll` 60, `ce_stage` 8, two `ce_inj_model` 24, twelve `ce_injev` 12) | 728 | object |
   | transient (`ce_accel` 636, `ce_fuelout` 228, `ce_pmap` 60, the views 276) | 1200 | object |
@@ -223,22 +223,22 @@ curves about 2 KB, the Lua script 8000 bytes.
   | the SD card (`sa_sd`), what it adds to the `logger` it replaces: `ce_sdm` 2876 (the file system 1712 of it), `ce_dtc_past` 76, the largest of the three writers 1000 (DTC freeze frame: `ce_sdw_dtc` 920 and `ce_dtcm` 80; tooth log 820; MLG 820), `ce_wbsd` 616, less 1996 | 2572 | object |
   | step 10a, the external devices (`ce_extdev`; the plan's drv-io 3492 + drv-sens 1208). Its size only: no firmware instances it yet, and the platform side (`ce_xd_io`) is not written and **not counted** | 4276 | object |
   | step 10b, blt 96 (the wideband update over CAN) and console 4988 (32 log lines 4928, rusEFI has 64; errors 1048; dyno 280; its `ce_con` is 1272 smaller than today's); the plan had 1232 + 6664 and counted today's `con` twice | 5084 | branch |
-  | step 10b, TunerStudio over CAN (`BOARD_TS_CAN`; rusEFI's F4 `efifeatures.h` sets `EFI_CAN_SERIAL` wherever there is CAN): a `ce_ts` 1076, `ce_tscan` 756, the buffer between them 68 (3628 before lever 3) | 1900 | object |
+  | step 10b, TunerStudio over CAN (`BOARD_TS_CAN`; rusEFI's F4 `efifeatures.h` sets `EFI_CAN_SERIAL` wherever there is CAN): a `ce_ts` 1088, `ce_tscan` 756, the buffer between them 68 (3628 before lever 3) | 1912 | object |
   | step 10c, the USB drives (`sa_conn`; the plan 2064) | 1244 | branch |
   | derived caches of all the libraries (computed values only, rule R4; their run-time state has its own rows) | 3000 | estimate |
   | alignment | 8 | measured |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
   | `ce_ram_margin`, never allocated (4096 in the plan; 3840 since step 4d, L7 in part) | 3840 | design |
-  | Lua heap, region 0 (what is left) | 55112 | measured |
-  | proteus-f4: the TunerStudio UART of step 10c (`sa_uart`: the channel 1492, the DMA ring 512, 4; 3736 before lever 3), which leaves region 0 53104 | 2008 | branch |
+  | Lua heap, region 0 (what is left) | 55088 | measured |
+  | proteus-f4: the TunerStudio UART of step 10c (`sa_uart`: the channel 1504, the DMA ring 512, 4, less 4 of alignment; 3736 before lever 3), which leaves region 0 53072 | 2016 | branch |
 
   | Lua heap, every branch merged | SRAM | CCM | Total | over `CE_LUA_HEAP_MIN` 55296 |
   |---|---:|---:|---:|---:|
   | step 9d, both boards (the link failed) | 52680 | 2280 | 54960 | -336 |
   | lever 1 in part (no `nx`), the stand-ins measured again, miata-ecus | 56216 | 4328 | 60544 | +5248 |
   | the same, proteus-f4 | 52480 | 4112 | 56592 | +1296 |
-  | now, the SD card and TunerStudio over CAN counted too, miata-ecus | 55112 | 6568 | 61680 | +6384 |
-  | now, proteus-f4 (proteus-f4-vr, not linked yet, takes the same stand-ins) | 53104 | 6352 | 59456 | +4160 |
+  | now, the SD card and TunerStudio over CAN counted too, miata-ecus | 55088 | 6568 | 61656 | +6360 |
+  | now, proteus-f4 (proteus-f4-vr, not linked yet, takes the same stand-ins) | 53072 | 6352 | 59424 | +4128 |
 
   55296 is the measured need of an 8270-byte dense script (an 8000-byte one needs about 54.1 KB). Off on the F405, as in rusEFI: the
   knock spectrogram, the perf trace, the histograms (11176 + 3616) and `ce_net`. Step 10d takes the conservative chip set (856) away on the boards
@@ -255,9 +255,24 @@ curves about 2 KB, the Lua script 8000 bytes.
      bytes. `ce_log` 3492 to 1996, `ce_sdw_dtc` 4240 to 920, and neither grows with `CE_OCH_SIZE`. The channels are read when a piece is made, once a
      call, so a record the card keeps waiting goes on with newer values, as rusEFI's does; a value is never cut and the sum is of what was written.
   3. **A long TunerStudio response goes out in pieces** (`CE_TS_TXMAX` 300, was 2048; `more_step` in `ce_ts.c`): header, data, CRC, as rusEFI's
-     `writeCrcPacketLarge`. The bytes on the wire are the same; `ce_ts` 2804 to 1076, for every channel there is (USB, CAN, UART), and the output channels can
+     `writeCrcPacketLarge`. The bytes on the wire are the same; `ce_ts` 2804 to 1088, for every channel there is (USB, CAN, UART), and the output channels can
      grow to rusEFI's 2252 without it (the `sa_och` estimate is gone). A buffer shared by the channels was not taken: a host that stops reading, or a slow
      link, would hold up the others.
+
+  **Long TunerStudio responses** (over `CE_TS_BLOCK` 256 bytes of data). The pieces of one answer can be from different passes of the main loop:
+
+  - *Tune pages*: the CRC is worked out first and the data read as it is sent, as in `writeCrcPacketLarge`. If the tune changes in between (a script, the console,
+    a second channel) the CRC is wrong and the host asks again. TunerStudio reads 256 bytes at a time (`blockingFactor`), one piece, always of one moment.
+  - *Output channels and the scattered read*: the CRC is of what was sent, and the channels of one answer can be a few ms apart. No value is cut in two (`och_cut`
+    asks `ce_och_fields`: some channels are not aligned to their size). rusEFI sends up to 1 KB from one copy. cefi has no RAM for a copy on every channel, and a
+    wrong CRC would come every time, as the channels never stand still.
+  - *The tooth log*: the buffer is lent (`ce_tlog_lend`), nothing waits for it. If the log is stopped for the trigger check, the script editor or a second channel, the
+    answer ends there and the host times out; it never goes on from memory that has a new owner.
+  - *A host that stops reading*: after 1000 ms (`CE_TS_STALL_MS`, rusEFI's `BINARY_IO_TIMEOUT`) with the same piece in `tx` the rest is given up. A piece is at most
+    263 bytes, which takes 23 ms at 115200 baud and 0.55 s at 4800, so a serial or Bluetooth link would have to be under about 2700 baud to trip it.
+    Over CAN a piece is about 40 frames, and the limit counts them all: a host that asks for 40 ms or more between frames loses the rest (30 ms still
+    works; ISO-TP allows up to 127 ms). That is to be handled when step 10b lands. Time in which the main loop stood
+    still (a flash erase) does not count.
 
   Not taken: 16 console lines (+2464, but rusEFI has 64 and cefi is at 32 already) and the sniffer on the big buffer (+5076, but rusEFI's F4 has both at
   once).

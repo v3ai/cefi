@@ -11,7 +11,9 @@
  * Producers: the trigger and output-timer interrupts call ce_tlog_primary, _cam, _tdc,
  * _sync, _coil, _inj and _acr, which add one 8-byte entry to the buffer being filled.
  * Consumers: the main loop (TunerStudio 'l' and '8', the SD logger) takes full buffers
- * with ce_tlog_get and gives them back with ce_tlog_return.
+ * with ce_tlog_get and gives them back with ce_tlog_return. A stopped logger keeps the big
+ * buffer until then. A consumer whose other end may never read on (a TunerStudio host) takes one
+ * with ce_tlog_lend instead: nothing waits for it, and it must ask ce_tlog_lent before each use.
  *
  * Locking: the producers must not preempt each other (cefi's trigger and output timer
  * interrupts share one priority). Every consumer call takes the lock hooks, which the
@@ -91,6 +93,7 @@ typedef struct ce_tlog {
     int user;           /* the big buffer user id that holds it */
     int held;           /* buffers a consumer holds (ce_tlog_get / fetch / flush, not returned) */
     int release;        /* disabled with buffers held: the big buffer goes back at the last return */
+    p_u32 gen;          /* +1 at every start and stop (ce_tlog_lent) */
     int freeq[CE_TL_BUFS], free_h, free_n;
     int fillq[CE_TL_BUFS], fill_h, fill_n;
     int cur;            /* buffer being filled, -1 none */
@@ -151,6 +154,12 @@ ce_tl_buf *ce_tlog_get(ce_tlog *t);
 ce_tl_buf *ce_tlog_fetch(ce_tlog *t);
 /* give a buffer back. rusEFI: ReturnToothLoggerBuffer */
 void ce_tlog_return(ce_tlog *t, ce_tl_buf *b);
+/* ce_tlog_get for a consumer that nothing waits for: *stamp names this run of the logger. Once
+   ce_tlog_lent says no, the logger was stopped (and perhaps started again) and the memory may be
+   anybody's: the buffer is neither read nor given back. */
+ce_tl_buf *ce_tlog_lend(ce_tlog *t, p_u32 *stamp);
+int  ce_tlog_lent(const ce_tlog *t, p_u32 stamp);
+void ce_tlog_lent_back(ce_tlog *t, ce_tl_buf *b, p_u32 stamp);    /* no effect when no longer lent */
 /* take the part-filled buffer (SD logger idle flush); NULL if none */
 ce_tl_buf *ce_tlog_flush(ce_tlog *t);
 int  ce_tlog_has_data(ce_tlog *t);

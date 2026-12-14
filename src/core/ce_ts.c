@@ -9,9 +9,10 @@
  * Deviations from rusEFI:
  * - no threads: bytes are fed in and one response at a time is built in tx. A long one goes out
  *   in pieces, header, data and CRC, as writeCrcPacketLarge writes it, and like there the data is
- *   read as it is sent: pieces of one output channel read can be from different passes of the main
- *   loop (a value is never cut in two). rusEFI sends what fits its 1 KB scratch buffer, and
- *   the scattered read, from one copy;
+ *   read as it is sent. A tune read that changes meanwhile ends with a wrong CRC, as in rusEFI, and the
+ *   host asks again. Output channels change all the time: pieces of one read can be from different
+ *   passes of the main loop (a value is never cut in two) and the CRC is of what was sent. rusEFI
+ *   sends what fits its 1 KB scratch buffer, and the scattered read, from one copy;
  * - 'Q' and 'F' are also answered framed, and 'A', 'T', 't' framed (rusEFI's
  *   isKnownCommand lacks them); 'Q' and 'S' answer the signature without the terminating NUL that
  *   rusEFI's handleQueryCommand sends (strlen + 1), in the plain and the framed mode alike;
@@ -27,6 +28,7 @@
 #include <string.h>
 #include "ce_ts.h"
 #include "ce_cfg.h"
+#include "ce_engine.h"      /* ce_och_fields */
 #include "p_util.h"
 
 void ce_ts_init(ce_ts *s, const ce_ts_hooks *h)
@@ -107,10 +109,32 @@ static size_t scatter_fill(ce_ts *s, unsigned char *out, size_t cap);
 static void more_end(ce_ts *s)
 {
     if (s->m_tb) {
-        ce_tlog_return(s->h.tlog, s->m_tb);
+        ce_tlog_lent_back(s->h.tlog, s->m_tb, s->m_stamp);
         s->m_tb = 0;
     }
     s->m_src = 0;
+}
+
+static size_t type_size(const char *t)
+{
+    return t[1] == '0' ? 1u : (t[1] == '1' ? 2u : 4u);       /* "U08", "S16", "F32" */
+}
+
+/* the last place at or before `at` in the output channels where no value is cut in two (not every
+   value is aligned to its size) */
+static size_t och_cut(size_t at)
+{
+    int i;
+    size_t f;
+
+    for (i = 0; i < ce_och_nfields; i++) {
+        f = (size_t)ce_och_fields[i].offset;
+        if (f < at && f + type_size(ce_och_fields[i].type) > at) {
+            at = f;
+            i = -1;                         /* look again: another one may lie across that */
+        }
+    }
+    return at;
 }
 
 /* the next piece, behind what is in tx already (the header, in the first): up to CE_TS_BLOCK bytes
@@ -118,15 +142,24 @@ static void more_end(ce_ts *s)
 static void more_step(ce_ts *s)
 {
     unsigned char *o = s->tx + s->txn;
-    size_t n = s->m_end - s->m_off;
+    size_t n = s->m_end - s->m_off, cut;
 
+    s->m_stall = 0;
+    if (s->m_tb && !ce_tlog_lent(s->h.tlog, s->m_stamp)) {
+        more_end(s);                /* the log was stopped: that memory is somebody else's now */
+        s->st.err_other++;
+        return;                     /* the host times out on the rest and asks again */
+    }
     if (s->m_src == CE_TS_M_SCATTER) {
         n = scatter_fill(s, o, CE_TS_BLOCK);
     } else {
         if (n > CE_TS_BLOCK) {
             n = CE_TS_BLOCK;
-            if (s->m_src == CE_TS_M_OCH)
-                n -= (s->m_off + n) & 3u;       /* the block's values are aligned: cut between them */
+            if (s->m_src == CE_TS_M_OCH) {
+                cut = och_cut(s->m_off + n);
+                if (cut > s->m_off)
+                    n = cut - s->m_off;
+            }
         }
         if (n != 0) {
             if (s->m_src == CE_TS_M_OCH)
@@ -138,7 +171,8 @@ static void more_step(ce_ts *s)
         }
         s->m_off += n;
     }
-    s->m_crc = ce_crc32(s->m_crc, o, n);
+    if (!s->m_crcd)
+        s->m_crc = ce_crc32(s->m_crc, o, n);
     s->txn += n;
     if (s->m_off >= s->m_end) {
         p_store_u32be(s->tx + s->txn, s->m_crc);
@@ -150,10 +184,23 @@ static void more_step(ce_ts *s)
 /* a response of cnt bytes of data from src; its first piece */
 static void more_begin(ce_ts *s, int src, size_t off, size_t end, size_t cnt)
 {
+    size_t at, n;
+
     ce_wr16be(s->tx, (p_u32)cnt + 1u);
     s->tx[2] = CE_TS_OK;
     s->txn = 3;
     s->m_crc = ce_crc32(0, s->tx + 2, 1);
+    s->m_crcd = 0;
+    if (src == CE_TS_M_PAGE && cnt > CE_TS_BLOCK) {
+        /* the CRC first, then the data, as writeCrcPacketLarge: a tune that changes between the
+           pieces gives an answer the host refuses, not a mix of two tunes */
+        for (at = off; at < end; at += n) {
+            n = end - at > CE_TS_BLOCK ? (size_t)CE_TS_BLOCK : end - at;
+            pg_read(s, s->m_pg, at, s->tx + 3, n);
+            s->m_crc = ce_crc32(s->m_crc, s->tx + 3, n);
+        }
+        s->m_crcd = 1;
+    }
     s->m_src = (unsigned char)src;
     s->m_off = off;
     s->m_end = end;
@@ -444,7 +491,7 @@ static p_bool known(int c)
 /* the composite logger buffer, as a long response (writeCrcPacket with allowLongPackets) */
 static void send_tooth_buffer(ce_ts *s)
 {
-    ce_tl_buf *b = ce_tlog_get(s->h.tlog);
+    ce_tl_buf *b = ce_tlog_lend(s->h.tlog, &s->m_stamp);
 
     if (!b) {                       /* TS asked for a buffer and there is none */
         tx_status(s, CE_TS_RANGE);
@@ -769,14 +816,29 @@ static void k_step(ce_ts *s)
     }
 }
 
+#define CE_TS_STALL_STEP 20u        /* the most one ce_ts_tick adds to the wait, ms */
+
 void ce_ts_tick(ce_ts *s, p_u32 ms)
 {
+    p_u32 late;
+
     if (s->k_on && s->txn == 0)
         k_step(s);
     if (s->m_src != 0 && s->txn == 0) {
         more_step(s);
         s->rx_ms = ms;
+    } else if (s->m_src != 0) {
+        /* The host does not take the piece in tx. Only time in which the main loop ran counts: after
+           a flash erase the link has had no chance to send either. */
+        late = ce_time_since(ms, s->m_ms);
+        s->m_stall = (p_u16)(s->m_stall + (late > CE_TS_STALL_STEP ? CE_TS_STALL_STEP : late));
+        if (s->m_stall >= CE_TS_STALL_MS) {
+            more_end(s);
+            s->rx_ms = ms;
+            s->st.err_other++;
+        }
     }
+    s->m_ms = ms;
     if (s->rxn != 0 && !s->k_on && s->m_src == 0 && ce_time_since(ms, s->rx_ms) > 200u) {
         /* "not enough bytes in stream": an underrun, but only if we were in sync */
         if (s->in_sync && s->rx[0] < 2u && s->txn == 0) {
