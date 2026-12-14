@@ -6,6 +6,7 @@
 #include "ce_engine.h"
 #include "ce_ts.h"
 #include "p_util.h"
+#include "ts_take.h"
 
 void test_math(void)
 {
@@ -293,20 +294,21 @@ static size_t frame(unsigned char *buf, const unsigned char *cmd, size_t n)
 /* checks the response frame; returns its status byte, payload copied to out */
 static int reply(ce_ts *s, unsigned char *out, size_t *outn)
 {
-    size_t len;
+    static unsigned char rx[CE_OCH_SIZE + 2100];        /* longer than any response */
+    size_t len, n;
     if (s->txn < 7)
         return -1;
-    len = (size_t)ce_rd16be(s->tx);
-    if (len + 6 != s->txn)
+    n = ts_take(s, rx, sizeof(rx));
+    len = (size_t)ce_rd16be(rx);
+    if (len + 6 != n)
         return -2;
-    if (p_load_u32be(s->tx + 2 + len) != ce_crc32(0, s->tx + 2, len))
+    if (p_load_u32be(rx + 2 + len) != ce_crc32(0, rx + 2, len))
         return -3;
     if (out) {
-        memcpy(out, s->tx + 3, len - 1);
+        memcpy(out, rx + 3, len - 1);
         *outn = len - 1;
     }
-    s->txn = 0;
-    return s->tx[2];
+    return rx[2];
 }
 
 void test_ts(void)

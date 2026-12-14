@@ -14,6 +14,7 @@
 #include "ce_mlg.h"
 #include "ce_engine.h"
 #include "p_util.h"
+#include "ts_take.h"
 
 /* ---------------------------------------------------------------- tooth logger */
 
@@ -535,6 +536,7 @@ static size_t frame(unsigned char *buf, const unsigned char *cmd, size_t n)
 static int xfer(ce_ts *s, const unsigned char *cmd, size_t n, unsigned char *out, size_t *outn)
 {
     unsigned char buf[CE_TS_RXMAX];
+    static unsigned char rx[CE_OCH_SIZE + 2100];        /* longer than any response */
     size_t len, m = frame(buf, cmd, n);
     int st;
 
@@ -544,22 +546,20 @@ static int xfer(ce_ts *s, const unsigned char *cmd, size_t n, unsigned char *out
         ce_ts_tick(s, 1000u);
     if (s->txn == 0)
         return -1;
-    len = (size_t)ce_rd16be(s->tx);
-    if (len + 6 != s->txn || p_load_u32be(s->tx + 2 + len) != ce_crc32(0, s->tx + 2, len)) {
-        s->txn = 0;
+    m = ts_take(s, rx, sizeof(rx));
+    len = (size_t)ce_rd16be(rx);
+    if (len + 6 != m || p_load_u32be(rx + 2 + len) != ce_crc32(0, rx + 2, len))
         return -2;
-    }
-    st = s->tx[2];
+    st = rx[2];
     if (out) {
-        memcpy(out, s->tx + 3, len - 1);
+        memcpy(out, rx + 3, len - 1);
         *outn = len - 1;
     }
-    t_mix(s->tx, s->txn);
-    s->txn = 0;
+    t_mix(rx, m);
     return st;
 }
 
-static unsigned char rsp[CE_TS_TXMAX];
+static unsigned char rsp[CE_OCH_SIZE + 2100];
 
 static int cmd1(ce_ts *s, int c, size_t *n)
 {
@@ -996,6 +996,137 @@ static void test_ts_logger(void)
     EQ(st, CE_TS_OK);
     EQ(n, 1 * CE_TL_PACKET);
     cmd[0] = 'l';
+    cmd[1] = CE_TL_DISABLE;
+    EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_OK);
+}
+
+/* Long responses go out in pieces (writeCrcPacketLarge): a piece fits tx, output channel values are
+   not cut in two, input waits, a tooth buffer is held until its last piece is in tx, and two
+   channels at work on the same logger and channels do not disturb each other. */
+static void test_ts_long(void)
+{
+    static ce_ts s, v;
+    static unsigned char a[CE_OCH_SIZE + 2100], b[CE_OCH_SIZE + 2100];
+    ce_ts_hooks h;
+    unsigned char cmd[300], f[300];
+    size_t n, m, an = 0, bn = 0, pieces = 0, at = 0, i;
+    unsigned k;
+
+    memset(&h, 0, sizeof(h));
+    h.page_read = h_prd;
+    h.page_write = h_pwr;
+    h.page_size[0] = sizeof(tp);
+    h.signature = "long";
+    h.och = h_och;
+    h.och_size = CE_OCH_SIZE;
+    h.tlog = &tl;
+    h.scatter = 1;
+    ce_tlog_init(&tl);
+    ce_ts_init(&s, &h);
+    ce_ts_init(&v, &h);
+
+    /* the whole block from an odd offset, with the next command behind it */
+    cmd[0] = 'O';
+    ce_wr16le(cmd + 1, 3);
+    ce_wr16le(cmd + 3, CE_OCH_SIZE - 3);
+    n = frame(f, cmd, 5);
+    cmd[0] = 'S';
+    m = frame(f + n, cmd, 1);
+    EQ(ce_ts_rx(&s, f, n + m, 10u), n + m);
+    EQ(ce_rd16be(s.tx), CE_OCH_SIZE - 3 + 1);
+    while (s.txn != 0) {
+        size_t data = s.txn - (pieces == 0 ? 3u : 0u) - (ce_ts_more(&s) ? 0u : 4u);
+
+        CHECK(s.txn <= CE_TS_TXMAX);
+        memcpy(a + an, s.tx, s.txn);
+        an += s.txn;
+        at += data;
+        if (ce_ts_more(&s)) {
+            EQ((3u + at) % 4u, 0);                      /* cut between two 32-bit values */
+            EQ(ce_ts_rx(&s, f, 4, 500u), 0);            /* no input while the piece is in tx */
+        }
+        pieces++;
+        s.txn = 0;
+        if (!ce_ts_more(&s))
+            break;
+        if (pieces % 2u)                                /* either call makes the next piece */
+            ce_ts_tick(&s, 1000u + (p_u32)pieces * 400u);   /* a slow link: the waiting command is kept */
+        else
+            EQ(ce_ts_rx(&s, f, 4, 1000u + (p_u32)pieces * 400u), 0);
+    }
+    EQ(at, CE_OCH_SIZE - 3);
+    EQ(an, CE_OCH_SIZE - 3 + 7);
+    CHECK(pieces >= (CE_OCH_SIZE - 3) / CE_TS_BLOCK);
+    EQ(p_load_u32be(a + an - 4), ce_crc32(0, a + 2, an - 6));
+    for (i = 0; i < CE_OCH_SIZE - 3 && a[3 + i] == ((i + 3) & 0xFF); i++)
+        ;
+    EQ(i, CE_OCH_SIZE - 3);
+    ce_ts_rx(&s, 0, 0, 5000u);                          /* now the command that waited */
+    EQ(s.txn, 2 + 1 + 4 + 4);
+    CHECK(memcmp(s.tx + 3, "long", 4) == 0);
+    s.txn = 0;
+
+    /* all 128 scatter entries, 8 bytes each: 1024 bytes of data */
+    cmd[0] = 'C';
+    ce_wr16le(cmd + 1, CE_TS_SCATTER_PAGE);
+    ce_wr16le(cmd + 3, 0);
+    ce_wr16le(cmd + 5, 256);
+    for (k = 0; k < CE_TS_SCATTER_COUNT; k++)
+        ce_wr16le(cmd + 7 + 2 * k, (p_u32)((4u << 13) | (8u * k + (k & 1u))));
+    EQ(xfer(&s, cmd, 263, rsp, &n), CE_TS_OK);
+    EQ(cmd1(&s, '9', &n), CE_TS_OK);
+    EQ(n, 8 * CE_TS_SCATTER_COUNT);
+    for (k = 0; k < CE_TS_SCATTER_COUNT && rsp[8 * k] == ((8 * k + (k & 1)) & 0xFF); k++)
+        ;
+    EQ(k, CE_TS_SCATTER_COUNT);
+
+    /* two channels: one sends a tooth buffer while the other reads the channels */
+    cmd[0] = 'l';
+    cmd[1] = CE_TL_ENABLE;
+    EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_OK);
+    for (k = 0; k < CE_TL_ENTRIES; k++)
+        ce_tlog_primary(&tl, 10000u + k * 50u, (int)(k & 1u));
+    cmd[1] = CE_TL_READ;
+    n = frame(f, cmd, 2);
+    ce_ts_rx(&s, f, n, 6000u);
+    CHECK(ce_ts_more(&s));
+    EQ(tl.held, 1);                                     /* the buffer stays out until it is read */
+    n = frame(f, (const unsigned char *)"A", 1);
+    ce_ts_rx(&v, f, n, 6000u);
+    an = bn = 0;
+    while (s.txn != 0 || v.txn != 0) {
+        memcpy(a + an, s.tx, s.txn);
+        an += s.txn;
+        s.txn = 0;
+        ce_ts_tick(&s, 6001u);
+        memcpy(b + bn, v.tx, v.txn);
+        bn += v.txn;
+        v.txn = 0;
+        ce_ts_tick(&v, 6001u);
+        EQ(tl.held, ce_ts_more(&s) ? 1 : 0);            /* given back with the last piece */
+    }
+    EQ(tl.held, 0);
+    EQ(an, CE_TL_ENTRIES * CE_TL_PACKET + 7);
+    EQ(p_load_u32be(a + an - 4), ce_crc32(0, a + 2, an - 6));
+    EQ(p_load_u32be(a + 3 + 4 + 249 * CE_TL_PACKET), 249 * 50);
+    EQ(bn, CE_OCH_SIZE + 7);
+    EQ(p_load_u32be(b + bn - 4), ce_crc32(0, b + 2, bn - 6));
+
+    /* the link goes away in the middle: the buffer is given back, the next host starts clean */
+    for (k = 0; k < CE_TL_ENTRIES; k++)
+        ce_tlog_primary(&tl, 90000u + k * 50u, (int)(k & 1u));
+    n = frame(f, cmd, 2);
+    ce_ts_rx(&s, f, n, 7000u);
+    CHECK(ce_ts_more(&s));
+    EQ(tl.held, 1);
+    ce_ts_drop(&s);
+    EQ(tl.held, 0);
+    CHECK(!ce_ts_more(&s));
+    EQ(s.txn, 0);
+    ce_ts_tick(&s, 7001u);
+    EQ(s.txn, 0);
+    EQ(cmd1(&s, 'S', &n), CE_TS_OK);
+    EQ(n, 4);
     cmd[1] = CE_TL_DISABLE;
     EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_OK);
 }
@@ -1697,6 +1828,7 @@ void test_tslog(void)
     test_csv();
     test_ts_commands();
     test_ts_logger();
+    test_ts_long();
     test_console();
     test_sdlog_trigger();
     test_sdlog_rate();
