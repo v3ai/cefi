@@ -6,7 +6,7 @@
 #include "ce_cfg.h"
 #include "ce_tune.h"
 
-static unsigned char r1[CE_PAGE_SIZE], r2[CE_PAGE2_SIZE], ref2[CE_PAGE2_SIZE], got2[CE_PAGE2_SIZE];
+static unsigned char r1[CE_PAGE_SIZE], r2[CE_PAGE2_SIZE], ref2[CE_PAGE2_SIZE], refm[CE_PAGE2_SIZE], got2[CE_PAGE2_SIZE];
 static ce_cfg c, d, def;
 
 /* load page 1 and a page 2 record of n2 bytes */
@@ -115,6 +115,14 @@ static void old_records(void)
     ce_cfg_defaults(&def);
     ce_cfg_encode(&def, r1);
     ce_cfg2_encode(&def, ref2);
+    /* an old settings page beside a stored page 1 takes the fan thresholds from page 1 (rev 21 migration): the
+       cefi factory 95 / 90 and 100 / 95 C, not the page-2 defaults 92 / 88 and 95 / 91 */
+    d = def;
+    d.fanOnTemperature = 95;
+    d.fanOffTemperature = 90;
+    d.fan2OnTemperature = 100;
+    d.fan2OffTemperature = 95;
+    ce_cfg2_encode(&d, refm);
 
     /* the rusefi-port record: 8192 bytes (a CEF2 of 8204), no revision, nothing in the sensor bytes
        but zero: every sensor field loads at its factory default (no zero bias resistor, no zero
@@ -127,7 +135,7 @@ static void old_records(void)
     fl = load2(&c, 8192);
     EQ(fl, 0);
     ce_cfg2_encode(&c, got2);
-    CHECK(memcmp(got2, ref2, sizeof(got2)) == 0);
+    CHECK(memcmp(got2, refm, sizeof(got2)) == 0);
     fi = ce_tune_find("vssFilterReciprocal");
     CHECK(ce_field_get(&c, &ce_cfg_fields[fi], 0) != 0);
     fi = ce_tune_find("clt_bias_resistor");
@@ -140,7 +148,7 @@ static void old_records(void)
     fl = load2(&c, 8192);
     EQ(fl, 0);
     ce_cfg2_encode(&c, got2);
-    CHECK(memcmp(got2, ref2, sizeof(got2)) == 0);
+    CHECK(memcmp(got2, refm, sizeof(got2)) == 0);
 
     /* a record at this revision: the sensor bytes are read */
     memcpy(r2, ref2, sizeof(r2));
@@ -230,10 +238,50 @@ static void wbo_migration(void)
     ce_cfg2_encode(&def, r2);
 }
 
+/* the retired page-1 fan thresholds (0.1 C) move to the page-2 whole-degree fields on load while the settings page is
+   older than revision 21, and survive a burn of page 1 alone */
+static void fan_migration(void)
+{
+    ce_cfg_defaults(&def);
+    def.fan_on = 855;                                  /* rounds to 86 */
+    def.fan_off = 805;                                 /* 81 */
+    def.fan2_on = 1300;                                /* 130 */
+    def.fan2_off = 0;
+    ce_cfg_encode(&def, r1);
+    ce_cfg_defaults(&def);
+    ce_cfg2_encode(&def, r2);
+    r2[CE_TUNE2_REV_OFF] = 20;                         /* a settings page of before the fan fields */
+    r2[CE_TUNE2_REV_OFF + 1] = 0;
+    (void)load2(&c, sizeof(r2));
+    EQ(c.fanOnTemperature, 86);
+    EQ(c.fanOffTemperature, 81);
+    EQ(c.fan2OnTemperature, 130);
+    EQ(c.fan2OffTemperature, 0);
+    EQ(c.fan_on, 855);                                 /* kept in RAM */
+    /* a burn of page 1 alone, the settings page still the old one: the next boot migrates again */
+    ce_cfg_encode(&c, r1);
+    (void)load2(&c, sizeof(r2));
+    EQ(c.fanOnTemperature, 86);
+    EQ(c.fan2OffTemperature, 0);
+    /* no settings page at all: the same */
+    (void)load2(&c, 0);
+    EQ(c.fanOnTemperature, 86);
+    /* the settings page burned at last (revision 21 or later): its own values win over page 1 */
+    c.fanOnTemperature = 90;
+    ce_cfg2_encode(&c, r2);
+    (void)load2(&c, sizeof(r2));
+    EQ(c.fanOnTemperature, 90);
+    EQ(c.fanOffTemperature, 81);
+    ce_cfg_defaults(&def);
+    ce_cfg_encode(&def, r1);
+    ce_cfg2_encode(&def, r2);
+}
+
 void test_rev(void)
 {
     since_lists();
     stamps();
     old_records();
     wbo_migration();
+    fan_migration();
 }

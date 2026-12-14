@@ -44,7 +44,7 @@ static ce_ltft ltft_rt;                          /* the long-term trim library's
 static unsigned char ltft_dirty;                 /* the trims changed since they were stored */
 static uint32_t ltft_dirty_ms;
 static ce_cyl_cfg cyl_view CE_RAM_CPU;          /* the per-cylinder trims, odd fire, two coils, single point: a view of the tune (ce_cyl_view, 120 bytes on ARM) */
-static ce_tcu_rt tcu_rt;                         /* the transmission control (tcuEnabled): its state, about 260 bytes, SRAM */
+static ce_tcu_rt tcu_rt;                         /* the transmission control (tcuEnabled): its state, 204 bytes, SRAM */
 static ce_sensrt sens_rt CE_RAM_CPU;             /* the rusEFI sensor layer (sens_en): about 8 KB, no DMA */
 static ce_ts ts;
 static ce_canio canio;                         /* SRAM (the CCM is full with the tune, the Lua runtime and the sensor layer):  the CAN stack: the bus layer, OBD-II, CAN VSS and OBD sensors, the wideband and the broadcast (ce_canio.h) */

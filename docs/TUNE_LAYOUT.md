@@ -212,8 +212,8 @@ curves about 2 KB, the Lua script 8000 bytes.
   | trigio 592 + engine sniffer 5076 (rusEFI `WAVE_LOGGING_SIZE` 5000) | 5668 | measured |
   | blt 1232, console 6664 (`CE_LOG_LINES` 32; rusEFI 64), conn 2064 | 9960 | measured |
   | output channels growth to rusEFI's 2252 (the plan's 2048 included the transmit buffers, 1896 of them real since step 6) | 152 | estimate |
-  | actuators: `cea_rt` (fuel pump, alternator, A/C, tach, speedometer, aux valves, CEL and MIL, GPPWM, LTIT, two advanced VVT, ACR, bench: 816 of the 1516 are the four `ce_fpid`, 204 each with the CIC buffer), step 9d; the transmission control's `tcu_rt` (204) is the platform's, in the core and platform row | 1516 | measured |
-  | derived caches of all the libraries (the plan's 3000 less the actuators' 1516 that are real now: a decision of step 9d, for review) | 1484 | estimate |
+  | actuators: `cea_rt` (fuel pump, alternator, A/C, tach, speedometer, aux valves, CEL and MIL, GPPWM, LTIT, two advanced VVT, ACR, bench: 816 of the 1516 are the four `ce_fpid`, 204 each with the CIC buffer), step 9d; the transmission control's `tcu_rt` (204) is the platform's, in the core and platform row; `sa_act` stands in for the platform's `cea_rt` until the platform instantiates it and sets `ce_engine.act` | 1516 | measured |
+  | derived caches of all the libraries (computed values only, rule R4; the libraries' run-time state has its own rows, the actuators' above is new RAM and not part of this estimate) | 3000 | estimate |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
   | `ce_ram_margin`, never allocated (4096 in the plan; 3840 since step 4d, L7 in part) | 3840 | design |
   | Lua heap, region 0 (what is left) | 50360 | measured, step 4d |
@@ -684,7 +684,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   `ce_tanf_taylor` and `ce_biquad`; the shaft speed sensors are the sensor layer's `ce_freqsens` with the shaft converters (the port's `ce_tcu_shaft` is deleted; the
   layer's configuration reads the tune: `ce_p2_sens_scfg`), the range sensor's ResistanceFunc is `ce_cv_res`, the table interpolation is `ce_tab` (`ce_curve_u08_u08`).
   The microsecond Timer stays private to ce_tcu.c (drv-io's `ce_dtimer` is millisecond-less; the actuators' is in milliseconds). **Wired**: `ce_tcu_rt` (the platform
-  instantiates it and sets `ce_engine.tcu`: stm32f4 does, 260 bytes of SRAM) and `ce_tcu_step`, called by `ce_aux_slow`, run the controllers every 50 ms (20 Hz) while
+  instantiates it and sets `ce_engine.tcu`: stm32f4 does, 204 bytes of SRAM) and `ce_tcu_step`, called by `ce_aux_slow`, run the controllers every 50 ms (20 Hz) while
   tcuEnabled; the solenoid and PWM outputs, the buttons and the digital range pins are not mapped to pins (the tune's ids are not mapped by any platform), and the shaft edges
   need the platform to call `ce_sensors_iss_edge` / `ce_sensors_oss_edge`. **Channels** 1600 - 1620 (tcu_controller_s, `ISSValue`, `issEdgeCounter`, `outputShaftSpeed`).
   Output block 1664 bytes. The restart fields are 199 and **`CE_HOLD_RANGES` is 80** (`ce_tune` +64 bytes of CCM). Not done: the range ADC's rusEFI low-pass, the tcusolbench console command, a Lua TCU binding.

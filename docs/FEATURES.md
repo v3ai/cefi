@@ -91,7 +91,7 @@ any function, as rusEFI's pin assignments do.
 | VVT closed loop | Done | NB2 OCV: PID on the measured cam phase (from the NB cam pattern, or from the rusEFI cam decoder with a rusEFI trigger) |
 | Boost control | Done | Open loop (duty table) or closed loop (target table + PID) |
 | Alternator control | Done | PID on battery voltage (NB) |
-| Fans 1 and 2 | Done | With hysteresis; both on with the A/C; fan 1 on if the coolant sensor fails |
+| Fans 1 and 2 | Done | rusEFI's FanController: strict thresholds with hysteresis, PWM curve with soft start, off at speed or when stopped, A/C relay and pressure modes; both on with the A/C or if the coolant sensor fails; off while cranking |
 | A/C compressor | Done | Delay, rpm/TPS/coolant cut-outs |
 | Fuel pump, main relay, check-engine lamp | Done | Main relay held after key-off on 2003–05 (ignition sense) |
 | Tachometer output | Done | A pulse per spark |

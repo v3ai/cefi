@@ -352,7 +352,7 @@ unsigned char sa_ignidle[2160];
 unsigned char sa_fuel2[524];                /* the protection, launch, trim, fuel and accel states (588 less what is real): the LTFT trims (2048, wire page 0x0200, CEF5) and ce_ltft are the platform's since step 8 */
 unsigned char sa_transient[1200];          /* the libraries not yet instanced by the platform (ARM sizeof): ce_accel 636, ce_fuelout 228, ce_pmap 60 and the views ce_accel_cfg 72, ce_crank_cfg 44, ce_inj_cfg 160 */
 unsigned char sa_etb[1428];
-cea_rt sa_act;                              /* the actuator libraries' state (step 9d): the real object, as the platform instances it */
+cea_rt sa_act;                              /* the actuator libraries' state (step 9d): the real object; a stand-in for the platform's cea_rt until the platform instances it and sets ce_engine.act */
 ce_chips sa_chips;                          /* the board's smart chips, or the conservative bound above: the real object sized by the macros above (no firmware board declares chips yet) */
 unsigned char sa_drvio[3492];
 unsigned char sa_drvsens[1208];
@@ -363,7 +363,7 @@ unsigned char sa_console[6664];             /* CE_LOG_LINES 32 */
 unsigned char sa_conn[2064];
 unsigned char sa_och[152];                  /* the output channels grown to rusEFI's 2252: the plan's 2048 less the 1896 of the TunerStudio and USB
                                                  transmit buffers (1100 to 2048 each), which are real since the tslog merge */
-unsigned char sa_caches[1484];              /* the libraries' derived caches and states not yet real: the plan's 3000 estimate less the 1516 bytes of the actuator libraries' state (sa_act), which is a measured object since step 9d (the transmission control's tcu_rt is the platform's) */
+unsigned char sa_caches[3000];              /* the libraries' derived caches (computed values only, rule R4; the libraries' run-time state has its own rows) */
 EOF
     KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb
     KEEP=$KEEP,sa_act,sa_chips,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_blt,sa_console,sa_conn,sa_och,sa_caches

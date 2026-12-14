@@ -92,8 +92,8 @@ eq map_p1 "$(val $M map_p1)" 260.0
 eq map_v1 "$(val $M map_v1)" 5.000
 eq tps_v0 "$(val $M tps_v0)" 0.489
 eq tps_v1 "$(val $M tps_v1)" 4.399
-eq fan_on "$(val $M fan_on)" 95.0
-eq fan_off "$(val $M fan_off)" 90.0
+eq fan_on "$(val $M fanOnTemperature)" 95
+eq fan_off "$(val $M fanOffTemperature)" 90
 eq idle_mode "$(val $M idle_mode)" "closed loop"
 eq idle_hz "$(val $M idle_hz)" 200
 eq idle_window "$(val $M idle_window)" 250
@@ -481,6 +481,50 @@ cat > $T/wbo2.msq <<'EOF'
 EOF
 run $T/wbo2.msq $T/wbo2.out $T/wbo2.rep
 eq wbo_idx_new_wins "$(val $T/wbo2.out canWbo1_reId)" "ID6 0x19A/19B"
+# a cefi .msq of before rev 21 has the retired fan_on, fan_off, fan2_on and fan2_off (0.1 C): whole degrees in the
+# page-2 constants, unless the file names those
+cat > $T/fan.msq <<'EOF'
+<msq><page><constant name="fan_on" units="C">85.4</constant><constant name="fan_off" units="C">80.5</constant><constant name="fan2_on">99.9</constant><constant name="fan2_off">-3.0</constant></page></msq>
+EOF
+run $T/fan.msq $T/fan.out $T/fan.rep
+eq "fan_on status" "$rc" 0
+eq fan_on_migrated "$(val $T/fan.out fanOnTemperature)" 85
+eq fan_off_migrated "$(val $T/fan.out fanOffTemperature)" 81
+eq fan2_on_migrated "$(val $T/fan.out fan2OnTemperature)" 100
+eq fan2_off_clamped "$(val $T/fan.out fan2OffTemperature)" -3
+cat > $T/fan2.msq <<'EOF'
+<msq><page><constant name="fan_on">85.0</constant><constant name="fanOnTemperature" units="C">91</constant></page></msq>
+EOF
+run $T/fan2.msq $T/fan2.out $T/fan2.rep
+eq fan_new_wins "$(val $T/fan2.out fanOnTemperature)" 91
+
+# a rusEFI .msq in imperial units (useMetricOnInterface off): F to C, mph to km/h, psi to kPa, arrays too
+cat > $T/imp.msq <<'EOF'
+<msq><page>
+<constant name="fanOnTemperature" units="F">203</constant>
+<constant name="fan2OffTemperature" units="deg F">176</constant>
+<constant name="maxAcClt" units="F">212</constant>
+<constant name="disableFan1AtSpeed" units="mph">62</constant>
+<constant name="disableFan1AtSpeedHysteresis" units="mph">10</constant>
+<constant name="maxAcPressure" units="psi">300</constant>
+<constant name="minAcPressure" units="psi">10</constant>
+<constant name="acPressureEnableHyst" units="psi">5</constant>
+<constant name="fan1TempBins" rows="8" cols="1" units="F">
+ 176 185 194 203 212 221 230 239
+</constant>
+</page></msq>
+EOF
+run $T/imp.msq $T/imp.out $T/imp.rep
+eq "imperial status" "$rc" 0
+eq imp_fan_on "$(val $T/imp.out fanOnTemperature)" 95
+eq imp_fan2_off "$(val $T/imp.out fan2OffTemperature)" 80
+eq imp_max_ac_clt "$(val $T/imp.out maxAcClt)" 100
+eq imp_fan_speed "$(val $T/imp.out disableFan1AtSpeed)" 100
+eq imp_fan_speed_hyst "$(val $T/imp.out disableFan1AtSpeedHysteresis)" 16
+eq imp_max_ac_pressure "$(val $T/imp.out maxAcPressure)" 2068
+eq imp_min_ac_pressure "$(val $T/imp.out minAcPressure)" 69
+eq imp_ac_hyst "$(val $T/imp.out acPressureEnableHyst)" 34.5
+eq imp_fan_bins "$(arr $T/imp.out fan1TempBins)" "80 85 90 95 100 105 110 115"
 eq p2_param "$(val $T/p2.out ignBlends1_blendParameter)" TPS
 eq p2_bins "$(arr $T/p2.out ignBlends1_blendBins)" "-10.0 0.0 30.0 500.0 600.0 700.0 3000.0 3200.0"
 eq p2_tab_last "$(elem $T/p2.out ignBlends1_table 63)" 100.0
