@@ -269,7 +269,9 @@ curves about 2 KB, the Lua script 8000 bytes.
   - *The tooth log*: the buffer is lent (`ce_tlog_lend`), nothing waits for it. If the log is stopped for the trigger check, the script editor or a second channel, the
     answer ends there and the host times out; it never goes on from memory that has a new owner.
   - *A host that stops reading*: after 1000 ms (`CE_TS_STALL_MS`, rusEFI's `BINARY_IO_TIMEOUT`) with the same piece in `tx` the rest is given up. A piece is at most
-    263 bytes, which takes 23 ms at 115200 baud and 0.55 s at 4800, so only a link under about 2700 baud would trip it. Time in which the main loop stood
+    263 bytes, which takes 23 ms at 115200 baud and 0.55 s at 4800, so a serial or Bluetooth link would have to be under about 2700 baud to trip it.
+    Over CAN a piece is about 40 frames, and the limit counts them all: a host that asks for 40 ms or more between frames loses the rest (30 ms still
+    works; ISO-TP allows up to 127 ms). That is to be handled when step 10b lands. Time in which the main loop stood
     still (a flash erase) does not count.
 
   Not taken: 16 console lines (+2464, but rusEFI has 64 and cefi is at 32 already) and the sniffer on the big buffer (+5076, but rusEFI's F4 has both at

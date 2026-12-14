@@ -1428,6 +1428,7 @@ static void test_console(void)
 #define NSEC 1200u            /* the log record has every output channel (about 1.4 KB): 250 of them need room */
 #define PART 8u
 static unsigned char disk[NSEC][512];
+static int d_fail;                                      /* the card refuses writes */
 
 static int d_rd(void *ctx, p_u32 lba, unsigned char *b)
 {
@@ -1441,7 +1442,7 @@ static int d_rd(void *ctx, p_u32 lba, unsigned char *b)
 static int d_wr(void *ctx, p_u32 lba, const unsigned char *b)
 {
     (void)ctx;
-    if (lba >= NSEC)
+    if (lba >= NSEC || d_fail)
         return -1;
     memcpy(disk[lba], b, 512);
     return 0;
@@ -1716,6 +1717,65 @@ static void test_sdlog_tooth(void)
     t_mix(out, size);
     CHECK(strstr((const char *)out + n, "6.000000, ") == (const char *)out + n);
     CHECK(strstr((const char *)out + n, "6.000200, ") != 0);
+}
+
+/* sdLoggerMode is live: an MLG log runs with TunerStudio's tooth logger on, and the mode becomes
+   Trigger CSV, so the writer takes a buffer in a file that was not begun in a tooth mode. Both ends
+   of that file, a new log and a card that fails, give the buffer back. */
+static void test_sdlog_mode_change(void)
+{
+    static ce_log l;
+    ce_logopt o;
+    p_u32 ms, us;
+    unsigned k;
+    int way;
+
+    for (way = 0; way < 2; way++) {
+        ce_cfg_defaults(&cfg);
+        ce_engine_init(&eng, &cfg);
+        ce_logopt_defaults(&o);
+        o.mode = CE_SDM_MLG;
+        ce_tlog_init(&tl);
+        mkfs();
+        memset(&l, 0, sizeof(l));
+        ce_log_options(&l, &o);
+        ce_log_tooth(&l, &tl);
+        CHECK(ce_log_start(&l, &eng, d_rd, d_wr, 0));
+        for (ms = 1; ms <= 20u; ms++)
+            ce_log_poll(&l, &eng, ms, ms * 1000u);
+        EQ(ce_tlog_enable(&tl, CE_TLM_FULL), 1);        /* TunerStudio's */
+        o.mode = CE_SDM_TOOTH_CSV;
+        ce_log_options(&l, &o);
+        us = 100000u;
+        for (k = 0; k < CE_TL_ENTRIES; k++)
+            ce_tlog_primary(&tl, us += 100u, (int)(k & 1u));
+        ce_log_poll(&l, &eng, ms, us);
+        EQ(tl.held, 1);                                 /* some rows are written, the buffer is still out */
+        if (way == 0) {
+            ce_log_stop(&l, &eng);                      /* "new log" */
+        } else {
+            d_fail = 1;
+            for (k = 0; k < 100u && !ce_log_idle(&l); k++)
+                ce_log_poll(&l, &eng, ++ms, us);
+            d_fail = 0;
+        }
+        CHECK(ce_log_idle(&l));
+        EQ(tl.held, 0);
+        o.mode = CE_SDM_MLG;
+        ce_log_options(&l, &o);
+        mkfs();
+        CHECK(ce_log_start(&l, &eng, d_rd, d_wr, 0));
+        EQ(ce_tlog_is_enabled(&tl), 1);                 /* TunerStudio's log goes on */
+        EQ(tl.free_n, CE_TL_BUFS);
+        EQ(ce_tlog_disable(&tl, CE_TLM_FULL), 1);
+        EQ(ce_tlog_enable(&tl, CE_TLM_FULL), 1);
+        EQ(tl.free_n, CE_TL_BUFS);                      /* the pool is whole */
+        ce_bigbuf_set_stop(long_stop);
+        CHECK(ce_bigbuf_steal(CE_BB_TRIGCHECK) != 0);   /* and the trigger check gets the memory */
+        ce_bigbuf_give(CE_BB_TRIGCHECK);
+        ce_bigbuf_set_stop(0);
+        ce_log_stop(&l, &eng);
+    }
 }
 
 /* rusEFI test_binary_log.cpp BinaryLogField.FieldHeader: the layout of a field's 89 bytes,
@@ -2067,6 +2127,7 @@ void test_tslog(void)
     test_sdlog_trigger();
     test_sdlog_rate();
     test_sdlog_tooth();
+    test_sdlog_mode_change();
     test_tlog_edge();
     test_tlog_syncloss();
     test_tlog_idle();

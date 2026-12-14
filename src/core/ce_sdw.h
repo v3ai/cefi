@@ -74,7 +74,9 @@ typedef struct ce_sdw_src {
     /* The next piece of the file: >0 bytes put in buf (at most cap), 0 when there is no
        more for now (rusEFI: no tooth event for 3 s, the file is closed and the next burst
        starts another), <0 an error. first is 1 for the first piece of a file: the CSV
-       writer puts its header line in it. */
+       writer puts its header line in it. Nothing tells the source that a file ended early (the
+       card failed, the mode changed), so it must not keep a buffer of the tooth logger from one
+       call to the next with ce_tlog_fetch: that would keep the big buffer. ce_tlog_lend does not. */
     int (*next)(void *ctx, unsigned char *buf, unsigned cap, int first);
 } ce_sdw_src;
 
