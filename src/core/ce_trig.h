@@ -44,8 +44,9 @@ typedef struct ce_trigrf {
     ce_tdec d;                     /* rusEFI triggerState (PrimaryTriggerDecoder) */
     ce_tw_angles fa;               /* TriggerFormDetails: event angles from the sync point */
     p_s32 ph[2 * CE_TW_MAX_PHASE]; /* engine phase of each event of the cycle, cdeg after
-                                      TDC 1 (eventAngles - tdcPosition), before the offset */
-    p_s32 nx[2 * CE_TW_MAX_PHASE]; /* cdeg from that event to the next reported one */
+                                      TDC 1 (eventAngles - tdcPosition), before the offset
+                                      (the way to the next event is worked out at each edge:
+                                      ce_trigrf_next_gap) */
     ce_tcam cam;                   /* rusEFI TriggerCentral's cam side and engine phase */
     ce_irpm irpm;                  /* rusEFI InstantRpmCalculator: the speed at each tooth */
     int ok;                        /* the shape is usable */

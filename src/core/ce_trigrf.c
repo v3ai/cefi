@@ -149,13 +149,30 @@ int ce_trig_rusefi_tsk(ce_trig *t, int type, int on_cam, int total, int skipped,
     return ce_trig_rusefi_gaps(t, type, on_cam, total, skipped, k, 0);
 }
 
+/* rusEFI: findNextTriggerToothAngle looks for the next event at another angle.
+   cefi: the next event the decoder reports, index + 1, or + 2 with
+   useOnlyRisingEdges (rusEFI's nextTriggerEvent; the shape's last reported index
+   steps onto the next sync point). The two agree except on a shape with two wheels
+   and useOnlyRisingEdges, where rusEFI's next angle can be a fall the decoder never
+   reports (TT_FORD_ASPIRE: from the cam tooth at 232.76 deg it names the crank
+   fall at 0 instead of the cam tooth at 412.76): the window to the next position
+   would then overlap the next one, and cefi's scheduler would fire twice. Same
+   angle (one event per cycle): the same event a cycle later. */
+p_s32 ce_trigrf_next_gap(const ce_trigrf *r, int k)
+{
+    int n = (k + (r->s.only_rising ? 2 : 1)) % r->len;
+    p_s32 gap = ce_wrap(r->ph[n] - r->ph[k], r->cyc);
+
+    return gap != 0 ? gap : r->cyc;
+}
+
 int ce_trig_rusefi_gaps(ce_trig *t, int type, int on_cam, int total, int skipped,
                         const ce_tsk_cfg *k, const ce_cfg *gc)
 {
     ce_trigrf *r = &t->rf;
-    int i, j;
+    int i;
     float a;
-    p_s32 cd, gap;
+    p_s32 cd;
 
     r->ok = 0;
     r->k = *k;
@@ -180,20 +197,6 @@ int ce_trig_rusefi_gaps(ce_trig *t, int type, int on_cam, int total, int skipped
         a = ce_tw_wrap(r->fa.a[i] - r->s.tdc_position, ce_tw_engine_cycle(r->s.mode));
         cd = ce_f2i_round(a * 100.0f);
         r->ph[i] = cd >= r->cyc ? cd - r->cyc : cd;
-    }
-    /* rusEFI: findNextTriggerToothAngle looks for the next event at another angle.
-       cefi: the next event the decoder reports, index + 1, or + 2 with
-       useOnlyRisingEdges (rusEFI's nextTriggerEvent; the shape's last reported index
-       steps onto the next sync point). The two agree except on a shape with two wheels
-       and useOnlyRisingEdges, where rusEFI's next angle can be a fall the decoder never
-       reports (TT_FORD_ASPIRE: from the cam tooth at 232.76 deg it names the crank
-       fall at 0 instead of the cam tooth at 412.76): the window to the next position
-       would then overlap the next one, and cefi's scheduler would fire twice. Same
-       angle (one event per cycle): the same event a cycle later. */
-    j = r->s.only_rising ? 2 : 1;
-    for (i = 0; i < r->len; i++) {
-        gap = ce_wrap(r->ph[(i + j) % r->len] - r->ph[i], r->cyc);
-        r->nx[i] = gap != 0 ? gap : r->cyc;
     }
     r->expect = 0;
     r->last_nx = 0;
@@ -446,7 +449,7 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
     (void)ce_irpm_update(&r->irpm, &r->s, &r->fa, ce_tw_engine_cycle(r->s.mode), (p_u32)k, now);
     /* cefi: speed from the decoded events (see ce_trigrf.h) */
     ce_trig_ring(t, now, r->expect ? r->last_nx : 0);
-    r->last_nx = r->nx[k];
+    r->last_nx = ce_trigrf_next_gap(r, k);
     r->expect = 1;
     t->t_tooth = now;
     t->idx = k;
@@ -469,7 +472,7 @@ int ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now)
     }
     t->period = sync == CE_SYNC_FULL ? r->cyc : CE_REV;
     t->angle = ce_wrap(r->ph[k] + t->offset, t->period);
-    t->next = t->angle + r->nx[k];
+    t->next = t->angle + r->last_nx;
     /* rusEFI: decodeMapCam runs after mainTriggerCallback: a phase it finds changes
        the next tooth, not this one */
     map_cam(t, now);

@@ -121,6 +121,11 @@ void ce_trigrf_cams(ce_trig *t, const ce_tcam_cfg *k, int cylinders);
    and with a VVT mode, or the MAP cam, which needs no pin. */
 int ce_trigrf_has_cam(const ce_tcam_cfg *k);
 
+/* cdeg from event k of the cycle (0 .. t->rf.len - 1) to the next one the decoder reports, over 0
+   and at most the engine cycle: rusEFI's findNextTriggerToothAngle, worked out at each edge as
+   rusEFI does (no table of it is kept: 2240 bytes on the Cortex-M4) */
+p_s32 ce_trigrf_next_gap(const ce_trigrf *r, int k);
+
 /* used by ce_trig.c */
 int  ce_trigrf_edge(ce_trig *t, int ch, int lv, p_u32 now);
 
