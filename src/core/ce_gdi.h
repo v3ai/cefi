@@ -160,7 +160,8 @@ void ce_gdi_hp_can_init(ce_sens *s);
 void ce_gdi_hp_can_post(ce_sens *s, float kpa, p_u32 now_us);
 /* the SENT GM fuel pressure sensor (FuelHighPressureSentType = GM type): the converter's calibration (SentGmFuelSensor: 200 ->
    1 bar, 283 -> 10 bar, limited to 0 .. 1000 bar... as init_fluid_pressure.cpp), for a ce_cv_lin, fed the average of the two
-   signals every frame (ce_sens_post_raw); the SENT decoder itself is the drv-sens branch's */
+   signals every frame (ce_sens_post_raw). The sensor layer registers it in place of the analog sensor (ce_sensp.c:
+   sent_fuel_high), ce_extdev.c feeds it from the decoder (ce_sent.c) */
 void ce_gdi_hp_sent_conv(ce_cv_lin *c);
 /* SentGmFuelSensor::read: the status nibble and the two signals from the payload nibbles
    (nibbles[0] status, [1..3] sig0 MSB first, [4..6] sig1 LSB first) */

@@ -40,6 +40,7 @@
 #include "ce_gdi.h"
 #include "ce_canio.h"
 #include "ce_chips.h"
+#include "ce_extdev.h"
 #include "ce_act.h"
 #include "ce_p2_act.h"
 #include "ce_tcu.h"
@@ -1227,6 +1228,158 @@ static p_u32 fz_tcu_run(const ce_cfg *c, p_u32 seed)
     return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
 }
 
+/* the external devices on the tune (ce_extdev): a random tune on a platform that has everything, the buses answering noise; 400 ms of
+   the loop, SENT pulses, K-line bytes, and the channels */
+static ce_extdev fz_xd;
+static ce_engine fz_xd_eng;
+static p_u32 fz_xd_s, fz_xd_acc;
+static ce_spi_ops fz_xd_spi_ops;
+static ce_i2c_bus fz_xd_bus;
+static unsigned char fz_xdb[CE_OCH_SIZE];
+
+static p_u32 fz_xd_rnd(void)
+{
+    fz_xd_s = (p_u32)(fz_xd_s * 1664525UL + 1013904223UL);
+    return fz_xd_s >> 8;
+}
+
+static int fz_xd_block(void *ctx, const p_u8 *tx, p_u8 *rx, size_t n)
+{
+    size_t i;
+
+    P_UNUSED(ctx);
+    for (i = 0; i < n; i++) {
+        fz_xd_acc += tx ? tx[i] : 0u;
+        if (rx)
+            rx[i] = (p_u8)fz_xd_rnd();
+    }
+    return (fz_xd_rnd() & 15u) == 0u ? -1 : 0;
+}
+
+static const ce_spi_ops *fz_xd_spi(void *ctx, unsigned what, unsigned dev, unsigned cs, unsigned mode)
+{
+    P_UNUSED(ctx);
+    fz_xd_acc += what + dev + cs + mode;
+    fz_xd_spi_ops.block = fz_xd_block;
+    return &fz_xd_spi_ops;
+}
+
+static int fz_xd_w(void *ctx, p_u8 addr, const p_u8 *tx, size_t n)
+{
+    P_UNUSED(ctx);
+    fz_xd_acc += addr + (n ? tx[n - 1] : 0u);
+    return (fz_xd_rnd() & 15u) == 0u ? -1 : 0;
+}
+
+static int fz_xd_wr(void *ctx, p_u8 addr, const p_u8 *tx, size_t tn, p_u8 *rx, size_t rn)
+{
+    size_t i;
+
+    P_UNUSED(ctx);
+    fz_xd_acc += addr + (tn ? tx[0] : 0u);
+    for (i = 0; i < rn; i++)
+        rx[i] = (p_u8)fz_xd_rnd();
+    if (addr == 0x5C && rn == 1)
+        rx[0] = 0xBD;
+    return (fz_xd_rnd() & 15u) == 0u ? -1 : 0;
+}
+
+static ce_i2c_bus *fz_xd_i2c(void *ctx, unsigned scl, unsigned sda, int speed)
+{
+    P_UNUSED(ctx);
+    fz_xd_acc += scl + sda + (unsigned)speed;
+    fz_xd_bus.op_write = fz_xd_w;
+    fz_xd_bus.op_write_read = fz_xd_wr;
+    return &fz_xd_bus;
+}
+
+static void fz_xd_pin(void *ctx, unsigned pin, int v)
+{
+    P_UNUSED(ctx);
+    fz_xd_acc += pin * 3u + (p_u32)v;
+}
+
+static int fz_xd_read(void *ctx, unsigned pin)
+{
+    P_UNUSED(ctx);
+    P_UNUSED(pin);
+    return (int)(fz_xd_rnd() & 1u);
+}
+
+static void fz_xd_wind(void *ctx, unsigned i, const ce_dcm *m)
+{
+    P_UNUSED(ctx);
+    fz_xd_acc += i + (p_u32)ce_f2u(ce_dcm_out(m, 0) * 100.0f) + (p_u32)ce_f2u(ce_dcm_out(m, 1) * 100.0f);
+}
+
+static void fz_xd_dac(void *ctx, int drv, unsigned v)
+{
+    P_UNUSED(ctx);
+    fz_xd_acc += (p_u32)drv + v;
+}
+
+static size_t fz_xd_krx(void *ctx, p_u8 *buf, size_t max)
+{
+    size_t n = fz_xd_rnd() & 7u, i;
+
+    P_UNUSED(ctx);
+    if (n > max)
+        n = max;
+    for (i = 0; i < n; i++)
+        buf[i] = (p_u8)fz_xd_rnd();
+    return n;
+}
+
+static int fz_xd_ktx(void *ctx, const p_u8 *buf, size_t n)
+{
+    P_UNUSED(ctx);
+    fz_xd_acc += n ? buf[n - 1] : 0u;
+    return 0;
+}
+
+static p_u32 fz_xd_run(const ce_cfg *c, p_u32 seed)
+{
+    static ce_xd_io fio;
+    int i;
+
+    fz_xd_s = seed;
+    fz_xd_acc = 0;
+    fio.spi = fz_xd_spi;
+    fio.i2c = fz_xd_i2c;
+    fio.pin_mode = fz_xd_pin;
+    fio.pin_write = fz_xd_pin;
+    fio.pin_read = fz_xd_read;
+    fio.winding = fz_xd_wind;
+    fio.dac_put = fz_xd_dac;
+    fio.kline_rx = fz_xd_krx;
+    fio.kline_tx = fz_xd_ktx;
+    memset(&fz_xd_spi_ops, 0, sizeof(fz_xd_spi_ops));
+    memset(&fz_xd_bus, 0, sizeof(fz_xd_bus));
+    memset(&fz_xd, 0, sizeof(fz_xd));
+    memset(&fz_xd_eng, 0, sizeof(fz_xd_eng));
+    ce_engine_init(&fz_xd_eng, c);
+    ce_xd_start(&fz_xd, &fz_xd_eng, &fio);
+    fz_xd_eng.xd = &fz_xd;
+    for (i = 0; i < 400; i++) {
+        if ((i & 63) == 0) {
+            fz_xd_eng.vbat = (p_s32)(fz_xd_rnd() & 16383u);
+            fz_xd_eng.idle_pos10 = (p_s32)(fz_xd_rnd() % 1001u);
+            fz_xd_eng.clt10 = (p_s32)(fz_xd_rnd() % 3000u) - 500;
+        }
+        ce_xd_poll(&fz_xd, (p_u32)i, (p_u32)i * 1000u);
+        (void)ce_xd_sent(&fz_xd, 0, 2000u + fz_xd_rnd() % 16000u, 0, (p_u32)i * 1000u);
+    }
+    ce_xd_dac(&fz_xd, (int)(seed & 3u), (float)(fz_xd_rnd() & 1023u) * 0.01f);
+    fz_xd_acc += ce_xd_state(&fz_xd) + (p_u32)fz_xd.repo.err.count;
+    memset(fz_xdb, 0, sizeof(fz_xdb));
+    ce_p2_boards_och(&fz_xd_eng, fz_xdb);
+    ce_p2_chips_och(&fz_xd_eng, fz_xdb);
+    ce_p2_candash_och(&fz_xd_eng, fz_xdb);
+    for (i = 0; i < CE_OCH_SIZE; i++)
+        fz_xd_acc += fz_xdb[i];
+    return fz_xd_acc;
+}
+
 /* the smart driver chips on the tune (chips): every chip added on a random tune, the SPI answering random words, the 1 kHz step
    for 150 ms with writes, the MC33810's settings (dwell timer, currents, gate driver modes) read at its init, and the channels */
 static ce_chips fz_chips;
@@ -1409,7 +1562,7 @@ void test_tune_fuzz(void)
             sum += tr;
         }
         {
-            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed) + fz_gdi_run(&fz_cfg, seed) + fz_can_run(&fz_cfg, seed) + fz_chips_run(&fz_cfg, seed) + fz_act_run(&fz_cfg, seed) + fz_tcu_run(&fz_cfg, seed);
+            p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed) + fz_gdi_run(&fz_cfg, seed) + fz_can_run(&fz_cfg, seed) + fz_chips_run(&fz_cfg, seed) + fz_act_run(&fz_cfg, seed) + fz_tcu_run(&fz_cfg, seed) + fz_xd_run(&fz_cfg, seed);
 
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(dr);

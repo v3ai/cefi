@@ -122,7 +122,12 @@ P_BEGIN_DECLS
  X(cel_iat_min_v, 21) \
  X(cel_iat_max_v, 21) \
  X(cel_tps_min_v, 21) \
- X(cel_tps_max_v, 21)
+ X(cel_tps_max_v, 21) \
+ X(adcVcc, 24) X(customSentTpsMin, 24) X(customSentTpsMax, 24) X(sentInputPins1, 24) \
+ X(accelerometerCsPin, 24) X(dacOutputPins1, 24) X(dacOutputPins2, 24) X(max31855_cs1, 24) \
+ X(max31855_cs2, 24) X(max31855_cs3, 24) X(max31855_cs4, 24) X(max31855_cs5, 24) \
+ X(max31855_cs6, 24) X(max31855_cs7, 24) X(max31855_cs8, 24) X(sentEtbType, 24) \
+ X(EtbSentInput, 24) X(accelerometerCsPinMode, 24) X(accelerometerSpiDevice, 24) X(max31855spiDevice, 24)
 #define CE_P2_SENS_SCALARS(X) \
  X(map_sensor_type, U08, 4360, "", "1", "0", "16", 0, "\"Custom\", \"DENSO183\", \"MPX4250\", \"HONDA3BAR\", \"DODGE_NEON_2003\", \"SUBY_DENSO\", \"GM_3_BAR\", \"MPX4100\", \"TOYOTA_89420_02010\", \"MPX4250A\", \"BOSCH_2_5\", \"MAZDA_1_BAR\", \"GM_2_BAR\", \"GM_1_BAR\", \"MPXH6400\", \"MPXH6300\", \"BOSCH_3_BAR\"") \
  X(map_sensor_hwChannel, U08, 4361, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
@@ -307,7 +312,27 @@ P_BEGIN_DECLS
  X(cel_iat_min_v, U08, 5165, "V", "0.02", "0", "5", 2, "") \
  X(cel_iat_max_v, U08, 5166, "V", "0.02", "0", "5", 2, "") \
  X(cel_tps_min_v, U08, 5167, "V", "0.02", "0", "5", 2, "") \
- X(cel_tps_max_v, U08, 5168, "V", "0.02", "0", "5", 2, "")
+ X(cel_tps_max_v, U08, 5168, "V", "0.02", "0", "5", 2, "") \
+ X(adcVcc, F32, 5320, "volts", "1", "0", "6", 3, "") \
+ X(customSentTpsMin, U16, 5324, "", "1", "0", "32000", 0, "") \
+ X(customSentTpsMax, U16, 5326, "", "1", "0", "32000", 0, "") \
+ X(sentInputPins1, U16, 5328, "", "1", "0", "32", 0, "") \
+ X(accelerometerCsPin, U16, 5330, "", "1", "0", "32", 0, "") \
+ X(dacOutputPins1, U16, 5332, "", "1", "0", "32", 0, "") \
+ X(dacOutputPins2, U16, 5334, "", "1", "0", "32", 0, "") \
+ X(max31855_cs1, U16, 5336, "", "1", "0", "32", 0, "") \
+ X(max31855_cs2, U16, 5338, "", "1", "0", "32", 0, "") \
+ X(max31855_cs3, U16, 5340, "", "1", "0", "32", 0, "") \
+ X(max31855_cs4, U16, 5342, "", "1", "0", "32", 0, "") \
+ X(max31855_cs5, U16, 5344, "", "1", "0", "32", 0, "") \
+ X(max31855_cs6, U16, 5346, "", "1", "0", "32", 0, "") \
+ X(max31855_cs7, U16, 5348, "", "1", "0", "32", 0, "") \
+ X(max31855_cs8, U16, 5350, "", "1", "0", "32", 0, "") \
+ X(sentEtbType, U08, 5352, "", "1", "0", "3", 0, "\"None\", \"GM type 1\", \"Ford type 1\", \"Custom\"") \
+ X(EtbSentInput, U08, 5353, "", "1", "0", "7", 0, "\"None\", \"SENT input 1\", \"SENT input 2\", \"SENT input 3\", \"SENT input 4\", \"SENT input 5\", \"SENT input 6\", \"SENT input 7\"") \
+ X(accelerometerCsPinMode, U08, 5354, "", "1", "0", "3", 0, "\"default\", \"default inverted\", \"open collector\", \"open collector inverted\"") \
+ X(accelerometerSpiDevice, U08, 5355, "", "1", "0", "6", 0, "\"Off\", \"SPI1\", \"SPI2\", \"SPI3\", \"SPI4\", \"SPI5\", \"SPI6\"") \
+ X(max31855spiDevice, U08, 5356, "", "1", "0", "6", 0, "\"Off\", \"SPI1\", \"SPI2\", \"SPI3\", \"SPI4\", \"SPI5\", \"SPI6\"")
 /* the ADC input of every sensor: which pin a sensor reads is hardware, so a change is applied with
    the engine stopped and the library is reconfigured at the restart (docs/TUNE_LAYOUT.md) */
 #define CE_P2_SENS_RESTART(X) \
@@ -321,7 +346,12 @@ P_BEGIN_DECLS
  X(afr_hwChannel2) X(fuelLevelSensor) X(tps1_1AdcChannel) X(tps1_2AdcChannel) \
  X(tps2_1AdcChannel) X(tps2_2AdcChannel) X(throttlePedalPositionAdcChannel) \
  X(throttlePedalPositionSecondAdcChannel) X(wastegatePositionSensor) X(idlePositionChannel) \
- X(auxAnalogInputs)
+ X(auxAnalogInputs) \
+ X(sentInputPins1) X(accelerometerCsPin) X(dacOutputPins1) X(dacOutputPins2) \
+ X(max31855_cs1) X(max31855_cs2) X(max31855_cs3) X(max31855_cs4) \
+ X(max31855_cs5) X(max31855_cs6) X(max31855_cs7) X(max31855_cs8) \
+ X(sentEtbType) X(EtbSentInput) X(accelerometerCsPinMode) X(accelerometerSpiDevice) \
+ X(max31855spiDevice)
 #define CE_P2_SENS_F(X)   /* X(name, factor): the rusEFI floats are F32, read as c->name; scaled: */ \
  X(finalGearRatio, 0.01f) \
  X(cel_battery_min_v, 0.1f) \

@@ -71,12 +71,18 @@ static long hex2int(const char *a, int len)
 
 /* Deviation: rusEFI's roundf is exact for every float; here values of magnitude >= 2^23
  * (and infinity) are integers already and NaN stays NaN, so x is returned unchanged
- * outside (-2^23, 2^23); inside, ce_f2i_round (halves away from zero) is exact. */
+ * outside (-2^23, 2^23); inside, ce_f2i_round (halves away from zero) is exact. The sign of a
+ * zero is kept, as roundf and modff keep it. */
+static float zero_sign(float r, float x)
+{
+    return (r > -0.5f && r < 0.5f) ? x * 0.0f : r;
+}
+
 static float round_f(float x)
 {
     if (!(x > -8388608.0f && x < 8388608.0f))
         return x;
-    return (float)ce_f2i_round(x);
+    return zero_sign((float)ce_f2i_round(x), x);
 }
 
 /* modff's integer part: x itself when |x| >= 2^23 (fraction 0; NaN propagates) */
@@ -84,7 +90,7 @@ static float int_part(float x)
 {
     if (!(x > -8388608.0f && x < 8388608.0f))
         return x;
-    return (float)ce_f2i(x);
+    return zero_sign((float)ce_f2i(x), x);
 }
 
 /* deg * 100 as the int multiplication of rusEFI, which wraps modulo 2^32 on the targets
@@ -249,6 +255,7 @@ float ce_atoff(const char *param)
     return (float)ip + (float)dp / divider;
 }
 
+/* newlib's atoi for the satellite and quality fields: strtol, so a number out of range is the limit */
 static int atoi_(const char *s)
 {
     int v = 0, neg = 0;
@@ -258,11 +265,16 @@ static int atoi_(const char *s)
         neg = (*s == '-');
         s++;
     }
-    while (*s >= '0' && *s <= '9' && v < 100000000) {
-        v = v * 10 + (*s - '0');
-        s++;
+    for (; *s >= '0' && *s <= '9'; s++) {
+        int d = *s - '0';
+
+        if (v < (-2147483647 - 1) / 10 || v * 10 < (-2147483647 - 1) + d)
+            return neg ? -2147483647 - 1 : 2147483647;
+        v = v * 10 - d;                 /* in negatives: the lowest value has no positive */
     }
-    return neg ? -v : v;
+    if (neg)
+        return v;
+    return v < -2147483647 ? 2147483647 : -v;
 }
 
 /* the text after the next comma, or 0 */

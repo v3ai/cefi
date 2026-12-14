@@ -138,6 +138,7 @@ int main(void)
     test_spichips();
     test_i2c();
     test_stepper();
+    test_extdev();
     test_drvmisc();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);

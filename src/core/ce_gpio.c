@@ -405,6 +405,12 @@ static int pg_set_pad_mode(void *ctx, unsigned pin, int mode)
         return -1;      /* no config (rusEFI would dereference m_config) */
     }
     pg->active[pin] = (mode == CE_PAD_OUTPUT_PUSHPULL) ? 1 : 0;
+    if (pg->active[pin]) {
+        /* OutputPin::initPin sets the pin low before it makes it an output, whatever was asked while it was not one */
+        pg->value[pin] = 0;
+        if (pg->hw.write)
+            pg->hw.write(pg->hw.ctx, pin, 0);
+    }
     if (pg->hw.set_output_mode) {
         pg->hw.set_output_mode(pg->hw.ctx, pin, pg->cfg[pin].pin, pg->active[pin]);
     }

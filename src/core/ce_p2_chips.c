@@ -6,6 +6,7 @@
 #include "ce_engine.h"
 #include "ce_fmath.h"
 #include "ce_chips.h"
+#include "ce_extdev.h"
 
 void ce_p2_chips_defaults(ce_cfg *c)
 {
@@ -44,12 +45,37 @@ static void pf(unsigned char *b, int off, float v)
 }
 #endif
 
+/* the external devices' (ce_extdev.h) counters and states */
+static void ext_och(const ce_extdev *x, unsigned char *b)
+{
+    p_u32 v = 0;
+    int i;
+
+    if (x == 0)
+        return;
+    p16(b, 774, (p_u32)x->pca9685.errors);
+    if (x->mc33972.added) {
+        p16(b, 776, x->mc33972.i_state & 0xFFFFu);
+        p16(b, 778, (x->mc33972.i_state >> 16) & 0xFFFFu);
+    }
+    b[780] = (unsigned char)((unsigned)x->step.cur_pos & 0xFFu);
+    b[781] = (unsigned char)(((unsigned)x->step.cur_pos >> 8) & 0xFFu);
+    b[782] = (unsigned char)((unsigned long)x->kline.total_bytes & 0xFFu);          /* wraps */
+    b[783] = (unsigned char)(((unsigned long)x->kline.total_bytes >> 8) & 0xFFu);
+    for (i = 0; i < CE_EGT_CHANNELS; i++)
+        v |= (p_u32)(x->egt_state[i] & 15u) << (4 * i);
+    p16(b, 784, v & 0xFFFFu);
+    p16(b, 786, v >> 16);
+    p16(b, 788, (p_u32)x->repo.err.count + (p_u32)x->hub.err.count);
+}
+
 void ce_p2_chips_och(const ce_engine *e, unsigned char *b)
 {
     const ce_chips *s = e->chips;
     p_u32 sum;
     unsigned i;
 
+    ext_och(e->xd, b);
     if (s == 0)
         return;
 #if CE_CHIPS_HAVE_MC33810

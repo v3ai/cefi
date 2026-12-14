@@ -237,6 +237,7 @@ struct ce_gdi_out;
 struct ce_fuelout;
 struct ce_canio;
 struct ce_chips;
+struct ce_extdev;
 
 typedef struct ce_engine {
     const ce_cfg *cfg;
@@ -333,6 +334,7 @@ typedef struct ce_engine {
     const struct ce_thr *thr;          /* the throttle airflow model (0: none); set by the platform */
     const struct ce_canio *canio;      /* the CAN stack: the bus counters for the channels (0: none); set by the platform */
     const struct ce_chips *chips;      /* the smart driver chips: their counters for the channels (0: none); set by the platform */
+    struct ce_extdev *xd;              /* the external devices the tune configures (0: none); set by the platform */
     struct ce_tcu_rt *tcu;             /* the transmission control (0: none); set by the platform */
     const struct cea_rt *act;          /* the actuator libraries' state for the channels (0: none); set by the platform */
     const struct ce_etbs *etb;         /* what the electronic throttle controllers publish for the channels (0: none); set by the platform */

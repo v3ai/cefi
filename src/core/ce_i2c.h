@@ -88,8 +88,8 @@ typedef struct ce_i2c_cfg {            /* i2c_config_s */
     int speed;
 } ce_i2c_cfg;
 
-/* disabled, pins unassigned; speed 400K, the rate rusEFI's bit-banged bus starts with
- * (i2c.cpp turnOnI2c, i2c_bb.h). (The tune field itself defaults to 0 = 100K in rusEFI.) */
+/* disabled, pins unassigned; speed 100K, as rusEFI's tune fields (i2c1_speed ..) default to 0. The legacy buses
+ * of ce_i2c_get_bus_pins start at 400K (i2c.cpp turnOnI2c). */
 void ce_i2c_cfg_defaults(ce_i2c_cfg *c);
 
 typedef struct ce_i2c_mgr {

@@ -330,19 +330,37 @@ static int h_ts_button_count(lua_State *L)
     return 1;
 }
 
-/* SENT sensors: the hooks exist only with EFI_SENT_SUPPORT; cefi has no SENT input */
+static float nan_f(void)
+{
+    static const p_u32 bits = 0x7FC00000UL;
+    float f;
+
+    memcpy(&f, &bits, sizeof(f));
+    return f;
+}
+
+/* SENT sensors: rusEFI has the hooks with EFI_SENT_SUPPORT only; 0 where the platform has no SENT input */
 static int h_get_sent_value(lua_State *L)
 {
-    (void)luaL_checkinteger(L, 1);
-    lua_pushnumber(L, 0.0f);
+    const ce_lua_host *h = HOST(L);
+    int in = (int)luaL_checkinteger(L, 1);
+    p_u16 s0 = 0, s1 = 0;
+    int r = h->sent != NULL ? h->sent(h->ctx, in, &s0, &s1) : -1;
+
+    lua_pushnumber(L, r == 0 ? nan_f() : (float)s0);
     return 1;
 }
 
 static int h_get_sent_values(lua_State *L)
 {
-    (void)luaL_checkinteger(L, 1);
-    lua_pushinteger(L, 0);
-    lua_pushinteger(L, 0);
+    const ce_lua_host *h = HOST(L);
+    int in = (int)luaL_checkinteger(L, 1);
+    p_u16 s0 = 0, s1 = 0;
+
+    if (h->sent != NULL)
+        (void)h->sent(h->ctx, in, &s0, &s1);
+    lua_pushinteger(L, (lua_Integer)s0);        /* rusEFI: whatever was on the stack without a frame */
+    lua_pushinteger(L, (lua_Integer)s1);
     return 2;
 }
 

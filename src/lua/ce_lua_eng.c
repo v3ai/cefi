@@ -26,6 +26,7 @@
  * function (idle, boost, ETB, launch, A/C ...), which cefi's engine does not take yet. */
 #include <string.h>
 #include "ce_engine.h"
+#include "ce_extdev.h"
 #include "ce_can.h"
 #include "ce_fmath.h"
 #include "ce_math.h"
@@ -509,6 +510,19 @@ static void h_dac(void *c, int ch, float volts)
 
     if (ch >= 0 && ch < 2)
         g->dac_volts[ch] = volts;
+    if (g->e->xd != 0)
+        ce_xd_dac(g->e->xd, ch, volts);         /* setDacVoltage: checks the channel itself */
+}
+
+static int h_sent(void *c, int input, p_u16 *s0, p_u16 *s1)
+{
+    const ce_engine *e = ((const ce_lua_eng *)c)->e;
+
+    if (e->xd == 0)
+        return -1;
+    if (input < 1 || input > CE_XD_SENT_N)
+        return 0;
+    return ce_sent_get_signals(&e->xd->sent[input - 1], 0, s0, s1) == 0 ? 1 : 0;
 }
 
 static void h_log(void *c, const char *m)
@@ -578,6 +592,7 @@ void ce_lua_eng_init(ce_lua_eng *g, ce_engine *e, ce_tune *tune, const ce_lua_re
     h.pwm_freq = h_pwm_freq;
     h.pwm_stop_all = h_pwm_stop_all;
     h.dac = h_dac;
+    h.sent = h_sent;
     h.print = h_log;
     h.warning = h_log;
     h.burn = h_burn;

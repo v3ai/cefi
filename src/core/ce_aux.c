@@ -3,6 +3,7 @@
  * Run from ce_engine_slow() after the fuel and spark targets; the results go to
  * e->aux_duty / e->aux_hz per output pin, through the pin's configured function. */
 #include "ce_engine.h"
+#include "ce_extdev.h"
 #include "ce_trigtab.h"
 #include "ce_fmath.h"
 #include "ce_tcu.h"
@@ -299,7 +300,7 @@ void ce_aux_slow(ce_engine *e, p_u32 dt)
 
     /* relays */
     e->pump = e->key_on && (ms < (p_u32)c->fp_prime * 1000u || running);
-    if (c->ign_sense)
+    if (c->ign_sense || (e->xd != 0 && e->xd->ign_pin))
         e->main_on = e->key_on || ce_time_since(ms, e->key_off_ms) < (p_u32)c->main_off_delay;
     else
         e->main_on = 1;
@@ -312,7 +313,8 @@ void ce_aux_slow(ce_engine *e, p_u32 dt)
         duty[i] = 0;
         hz[i] = 0;
     }
-    duty[CE_FN_IDLE] = e->idle_pos10;   hz[CE_FN_IDLE] = c->idle_hz;
+    /* a stepper idle valve takes the position as steps (ce_extdev.c): the solenoid output stays off */
+    duty[CE_FN_IDLE] = CE_B(c, useStepperIdle) ? 0 : e->idle_pos10;   hz[CE_FN_IDLE] = c->idle_hz;
     duty[CE_FN_VVT] = e->vvt_duty10;    hz[CE_FN_VVT] = c->vvt_hz;
     duty[CE_FN_BOOST] = e->boost_duty10; hz[CE_FN_BOOST] = c->boost_hz;
     duty[CE_FN_ALT] = e->alt_duty10;    hz[CE_FN_ALT] = c->alt_hz;

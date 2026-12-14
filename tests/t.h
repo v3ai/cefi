@@ -132,6 +132,7 @@ void test_gpio(void);
 void test_spichips(void);
 void test_i2c(void);
 void test_stepper(void);
+void test_extdev(void);
 void test_drvmisc(void);
 
 #endif

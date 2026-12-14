@@ -237,6 +237,8 @@ void ce_p2_sens_scfg(const ce_cfg *c, ce_scfg *s)
     s->aux_analog[5] = (p_u8)c->auxAnalogInputs[5];
     s->aux_analog[6] = (p_u8)c->auxAnalogInputs[6];
     s->aux_analog[7] = (p_u8)c->auxAnalogInputs[7];
+    s->sent_tps = (p_u8)(c->sentEtbType != 0u ? 1 : 0);             /* isDigitalTps1 */
+    s->sent_fuel_high = (p_u8)(c->FuelHighPressureSentInput != 0u ? c->FuelHighPressureSentType : 0);
     if (s->afr_type != CE_ES_CUSTOM)                /* a known sensor: its own two points */
         (void)ce_ego_preset(&s->afr, s->afr_type);
 }
@@ -494,6 +496,7 @@ void ce_p2_sens_defaults(ce_cfg *c)
     c->auxAnalogInputs[5] = (p_u8)d.aux_analog[5];
     c->auxAnalogInputs[6] = (p_u8)d.aux_analog[6];
     c->auxAnalogInputs[7] = (p_u8)d.aux_analog[7];
+    c->adcVcc = 3.0f;
     sens2_defaults(c);
 }
 

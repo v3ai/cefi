@@ -704,6 +704,12 @@ static void test_protected(void)
     EQ(ce_gpio_write_pad(&hub, BASE0 + 2, 1), 0);
     EQ(e.out[2], 0);
     EQ(ce_gpio_read_pad(&hub, BASE0 + 2), 1);
+    /* and starts low when it becomes an output (OutputPin::initPin) */
+    e.out[2] = 1;
+    EQ(ce_gpio_set_pad_mode(&hub, BASE0 + 2, CE_PAD_OUTPUT_PUSHPULL), 0);
+    EQ(e.mode[2], 1);
+    EQ(e.out[2], 0);
+    EQ(ce_gpio_read_pad(&hub, BASE0 + 2), 0);
 
     /* 0.1 V * 10 A/V = 1 A: below 5 A, stays on */
     ce_protgpio_check(&pg);

@@ -5,6 +5,7 @@
  * the engine at; zero without one. (C) rusEFI contributors, GPL v3. */
 #include "ce_cfg.h"
 #include "ce_engine.h"
+#include "ce_extdev.h"
 #include "ce_canio.h"
 #include "ce_fmath.h"
 
@@ -49,6 +50,20 @@ void ce_p2_candash_och(const ce_engine *e, unsigned char *b)
     p_u32 now;
     int i;
 
+    if (e->xd != 0) {
+        /* one set of channels for both sources, as rusEFI has one sensor each: the MAX3185x converters (initEgt starts them
+           or the CAN gauges) and, with useSpiImu, the board's accelerometer */
+        const ce_extdev *x = e->xd;
+
+        for (i = 0; i < CE_AEM_EGT_N; i++)
+            if (x->egt_state[i] == CE_EGT_OK)
+                p16(b, 682 + 2 * i, ce_clamp(ce_f2i_round(x->egt_s[i].result.v * 4.0f), -32768L, 32767L));
+        if (CE_B(e->cfg, useSpiImu)) {
+            p16(b, 694, ce_clamp(ce_f2i_round(x->accm.lat * 1000.0f), -32768L, 32767L));
+            p16(b, 696, ce_clamp(ce_f2i_round(x->accm.lon * 1000.0f), -32768L, 32767L));
+            p16(b, 698, ce_clamp(ce_f2i_round(x->accm.vert * 1000.0f), -32768L, 32767L));
+        }
+    }
     if (io == 0)
         return;
     now = io->now_ms;
@@ -65,9 +80,11 @@ void ce_p2_candash_och(const ce_engine *e, unsigned char *b)
         if (ce_aem_egt_get(&io->egt, i, now, &v))
             p16(b, 682 + 2 * i, ce_clamp(ce_f2i_round(v * 4.0f), -32768L, 32767L));
     }
-    p16(b, 694, ce_clamp(ce_f2i_round(io->imu.lat * 1000.0f), -32768L, 32767L));
-    p16(b, 696, ce_clamp(ce_f2i_round(io->imu.lon * 1000.0f), -32768L, 32767L));
-    p16(b, 698, ce_clamp(ce_f2i_round(io->imu.vert * 1000.0f), -32768L, 32767L));
+    if (e->xd == 0 || !CE_B(e->cfg, useSpiImu)) {
+        p16(b, 694, ce_clamp(ce_f2i_round(io->imu.lat * 1000.0f), -32768L, 32767L));
+        p16(b, 696, ce_clamp(ce_f2i_round(io->imu.lon * 1000.0f), -32768L, 32767L));
+        p16(b, 698, ce_clamp(ce_f2i_round(io->imu.vert * 1000.0f), -32768L, 32767L));
+    }
     p16(b, 700, ce_clamp(ce_f2i_round(io->imu.yaw_rate * 1000.0f), -32768L, 32767L));
     b[702] = (unsigned char)io->iobox.state;
     for (i = 0; i < CE_IOBOX_ADC_COUNT; i++)

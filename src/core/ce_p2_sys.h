@@ -41,15 +41,19 @@ P_BEGIN_DECLS
  X(tune2_rev, 1) X(warningPeriod, 7) \
  X(benchTestOnTime, 21) \
  X(benchTestOffTime, 21) \
- X(benchTestCount, 21)
+ X(benchTestCount, 21) \
+ X(ignitionKeyDigitalPin, 23) X(ignitionKeyDigitalPinMode, 23)
 #define CE_P2_SYS_SCALARS(X) \
  X(warningPeriod, S16, 8094, "seconds", "1", "0", "60", 0, "") \
  X(tune2_rev,       U16, 8188, "",      "1",     "0",    "65535", 0, "") \
  X(tune2_layout,    U16, 8190, "",      "1",     "0",    "65535", 0, "") \
  X(benchTestOnTime, U16, 8096, "ms", "0.01", "1", "500", 2, "") \
  X(benchTestOffTime, U16, 8098, "ms", "0.1", "5", "2000", 1, "") \
- X(benchTestCount, U32, 8100, "", "1", "1", "10000000", 0, "")
-#define CE_P2_SYS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+ X(benchTestCount, U32, 8100, "", "1", "1", "10000000", 0, "") \
+ X(ignitionKeyDigitalPin, U16, 8104, "", "1", "0", "32", 0, "") \
+ X(ignitionKeyDigitalPinMode, U08, 8106, "", "1", "0", "6", 0, "\"DEFAULT\", \"PULLUP\", \"PULLDOWN\", \"INVALID\", \"DEFAULT inverted\", \"PULLUP inverted\", \"PULLDOWN inverted\"")
+#define CE_P2_SYS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
+ X(ignitionKeyDigitalPin) X(ignitionKeyDigitalPinMode)
 #define CE_P2_SYS_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
  X(benchTestOnTime, 0.01f) \
  X(benchTestOffTime, 0.1f)

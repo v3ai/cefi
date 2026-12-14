@@ -80,6 +80,8 @@ static int hb_set_pad_pwm(void *ctx, unsigned pin, float frequency, float duty)
     if (!m) {
         return -1;
     }
+    if (ce_fisnan(frequency))
+        return -1;              /* rusEFI would compare it as changed and cast it to an int */
     if (frequency < h->frequency[pin] || frequency > h->frequency[pin]) {
         if (!h->hw.set_frequency(h->hw.ctx, pin, (int)ce_f2i(frequency))) {
             return -1;

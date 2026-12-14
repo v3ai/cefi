@@ -9,6 +9,7 @@
  * but its set-up is this file's. Built only with CE_LUA (build.sh sets it). */
 #include <string.h>
 #include "t.h"
+#include "ce_extdev.h"
 
 #ifndef CE_LUA
 
@@ -866,6 +867,13 @@ static long egl_milli(const char *script)
     return milli(v);
 }
 
+static unsigned lua_dac[2];
+static void lua_dac_put(void *ctx, int drv, unsigned v)
+{
+    (void)ctx;
+    lua_dac[drv] = v;
+}
+
 static void test_engine_glue(void)
 {
     ce_can_frame cf, out[4];
@@ -904,6 +912,37 @@ static void test_engine_glue(void)
     EQ(egl_milli("function testFunc() return getOutput('clt') end"), 85300L);
     EQ(egl_milli("function testFunc() return getOutput('vbat') end"), 13800L);
     CHECK(egl_run("function testFunc() return getOutput('nope') end", &v) == 5);
+    /* SENT and the DAC through the external devices: none, then a SENT input without a frame (NaN) and with one */
+    EQ(egl_milli("function testFunc() return getSentValue(1) end"), 0L);
+    {
+        static ce_extdev xd;
+        static ce_xd_io io;
+        static const int nib[7] = {0, 1, 2, 3, 6, 5, 4};        /* 0x123 and 0x456 (least significant nibble first) */
+        int i, k, r = 0;
+
+        memset(&xd, 0, sizeof(xd));
+        memset(&io, 0, sizeof(io));
+        io.dac_put = lua_dac_put;
+        ECFG.dacOutputPins2 = 3;
+        ce_xd_start(&xd, &EENG, &io);
+        EENG.xd = &xd;
+        EQ(egl_milli("function testFunc() local v = getSentValue(1) return v ~= v and 1 or 0 end"), 1000L);
+        EQ(egl_milli("function testFunc() local a, b = getSentValues(1) return a + b end"), 0L);
+        for (k = 0; k < 4; k++) {
+            (void)ce_xd_sent(&xd, 0, 56u * 252u, 0, 0u);
+            for (i = 0; i < 7; i++)
+                (void)ce_xd_sent(&xd, 0, (p_u32)(12 + nib[i]) * 252u, 0, 0u);
+            r = ce_xd_sent(&xd, 0, (p_u32)(12 + ce_sent_crc4(0x01236540UL)) * 252u, 0, 0u);
+        }
+        EQ(r, 1);
+        EQ(egl_milli("function testFunc() return getSentValue(1) end"), 0x123 * 1000L);
+        EQ(egl_milli("function testFunc() local a, b = getSentValues(1) return b end"), 0x456 * 1000L);
+        EQ(egl_milli("function testFunc() local v = getSentValue(2) return v ~= v and 1 or 0 end"), 1000L);
+        EQ(egl_milli("function testFunc() setDacVoltage(1, 1.5) setDacVoltage(0, 1.5) return 1 end"), 1000L);
+        EQ(lua_dac[1], 2047);
+        EQ(lua_dac[0], 0);
+        EENG.xd = 0;
+    }
     /* a script's own sensor wins, and times out after 100 ms */
     EQ(egl_milli("function testFunc() local s = Sensor.new('Tps2') s:set(0.95) return getSensor('Tps2') end"), 950L);
     CHECK(egl_run("function testFunc() return getSensor('Tps2') end", &v) == 5);       /* gone with the VM */

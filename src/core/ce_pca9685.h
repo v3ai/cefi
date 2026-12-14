@@ -74,7 +74,7 @@ int ce_pca9685_add(ce_pca9685 *p, ce_gpio_hub *hub, p_u16 base, const ce_pca9685
 /* The chip's I2C bus: set by the caller before ce_gpio_init_all (rusEFI looks it up with
  * getI2cBus(cfg->i2c_bus) in init). */
 void ce_pca9685_set_bus(ce_pca9685 *p, ce_i2c_bus *bus);
-/* the driver thread, one pass every CE_PCA9685_POLL_MS (or when woken by an output change) */
+/* the driver thread, one pass every CE_PCA9685_POLL_MS */
 void ce_pca9685_poll(ce_pca9685 *p, p_u32 now_ms);
 
 /* the pieces */

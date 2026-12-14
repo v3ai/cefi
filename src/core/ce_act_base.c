@@ -8,7 +8,8 @@
  *
  * Deviations from rusEFI, each marked "cefi:" where it is made: time is in ms, not
  * ticks (Timer thresholds are truncated to whole ms). The PID is ce_fpid, the interpolation
- * is ce_tab (the merge playbook, section 4); the Timer stays here until drv-io's ce_dtimer lands. */
+ * is ce_tab (the merge playbook, section 4); the Timer stays here: ce_debounce's ce_dtimer
+ * counts microseconds and wraps after 71 minutes, these limits are in milliseconds and minutes long. */
 #include "ce_act.h"
 #include "ce_fmath.h"
 

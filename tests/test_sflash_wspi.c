@@ -302,6 +302,19 @@ static void test_w25q_quad(void)
     EQ(e.calls, 8);
     wf_call(&e, 1, 0x06, 2, 0, 0, 0, 0);
     wf_call(&e, 3, 0x66, 2, 0, 0, 0, 0);
+    /* SNOR_WSPI_CFG_CMD_ADDR_DATA is one line in that mode, the other phase sets two lines */
+    e.calls = 0;
+    EQ(ce_sflash_read(&f, 0x100, rd, 3), 0);
+    wf_call(&e, 0, 0x0B, 1, 1, 1, 2, 3);
+    e.calls = 0;
+    (void)ce_sflash_program(&f, 0, buf, 5);
+    wf_call(&e, 0, 0x06, 2, 0, 0, 0, 0);
+    wf_call(&e, 1, 0x02, 1, 1, 1, 0, 5);
+    wf_call(&e, 2, 0x05, 2, 0, 2, 0, 1);
+    e.calls = 0;
+    EQ(ce_sflash_start_erase_sector(&f, 1), 0);
+    wf_call(&e, 0, 0x06, 2, 0, 0, 0, 0);
+    wf_call(&e, 1, 0x20, 2, 2, 0, 0, 0);
 
     /* failures: the ID read, QPI entry */
     ce_sflash_defaults(&cfg);

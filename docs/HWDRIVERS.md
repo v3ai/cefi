@@ -1,13 +1,20 @@
 # Hardware sensor and peripheral drivers
 
 Host-testable libraries in `src/core` for the chips rusEFI's `hw_layer/drivers` and
-`hw_layer/sensors` support. Each takes its settings from a small C config struct (with
-rusEFI's defaults in a `*_defaults()` function) and talks to the hardware through the
-callback tables of `ce_hwio.h` (I2C, SPI, byte streams), so the same code runs against
-emulated chips in `tests/` and on any platform that can supply the transfers. None of them
-is wired into the engine loop or the tune yet: the tune page is full, so the settings are
-listed below for the second tune page, and the platform layer (`src/plat`) still has to
-provide the buses and call the poll functions.
+`hw_layer/sensors` support. They talk to the hardware through two interfaces, the same for
+every driver: an I2C bus is a `ce_i2c_bus` (`ce_i2c.h`, with the bit-banged bus), a chip on
+a SPI bus is a `ce_spi_ops` (`ce_spi.h`: the platform drives the chip select; `block` is an
+optional call for a whole transaction). `ce_hwio.h` has the byte streams (UART) and the quad
+SPI bus of the flash. So the same code runs against emulated chips in `tests/` and on any
+platform that can supply the transfers.
+
+`ce_extdev` runs the drivers that rusEFI configures from the tune: the I2C buses, the PCA9685,
+MC33972 and DRV8860, the accelerometer, the MAX3185x, the LPS2x, the SENT input, the K-line, the
+DAC, the idle stepper and the ignition key input. It reads the tune, feeds the sensor
+registry, the engine, the Lua hooks and the output channels, and needs one table of calls
+from the platform (`ce_xd_io`). No platform fills it in yet: the boards cefi has are without
+these chips. The others are libraries only (rusEFI has no tune fields for them, or the board
+code configures them): HIP9011, the external ADCs, the MCP4728, the serial flash, GPS.
 
 | Library | Chips / feature | rusEFI source | Poll |
 |---|---|---|---|
@@ -20,7 +27,8 @@ provide the buses and call the poll functions.
 | `ce_lps` | LPS22HB, LPS22HH, LPS25HB barometer | `sensors/lps25.cpp` | every 250 ms |
 | `ce_gps` | NMEA GPGGA / GPRMC parser and the UART line assembler | `algo/nmea.cpp`, `sensors/gps_uart.cpp` | per received byte |
 | `ce_accelerometer` | LIS2DW12 (SPI), LIS2DH12 / LSM303AGR (SPI, or I2C with its compass), LIS302DL, LIS3DSH (SPI): bias, sensitivity and full scale setters, stop | `sensors/accelerometer.cpp`, ChibiOS-Contrib `lis2dw12.c`, `lsm303agr.c`, `lis302dl.c`, `lis3dsh.c` | every 20 ms |
-| `ce_kline` | Honda K-line frames, CRC-8, A/C request, coolant gauge answer | `hw_layer/kline.cpp`, `crc8hondak.cpp` | loop |
+| `ce_extdev` | the tune to these drivers, one object | `smart_gpio.cpp`, `init_egt.cpp`, `init_baro.cpp`, `idle_hardware.cpp` ... | 1 kHz loop |
+| `ce_kline` | Honda K-line frames, CRC-8 (`ce_crc8`), A/C request, coolant gauge answer | `hw_layer/kline.cpp`, `crc8hondak.cpp` | loop |
 
 ## Tests
 

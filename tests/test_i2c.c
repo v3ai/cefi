@@ -525,7 +525,7 @@ static void test_mgr_modules(void)
     EQ(c.enabled, 0);
     EQ(c.scl, CE_PIN_UNASSIGNED);
     EQ(c.sda, CE_PIN_UNASSIGNED);
-    EQ(c.speed, CE_I2C_SPEED_400K);
+    EQ(c.speed, CE_I2C_SPEED_100K);
     ce_pca9685_cfg_defaults(&pc);
     EQ(pc.inverted, 0);
     EQ(pc.od, 0);

@@ -570,6 +570,8 @@ static void hb_env_setup(hb_env *e, ce_hbridge_hw *hw)
 
 static void test_hbridge(void)
 {
+    static const p_u32 nan_bits = 0x7FC00000UL;
+    float nan;
     hb_env e;
     ce_hbridge_hw hw;
     ce_hbridge hb;
@@ -619,6 +621,10 @@ static void test_hbridge(void)
     EQ(g->read_pad(g->ctx, 0), 0);
     /* slot without DC_Gpio function */
     EQ(g->set_pad_pwm(g->ctx, 1, 100.0f, 0.5f), -1);
+    /* a frequency that is not a number is refused, the duty stays */
+    memcpy(&nan, &nan_bits, sizeof(nan));
+    EQ(g->set_pad_pwm(g->ctx, 0, nan, 0.5f), -1);
+    CHECK(feq_f(e.motor[0].duty, 0.0f));
 
     /* HbridgeGpioPwmAppliesRequestedFrequency: boost-solenoid style consumer, 300 Hz */
     hb_env_setup(&e, &hw);

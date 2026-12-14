@@ -25,8 +25,8 @@
  * ce_sflash_erase_* are blocking conveniences on top of start/query with their own time
  * limits (rusEFI's HAL layer has none), and the usable size is clamped to 16 MB (3-byte
  * addresses; rusEFI's SPI mode wraps silently above that).
- * cfg.wspi_lines 2 (W25Q_BUS_MODE_WSPI2L) uses two lines for every phase of every command; no rusEFI board selects that mode
- * (w25q_quad_spi.mk is the four line one), so it has only been run against the emulated chip.
+ * cfg.wspi_lines 2 (W25Q_BUS_MODE_WSPI2L) uses two lines for a command alone, with an address or with data, and one line for
+ * a command with both, as rusEFI's SNOR_WSPI_CFG_* do; no rusEFI board selects that mode (w25q_quad_spi.mk is the four line one).
  * Not translated: memory-mapped reads (WSPI_SUPPORTS_MEMMAP, snor_memmap_read) and the
  * XIP activation (snor_activate_xip is empty in both rusEFI drivers): they configure the
  * MCU's QUADSPI peripheral, a platform job. */
@@ -82,12 +82,14 @@ static int cmd_addr(ce_sflash *f, p_u8 c, p_u32 addr, unsigned dummy, const p_u8
         return CE_SF_ERR_RANGE;
     if (f->use_wspi) {
         ce_wspi_cmd w;
-        wzero(&w, c, f->lines);
-        w.addr_lines = f->lines;
+        /* SNOR_WSPI_CFG_CMD_ADDR_DATA: address and data on one line in the two line mode */
+        p_u8 lines = (n && f->lines == 2) ? (p_u8)1 : f->lines;
+        wzero(&w, c, lines);
+        w.addr_lines = lines;
         w.addr_bytes = 3;
         w.addr = addr & 0xFFFFFFu;
         w.dummy = (p_u8)dummy;
-        w.data_lines = n ? f->lines : 0;
+        w.data_lines = n ? lines : 0;
         return wspi_xfer(&f->wbus, f->cfg.dev, &w, out, in, n) != 0 ? CE_SF_ERR_BUS : 0;
     }
     buf[0] = c;
@@ -393,6 +395,8 @@ static int w25q_init_wspi(ce_sflash *f)
         return CE_SF_ERR_BUS;
     }
     /* the fast read of snor_device_read */
+    if (lines == 2)
+        lines = 1;              /* SNOR_WSPI_CFG_CMD_ADDR_DATA of W25Q_BUS_MODE_WSPI2L */
     rd_set(f, 0x0Bu, lines, lines, f->cfg.read_dummy);
     f->rd.cmd_lines = lines;
     return 0;

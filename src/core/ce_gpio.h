@@ -34,6 +34,7 @@
 #define CE_GPIO_H
 
 #include "port.h"
+#include "ce_chipdiag.h"
 
 P_BEGIN_DECLS
 
@@ -68,14 +69,14 @@ P_BEGIN_DECLS
 #define CE_PAD_OUTPUT_OPENDRAIN 5
 
 /* ---- brain_pin_diag_e (rusefi_enums.h): a bit mask ---------------------------------- */
-#define CE_DIAG_OK             0x00
-#define CE_DIAG_OPEN           0x01
-#define CE_DIAG_SHORT_TO_GND   0x02
-#define CE_DIAG_SHORT_TO_BAT   0x04
-#define CE_DIAG_OVERLOAD       0x08
-#define CE_DIAG_DRIVER_OVERTEMP 0x10
-#define CE_DIAG_DRIVER_OFF     0x20
-#define CE_DIAG_UNKNOWN        0x80
+#define CE_DIAG_OK             CE_PIN_OK
+#define CE_DIAG_OPEN           CE_PIN_OPEN
+#define CE_DIAG_SHORT_TO_GND   CE_PIN_SHORT_TO_GND
+#define CE_DIAG_SHORT_TO_BAT   CE_PIN_SHORT_TO_BAT
+#define CE_DIAG_OVERLOAD       CE_PIN_OVERLOAD
+#define CE_DIAG_DRIVER_OVERTEMP CE_PIN_DRIVER_OVERTEMP
+#define CE_DIAG_DRIVER_OFF     CE_PIN_DRIVER_OFF
+#define CE_DIAG_UNKNOWN        CE_PIN_UNKNOWN
 
 /* ---- errors. rusEFI's criticalError()/configError()/firmwareError() throw or latch a
  * fatal state; here they are counted and given to an optional hook, and the function

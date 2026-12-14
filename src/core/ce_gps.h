@@ -13,7 +13,8 @@ typedef enum {
     CE_NMEA_CHECKSUM_ERR = 0x80             /* NMEA_CHECKSUM_ERR: returned for a bad message */
 } ce_nmea_type;
 
-typedef struct ce_gps_time {                /* efidatetime_t: year is years since 1900 */
+typedef struct ce_gps_time {                /* efidatetime_t: year is years since 1900. cefi: int for all (rusEFI: a 32-bit year
+                                              and bytes); no value of a message differs, two digits each */
     int year, month, day, hour, minute, second;
 } ce_gps_time;
 

@@ -2,6 +2,7 @@
  * Translated from rusEFI at 4185dc5, (C) rusEFI contributors, GPL v3; the file list is in
  * ce_sensp.h. Deviations from rusEFI are marked "cefi:". */
 #include "ce_sensp.h"
+#include "ce_gdi.h"
 #include "ce_fmath.h"
 #include "ce_math.h"
 
@@ -320,6 +321,8 @@ void ce_scfg_defaults(ce_scfg *c)
     c->flex_enabled = 0;
     for (i = 0; i < CE_SENS_AUX_N; i++)
         c->aux_analog[i] = 0;
+    c->sent_tps = 0;
+    c->sent_fuel_high = 0;
 }
 
 /* ================================================================ AdcSubscription */
@@ -844,7 +847,11 @@ static void init_tps(ce_sensors *S)
     ce_smartavg_reset(&S->tps1_flt.avg);
     ce_smartavg_reset(&S->tps2_flt.avg);
     sec_max = c->tps_sec_max < 20.0f ? 20.0f : c->tps_sec_max;     /* no split point under 20% */
-    rpair_start(S, &S->tps1, c->use_ford_tps, sec_max, &c->tps1p, &c->tps1s, 0, c->err_low, c->err_high);
+    if (c->sent_tps) {
+        ce_sens_invalidate(&S->sent_tps, CE_SC_UNKNOWN);
+        reg(S, &S->sent_tps);
+    } else
+        rpair_start(S, &S->tps1, c->use_ford_tps, sec_max, &c->tps1p, &c->tps1s, 0, c->err_low, c->err_high);
     rpair_start(S, &S->tps2, c->use_ford_tps, sec_max, &c->tps2p, &c->tps2s, 0, c->err_low, c->err_high);
     /* do not reserve the resolved TPS slots without a native source: a CAN or Lua provider
        can still register Tps1/Tps2 itself */
@@ -947,6 +954,18 @@ void ce_sensors_oss_edge(ce_sensors *S, p_u32 now_us)
         ce_freqsens_edge(&S->oss, now_us);
 }
 
+void ce_sensors_sent_tps(ce_sensors *S, float pct, p_u32 now_us)
+{
+    if (S->cfg && S->cfg->sent_tps)
+        ce_sens_set_valid(&S->sent_tps, pct, now_us);
+}
+
+void ce_sensors_sent_fuel(ce_sensors *S, float raw, p_u32 now_us)
+{
+    if (S->cfg && S->cfg->sent_fuel_high == 1)
+        ce_sens_post_raw(&S->fuel_high_s, raw, now_us);
+}
+
 void ce_sensors_flex_edge(ce_sensors *S, p_u32 now_us, int level)
 {
     if (S->cfg && S->cfg->flex_enabled)
@@ -1026,6 +1045,8 @@ void ce_sensors_init(ce_sensors *S)
     lsu_init(&S->wastegate, 1.0f, CE_ST_WastegatePosition);
     lsu_init(&S->idle_pos, PACK_MULT_VOLTAGE, CE_ST_IdlePosition);
     rpair_init(&S->tps1, &S->tps1p, &S->tps1s, CE_ST_Tps1Unfiltered);
+    ce_sens_init_stored(&S->sent_tps, CE_ST_Tps1Unfiltered, MS2US(200));
+    S->sent_tps.redundant = 1;
     rpair_init(&S->tps2, &S->tps2p, &S->tps2s, CE_ST_Tps2Unfiltered);
     rpair_init(&S->ped, &S->pedp, &S->peds, CE_ST_AcceleratorPedalUnfiltered);
     S->tps1_flt.S = S;
@@ -1091,6 +1112,7 @@ static void unreg_all(ce_sensors *S)
     unreg(S, &S->injector_p);
     unreg(S, &S->fuel_level_s);
     rpair_stop(S, &S->tps1);
+    unreg(S, &S->sent_tps);
     rpair_stop(S, &S->tps2);
     rpair_stop(S, &S->ped);
     unreg(S, &S->tps1_filt);
@@ -1137,7 +1159,15 @@ void ce_sensors_start(ce_sensors *S, ce_scfg *cfg)
     /* initFluidPressure */
     init_lin(S, &S->oil_f, &S->oil_s, &cfg->oil_pressure, 10.0f);
     init_lin(S, &S->fuel_low_f, &S->fuel_low_s, &cfg->fuel_low, 10.0f);
-    init_lin(S, &S->fuel_high_f, &S->fuel_high_s, &cfg->fuel_high, 100.0f);
+    if (cfg->sent_fuel_high != 0) {
+        /* initSentLinearSensor, GM type only: "Custom" has no code in rusEFI either and leaves the sensor out */
+        if (cfg->sent_fuel_high == 1) {
+            ce_gdi_hp_sent_conv(&S->fuel_high_f);
+            ce_sens_set_conv(&S->fuel_high_s, &S->fuel_high_f.base);
+            reg(S, &S->fuel_high_s);
+        }
+    } else
+        init_lin(S, &S->fuel_high_f, &S->fuel_high_s, &cfg->fuel_high, 100.0f);
     init_lin(S, &S->ac_f, &S->ac_s, &cfg->ac_pressure, 10.0f);
     for (i = 0; i < 4; i++)
         init_lin(S, &S->aux_lin_f[i], &S->aux_lin_s[i], &cfg->aux_linear[i], 10.0f);

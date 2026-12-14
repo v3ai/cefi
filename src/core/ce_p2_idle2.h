@@ -28,8 +28,13 @@ P_BEGIN_DECLS
 
 #define CE_P2_IDLE2_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
  X(modeledFlowIdle, 17961, 0, "no", "yes", 15) \
- X(ltitEnabled, 17962, 0, "no", "yes", 21)
-#define CE_P2_IDLE2_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
+ X(ltitEnabled, 17962, 0, "no", "yes", 21) \
+ X(useStepperIdle, 18045, 0, "no", "yes", 23) \
+ X(useRawOutputToDriveIdleStepper, 18045, 1, "no", "yes", 23) \
+ X(stepper_dc_use_two_wires, 18045, 2, "no", "yes", 23) \
+ X(stepperForceParkingEveryRestart, 18050, 0, "no", "yes", 23)
+#define CE_P2_IDLE2_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
+ X(useStepperIdle) X(useRawOutputToDriveIdleStepper) X(stepper_dc_use_two_wires)
 #define CE_P2_IDLE2_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
  X(idleMaximumAirmass, 15) X(idleFlowEstimateFlow, 15) X(idleFlowEstimatePosition, 15) X(airmassToTimingBins, 15) \
  X(airmassToTimingValues, 15) \
@@ -43,7 +48,13 @@ P_BEGIN_DECLS
  X(ltitClampMax, 21) \
  X(ltitIntegratorThreshold, 21) \
  X(ltitSmoothingIntensity, 21) \
- X(ltitTable, 21)
+ X(ltitTable, 21) \
+ X(idleStepperReactionTime, 23) X(idleStepperTotalSteps, 23) X(idle_stepperStepPin, 23) X(idle_stepperDirectionPin, 23) \
+ X(stepperEnablePin, 23) X(stepperDcIo1_directionPin1, 23) X(stepperDcIo1_directionPin2, 23) X(stepperDcIo1_controlPin, 23) \
+ X(stepperDcIo1_disablePin, 23) X(stepperDcIo2_directionPin1, 23) X(stepperDcIo2_directionPin2, 23) X(stepperDcIo2_controlPin, 23) \
+ X(stepperDcIo2_disablePin, 23) X(stepper_raw_output1, 23) X(stepper_raw_output2, 23) X(stepper_raw_output3, 23) \
+ X(stepper_raw_output4, 23) X(stepperDirectionPinMode, 23) X(stepperEnablePinMode, 23) X(stepperNumMicroSteps, 23) \
+ X(stepperParkingExtraSteps, 23) X(stepperMinDutyCycle, 23) X(stepperMaxDutyCycle, 23)
 #define CE_P2_IDLE2_SCALARS(X) \
  X(idleMaximumAirmass, U08, 17960, "mg", "2", "0", "500", 1, "") \
  X(ltitEmaAlpha, U08, 17963, "0-255", "1", "1", "255", 0, "") \
@@ -55,8 +66,36 @@ P_BEGIN_DECLS
  X(ltitClampMin, F32, 17972, "%", "1", "0", "100", 1, "") \
  X(ltitClampMax, F32, 17976, "%", "1", "100", "300", 1, "") \
  X(ltitIntegratorThreshold, F32, 17980, "%", "1", "0", "25", 0, "") \
- X(ltitSmoothingIntensity, U08, 17984, "ratio", "0.01", "0", "2.5", 2, "")
-#define CE_P2_IDLE2_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */
+ X(ltitSmoothingIntensity, U08, 17984, "ratio", "0.01", "0", "2.5", 2, "") \
+ X(idleStepperReactionTime, F32, 18004, "ms", "1", "1", "300", 0, "") \
+ X(idleStepperTotalSteps, U32, 18008, "count", "1", "5", "3000", 0, "") \
+ X(idle_stepperStepPin, U16, 18012, "", "1", "0", "32", 0, "") \
+ X(idle_stepperDirectionPin, U16, 18014, "", "1", "0", "32", 0, "") \
+ X(stepperEnablePin, U16, 18016, "", "1", "0", "32", 0, "") \
+ X(stepperDcIo1_directionPin1, U16, 18018, "", "1", "0", "32", 0, "") \
+ X(stepperDcIo1_directionPin2, U16, 18020, "", "1", "0", "32", 0, "") \
+ X(stepperDcIo1_controlPin, U16, 18022, "", "1", "0", "32", 0, "") \
+ X(stepperDcIo1_disablePin, U16, 18024, "", "1", "0", "32", 0, "") \
+ X(stepperDcIo2_directionPin1, U16, 18026, "", "1", "0", "32", 0, "") \
+ X(stepperDcIo2_directionPin2, U16, 18028, "", "1", "0", "32", 0, "") \
+ X(stepperDcIo2_controlPin, U16, 18030, "", "1", "0", "32", 0, "") \
+ X(stepperDcIo2_disablePin, U16, 18032, "", "1", "0", "32", 0, "") \
+ X(stepper_raw_output1, U16, 18034, "", "1", "0", "32", 0, "") \
+ X(stepper_raw_output2, U16, 18036, "", "1", "0", "32", 0, "") \
+ X(stepper_raw_output3, U16, 18038, "", "1", "0", "32", 0, "") \
+ X(stepper_raw_output4, U16, 18040, "", "1", "0", "32", 0, "") \
+ X(stepperDirectionPinMode, U08, 18042, "", "1", "0", "3", 0, "\"default\", \"default inverted\", \"open collector\", \"open collector inverted\"") \
+ X(stepperEnablePinMode, U08, 18043, "", "1", "0", "3", 0, "\"default\", \"default inverted\", \"open collector\", \"open collector inverted\"") \
+ X(stepperNumMicroSteps, U08, 18044, "", "1", "0", "8", 0, "\"Full-Step (Default)\", \"INVALID\", \"Half-Step\", \"INVALID\", \"1/4 Micro-Step\", \"INVALID\", \"INVALID\", \"INVALID\", \"1/8 Micro-Step\"") \
+ X(stepperParkingExtraSteps, S16, 18046, "%", "1", "0", "3000", 0, "") \
+ X(stepperMinDutyCycle, U08, 18048, "%", "1", "0", "100", 0, "") \
+ X(stepperMaxDutyCycle, U08, 18049, "%", "1", "0", "100", 0, "")
+#define CE_P2_IDLE2_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
+ X(idleStepperReactionTime) X(idleStepperTotalSteps) X(idle_stepperStepPin) X(idle_stepperDirectionPin) \
+ X(stepperEnablePin) X(stepperDcIo1_directionPin1) X(stepperDcIo1_directionPin2) X(stepperDcIo1_controlPin) \
+ X(stepperDcIo1_disablePin) X(stepperDcIo2_directionPin1) X(stepperDcIo2_directionPin2) X(stepperDcIo2_controlPin) \
+ X(stepperDcIo2_disablePin) X(stepper_raw_output1) X(stepper_raw_output2) X(stepper_raw_output3) \
+ X(stepper_raw_output4) X(stepperDirectionPinMode) X(stepperEnablePinMode) X(stepperNumMicroSteps)
 #define CE_P2_IDLE2_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
  X(idleMaximumAirmass, 2.0f) \
  X(ltitSmoothingIntensity, 0.01f)

@@ -433,5 +433,5 @@ void ce_i2c_cfg_defaults(ce_i2c_cfg *c)
     c->enabled = 0;
     c->scl = CE_PIN_UNASSIGNED;
     c->sda = CE_PIN_UNASSIGNED;
-    c->speed = CE_I2C_SPEED_400K;
+    c->speed = CE_I2C_SPEED_100K;
 }
