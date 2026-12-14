@@ -74,6 +74,11 @@ int ce_bt_busy(const ce_bt *b)
     return b->state != S_IDLE;
 }
 
+int ce_bt_running(const ce_bt *b)
+{
+    return b->state != S_IDLE && b->state != S_ARMED;
+}
+
 int ce_bt_request(ce_bt *b, ce_bt_module type, p_u32 baud, const char *name, const char *pin)
 {
     int i, idx = -1;

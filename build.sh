@@ -23,6 +23,7 @@
 #                        cefi's decoders against rusEFI's shapes) on the Cortex-M4 in
 #                        QEMU (tools/bench.c)
 #   ./build.sh ethcheck  compile the Ethernet link (BOARD_ETH, eth.c) that no board uses yet
+#   ./build.sh uart2check compile the secondary TunerStudio UART (BOARD_TS_UART2) that no board uses yet
 #   ./build.sh ini       regenerate ini/cefi.ini and src/core/ce_cfg_gen.h from the tune layout (cc)
 #   ./build.sh tools     host tools (cc): build/msq2cefi, the rusEFI .msq importer;
 #                        build/trigdump, every trigger shape as rusEFI's triggers.txt;
@@ -454,6 +455,20 @@ ethcheck() {
     echo "ethcheck: ok"
 }
 
+# The secondary TunerStudio UART (BOARD_TS_UART2: tsuart.c, the tune's pins, Bluetooth on it) is
+# defined by no board yet; this compiles it on every board, so it cannot rot (a board without
+# BOARD_TS_UART1 has only the secondary, proteus-f4 both channels).
+uart2check() {
+    find_cross
+    for b in $(ls src/boards); do
+        ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
+            -Isrc/core -I"src/boards/$b" -Isrc/plat/stm32f4 \
+            '-DBOARD_TS_UART2={3u,{GPIOC,10},{GPIOC,11}}' -fsyntax-only \
+            src/plat/stm32f4/tsuart.c src/plat/stm32f4/main.c
+    done
+    echo "uart2check: ok"
+}
+
 all_boards() {
     for b in $(ls src/boards); do
         BOARD=$b
@@ -594,6 +609,7 @@ case ${1:-fw} in
     fw)      firmware ;;
     boards)  all_boards ;;
     ethcheck) ethcheck ;;
+    uart2check) uart2check ;;
     stim)    stim ;;
     stimboot) stimboot ;;
     test)    host_test; tools_test ;;
@@ -602,7 +618,7 @@ case ${1:-fw} in
     bench)   bench ;;
     ini)     ini ;;
     tools)   tools ;;
-    all)     host_test; tools_test; strict; all_boards; ethcheck; stim; stimboot; armtest ;;
+    all)     host_test; tools_test; strict; all_boards; ethcheck; uart2check; stim; stimboot; armtest ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,32p' "$0"; exit 1 ;;
+    *)       sed -n '2,33p' "$0"; exit 1 ;;
 esac

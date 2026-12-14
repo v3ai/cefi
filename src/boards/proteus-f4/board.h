@@ -66,6 +66,11 @@
 #define PIN_CAN_RX  { GPIOD, 0 }
 #define PIN_CAN_TX  { GPIOD, 1 }
 
+/* TunerStudio on USART2, PD5 TX / PD6 RX (rusEFI board.mk: TS_PRIMARY_UxART_PORT=UARTD2,
+   EFI_CONSOLE_TX_BRAIN_PIN=D5, EFI_CONSOLE_RX_BRAIN_PIN=D6). Speed: the tune's
+   uartConsoleSerialSpeed. */
+#define BOARD_TS_UART1 { 2u, { GPIOD, 5 }, { GPIOD, 6 } }
+
 /* LEDs (rusEFI: error PE3, comms PE4, running PE5, warning PE6); assumed active high */
 #define PIN_LED_RUN  { GPIOE, 5 }
 #define PIN_LED_COMM { GPIOE, 4 }

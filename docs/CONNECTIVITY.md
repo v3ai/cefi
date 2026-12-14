@@ -57,10 +57,51 @@ firmware should be checked once.
 `ce_bt`: HC-05, HC-06, BK3231, JDY-33 and JDY-31 set-up with AT commands (name, PIN, serial
 speed), the module's current speed found by trying 115200, 9600, 38400, 2400, 4800, 19200,
 57600; after 3 s of a silent link. A state machine for the UART, stepped every millisecond
-through four callbacks. **Not wired into the firmware**: cefi has no serial TunerStudio channel
-yet (only USB), so there is no UART and no console command to start it. When a UART channel
-exists: `ce_bt_request()` from a command, `ce_bt_disconnect_notify()` once the link has been
-quiet for a second, `ce_bt_poll()` every millisecond.
+through four callbacks. It runs on the UART TunerStudio channel (below): `ce_tsch_bt_request()`
+arms it, the channel starts it once the link has had no byte for a second (rusEFI: the
+TunerStudio thread's read timeout calls `bluetoothSoftwareDisconnectNotify`), and the protocol
+pauses on that channel until the setup ends. Not started by any command yet: rusEFI's console
+command carries the module type, speed, name and PIN as text, which TunerStudio's `Z` command
+cannot; `tsuart_bt_request()` is the entry for it when the tune has fields for these.
+
+## TunerStudio over a UART, several channels (rusEFI `console/binary/tunerstudio_io_serial*.cpp`, `connector_uart_dma.cpp`)
+
+`ce_tsch` (core) is one TunerStudio channel on a byte stream: its own protocol state (`ce_ts`),
+receive ring (`ce_ring`, 256 bytes), transmit position, optional Bluetooth setup. Any number run
+at once on the same tune (USB, the primary UART, the secondary UART with a Bluetooth module,
+Ethernet); a framing or CRC error, a half frame or a blocked transmitter on one does not touch the
+others. The driver puts bytes in with `ce_tsch_rx_put()` or, for a circular DMA buffer,
+`ce_tsch_dma_sync()` (rusEFI's `copyDataFromDMA`), and `ce_tsch_service()` runs the protocol.
+
+`src/plat/stm32f4/tsuart.c`: USART1-3, UART4/5, USART6 with a circular receive DMA stream (512
+bytes, 44 ms at 115200 baud, longer than any TS frame; drained by the main loop on every pass into the 256-byte ring, a full ring leaves the rest in the DMA buffer) and a transmit DMA stream. A board names them in
+`board.h`: `BOARD_TS_UART1 { usart, tx, rx }` (primary, speed `uartConsoleSerialSpeed`, default
+115200) and `BOARD_TS_UART2` (secondary, speed `tunerStudioSerialSpeed`, default 38400, pins
+`binarySerialTx/RxPin` from the tune, whose default is the board's pins
+(`tsuart_cfg_defaults()`); a tx pin of 0 means no secondary channel, as in rusEFI; carries the
+Bluetooth setup). Bluetooth follows rusEFI's `getBluetoothChannel()`: the secondary channel when the
+board has one, else the primary (Proteus: USART2 on D5/D6); the speed restored when no module answers
+is the channel's own (console speed on the primary; rusEFI restores `tunerStudioSerialSpeed` there).
+A pin code of the tune that names a port above GPIOI is ignored. `./build.sh uart2check` compiles
+the secondary path on every board. RAM per channel
+about 1.3 kB (the secondary adds the Bluetooth state, 1 kB). Settings now come from
+`ce_tsch_cfg_defaults()`; the tune fields are listed in the port report (page 2).
+
+Pins as rusEFI's board files give them (hardware-correct: USART2 TX is PD5, RX PD6):
+
+| Board | rusEFI | cefi |
+|---|---|---|
+| Proteus (F4) | `TS_PRIMARY_UxART_PORT=UARTD2`, D5 / D6 | `BOARD_TS_UART1 { 2u, D5, D6 }` in proteus-f4 |
+| uaEFI121 and the Hellen/alphaX F4 boards | `PRIMARY_COMMUNICATION_PORT_USART2`, D5 / D6 (rusEFI names them the other way round) | `{ 2u, { GPIOD, 5 }, { GPIOD, 6 } }` |
+| Hellen 64-pin boards | `PRIMARY_COMMUNICATION_PORT_USART3`, C10 / C11 | `{ 3u, { GPIOC, 10 }, { GPIOC, 11 } }` |
+| microRusEFI | pins B10 / B11 (USART3), but `HAL_USE_UART=FALSE`: its SD card shares the DMA | `{ 3u, { GPIOB, 10 }, { GPIOB, 11 } }`; cefi's SD driver uses no DMA, so DMA1 S1/S3 are free (not tried on the board) |
+| f407-discovery | secondary `SD3`, C10 / C11 | `BOARD_TS_UART2 { 3u, { GPIOC, 10 }, { GPIOC, 11 } }` |
+| miata-ecus | none (USART3 is the wideband's) | none |
+
+Differences from rusEFI: the DMA buffer is drained by polling, not from the half/full transfer
+and idle-line interrupts (the vector table stays as it is); the transmit path copies the
+response into the channel's own buffer (DMA buffers are separate statics, for the RAM plan's DMA RAM section); a secondary UART that shares a USART or a DMA stream with the primary, or uses USART3 on a board with the on-board wideband, is refused at start; there is no `Serial` (non-DMA) variant. Not tried on
+hardware.
 
 ## Ethernet (rusEFI `controllers/modules/ethernet_console`, lwIP)
 
