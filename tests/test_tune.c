@@ -77,8 +77,12 @@ static void random_tune(ce_cfg *c)
         for (k = 0; k < ce_field_count(f); k++) {
             if (f->ty == CE_T_F32 && ce_field_restart(i)) {
                 /* the restart floats (the trigger gap override) stay at their default 0: the 64 hold ranges are the
-                   capacity test_hold_full pins, and an F32 per element would need more than the whole-tune transfer has */
-                p_store_u32le(e, 0u);
+                   capacity test_hold_full pins, and an F32 per element would need more than the whole-tune transfer has;
+                   one whose limits exclude 0 (the idle stepper's reaction time) is at its lowest */
+                ce_range rr;
+
+                ce_field_range(f, &rr);
+                p_store_u32le(e, rr.on && (rr.flo > 0.0f || rr.fhi < 0.0f) ? ce_f32_to_bits(rr.flo) : 0u);
             } else if (f->ty == CE_T_F32) {
                 /* a float within its limits (a limit above 0, like misfireK's 0.5, excludes 0) */
                 ce_range fr;
