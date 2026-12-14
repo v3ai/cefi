@@ -11,6 +11,7 @@
  * while the library has a valid reading (otherwise the engine's own stays). */
 #include "ce_cfg.h"
 #include "ce_engine.h"
+#include "ce_canio.h"
 #include "ce_fmath.h"
 /* the libraries index their tables with compile-time sizes: the tune's must be the same */
 #define NELEM(f) (sizeof(((const ce_cfg *)0)->f) / sizeof(((const ce_cfg *)0)->f[0]))
@@ -168,6 +169,7 @@ void ce_p2_sens_scfg(const ce_cfg *c, ce_scfg *s)
     s->ego_shift = c->egoValueShift;
     s->afr_alpha = c->afrExpAverageAlpha;
     s->can_wideband = (p_u8)CE_B(c, enableAemXSeries);
+    s->consume_obd = (p_u8)CE_B(c, consumeObdSensors);
     s->fuel_level_ch = (p_u8)c->fuelLevelSensor;
     s->fuel_level.alpha = c->fuelLevelAveragingAlpha;
     s->fuel_level.update_period_s = c->fuelLevelUpdatePeriodSec;
@@ -604,7 +606,7 @@ void ce_p2_sens_configure(ce_engine *e, p_u32 now_us, int force)
     zero_cfg(&n);
     ce_scfg_defaults(&n);
     ce_p2_sens_scfg(c, &n);
-    h = cfg_hash(&n);
+    h = cfg_hash(&n) + (p_u32)CE_B(c, enableCanVss);     /* and who provides VehicleSpeed */
     if (r->run && !force && h == r->chash) {
         sens2_configure(e, r);               /* nothing the library uses has changed */
         return;
@@ -625,6 +627,10 @@ void ce_p2_sens_configure(ce_engine *e, p_u32 now_us, int force)
         ce_sens_init_stored(&r->vss_eng, CE_ST_VehicleSpeed, 500000u);
         r->init = 1;
     }
+    /* the sensors the CAN stack has in the registry come off before the library takes its own types: the platform calls
+       ce_canio_configure next, which puts back what the tune asks for */
+    if (e->canio)
+        ce_canio_release(e->canio);
     r->chash = h;
     r->cfg = n;
     ce_sensors_time(&r->S, now_us);
@@ -633,9 +639,13 @@ void ce_p2_sens_configure(ce_engine *e, p_u32 now_us, int force)
     ce_sensors_baro_init(&r->S, now_us);
     ce_schk_burn(&r->S.chk, now_us);
     /* what rusEFI's other modules register: the engine speed, and the vehicle speed while the
-       library's own VSS is not on (cefi: the engine's reading stands in, for the gear detector) */
-    (void)ce_sens_register(&r->S.reg, &r->rpm_s);
-    if (!ce_sensor_has(&r->S.reg, CE_ST_VehicleSpeed) && ce_sens_register(&r->S.reg, &r->vss_eng))
+       library's own VSS is not on (cefi: the engine's reading stands in, for the gear detector). Not the ones that come in
+       CAN frames: the engine speed with consumeObdSensors, the vehicle speed with enableCanVss */
+    ce_sens_unregister(&r->S.reg, &r->rpm_s);
+    if (!CE_B(c, consumeObdSensors))
+        (void)ce_sens_register(&r->S.reg, &r->rpm_s);
+    if (!CE_B(c, enableCanVss) && !ce_sensor_has(&r->S.reg, CE_ST_VehicleSpeed) &&
+        ce_sens_register(&r->S.reg, &r->vss_eng))
         r->vss_eng_reg = 1;
     r->run = 1;
     sens2_configure(e, r);

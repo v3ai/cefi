@@ -236,7 +236,7 @@ static void test_dash_and_wideband(void)
     (void)ce_canio_rx(&io, &eng, 0, &f, 11);
     EQ(eng.wbo_seen, 1);
     EQ(eng.wbo_lam, 1203);
-    CHECK(io.aem[0].is_valid);
+    CHECK(io.rcan.wbo[0].st.is_valid);
     CE_SETB(&cfg, widebandOnSecondBus, 1);
     eng.wbo_seen = 0;
     (void)ce_canio_rx(&io, &eng, 0, &f, 12);

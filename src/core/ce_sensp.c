@@ -2,9 +2,9 @@
  * Translated from rusEFI at 4185dc5, (C) rusEFI contributors, GPL v3; the file list is in
  * ce_sensp.h. Deviations from rusEFI are marked "cefi:". */
 #include "ce_sensp.h"
+#include "ce_gdi.h"
 #include "ce_fmath.h"
 #include "ce_math.h"
-#include "ce_fuel.h"
 
 #define STOICH_RATIO 14.7f
 #define MAX_TPS_PPS_DISCREPANCY 5.0f
@@ -321,12 +321,8 @@ void ce_scfg_defaults(ce_scfg *c)
     c->flex_enabled = 0;
     for (i = 0; i < CE_SENS_AUX_N; i++)
         c->aux_analog[i] = 0;
-    c->sent_etb_type = CE_SENT_ETB_NONE;
-    c->sent_etb_input = 0;
-    c->sent_tps_min = 0;
-    c->sent_tps_max = 0;
-    c->sent_fp_type = CE_SENT_FP_NONE;
-    c->sent_fp_input = 0;
+    c->sent_tps = 0;
+    c->sent_fuel_high = 0;
     c->consume_obd = 0;
 }
 
@@ -852,21 +848,18 @@ static void init_tps(ce_sensors *S)
     ce_smartavg_reset(&S->tps1_flt.avg);
     ce_smartavg_reset(&S->tps2_flt.avg);
     if (c->consume_obd) {
-        /* consumeObdSensors: no analog TPS, pedal, wastegate or idle position at all (the
-           CAN provider registers Tps1); only the driver intent routing below remains */
+        /* consumeObdSensors: no analog TPS, pedal, wastegate or idle position at all (the CAN provider registers Tps1,
+           ce_cansens.h); only the driver intent routing below remains */
         S->driver_intent.src1 = (p_u8)(c->pedp.ch != 0 ? CE_ST_AcceleratorPedal : CE_ST_Tps1);
         reg(S, &S->driver_intent);
         return;
     }
     sec_max = c->tps_sec_max < 20.0f ? 20.0f : c->tps_sec_max;     /* no split point under 20% */
-    if (c->sent_etb_type != CE_SENT_ETB_NONE) {
-        /* isDigitalTps1(): the SENT throttle replaces the analog pair of TPS1 */
+    if (c->sent_tps) {
         ce_sens_invalidate(&S->sent_tps, CE_SC_UNKNOWN);
         reg(S, &S->sent_tps);
-    } else {
-        rpair_start(S, &S->tps1, c->use_ford_tps, sec_max, &c->tps1p, &c->tps1s, 0, c->err_low,
-                    c->err_high);
-    }
+    } else
+        rpair_start(S, &S->tps1, c->use_ford_tps, sec_max, &c->tps1p, &c->tps1s, 0, c->err_low, c->err_high);
     rpair_start(S, &S->tps2, c->use_ford_tps, sec_max, &c->tps2p, &c->tps2s, 0, c->err_low, c->err_high);
     /* do not reserve the resolved TPS slots without a native source: a CAN or Lua provider
        can still register Tps1/Tps2 itself */
@@ -969,6 +962,18 @@ void ce_sensors_oss_edge(ce_sensors *S, p_u32 now_us)
         ce_freqsens_edge(&S->oss, now_us);
 }
 
+void ce_sensors_sent_tps(ce_sensors *S, float pct, p_u32 now_us)
+{
+    if (S->cfg && S->cfg->sent_tps)
+        ce_sens_set_valid(&S->sent_tps, pct, now_us);
+}
+
+void ce_sensors_sent_fuel(ce_sensors *S, float raw, p_u32 now_us)
+{
+    if (S->cfg && S->cfg->sent_fuel_high == 1)
+        ce_sens_post_raw(&S->fuel_high_s, raw, now_us);
+}
+
 void ce_sensors_flex_edge(ce_sensors *S, p_u32 now_us, int level)
 {
     if (S->cfg && S->cfg->flex_enabled)
@@ -1048,6 +1053,8 @@ void ce_sensors_init(ce_sensors *S)
     lsu_init(&S->wastegate, 1.0f, CE_ST_WastegatePosition);
     lsu_init(&S->idle_pos, PACK_MULT_VOLTAGE, CE_ST_IdlePosition);
     rpair_init(&S->tps1, &S->tps1p, &S->tps1s, CE_ST_Tps1Unfiltered);
+    ce_sens_init_stored(&S->sent_tps, CE_ST_Tps1Unfiltered, MS2US(200));
+    S->sent_tps.redundant = 1;
     rpair_init(&S->tps2, &S->tps2p, &S->tps2s, CE_ST_Tps2Unfiltered);
     rpair_init(&S->ped, &S->pedp, &S->peds, CE_ST_AcceleratorPedalUnfiltered);
     S->tps1_flt.S = S;
@@ -1075,10 +1082,6 @@ void ce_sensors_init(ce_sensors *S)
         ce_sens_init_func(&S->aux_analog[i], CE_ST_AuxAnalog1 + i, MS2US(50), &S->ident.base);
     for (i = 0; i < 8; i++)
         ce_sens_init_stored(&S->lua_gauge[i], CE_ST_LuaGauge1 + i, MS2US(5000));
-
-    ce_sens_init_stored(&S->sent_tps, CE_ST_Tps1Unfiltered, MS2US(200));
-    S->sent_tps.redundant = 1;          /* SentTps::isRedundant() */
-    ce_cv_lin_init(&S->sent_fp_f, 1.0f);
 
     ce_schk_init(&S->chk);
 }
@@ -1116,9 +1119,8 @@ static void unreg_all(ce_sensors *S)
         unreg(S, &S->aux_lin_s[i]);
     unreg(S, &S->injector_p);
     unreg(S, &S->fuel_level_s);
-    unreg(S, &S->sent_tps);
-    ce_sens_invalidate(&S->sent_tps, CE_SC_UNKNOWN);
     rpair_stop(S, &S->tps1);
+    unreg(S, &S->sent_tps);
     rpair_stop(S, &S->tps2);
     rpair_stop(S, &S->ped);
     unreg(S, &S->tps1_filt);
@@ -1165,25 +1167,22 @@ void ce_sensors_start(ce_sensors *S, ce_scfg *cfg)
     /* initFluidPressure */
     init_lin(S, &S->oil_f, &S->oil_s, &cfg->oil_pressure, 10.0f);
     init_lin(S, &S->fuel_low_f, &S->fuel_low_s, &cfg->fuel_low, 10.0f);
-    if (cfg->sent_fp_type != CE_SENT_FP_NONE && cfg->sent_fp_input != 0) {
-        /* SENT high pressure sensor (initSentLinearSensor): no ADC input. The GM type sends
-           two pressure signals, ~200 at 1 atm and ~283 at 10 bar; rusEFI configures nothing
-           for any other type, and neither do we. */
-        if (cfg->sent_fp_type == CE_SENT_FP_GM) {
-            ce_cv_lin_cfg(&S->sent_fp_f, 200.0f, 100.0f, 283.0f, 1000.0f, 0.0f, 100000.0f);
-            ce_sens_set_conv(&S->fuel_high_s, &S->sent_fp_f.base);
+    if (cfg->sent_fuel_high != 0) {
+        /* initSentLinearSensor, GM type only: "Custom" has no code in rusEFI either and leaves the sensor out */
+        if (cfg->sent_fuel_high == 1) {
+            ce_gdi_hp_sent_conv(&S->fuel_high_f);
+            ce_sens_set_conv(&S->fuel_high_s, &S->fuel_high_f.base);
             reg(S, &S->fuel_high_s);
         }
-    } else {
+    } else
         init_lin(S, &S->fuel_high_f, &S->fuel_high_s, &cfg->fuel_high, 100.0f);
-    }
     init_lin(S, &S->ac_f, &S->ac_s, &cfg->ac_pressure, 10.0f);
     for (i = 0; i < 4; i++)
         init_lin(S, &S->aux_lin_f[i], &S->aux_lin_s[i], &cfg->aux_linear[i], 10.0f);
     S->injector_p.src1 = (p_u8)(cfg->injector_pressure_high ? CE_ST_FuelPressureHigh : CE_ST_FuelPressureLow);
     reg(S, &S->injector_p);
     /* initThermistors */
-    if (!cfg->consume_obd) {
+    if (!cfg->consume_obd) {                     /* consumeObdSensors: another ECU sends both */
         tsens_start(S, &S->clt, &cfg->clt, cfg->clt_linear, cfg->clt_pulldown, "clt");
         tsens_start(S, &S->iat, &cfg->iat, cfg->iat_linear, cfg->iat_pulldown, "iat");
     }
@@ -1205,47 +1204,6 @@ void ce_sensors_start(ce_sensors *S, ce_scfg *cfg)
         reg(S, &S->lua_gauge[i]);
     init_lambda(S);
     sub_prune(S);
-}
-
-/* ================================================================ SENT */
-
-/* decodeTpsSentValue (tps.cpp) */
-float ce_sent_tps_decode(const ce_scfg *cfg, float sig0)
-{
-    switch (cfg->sent_etb_type) {
-    case CE_SENT_ETB_GM1:
-        return ce_fx_interp_line(3656.0f /* 0xE48 */, 0.0f, 416.0f /* 0x1A0 */, POSITION_FULLY_OPEN, sig0);
-    case CE_SENT_ETB_FORD1:
-        return ce_fx_interp_line(250.0f, 0.0f, 3560.0f, POSITION_FULLY_OPEN, sig0);
-    default:
-        /* cefi: two equal custom limits give 0 (ce_fx_interp_line) where rusEFI's interpolateMsg
-           gives NaN; ce_sensors_sent_frame never posts that case (it invalidates instead) */
-        return ce_fx_interp_line((float)cfg->sent_tps_min, 0.0f, (float)cfg->sent_tps_max,
-                                 POSITION_FULLY_OPEN, sig0);
-    }
-}
-
-void ce_sensors_sent_frame(ce_sensors *S, int n, unsigned sig0, unsigned sig1, p_u32 now_us)
-{
-    const ce_scfg *c = S->cfg;
-
-    if (!c || n < 0)
-        return;
-    /* sentTpsDecode: isDigitalTps1() && EtbSentInput == sentCh; getSentValue() is sig0 */
-    if (c->sent_etb_type != CE_SENT_ETB_NONE && c->sent_etb_input == n + 1) {
-        if (c->sent_etb_type != CE_SENT_ETB_GM1 && c->sent_etb_type != CE_SENT_ETB_FORD1 &&
-            c->sent_tps_min == c->sent_tps_max) {
-            /* cefi: rusEFI's interpolateMsg warns and gives NaN for two equal limits (the
-               unset default 0/0); here the sensor is invalid (CONFIG) instead of a valid 0%,
-               so a closed loop never sees a healthy-looking stuck TPS */
-            ce_sens_invalidate(&S->sent_tps, CE_SC_CONFIG);
-        } else {
-            ce_sens_set_valid(&S->sent_tps, ce_sent_tps_decode(c, (float)sig0), now_us);
-        }
-    }
-    /* sentPressureDecode: the two signals are averaged */
-    if (c->sent_fp_input == n + 1 && c->sent_fp_type == CE_SENT_FP_GM)
-        ce_sens_post_raw(&S->fuel_high_s, ((float)sig0 + (float)sig1) / 2.0f, now_us);
 }
 
 void ce_sensors_time(ce_sensors *S, p_u32 now_us)

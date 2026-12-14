@@ -1,13 +1,11 @@
-/* ce_cdev.h - CAN devices: AEM X-series lambda and EGT receivers, CAN IMUs, MegaSquirt
- * I/O box (universal C).
- * Translated from rusEFI firmware/controllers/sensors/impl/AemXSeriesLambda.cpp,
- * AemXSeriesEgt.cpp, controllers/can/can_rx.cpp (IMU part) and
+/* ce_cdev.h - CAN devices: CAN IMUs, MegaSquirt I/O box (universal C). The CAN widebands and the AEM X-series
+ * EGT kit are ce_rcan.h.
+ * Translated from rusEFI firmware/controllers/can/can_rx.cpp (IMU part) and
  * hw_layer/drivers/gpio/can_gpio_msiobox.cpp at 4185dc5, (C) rusEFI contributors, GPL v3.
  *
  * Like ce_cdash these are plain functions over ce_can_frame; the platform feeds them the
  * received frames and the time, and sends the frames they return. Settings are the tune's
- * (ce_p2_candash.h: canWbo1_* and canWbo2_*, imuType, msIoBox0_id, msIoBox0_vss, and the sens area's
- * afrExpAverageAlpha), read in place.
+ * (ce_p2_candash.h: imuType, msIoBox0_id, msIoBox0_vss), read in place.
  */
 #ifndef CE_CDEV_H
 #define CE_CDEV_H
@@ -18,63 +16,7 @@
 
 P_BEGIN_DECLS
 
-/* ---------------------------------------------------------- AEM X-series lambda */
-
-/* can_wbo_type_e */
-#define CE_WBO_RUSEFI   0
-#define CE_WBO_AEM      1
-#define CE_WBO_DISABLED 2
-
-#define CE_AEM_BASE      0x180UL      /* AEM X-series: extended id 0x180 + id */
-#define CE_RE_WBO_BASE   0x190u       /* rusEFI wideband: standard ids 0x190 + 2 * idx (+1: diag) */
-#define CE_AEM_TIMEOUT_MS 30u         /* 3 * WBO_TX_PERIOD_MS (10 ms): the sensor sends at 100 Hz */
-#define CE_AEM_STATE_WARMUP 1         /* wbo::Status */
-#define CE_AEM_STATE_RUNNING 2
-#define CE_AEM_STATE_CANSILENT 7
-#define CE_AEM_STATE_INVALID 8        /* HACK_INVALID_AEM */
-
 struct ce_cfg;
-/* the wbo_s entry idx (0, 1) of canWbo: its type (CE_WBO_*), reId and aemId */
-int ce_aem_type(const struct ce_cfg *c, int idx);
-int ce_aem_re_id(const struct ce_cfg *c, int idx);
-int ce_aem_aem_id(const struct ce_cfg *c, int idx);
-
-typedef struct ce_aem {
-    int started;                      /* a frame was accepted at some time */
-    p_u32 last_ms;                    /* time of the last valid sample */
-    int is_valid;                     /* lambda is usable */
-    int afr_valid, is_fault, fae;     /* flags of the last AEM frame */
-    float lambda;                     /* last valid lambda */
-    float smoothed;                   /* ExpAverage of the valid samples */
-    int smoothed_init;
-    int can_silent;
-    unsigned char state;              /* stateCode */
-} ce_aem;
-
-void ce_aem_init(ce_aem *s);
-/* acceptFrame(): the frame belongs to sensor `idx` (bus check is the caller's). */
-int  ce_aem_accept(const struct ce_cfg *c, int idx, const ce_can_frame *f);
-/* decodeAemXSeries() + refreshState() for an accepted AEM frame; returns 1 for a valid
- * lambda sample. The smoothing is the tune's afrExpAverageAlpha. (rusEFI-wideband frames are decoded by ce_can_rx().) */
-int  ce_aem_rx(ce_aem *s, const struct ce_cfg *c, int idx, const ce_can_frame *f, p_u32 now_ms);
-/* refreshState() without a frame: call periodically (the sensor timed out) */
-void ce_aem_refresh(ce_aem *s, p_u32 now_ms);
-
-/* AEM X-series EGT (4 channels... rusEFI registers 6): extended id 0x000A0305 + index,
- * 16-bit big-endian degrees C; 300 ms timeout */
-#define CE_AEM_EGT_BASE    0x000A0305UL
-#define CE_AEM_EGT_TIMEOUT_MS 300u
-#define CE_AEM_EGT_N 6
-typedef struct ce_aem_egt {
-    int valid[CE_AEM_EGT_N];
-    float egt[CE_AEM_EGT_N];
-    p_u32 last_ms[CE_AEM_EGT_N];
-} ce_aem_egt;
-void ce_aem_egt_init(ce_aem_egt *s);
-/* returns 1 if the frame was an EGT frame (and stored it) */
-int  ce_aem_egt_rx(ce_aem_egt *s, const ce_can_frame *f, p_u32 now_ms);
-/* the value of channel i at now_ms: returns 1 and *v when not timed out */
-int  ce_aem_egt_get(const ce_aem_egt *s, int i, p_u32 now_ms, float *v);
 
 /* ------------------------------------------------------------------- CAN IMU */
 

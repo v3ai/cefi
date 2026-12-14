@@ -1,15 +1,11 @@
-/* ce_cdev.c - AEM X-series lambda/EGT receivers, CAN IMUs, MS I/O box (universal C).
- * Translated from rusEFI firmware/controllers/sensors/impl/AemXSeriesLambda.cpp,
- * AemXSeriesEgt.cpp, controllers/can/can_rx.cpp (processCanRxImu) and
+/* ce_cdev.c - CAN IMUs, MS I/O box (universal C).
+ * Translated from rusEFI firmware/controllers/can/can_rx.cpp (processCanRxImu) and
  * hw_layer/drivers/gpio/can_gpio_msiobox.cpp at 4185dc5, (C) rusEFI contributors, GPL v3.
  *
  * Deviations from rusEFI:
  *  - timeouts use Timer::hasElapsedMs() semantics (strictly greater than the period);
  *  - no CanListener list, Sensor registry or StoredValueSensor: each device keeps its own
  *    state and the caller passes the time in milliseconds (rusEFI: efitick_t);
- *  - the rusEFI wideband (type RUSEFI) is decoded by ce_can_rx(); here only the AEM path of
- *    AemXSeriesWideband and the id filter for both are translated;
- *  - ExpAverage "current == 0" re-initialisation is a flag (no float equality);
  *  - the packed structs of the I/O box are read and written byte by byte (big-endian);
  *  - IOBox: a PWM period of 0 in the whoami packet and a PWM frequency of 0 do not divide
  *    by zero.
@@ -18,139 +14,6 @@
 #include "ce_cfg.h"
 #include "ce_fmath.h"
 #include "p_util.h"
-
-/* ---------------------------------------------------------- AEM X-series lambda */
-
-/* wbo_s canWbo[idx]: type, reId, aemId (can area: the tune's canWbo1_* and canWbo2_*) */
-int ce_aem_type(const ce_cfg *c, int idx)
-{
-    return idx == 0 ? (int)c->canWbo1_type : (int)c->canWbo2_type;
-}
-
-int ce_aem_re_id(const ce_cfg *c, int idx)
-{
-    return idx == 0 ? (int)c->canWbo1_reId : (int)c->canWbo2_reId;
-}
-
-int ce_aem_aem_id(const ce_cfg *c, int idx)
-{
-    return idx == 0 ? (int)c->canWbo1_aemId : (int)c->canWbo2_aemId;
-}
-
-void ce_aem_init(ce_aem *s)
-{
-    s->started = 0;
-    s->last_ms = 0;
-    s->is_valid = 0;
-    s->afr_valid = 0;
-    s->is_fault = 0;
-    s->fae = 0;
-    s->lambda = 0.0f;
-    s->smoothed = 0.0f;
-    s->smoothed_init = 0;
-    s->can_silent = 0;
-    s->state = CE_AEM_STATE_CANSILENT;   /* silent: nobody has spoken to us so far */
-}
-
-int ce_aem_accept(const ce_cfg *c, int idx, const ce_can_frame *f)
-{
-    p_u32 rb;
-    int type = ce_aem_type(c, idx);
-
-    if (f->len != 8 || type == CE_WBO_DISABLED)
-        return 0;
-    if (!f->ext && type == CE_WBO_RUSEFI) {          /* rusEFI wideband: standard ids */
-        rb = CE_RE_WBO_BASE + 2u * (p_u32)ce_aem_re_id(c, idx);
-        return f->id == rb || f->id == rb + 1u;
-    }
-    if (f->ext && type == CE_WBO_AEM)                /* AEM: extended id 0x180 + id */
-        return f->id == CE_AEM_BASE + (p_u32)ce_aem_aem_id(c, idx);
-    return 0;
-}
-
-void ce_aem_refresh(ce_aem *s, p_u32 now_ms)
-{
-    if (now_ms - s->last_ms > CE_AEM_TIMEOUT_MS) {
-        s->can_silent = 1;
-        s->is_valid = 0;
-        s->state = CE_AEM_STATE_CANSILENT;
-        return;
-    }
-    s->can_silent = 0;
-    if (s->is_fault) {
-        s->state = CE_AEM_STATE_INVALID;
-        s->is_valid = 0;
-    } else {
-        s->state = (unsigned char)(s->afr_valid ? CE_AEM_STATE_RUNNING : CE_AEM_STATE_WARMUP);
-        s->is_valid = s->afr_valid;
-    }
-}
-
-int ce_aem_rx(ce_aem *s, const ce_cfg *c, int idx, const ce_can_frame *f, p_u32 now_ms)
-{
-    p_u32 raw;
-    int ok;
-    float alpha = c->afrExpAverageAlpha;
-
-    if (ce_aem_type(c, idx) != CE_WBO_AEM || !ce_aem_accept(c, idx, f))
-        return 0;
-    s->started = 1;
-    /* reports in 0.0001 lambda per LSB; bytes 2-3: oxygen in 0.001 %, byte 4: system volts */
-    raw = ((p_u32)f->d[0] << 8) | f->d[1];
-    s->is_fault = (f->d[7] & 0x40) != 0;             /* bit 6 of byte 7: sensor fault */
-    s->afr_valid = (f->d[6] & 0x80) != 0;            /* bit 7 of byte 6: valid */
-    s->fae = (f->d[6] & 0x02) != 0;                  /* bit 1: FAE sensor (not always true) */
-    ok = !s->is_fault && s->afr_valid;
-    if (ok) {
-        s->lambda = 0.0001f * (float)raw;
-        if (!s->smoothed_init) {
-            s->smoothed = s->lambda;
-            s->smoothed_init = 1;
-        } else {
-            /* default_base_engine.cpp:240 forces afrExpAverageAlpha to 1 when it is <= 0 or > 1 */
-            if (!(alpha > 0.0f && alpha <= 1.0f))
-                alpha = 1.0f;
-            s->smoothed = alpha * s->lambda + (1.0f - alpha) * s->smoothed;
-        }
-        s->last_ms = now_ms;
-    }
-    ce_aem_refresh(s, now_ms);
-    return ok;
-}
-
-/* AEM EGT */
-
-void ce_aem_egt_init(ce_aem_egt *s)
-{
-    int i;
-
-    for (i = 0; i < CE_AEM_EGT_N; i++) {
-        s->valid[i] = 0;
-        s->egt[i] = 0.0f;
-        s->last_ms[i] = 0;
-    }
-}
-
-int ce_aem_egt_rx(ce_aem_egt *s, const ce_can_frame *f, p_u32 now_ms)
-{
-    int i;
-
-    if (f->id < CE_AEM_EGT_BASE || f->id >= CE_AEM_EGT_BASE + CE_AEM_EGT_N)
-        return 0;
-    i = (int)(f->id - CE_AEM_EGT_BASE);
-    s->egt[i] = (float)(((p_u32)f->d[0] << 8) | f->d[1]);   /* no status flags, just a value */
-    s->valid[i] = 1;
-    s->last_ms[i] = now_ms;
-    return 1;
-}
-
-int ce_aem_egt_get(const ce_aem_egt *s, int i, p_u32 now_ms, float *v)
-{
-    if (i < 0 || i >= CE_AEM_EGT_N || !s->valid[i] || now_ms - s->last_ms[i] > CE_AEM_EGT_TIMEOUT_MS)
-        return 0;
-    *v = s->egt[i];
-    return 1;
-}
 
 /* ------------------------------------------------------------------- CAN IMU */
 

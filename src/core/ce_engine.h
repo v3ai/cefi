@@ -331,7 +331,7 @@ typedef struct ce_engine {
     const struct ce_ignidle_out *ig;   /* what the ignition, idle, boost and VVT libraries publish for the channels (0: none); set by the platform */
     const struct ce_gdi_out *gdi;      /* what the high pressure pump and the GDI driver publish for the channels (0: none); set by the platform */
     const struct ce_thr *thr;          /* the throttle airflow model (0: none); set by the platform */
-    const struct ce_canio *canio;      /* the CAN stack: the bus counters for the channels (0: none); set by the platform */
+    struct ce_canio *canio;      /* the CAN stack: the bus counters for the channels (0: none); set by the platform */
     const struct ce_chips *chips;      /* the smart driver chips: their counters for the channels (0: none); set by the platform */
     struct ce_tcu_rt *tcu;             /* the transmission control (0: none); set by the platform */
     const struct cea_rt *act;          /* the actuator libraries' state for the channels (0: none); set by the platform */
