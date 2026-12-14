@@ -1012,7 +1012,7 @@ static p_u32 fz_act_run(const ce_cfg *c, p_u32 seed)
     ce_fpid_cfg vpid;
     p_u32 acc = 0, s = seed;
     p_u16 save[CEA_LTIT_N];
-    float acc_f = 0.0f;
+    float acc_f = 0.0f, r0, r1, r2;
     int i, k;
 
     memset(&fz_act_eng, 0, sizeof(fz_act_eng));
@@ -1113,8 +1113,10 @@ static p_u32 fz_act_run(const ce_cfg *c, p_u32 seed)
         }
         cea_ltit_view(&lv, c);
         cea_ltit_ignition(&fz_art.ltit, (int)((s >> 22) & 1u), now);
-        cea_ltit_update(&fz_art.ltit, &lv, fz_af(&s, 1500.0f), (int)((s >> 23) & 1u), (int)((s >> 24) & 1u),
-                        fz_af(&s, 200.0f) - 40.0f, 900.0f, fz_af(&s, 30.0f) - 10.0f, now * 40u);
+        r0 = fz_af(&s, 1500.0f);                 /* one draw a statement: the order of a call's arguments is the compiler's */
+        r1 = fz_af(&s, 200.0f) - 40.0f;
+        r2 = fz_af(&s, 30.0f) - 10.0f;
+        cea_ltit_update(&fz_art.ltit, &lv, r0, (int)((s >> 23) & 1u), (int)((s >> 24) & 1u), r1, 900.0f, r2, now * 40u);
         acc_f += cea_ltit_factor(&fz_art.ltit, &lv, fz_af(&s, 200.0f) - 40.0f);
         if (cea_ltit_check_save(&fz_art.ltit, &lv, save, now * 40u))
             acc += save[0];
@@ -1130,8 +1132,10 @@ static p_u32 fz_act_run(const ce_cfg *c, p_u32 seed)
             vpid.max_v = 100.0f;
             cea_vvt_adv_view(&vv, c, k);
             (void)cea_vvt_adv_allow(&fz_art.vvt[k], &vv, k, fz_af(&s, 80.0f) - 40.0f);
-            acc_f += cea_vvt_adv_closed_loop(&fz_art.vvt[k], &vv, &vpid, k, fz_af(&s, 80.0f) - 40.0f, fz_af(&s, 80.0f) - 40.0f,
-                                             fz_af(&s, 1000.0f));
+            r0 = fz_af(&s, 80.0f) - 40.0f;
+            r1 = fz_af(&s, 80.0f) - 40.0f;
+            r2 = fz_af(&s, 1000.0f);
+            acc_f += cea_vvt_adv_closed_loop(&fz_art.vvt[k], &vv, &vpid, k, r0, r1, r2);
         }
         cea_acr_view(&rv, c);
         rin.engine_moved_recently = (int)((s >> 25) & 1u);
