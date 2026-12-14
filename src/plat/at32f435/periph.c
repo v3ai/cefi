@@ -260,6 +260,8 @@ int hw_can_init(int baud, int silent)
     can_ok = 1;
     return 1;
 #else
+    (void)baud;
+    (void)silent;
     return 0;                                      /* no CAN on this board */
 #endif
 }

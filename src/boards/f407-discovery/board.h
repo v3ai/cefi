@@ -39,7 +39,9 @@
     } while (0)
 
 /* inputs: rusEFI's trigger input is PC6 (triggerInputPins[0]); there is no cam input */
-#define PIN_CRANK   { GPIOC, 6 }    /* EXTI6 */
+#define PIN_CRANK   { GPIOC, 6 }    /* EXTI6, or TIM3_CH1 input capture: */
+/* BOARD_TRIG_ICU 1 would timestamp the edges by TIM3 CH1 (icu.c); left at 0 until the
+   capture code has been checked on hardware (this board is the intended test target) */
 #define PIN_CAM     PIN_NONE
 #define PIN_KNOCK   { GPIOA, 3 }    /* knock_config.h: ADC3_IN3 */
 #define BOARD_KNOCK_CH 3u

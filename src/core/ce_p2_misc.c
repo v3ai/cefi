@@ -26,4 +26,7 @@ void ce_p2_misc_och(const ce_engine *e, unsigned char *b)
     b[497] = (unsigned char)(((p_u32)v >> 8) & 0xFFu);
     b[498] = (unsigned char)((p_u32)r & 0xFFu);
     b[499] = (unsigned char)(((p_u32)r >> 8) & 0xFFu);
+    b[500] = (unsigned char)((p_u32)e->mcu_vref_mv & 0xFFu);
+    b[501] = (unsigned char)(((p_u32)e->mcu_vref_mv >> 8) & 0xFFu);
+    b[502] = (unsigned char)((p_u32)e->mcu_temp & 0xFFu);
 }

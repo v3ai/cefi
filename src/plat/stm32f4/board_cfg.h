@@ -26,6 +26,16 @@
  *   BOARD_HAS_WBO 1, PIN_WBO_TX/RX/BOOT0/NRST   on-board wideband on USART3
  *   BOARD_HSE_BYPASS    the oscillator pin carries a clock, not a crystal (Nucleo boards)
  *   BOARD_USB_HS 1      USB on the OTG_HS core in full speed mode, PB14/PB15 (F429 Discovery)
+ *   BOARD_TRIG_ICU 1    crank and cam edges timestamped by a timer's input capture instead
+ *                       of EXTI (icu.c): needs the pins on a timer channel (ce_icu.c has the
+ *                       table); a pin that has none stays on EXTI. BOARD_TRIG_ICU_FILTER
+ *                       0..15 is the capture input filter (ICxF), default 0
+ *   BOARD_ADC_MCU 1     add the MCU temperature and Vref to the ADC scan for rusEFI's internalMcuTemperature and
+ *                       internalVref channels (default 0, they read 0:
+ *                       it lengthens the scan from about 74 us to about 121 us at 21 MHz)
+ *   BOARD_RTC_HZ        the RTC's clock if not the 32 kHz LSI
+ *   BOARD_BOR_LEVEL     0..3 (CE_BOR_*): program the brown-out reset level into the option
+ *                       bytes at start-up (rusEFI does level 1); default: leave it alone
  */
 #ifndef BOARD_CFG_H
 #define BOARD_CFG_H
@@ -102,6 +112,12 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #define TUNE_SECTOR_B   11u
 #define TUNE_ADDR_B     0x080E0000u
 #define TUNE_SIZE       0x20000u
+#endif
+
+/* the MCU's temperature sensor and reference in the ADC scan (rusEFI's "aux" ADC groups, stm32_adc_v2.cpp): off unless the
+   board asks, since the longer scan also slows the MAP averaging's samples */
+#ifndef BOARD_ADC_MCU
+#define BOARD_ADC_MCU 0
 #endif
 
 #endif

@@ -339,6 +339,9 @@ typedef struct ce_engine {
     const struct ce_sdm_out *sd;   /* what the SD manager publishes for the channels (0: no manager); set by the platform */
     unsigned char sd_wb_status;    /* canReWidebandCmdStatus (ce_wbsd): CE_WBO_RE_* */
     p_u16 dtc_recent[8];       /* ce_dtc_channels, every slow tick */
+    p_u32 rtc_epoch;           /* rtcUnixEpochTime: the real-time clock as Unix time (0: the platform has none) */
+    p_s16 mcu_vref_mv;         /* internalVref, mV, and internalMcuTemperature, deg C: the MCU's own sensors, set by */
+    signed char mcu_temp;      /* a platform whose board scans them (BOARD_ADC_MCU), else 0 */
     p_u16 dtc_last;
     int dtc_count;
     p_u32 knock_fast_ms;       /* the 200 Hz knock controller callback */

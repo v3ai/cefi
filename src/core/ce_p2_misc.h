@@ -55,7 +55,9 @@ P_BEGIN_DECLS
 /* the instant rpm (rusEFI's instantRpm and instantRpmRange, U16): ce_irpm, run by the trigger decoder */
 #define CE_P2_MISC_OCH(X) \
  X(instantRpm, U16, 496, "rpm", "1", 0) \
- X(instantRpmRange, U16, 498, "rpm", "1", 0)
+ X(instantRpmRange, U16, 498, "rpm", "1", 0) \
+ X(internalVref, S16, 500, "V", "0.001", 3) \
+ X(internalMcuTemperature, S08, 502, "deg C", "1", 0)
 
 struct ce_cfg;
 struct ce_engine;

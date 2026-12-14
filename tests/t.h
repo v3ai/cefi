@@ -129,5 +129,7 @@ void test_board_nucleo(void);
 void test_board_f429d(void);
 void test_board_at32(void);
 void test_board_m74(void);
+void test_adc(void);
+void test_hwmisc(void);
 
 #endif

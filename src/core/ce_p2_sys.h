@@ -63,7 +63,8 @@ P_BEGIN_DECLS
  X(recentErrorCode1, U16, 1140, "error", "1", 0) X(recentErrorCode2, U16, 1142, "error", "1", 0) \
  X(recentErrorCode3, U16, 1144, "error", "1", 0) X(recentErrorCode4, U16, 1146, "error", "1", 0) \
  X(recentErrorCode5, U16, 1148, "error", "1", 0) X(recentErrorCode6, U16, 1150, "error", "1", 0) \
- X(recentErrorCode7, U16, 1152, "error", "1", 0) X(recentErrorCode8, U16, 1154, "error", "1", 0)
+ X(recentErrorCode7, U16, 1152, "error", "1", 0) X(recentErrorCode8, U16, 1154, "error", "1", 0) \
+ X(rtcUnixEpochTime, U32, 1156, "s", "1", 0)
 
 struct ce_cfg;
 struct ce_engine;

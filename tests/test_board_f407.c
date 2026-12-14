@@ -2,6 +2,7 @@
  * STM32F4DISCOVERY): factory tune and pin map */
 #include "board_check.h"
 #include "ce_engine.h"
+#include "ce_icu.h"
 #include "../src/boards/f407-discovery/board.h"
 #include "board_check_post.h"
 
@@ -31,6 +32,15 @@ void test_board_f407(void)
     CHECK(outs[c.pin_mainrly - 1].port == GPIOD && outs[c.pin_mainrly - 1].bit == 7u);
     CHECK(outs[c.pin_fan - 1].port == GPIOE && outs[c.pin_fan - 1].bit == 5u);
     EQ(c.vbat_div, 8600);
+    {
+        /* BOARD_TRIG_ICU: the crank pin PC6 has a timer channel (TIM3 CH1) */
+        ce_icu_set s;
+        ce_icu_pin ip;
+        ce_icu_set_init(&s, 0x773Eu);
+        s.used[2] = 3u;
+        EQ(ce_icu_alloc(&s, 2u, 6u, &ip), 0);
+        EQ(ip.timer, 3);
+    }
     EQ(c.pin_tach, 0);
     {
         /* rusEFI DEFAULT_FRANKENSO: VBAT IN14, TPS IN2, MAP IN0, CLT IN12, IAT IN11, AFR IN13 */

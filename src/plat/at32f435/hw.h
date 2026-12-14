@@ -80,5 +80,21 @@ void     hw_tune_index(struct ce_store2_index *x);   /* the records, for ce_page
 #define HW_USB_OK() (hw_usb_clock_ok() && !BOARD_NO_USB)
 int      hw_timebase_ok(void);          /* TIM2 counts 32 bits (after hw_init); the engine stays off without it */
 #define HW_TIMEBASE_OK() hw_timebase_ok()
+#define HW_HAVE_RTC 1                   /* hw_rtc_* (no option bytes: rusEFI's AT32 port has only stubs) */
+
+/* icu.c: crank (input 0) and cam (input 1) on timer input capture, BOARD_TRIG_ICU.
+   hw_icu_enable returns 1 if the input is on a timer channel (then the caller leaves it off
+   EXTI), 0 if it stays on EXTI. hw_icu_edge (hw.c) takes one stamped edge. */
+int      hw_icu_enable(int input, uint32_t port_base, unsigned bit);
+int      hw_icu_active(int input);
+void     hw_icu_irq(unsigned timer);
+void     hw_icu_edge(int input, uint32_t stamp_us);
+/* hwx.c: real-time clock (ERTC on the LICK) and its backup registers */
+struct ce_datetime;
+int      hw_rtc_init(void);                   /* 1 if the RTC runs */
+int      hw_rtc_get(struct ce_datetime *dt);  /* 1 if it holds a valid date (it was set) */
+int      hw_rtc_set(const struct ce_datetime *dt);
+uint32_t hw_bkp_load(int idx);                /* CE_BKP_* */
+void     hw_bkp_save(int idx, uint32_t value);
 
 #endif

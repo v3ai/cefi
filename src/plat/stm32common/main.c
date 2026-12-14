@@ -24,6 +24,10 @@
 #include "ce_tlog.h"
 #include "ce_wbf.h"
 #include "ce_lua_eng.h"
+#include "ce_rtc.h"
+#include "ce_opt.h"
+#include "ce_adc.h"
+#include "ce_fmath.h"
 #include "ce_version.h"
 
 /* the wideband controller's firmware, built in when WBO_IMAGE is given to build.sh */
@@ -58,6 +62,9 @@ static ce_logtrig logtrig;
 static ce_wbf wbf;
 static int sd_card, log_tried, wbf_on, can_up, can_tried, canio_ready;
 static p_u32 live_seen, ok_seen;   /* tune.live_ver / ok_ver as last acted on */
+#ifdef HW_HAVE_RTC
+static ce_rtc_cmdst rtc_cmd;        /* the pair of TunerStudio commands that sets the clock */
+#endif
 static unsigned char wbf_status;    /* shown as benchStatus: 2 flashing, 3 done, 4 failed */
 static unsigned sys_cmd;            /* reboot / DFU, done once the reply has gone */
 static uint32_t sys_at;
@@ -499,6 +506,12 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
             ce_log_stop(&logger, &eng);
             log_tried = 0;
             return CE_TS_OK;
+#ifdef HW_HAVE_OPT
+        case CE_SYS_WRP_REMOVE:           /* rusEFI console remove_wrp */
+            if (!engine_stopped())
+                return CE_TS_BUSY;
+            return hw_opt_wrp_remove() ? CE_TS_OK : CE_TS_BUSY;
+#endif
         case CE_SYS_LUA_RESET:
             ce_lua_reset(&lua.rt);        /* rusEFI "luareset": reload at the next pass (at rpm 0) */
             return CE_TS_OK;
@@ -506,6 +519,18 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
             return CE_TS_RANGE;
         }
     }
+#ifdef HW_HAVE_RTC                        /* hw.h: the platform has the real-time clock (hw_rtc_*) */
+    {
+        ce_datetime dt;
+        int rc = ce_rtc_cmd(&rtc_cmd, sub, idx, &dt);   /* set the clock: upper half, then lower */
+
+        if (rc != 0) {
+            if (rc == 2)
+                return hw_rtc_set(&dt) ? CE_TS_OK : CE_TS_BUSY;
+            return rc == 1 ? CE_TS_OK : CE_TS_RANGE;
+        }
+    }
+#endif
     r = ce_engine_cmd(&eng, sub, idx);
     return r > 0 ? CE_TS_OK : (r == 0 ? CE_TS_BUSY : CE_TS_RANGE);
 }
@@ -712,6 +737,35 @@ static void log_close(void)
     }
 }
 
+/* ten times a second: what the platform knows and the engine only shows (rusEFI's status loop: rtcUnixEpochTime,
+   internalMcuTemperature, internalVref) */
+static void mcu_channels(void)
+{
+#ifdef HW_HAVE_RTC
+    {
+        ce_datetime dt;
+
+        memset(&dt, 0, sizeof(dt));
+        (void)hw_rtc_get(&dt);            /* a clock that was never set counts from 1980, as in rusEFI */
+        eng.rtc_epoch = ce_rtc_epoch(&dt);
+    }
+#endif
+#if defined(HW_HAVE_ADC_MCU) && HW_HAVE_ADC_MCU
+    {
+        static ce_adc_mcu mcu;            /* rusEFI averages 4 rows of one batch; here the last 4 readings */
+        uint16_t t, v;
+        float vref, temp;
+
+        hw_adc_mcu(&t, &v);
+        ce_adc_mcu_push(&mcu, t, v, 0);
+        vref = ce_adc_mcu_vref(&mcu);
+        temp = ce_adc_mcu_temp(&mcu, (float)cfg.vref * 0.001f);
+        eng.mcu_vref_mv = (p_s16)ce_clamp(ce_f2i_round(vref * 1000.0f), 0L, 32767L);
+        eng.mcu_temp = (signed char)ce_clamp(ce_f2i(temp), -128L, 127L);
+    }
+#endif
+}
+
 static void tick_1ms(void)
 {
     uint16_t adc[CE_NAN];
@@ -736,6 +790,8 @@ static void tick_1ms(void)
     ce_tlog_slow(&tlog, &cfg, eng.rpm, hw_us());            /* the engine sniffer gate of the tooth logger */
     if (wbf_status)
         eng.bench_status = wbf_status;
+    if (ms_now % 100u == 0u)
+        mcu_channels();
     irq_disable();
     (void)ce_engine_publish(&eng, hw_us());   /* bench and priming pulses join the queue */
     if (ce_engine_stall(&eng, hw_us()))
@@ -798,6 +854,13 @@ int main(void)
     hw_init();
     hw_mpu_guard();
     hw_periph_init();
+#ifdef HW_HAVE_RTC
+    ce_rtc_cmd_init(&rtc_cmd);
+    (void)hw_rtc_init();              /* a board without a running RTC just has no date */
+#endif
+#ifdef HW_HAVE_OPT
+    (void)hw_opt_apply();             /* the brown-out level, if the board asks for one */
+#endif
     /* .ccm is not cleared by the start-up code: what main() does not initialise itself is zeroed */
     memset(&sens_rt, 0, sizeof(sens_rt));
     ce_tcu_rt_init(&tcu_rt);
