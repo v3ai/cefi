@@ -24,10 +24,26 @@ p_u32 ce_float_bits(const char *dec);
 int   ce_mlg_rec_len(void);
 /* i = -1: the file header; i >= 0: field descriptor i. Returns the bytes written. */
 int   ce_mlg_hdr(int i, unsigned char *out);
-/* one record from the output-channel block; returns its length */
+/* One record in pieces, so that a writer needs no buffer of a whole record (rusEFI writes it
+   field by field through a 16-byte buffer, MLG::writeSdBlock). Begin it, then call ce_mlg_piece
+   until it returns 0: each call puts the next whole fields in out (cap at least 4 bytes) and
+   returns how many bytes. och is the output-channel block at that moment, so a record that has to
+   wait for the card in the middle goes on with newer values, as rusEFI's does; a value is never
+   cut in two. */
+typedef struct ce_mlg_rec {
+    int i;                      /* the next field; -1 the head, ce_och_nfields the sum, past it done */
+    unsigned sum, counter;
+    p_u32 t_us;
+} ce_mlg_rec;
+void  ce_mlg_rec_begin(ce_mlg_rec *r, unsigned counter, p_u32 t_us);
+int   ce_mlg_piece(ce_mlg_rec *r, unsigned char *out, int cap, const unsigned char *och);
+/* one whole record from the output-channel block; returns its length */
 int   ce_mlg_record(unsigned char *out, const unsigned char *och, unsigned counter, p_u32 t_us);
 
 /* ---- the logger ---- */
+/* its buffer: a field descriptor, a piece of a record, the CSV header or one CSV row (ce_tlog.h:
+   113 and at most 98 bytes) */
+#define CE_LOG_PIECE   160
 #define CE_LOG_OFF     0
 #define CE_LOG_ON      1    /* writing */
 #define CE_LOG_NOCARD  2
@@ -110,7 +126,8 @@ typedef struct ce_log {
     unsigned ti;                /* next row of it (CSV) */
     const unsigned char *wp;    /* what rec_step writes: buf, or a tooth buffer's entries */
     p_u32 data_ms;              /* when a buffer last arrived */
-    unsigned char buf[CE_OCH_SIZE + 8 > CE_MLG_FIELD ? CE_OCH_SIZE + 8 : CE_MLG_FIELD];
+    ce_mlg_rec rec;             /* the record being written (MLG mode) */
+    unsigned char buf[CE_LOG_PIECE];
 } ce_log;
 
 /* Set the options before ce_log_start (MLG at 20 Hz, a record per 50 ms, without them). */

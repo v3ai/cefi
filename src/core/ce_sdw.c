@@ -455,6 +455,31 @@ static void cut_dir(char *out, const char *dir, int nth)
     out[i] = 0;
 }
 
+/* Write the freeze frame's record to its end, a piece at a time (n == 0: the next piece is to be
+   made; a write that answered busy is repeated with the same bytes). The channels are read once
+   a call, when a piece needs them, so a card that keeps the record waiting gets the rest of it
+   from a later pass: MLG::writeSdBlock too reads each field as it writes it. */
+static int dtc_record(ce_fs *f, ce_sdw_dtc *w, const ce_engine *e)
+{
+    unsigned char och[CE_OCH_SIZE];
+    int r, have = 0;
+
+    for (;;) {
+        if (w->n == 0) {
+            if (!have)
+                ce_engine_och(e, och);
+            have = 1;
+            w->n = ce_mlg_piece(&w->rec, w->buf, (int)sizeof(w->buf), och);
+            if (w->n == 0)
+                return CE_FS_OK;
+        }
+        r = ce_fs_write(f, &w->file, w->buf, (p_u32)w->n);
+        if (r)
+            return r;
+        w->n = 0;
+    }
+}
+
 int ce_sdw_dtc_poll(ce_sdm *s, ce_sdw_dtc *w, const ce_engine *e, const ce_sdw_src *src,
                     p_u64 now_us)
 {
@@ -545,14 +570,13 @@ int ce_sdw_dtc_poll(ce_sdm *s, ce_sdw_dtc *w, const ce_engine *e, const ce_sdw_s
         w->st = w->ok ? DW_MLG_REC : DW_MLG_CLOSE;
     }
     if (w->st == DW_MLG_REC) {
-        /* MLG::writeSdBlock: one record of the engine as it is now. Built once: a write
-           that answers busy is repeated with the same bytes, not a newer snapshot. */
-        ce_engine_och(e, w->och);
-        w->n = ce_mlg_record(w->buf, w->och, 0u, (p_u32)(now_us & 0xFFFFFFFFu));
+        /* MLG::writeSdBlock: one record of the engine as it is now */
+        ce_mlg_rec_begin(&w->rec, 0u, (p_u32)(now_us & 0xFFFFFFFFu));
+        w->n = 0;
         w->st = DW_MLG_WR;
     }
     if (w->st == DW_MLG_WR) {
-        r = ce_fs_write(f, &w->file, w->buf, (p_u32)w->n);
+        r = dtc_record(f, w, e);
         if (r == CE_FS_BUSY)
             return 1;
         if (r)
@@ -584,8 +608,8 @@ int ce_sdw_dtc_poll(ce_sdm *s, ce_sdw_dtc *w, const ce_engine *e, const ce_sdw_s
         }
     }
     if (w->st == DW_CSV_COMMENT) {
-        n = (int)ce_dtcm_csv_comment(w->m, w->cmt, sizeof(w->cmt));
-        r = ce_fs_write(f, &w->file, (const unsigned char *)w->cmt, (p_u32)n);
+        n = (int)ce_dtcm_csv_comment(w->m, (char *)w->buf, sizeof(w->buf));
+        r = ce_fs_write(f, &w->file, w->buf, (p_u32)n);
         if (r == CE_FS_BUSY)
             return 1;
         if (r)
