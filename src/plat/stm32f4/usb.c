@@ -8,7 +8,26 @@
  * distribute boards. */
 #include <string.h>
 #include "stm32f4.h"
+#include "board.h"
 #include "usb.h"
+
+/* A board may use the OTG_HS core in full speed mode on its internal PHY (STM32F429
+   Discovery: PB14/PB15, alternate function 12) instead of OTG_FS on PA11/PA12: it is the
+   same core at another address, with more FIFO RAM we do not use. board.h then defines
+   BOARD_USB_HS 1. */
+#if defined(BOARD_USB_HS) && BOARD_USB_HS
+#undef OTG
+#define OTG 0x40040000u
+#define USB_PORT GPIOB
+#define USB_DM_BIT 14u
+#define USB_DP_BIT 15u
+#define USB_AF 12u
+#else
+#define USB_PORT GPIOA
+#define USB_DM_BIT 11u
+#define USB_DP_BIT 12u
+#define USB_AF 10u
+#endif
 
 #ifndef USB_PRODUCT
 #define USB_PRODUCT "cefi engine controller"
@@ -284,13 +303,21 @@ void usb_init(void)
 {
     uint32_t n;
 
-    RCC_AHB1ENR |= 1u << 0;                            /* GPIOA */
-    /* PA11 DM, PA12 DP: alternate function 10, very high speed */
-    GPIO_MODER(GPIOA) = (GPIO_MODER(GPIOA) & ~((3u << 22) | (3u << 24))) | (2u << 22) | (2u << 24);
-    GPIO_OSPEEDR(GPIOA) |= (3u << 22) | (3u << 24);
-    GPIO_AFRH(GPIOA) = (GPIO_AFRH(GPIOA) & ~((0xFu << 12) | (0xFu << 16))) | (10u << 12) | (10u << 16);
+    RCC_AHB1ENR |= 1u << GPIO_INDEX(USB_PORT);         /* the pins' port */
+    /* DM and DP (PA11/PA12, alternate function 10; the HS core's PB14/PB15, 12), very high speed */
+    GPIO_MODER(USB_PORT) = (GPIO_MODER(USB_PORT) & ~((3u << (2u * USB_DM_BIT)) | (3u << (2u * USB_DP_BIT)))) |
+                           (2u << (2u * USB_DM_BIT)) | (2u << (2u * USB_DP_BIT));
+    GPIO_OSPEEDR(USB_PORT) |= (3u << (2u * USB_DM_BIT)) | (3u << (2u * USB_DP_BIT));
+    GPIO_AFRH(USB_PORT) = (GPIO_AFRH(USB_PORT) &
+                           ~((0xFu << (4u * (USB_DM_BIT - 8u))) | (0xFu << (4u * (USB_DP_BIT - 8u))))) |
+                          (USB_AF << (4u * (USB_DM_BIT - 8u))) | (USB_AF << (4u * (USB_DP_BIT - 8u)));
+#if defined(BOARD_USB_HS) && BOARD_USB_HS
+    RCC_AHB1ENR |= 1u << 29;                           /* OTG_HS */
+    (void)RCC_AHB1ENR;
+#else
     RCC_AHB2ENR |= 1u << 7;                            /* OTG_FS */
     (void)RCC_AHB2ENR;
+#endif
 
     for (n = 0; !(OTG_GRSTCTL & (1u << 31)) && n < 1000000u; n++)   /* AHB idle */
         ;

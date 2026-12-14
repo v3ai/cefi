@@ -3,7 +3,10 @@
 #
 #   ./build.sh fw        firmware for one board (arm-none-eabi-gcc), BOARD=name,
 #                        default miata-ecus; boards are src/boards/<name>/board.h
-#                        -> build/fw/<board>/cefi.elf .bin .hex
+#                        -> build/fw/<board>/cefi.elf .bin .hex. A board for another MCU
+#                        family has a file src/boards/<name>/plat (src/plat/at32f435: the
+#                        Artery AT32F435/437); the default platform is src/plat/stm32f4. The
+#                        vector table and the size of the image are checked (tools/vtcheck.c)
 #   ./build.sh boards    firmware for every board
 #   ./build.sh stim      the trigger stimulator firmware (STM32F407 Discovery), see
 #                        docs/BENCH.md -> build/fw/stim/stim.elf .bin .hex
@@ -275,7 +278,41 @@ firmware() {
     FW=build/fw/$BOARD
     rm -rf "$FW"
     mkdir -p "$FW"
-    PLAT=src/plat/stm32f4
+    # the platform of the board: STM32F4 unless the board directory says otherwise
+    # (a file "plat" holding the src/plat directory name)
+    PLATNAME=stm32f4
+    [ -f "src/boards/$BOARD/plat" ] && PLATNAME=$(sed -n '1p' "src/boards/$BOARD/plat")
+    PLAT=src/plat/$PLATNAME
+    [ -d "$PLAT" ] || { echo "fw: board $BOARD wants platform '$PLATNAME', no $PLAT" >&2; exit 1; }
+    ARMFLAGS_KEEP=$ARMFLAGS
+    MCUDEF=
+    LDSCRIPT=$PLAT/stm32f405vg.ld
+    IRQS="EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 CAN1_RX0 CAN2_RX0"
+    # the Lua heap the two linker regions must add up to (ce_lua_heap_min; docs/TUNE_LAYOUT.md, "RAM"):
+    # 55296 for an 8270-byte script, the measured need of a full 8192-byte page 3
+    LUAMIN=55296
+    HEAPNAMES="SRAM CCM"
+    # the image check (tools/vtcheck.c): the vector table's interrupts (startup.c), the top of the RAM
+    # from 0x20000000, and the code area, which ends where the tune's flash sectors start (the F4: 10 and 11)
+    mkdir -p build
+    # shellcheck disable=SC2086
+    $CC -std=c89 -O1 $WARN -Isrc/core tools/vtcheck.c src/core/ce_at32.c -o build/vtcheck
+    NVEC=82
+    RAMTOP=131072
+    LIMIT=786432
+    LDFLAGS_PLAT=
+    if [ "$PLATNAME" = at32f435 ]; then
+        LDSCRIPT=$PLAT/at32f435.ld
+        HEAPNAMES="SRAM none"
+        IRQS="$IRQS DMA2_Channel1"
+        NVEC=115
+        RAMTOP=393216
+        # the tune is the last 2 x 128 KB of the part's flash, BOARD_FLASH_KB in board.h
+        kb=$(printf '#include "board.h"\nBOARD_FLASH_KB\n' | $CC -E -P -I"src/boards/$BOARD" - | tail -1 | tr -dc '0-9')
+        [ -n "$kb" ] || { echo "fw: board $BOARD has no BOARD_FLASH_KB" >&2; exit 1; }
+        LIMIT=$(./build/vtcheck limit "$kb" 262144)
+        LDFLAGS_PLAT="-Wl,--defsym=__code_limit=$LIMIT"
+    fi
     # CE_CB_BUSES 2: the F405 has two CAN controllers (the bus layer's queue is 32 frames a bus, 896 bytes: a third bus is for boards that have one)
     # The core is universal C; the platform files are the isolated, chip-specific
     # part (UNIVERSAL_C.md section 11) and are built as C99 for the register
@@ -294,7 +331,7 @@ firmware() {
     LFW_LIB=$(ls "$FW"/lua/*.o)
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
-        -Isrc/core -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS $CHIPSDEF -c $PLAT/*.c
+        $MCUDEF -Isrc/core -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS $CHIPSDEF -c $PLAT/*.c src/plat/stm32common/main.c
     mv ./*.o "$FW"/
     # No libm in the core, the Lua runtime or the platform (docs/UNIVERSAL_C.md): only the interpreter's
     # own objects (the Lua math library, $FW/lua) may use it, which is why -lm is on the link line.
@@ -307,8 +344,8 @@ firmware() {
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/wbo_image.c" -o "$FW/wbo_image.o"
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
-        -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
-        -Wl,--defsym=ce_lua_heap_min=55296 \
+        -T "$LDSCRIPT" -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
+        -Wl,--defsym=ce_lua_heap_min=$LUAMIN $LDFLAGS_PLAT \
         "$FW"/*.o $LFW_LIB -o "$FW/cefi.elf" -lm
     # The firmware has a fixed heap and no operating system: nothing may reach newlib's malloc
     # (an unbounded _sbrk heap that grows toward the stack) or its stdio, which float formatting
@@ -344,9 +381,13 @@ firmware() {
 #endif
 #include "ce_chips.h"
 #include "ce_act.h"
-#define CCM __attribute__((section(".ccm"), aligned(8)))
-/* the one tune (cfg, in the CCM) grown to CE_CFG_RAM_MAX (the worst case a tune may declare) */
-unsigned char sa_cfg_growth[CE_CFG_RAM_MAX - sizeof(ce_cfg)] __attribute__((section(".ccm"), aligned(4)));
+#include "board_ram.h"
+/* the platform's cap on the tune (board_ram.h; the F405's is CE_CFG_RAM_MAX, the plan gives the F7/H7/AT32 24576) */
+#ifndef CE_PLAT_CFG_RAM_MAX
+#define CE_PLAT_CFG_RAM_MAX CE_CFG_RAM_MAX
+#endif
+/* the one tune (cfg, CE_RAM_CPU: the F405's CCM, the AT32's SRAM) grown to the cap (the worst case a tune may declare) */
+unsigned char sa_cfg_growth[CE_PLAT_CFG_RAM_MAX - sizeof(ce_cfg)] CE_RAM_CPU __attribute__((aligned(4)));
 /* SRAM, one per unmerged branch */
 unsigned char sa_ignidle[2160];
 unsigned char sa_fuel2[524];                /* the protection, launch, trim, fuel and accel states (588 less what is real): the LTFT trims (2048, wire page 0x0200, CEF5) and ce_ltft are the platform's since step 8 */
@@ -368,27 +409,28 @@ EOF
     KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb
     KEEP=$KEEP,sa_act,sa_chips,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_blt,sa_console,sa_conn,sa_och,sa_caches
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core $CHIPSDEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
+    ${CROSS}gcc -std=c99 $ARMFLAGS -Os $MCUDEF -Isrc/core -I$PLAT $CHIPSDEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
     U=
     for sym in $(echo "$KEEP" | tr , ' '); do U="$U -Wl,-u,$sym"; done
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
-        -T $PLAT/stm32f405vg.ld -Wl,--gc-sections -Wl,--defsym=ce_lua_heap_min=55296 \
+        -T "$LDSCRIPT" -Wl,--gc-sections -Wl,--defsym=ce_lua_heap_min=$LUAMIN $LDFLAGS_PLAT \
         -Wl,-Map="$FW/budget/budget.map" $U \
         "$FW"/*.o $LFW_LIB "$FW/budget/standin.o" -lm -o "$FW/budget/budget.elf" || {
         echo "build.sh: the merged firmware does not fit the RAM (docs/TUNE_LAYOUT.md, \"RAM\")" >&2
         exit 1
     }
-    # what is left for Lua in the merged firmware (region 0 SRAM + region 1 CCM)
+    # what is left for Lua in the merged firmware (region 0: the SRAM; region 1: the F405's CCM, nothing on the AT32)
     lh=$(${CROSS}nm "$FW/budget/budget.elf" | awk '
         $3 == "__lua_ram_base" { rb = strtonum("0x" $1) } $3 == "__lua_ram_end" { re = strtonum("0x" $1) }
         $3 == "__lua_ccm_base" { cb = strtonum("0x" $1) } $3 == "__lua_ccm_end" { ce = strtonum("0x" $1) }
         END { printf "%d %d", re - rb, ce - cb }' 2>/dev/null) || lh=
-    [ -z "$lh" ] || echo "budget: Lua heap with every branch merged: SRAM ${lh% *} + CCM ${lh#* } bytes (the least allowed: 55296)"
+    [ -z "$lh" ] || echo "budget: Lua heap with every branch merged: ${HEAPNAMES% *} ${lh% *} + ${HEAPNAMES#* } ${lh#* } bytes (the least allowed: $LUAMIN)"
+    ARMFLAGS=$ARMFLAGS_KEEP
     # startup.c gives these handlers weak defaults (the stim firmware needs none of
     # them); the engine firmware must define each, or an edge would hang it there
     dh=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "Default_Handler" { print $1 }')
-    for h in EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 CAN1_RX0 CAN2_RX0; do
+    for h in $IRQS; do
         a=$(${CROSS}nm "$FW/cefi.elf" | awk -v n="${h}_IRQHandler" '$3 == n { print $1 }')
         if [ -z "$a" ] || [ "$a" = "$dh" ]; then
             echo "build.sh: ${h}_IRQHandler is not defined in the engine firmware" >&2
@@ -398,6 +440,10 @@ EOF
     ${CROSS}objcopy -O binary "$FW/cefi.elf" "$FW/cefi.bin"
     ${CROSS}objcopy -O ihex "$FW/cefi.elf" "$FW/cefi.hex"
     ${CROSS}size "$FW/cefi.elf"
+    # the vector table: the stack at the top of the RAM, every handler a Thumb address inside the
+    # image, the image below the tune's flash sectors
+    ISR=$(${CROSS}size -A "$FW/cefi.elf" | awk '$1 == ".isr_vector" { print $2 }')
+    ./build/vtcheck bin "$FW/cefi.bin" $NVEC 0x20000000 $RAMTOP "$LIMIT" "$ISR"
     echo "firmware: $FW/cefi.bin (board $BOARD, flash at 0x08000000)"
 }
 
@@ -427,11 +473,17 @@ stim() {
     echo "stim: $FW/stim.bin (STM32F407 Discovery, flash at 0x08000000)"
 }
 
+# every board, each in its own run of this script: one that fails does not hide the others; boards_ok fails at the end
+BOARDS_BAD=
 all_boards() {
     for b in $(ls src/boards); do
-        BOARD=$b
-        firmware
+        # shared pin-name headers (src/boards/hellen, shared) are not boards
+        [ -f "src/boards/$b/board.h" ] || continue
+        BOARD=$b sh "$0" fw || BOARDS_BAD="$BOARDS_BAD $b"
     done
+}
+boards_ok() {
+    [ -z "$BOARDS_BAD" ] || { echo "build.sh: boards that failed:$BOARDS_BAD" >&2; exit 1; }
 }
 
 armtest() {
@@ -564,7 +616,7 @@ tools_test() {
 
 case ${1:-fw} in
     fw)      firmware ;;
-    boards)  all_boards ;;
+    boards)  all_boards; boards_ok ;;
     stim)    stim ;;
     stimboot) stimboot ;;
     test)    host_test; tools_test ;;
@@ -573,7 +625,7 @@ case ${1:-fw} in
     bench)   bench ;;
     ini)     ini ;;
     tools)   tools ;;
-    all)     host_test; tools_test; strict; all_boards; stim; stimboot; armtest ;;
+    all)     host_test; tools_test; strict; all_boards; stim; stimboot; armtest; boards_ok ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,31p' "$0"; exit 1 ;;
+    *)       sed -n '2,34p' "$0"; exit 1 ;;
 esac

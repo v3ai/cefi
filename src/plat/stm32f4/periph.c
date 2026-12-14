@@ -6,6 +6,7 @@
 #include "hw.h"
 #include "ce_engine.h"
 #include "ce_can.h"
+#include "ce_cbus.h"
 
 extern ce_engine eng;      /* main.c */
 
@@ -19,7 +20,7 @@ static void pin_mode(pin p, uint32_t mode, uint32_t otype, uint32_t pull)
     GPIO_MODER(p.port) = (GPIO_MODER(p.port) & ~(3u << s2)) | (mode << s2);
 }
 
-static void pin_af(pin p, uint32_t af, uint32_t speed)
+static void __attribute__((unused)) pin_af(pin p, uint32_t af, uint32_t speed)
 {
     uint32_t s2 = 2u * p.bit, s4 = 4u * (p.bit & 7u);
     if (!p.port)
@@ -192,7 +193,7 @@ static volatile uint32_t crx_h, crx_t;
 static uint32_t ctx_h, ctx_t;
 static int can_ok;
 
-int hw_can_init(uint32_t btr, int silent)
+int hw_can_init(int baud, int silent)
 {
 #if BOARD_CAN
     static const pin rx = PIN_CAN_RX, tx = PIN_CAN_TX;
@@ -209,7 +210,7 @@ int hw_can_init(uint32_t btr, int silent)
             return 0;
     /* the bit timing of the tune's rate (ce_cb_btr_f4, rusEFI's table for the 42 MHz APB1: 500 kbit/s is 42 MHz / 6 = 7 MHz,
        14 quanta (1 + 11 + 2), sample point 86 %); listen-only mode (can1ListenMode) is the silent bit */
-    CAN_BTR(CANX) = btr | (silent ? (1u << 31) : 0u);
+    CAN_BTR(CANX) = ce_cb_btr_f4(baud) | (silent ? (1u << 31) : 0u);
     CAN_MCR(CANX) = 1u | (1u << 6) | (1u << 2);   /* + ABOM, TXFP */
     /* one filter (bank 0 for CAN1, 14 for CAN2): accept everything into FIFO 0 */
     CAN_FMR = (CAN_FMR & ~(0x3Fu << 8)) | (14u << 8) | 1u;
@@ -356,7 +357,7 @@ static uint8_t spi(uint8_t b)
     return (uint8_t)SPI_DR(SPIB);
 }
 
-static void spi_speed(uint32_t br)
+static void __attribute__((unused)) spi_speed(uint32_t br)
 {
     SPI_CR1(SPIB) = 0;
     SPI_CR1(SPIB) = (1u << 9) | (1u << 8) | (br << 3) | (1u << 2) | (1u << 6);   /* SSM SSI BR MSTR SPE */
@@ -472,7 +473,7 @@ enum { I_PINS, I_CLK, I_CMD0, I_CMD8, I_R7, I_ACMD41, I_CMD58, I_OCR, I_CMD16, I
 static struct {
     uint8_t st, i, v2, ocr[4];
     uint32_t t0;
-} sdi;
+} sdi __attribute__((unused));   /* unused on a board without an SD card */
 
 /* 1: card ready, -1: no card (or not a usable one), 0: not finished; call every tick */
 int hw_sd_init_step(void)

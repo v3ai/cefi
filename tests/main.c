@@ -129,6 +129,12 @@ int main(void)
     test_chips();
     test_act();
     test_tinymt();
+    test_at32();
+    test_board_f407();
+    test_board_nucleo();
+    test_board_f429d();
+    test_board_at32();
+    test_board_m74();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);
     return t_fail ? 1 : 0;

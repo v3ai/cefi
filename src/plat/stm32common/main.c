@@ -1,6 +1,8 @@
-/* main.c - cefi on an STM32F4 board: start-up, the 1 kHz loop, the tuner link,
- * CAN, the SD log, controller commands and the wideband flasher. Platform code
- * (C99). The engine logic itself is the universal-C core. */
+/* main.c - cefi on an STM32 board (F4 and AT32F435 share it): start-up, the 1 kHz loop, the tuner
+ * link, CAN, the SD log, controller commands and the wideband flasher. Platform code
+ * (C99). The engine logic itself is the universal-C core. It touches no register, only
+ * the platform's hw.h, usb.h and board_cfg.h, which build.sh puts on the include path
+ * (-I src/plat/<platform>); that is why it lives here and not in a platform directory. */
 #include <string.h>
 #include "board_cfg.h"
 #include "board_ram.h"
@@ -474,8 +476,11 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
     }
     if (sub == CE_CMD_SYS) {
         switch (idx) {
-        case CE_SYS_REBOOT:
         case CE_SYS_DFU:
+#ifdef HW_NO_DFU                          /* hw.h: the platform has no verified jump to the chip's boot loader */
+            return CE_TS_RANGE;
+#endif
+        case CE_SYS_REBOOT:
             if (!engine_stopped())
                 return CE_TS_BUSY;
             sys_cmd = idx;
@@ -614,7 +619,7 @@ static int can_send(void *ctx, int bus, const ce_can_frame *f)
 static int can_start(void)
 {
     can_tried = 1;
-    can_up = hw_can_init(ce_cb_btr_f4((int)canio.cb.baud[0]), ce_canio_listen_only(&eng, 0));
+    can_up = hw_can_init((int)canio.cb.baud[0], ce_canio_listen_only(&eng, 0));
     return can_up;
 }
 
@@ -814,6 +819,10 @@ int main(void)
         ext |= CE_ST_TUNE_BAD;
     if (!hse)
         ext |= CE_ST_HSE_FAIL;
+#ifdef HW_TIMEBASE_OK                     /* hw.h: a platform whose timer can fail to come up (the AT32's 32-bit TIM2) */
+    if (!HW_TIMEBASE_OK())
+        ext |= CE_ST_HSE_FAIL;
+#endif
     eng.ext_status = ext;
     restart_engine();
     ce_canio_init(&canio, &eng, 1, "cefi " CE_VERSION);
@@ -861,7 +870,11 @@ int main(void)
     ce_log_tooth(&logger, &tlog);
     ce_logtrig_init(&logtrig);
     ce_ts_init(&ts, &h);
+#ifdef HW_USB_OK
+    usb_on = HW_USB_OK();                 /* hw.h: the platform says whether USB has its 48 MHz */
+#else
     usb_on = hse;                         /* USB needs the crystal's accurate 48 MHz */
+#endif
     if (usb_on)
         usb_init();
 

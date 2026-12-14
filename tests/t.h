@@ -123,5 +123,11 @@ void test_tle9104(void);
 void test_chips(void);
 void test_act(void);
 void test_tinymt(void);
+void test_at32(void);
+void test_board_f407(void);
+void test_board_nucleo(void);
+void test_board_f429d(void);
+void test_board_at32(void);
+void test_board_m74(void);
 
 #endif
