@@ -139,7 +139,6 @@ int main(void)
     test_board_hellen_miata_na6();
     test_board_hellen_gm_e67();
     test_board_hellen88bmw();
-    test_board_hellen81();
     test_board_hellen154hyundai();
     test_board_hellen128();
     test_board_hellen121vag();

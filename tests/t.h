@@ -133,7 +133,6 @@ void test_board_hellen_miata_na96(void);
 void test_board_hellen_miata_na6(void);
 void test_board_hellen_gm_e67(void);
 void test_board_hellen88bmw(void);
-void test_board_hellen81(void);
 void test_board_hellen154hyundai(void);
 void test_board_hellen128(void);
 void test_board_hellen121vag(void);

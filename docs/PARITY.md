@@ -750,7 +750,7 @@ One row per board directory with a board.mk (48), plus directories holding only 
 | 17 | `hellen/hellen128` (MCU: F4) - MM176 (Mercedes), 2 ETB (etbIo[0..1]), VR, SW knock | `config/boards/hellen/hellen128` (1488) | Missing |  |
 | 18 | `hellen/hellen154hyundai` (MCU: F4 (rev A-C)) - MM144, 2 ETB io, SW knock, SD | `config/boards/hellen/hellen154hyundai` (1557) | Missing |  |
 | 19 | `hellen/hellen154hyundai_f7` (MCU: F7 (rev D+)) - mega144, MC33810, 2x TLE9201 | `config/boards/hellen/hellen154hyundai_f7` (1590) | Missing |  |
-| 20 | `hellen/hellen81` (MCU: F4 original module (no env)) - MM176, SW knock | `config/boards/hellen/hellen81` (1068) | Missing |  |
+| 20 | `hellen/hellen81` (MCU: H7, meta-info PROJECT_CPU=ARCH_STM32H7) - MM176, SW knock | `config/boards/hellen/hellen81` (1068) | Missing | an STM32H7 board in rusEFI: comes with the H7 platform and its boards |
 | 21 | `hellen/hellen88bmw` (MCU: F4 (no env)) - MM144, ETB | `config/boards/hellen/hellen88bmw` (479) | Missing |  |
 | 22 | `hellen/hellen-112-17` (MCU: F4 (no env)) - MM100, ETB (DC_Throttle1), SW knock | `config/boards/hellen/hellen-112-17` (1002) | Missing |  |
 | 23 | `hellen/hellen-gm-e67` (MCU: no PROJECT_CPU, no env) - MM144, 1x TLE9201, SW knock | `config/boards/hellen/hellen-gm-e67` (1623) | Missing |  |

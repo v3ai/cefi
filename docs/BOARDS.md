@@ -89,7 +89,7 @@ comment lists each with its number. Not run on any of these boards yet.
 | `hellen-112-17` | hellen/hellen-112-17 | mega-mcu100 |
 | `hellen-honda-k` | hellen/hellen-honda-k | mega-144 |
 | `hellen121nissan`, `hellen88bmw`, `hellen154hyundai`, `hellen-gm-e67` | hellen/<same> | 144 |
-| `hellen121vag`, `hellen128`, `hellen81` | hellen/<same> | original MCU 176 |
+| `hellen121vag`, `hellen128` | hellen/<same> | original MCU 176 |
 | `hellen-miata-na6`, `-na96`, `-nb1`, `-nb2` | hellen/hellenMiata* | 176 (NA6, NB2), 144 (NA96, NB1); the factory tune is the matching cefi year preset |
 | `hellen-small-can-board` | hellen/small-can-board | mega-mcu64, CAN I/O only: no trigger inputs, 4 outputs |
 | `frankenso-na6` | frankenso_na6 (+ engines/custom_engine.cpp, f407-discovery) | STM32F407 Discovery + Frankenso, NA6 harness |
