@@ -9,6 +9,7 @@
 #include <string.h>
 #include "stm32f7.h"
 #include "usb.h"
+#include "hw.h"
 
 #ifndef USB_PRODUCT
 #define USB_PRODUCT "cefi engine controller"
@@ -52,7 +53,8 @@ static uint8_t rxbuf[512];
 static size_t rx_n;
 static int rx_armed;
 
-static uint8_t txbuf[320];
+static const uint8_t *txp;        /* the response being sent: the caller's own buffer (no copy: a composite
+                                     logger buffer is one 2 KB response), kept until usb_tx_idle() */
 static size_t tx_len, tx_off;
 static int tx_busy, tx_zlp;
 
@@ -301,7 +303,12 @@ void usb_init(void)
     OTG_GOTGCTL = (1u << 7) | (1u << 6);                 /* BVALOVAL, BVALOEN: B-session valid */
     OTG_GCCFG = 1u << 16;                              /* PWRDWN, no VBDEN (F7: bit 21 is the VBUS detect enable) */
     OTG_GUSBCFG = (1u << 30) | (6u << 10) | (1u << 6);  /* force device, turnaround 6, FS PHY */
-    delay(216000u * 25u / 4u);                         /* ~25 ms for the mode change */
+    {                                                  /* 25 ms for the forced mode change (RM0410), timed by TIM2:
+                                                          a counted loop runs 1.5-2 cycles a turn on the dual-issue M7 */
+        uint32_t t0 = hw_us();
+        while (hw_us() - t0 < 25000u)
+            ;
+    }
     OTG_PCGCCTL = 0;
     OTG_DCFG = (OTG_DCFG & ~3u) | 3u;                  /* full speed */
     OTG_DCTL |= 1u << 1;                               /* stay disconnected while setting up */
@@ -391,7 +398,7 @@ void usb_poll(void)
         OTG_DIEPTSIZ(1) = (1u << 19) | (uint32_t)n;
         OTG_DIEPCTL(1) |= EPENA | CNAK;
         if (n)
-            fifo_write(1, txbuf + tx_off, n);
+            fifo_write(1, txp + tx_off, n);
         tx_off += n;
         tx_zlp = (n == 64u && tx_off == tx_len);       /* a full last packet needs a ZLP */
         if (tx_off == tx_len && !tx_zlp)
@@ -421,11 +428,16 @@ void usb_rx_drop(size_t n)
     rx_n -= n;
 }
 
+int usb_tx_idle(void)
+{
+    return tx_len == 0 && !tx_zlp;
+}
+
 int usb_tx(const uint8_t *p, size_t n)
 {
-    if (!configured || tx_len != 0 || tx_zlp || n > sizeof(txbuf))
+    if (!configured || tx_len != 0 || tx_zlp || n == 0)
         return 0;
-    memcpy(txbuf, p, n);
+    txp = p;
     tx_len = n;
     tx_off = 0;
     return 1;

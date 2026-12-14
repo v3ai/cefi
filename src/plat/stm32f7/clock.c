@@ -5,7 +5,10 @@
  * Deviation from rusEFI: it starts the PLL from HSI and works the crystal out later
  * (osc_detector); cefi measures the crystal first, as on its F4 port, and sets PLLM to
  * the crystal in MHz so the VCO input is 1 MHz. The crystal frequency to assume if the
- * measurement fails comes from the board.h on the include path (BOARD_HSE_HZ). */
+ * measurement fails comes from the board.h on the include path (BOARD_HSE_HZ).
+ * Translated from rusEFI firmware/hw_layer/ports/stm32/stm32f7/cfg/mcuconf.h and
+ * osc_detector.cpp, and ChibiOS os/hal/ports/STM32/STM32F7xx/hal_lld.c, at 4185dc5,
+ * (C) rusEFI contributors, GPL v3. */
 #include "stm32f7.h"
 #include "board_cfg.h"   /* board.h, with the pin type its chip tables use */
 #include "hw.h"
@@ -79,18 +82,29 @@ int hw_clock_init(void)
     RCC_CR |= 1u << 24;                            /* PLLON */
     for (n = 0; !(RCC_CR & (1u << 25)) && n < F7_WAIT; n++)
         ;
+    /* the regulator's voltage scale is applied once the PLL runs (ChibiOS waits for VOSRDY here) */
+    for (n = 0; !(PWR_CSR1 & (1u << 14)) && n < F7_WAIT; n++)   /* VOSRDY */
+        ;
     /* over-drive: needed above 180 MHz. Switched on while SYSCLK is still HSI
-       (RM0410 "Entering Over-drive mode"). */
+       (RM0410 "Entering Over-drive mode"). If it never comes ready the part is faulty: the
+       clock tree is still set up for 216 MHz (every timer and baud divider assumes it), but the
+       result is reported like a failed crystal (CE_ST_HSE_FAIL, USB left off). */
     PWR_CR1 |= 1u << 16;                           /* ODEN */
     for (n = 0; !(PWR_CSR1 & (1u << 16)) && n < F7_WAIT; n++)   /* ODRDY */
         ;
+    if (!(PWR_CSR1 & (1u << 16)))
+        hse = 0;
     PWR_CR1 |= 1u << 17;                           /* ODSWEN */
     for (n = 0; !(PWR_CSR1 & (1u << 17)) && n < F7_WAIT; n++)   /* ODSWRDY */
         ;
-    /* 216 MHz at 2.7..3.6 V: 7 wait states (ChibiOS STM32_7WS_THRESHOLD); ART accelerator
-       and prefetch on (they serve the ITCM flash interface; code runs from AXIM, where the
-       I-cache set up in startup.c does the work) */
+    if (!(PWR_CSR1 & (1u << 17)))
+        hse = 0;
+    /* 216 MHz at 2.7..3.6 V: 7 wait states (ChibiOS STM32_7WS_THRESHOLD), read back before the
+       switch as ChibiOS does; ART accelerator and prefetch on (they serve the ITCM flash
+       interface; code runs from AXIM, where the I-cache set up in startup.c does the work) */
     FLASH_ACR = 7u | (1u << 8) | (1u << 9);
+    for (n = 0; (FLASH_ACR & 0xFu) != 7u && n < F7_WAIT; n++)
+        ;
     RCC_CFGR = (RCC_CFGR & ~0xFCF0u) | (5u << 10) | (4u << 13); /* AHB /1, APB1 /4, APB2 /2 */
     RCC_CFGR = (RCC_CFGR & ~3u) | 2u;              /* SYSCLK = PLL */
     for (n = 0; ((RCC_CFGR >> 2) & 3u) != 2u && n < F7_WAIT; n++)

@@ -300,19 +300,20 @@ firmware() {
     MCUDEF=
     LDSCRIPT=$PLAT/stm32f405vg.ld
     IRQS="EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 CAN1_RX0 CAN2_RX0"
-    # the tune's RAM cap (CE_CFG_RAM_MAX, ce_cfg2.h, is the F405's): the budget link grows the
-    # tune to this platform's cap
-    CFGMAX=
+    # the Lua heap the two linker regions must add up to (ce_lua_heap_min; docs/TUNE_LAYOUT.md, "RAM"):
+    # 55296 for an 8270-byte script, the measured need of a full 8192-byte page 3
+    LUAMIN=55296
+    HEAPNAMES="SRAM CCM"
     if [ "$PLATNAME" = stm32f7 ]; then
         ARMFLAGS=$ARMFLAGS_M7D
         LDSCRIPT=$PLAT/stm32f767.ld
         # the STM32F74x/F75x (single-precision FPU, 320 KB RAM): the second line of plat
-        if [ "$(sed -n '2p' "src/boards/$BOARD/plat")" = f746 ]; then
+        if [ -f "src/boards/$BOARD/plat" ] && [ "$(sed -n '2p' "src/boards/$BOARD/plat")" = f746 ]; then
             ARMFLAGS=$ARMFLAGS_M7
             MCUDEF=-DSTM32F746xx
             LDSCRIPT=$PLAT/stm32f746.ld
         fi
-        CFGMAX=24576
+        HEAPNAMES="SRAM DTCM"
     fi
     # CE_CB_BUSES 2: the F405 has two CAN controllers (the bus layer's queue is 32 frames a bus, 896 bytes: a third bus is for boards that have one)
     # The core is universal C; the platform files are the isolated, chip-specific
@@ -346,7 +347,7 @@ firmware() {
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
         -T "$LDSCRIPT" -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
-        -Wl,--defsym=ce_lua_heap_min=55296 \
+        -Wl,--defsym=ce_lua_heap_min=$LUAMIN \
         "$FW"/*.o $LFW_LIB -o "$FW/cefi.elf" -lm
     # The firmware has a fixed heap and no operating system: nothing may reach newlib's malloc
     # (an unbounded _sbrk heap that grows toward the stack) or its stdio, which float formatting
@@ -382,13 +383,13 @@ firmware() {
 #endif
 #include "ce_chips.h"
 #include "ce_act.h"
-#define CCM __attribute__((section(".ccm"), aligned(8)))
-/* the one tune (cfg, in the CCM; the DTCM on the F7) grown to CE_CFG_RAM_MAX (the worst case a tune may declare;
-   a platform with more RAM has its own cap, build.sh passes it as CE_FW_CFG_MAX) */
-#ifndef CE_FW_CFG_MAX
-#define CE_FW_CFG_MAX CE_CFG_RAM_MAX
+#include "board_ram.h"
+/* the platform's cap on the tune (board_ram.h; the F405's is CE_CFG_RAM_MAX, the plan gives the F7/H7/AT32 24576) */
+#ifndef CE_PLAT_CFG_RAM_MAX
+#define CE_PLAT_CFG_RAM_MAX CE_CFG_RAM_MAX
 #endif
-unsigned char sa_cfg_growth[CE_FW_CFG_MAX - sizeof(ce_cfg)] __attribute__((section(".ccm"), aligned(4)));
+/* the one tune (cfg, CE_RAM_CPU: the F405's CCM, the F7's and H7's DTCM) grown to the cap (the worst case a tune may declare) */
+unsigned char sa_cfg_growth[CE_PLAT_CFG_RAM_MAX - sizeof(ce_cfg)] CE_RAM_CPU __attribute__((aligned(4)));
 /* SRAM, one per unmerged branch */
 unsigned char sa_ignidle[2160];
 unsigned char sa_fuel2[524];                /* the protection, launch, trim, fuel and accel states (588 less what is real): the LTFT trims (2048, wire page 0x0200, CEF5) and ce_ltft are the platform's since step 8 */
@@ -410,23 +411,23 @@ EOF
     KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb
     KEEP=$KEEP,sa_act,sa_chips,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_blt,sa_console,sa_conn,sa_och,sa_caches
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core $CHIPSDEF ${CFGMAX:+-DCE_FW_CFG_MAX=$CFGMAX} -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
+    ${CROSS}gcc -std=c99 $ARMFLAGS -Os $MCUDEF -Isrc/core -I$PLAT $CHIPSDEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
     U=
     for sym in $(echo "$KEEP" | tr , ' '); do U="$U -Wl,-u,$sym"; done
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
-        -T "$LDSCRIPT" -Wl,--gc-sections -Wl,--defsym=ce_lua_heap_min=55296 \
+        -T "$LDSCRIPT" -Wl,--gc-sections -Wl,--defsym=ce_lua_heap_min=$LUAMIN \
         -Wl,-Map="$FW/budget/budget.map" $U \
         "$FW"/*.o $LFW_LIB "$FW/budget/standin.o" -lm -o "$FW/budget/budget.elf" || {
         echo "build.sh: the merged firmware does not fit the RAM (docs/TUNE_LAYOUT.md, \"RAM\")" >&2
         exit 1
     }
-    # what is left for Lua in the merged firmware (region 0 SRAM + region 1 CCM)
+    # what is left for Lua in the merged firmware (region 0: the F405's SRAM, the F7's SRAM1+2; region 1: the CCM, the DTCM)
     lh=$(${CROSS}nm "$FW/budget/budget.elf" | awk '
         $3 == "__lua_ram_base" { rb = strtonum("0x" $1) } $3 == "__lua_ram_end" { re = strtonum("0x" $1) }
         $3 == "__lua_ccm_base" { cb = strtonum("0x" $1) } $3 == "__lua_ccm_end" { ce = strtonum("0x" $1) }
         END { printf "%d %d", re - rb, ce - cb }' 2>/dev/null) || lh=
-    [ -z "$lh" ] || echo "budget: Lua heap with every branch merged: SRAM ${lh% *} + CCM ${lh#* } bytes (the least allowed: 55296)"
+    [ -z "$lh" ] || echo "budget: Lua heap with every branch merged: ${HEAPNAMES% *} ${lh% *} + ${HEAPNAMES#* } ${lh#* } bytes (the least allowed: $LUAMIN)"
     # startup.c gives these handlers weak defaults (the stim firmware needs none of
     # them); the engine firmware must define each, or an edge would hang it there
     dh=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "Default_Handler" { print $1 }')
@@ -450,8 +451,10 @@ EOF
 # initial stack pointer (top of the linker script's RAM) and 125 vectors, each either
 # 0 (reserved) or an odd (Thumb) address inside the 768 KB code area at 0x08000000, the
 # Reset vector is Reset_Handler, and the binary fits that area (the tune sectors lie above
-# it, flash_geom.h). The core is single precision: no double-precision FPU instruction
-# (any .f64 mnemonic) and no call of the C library's double helpers may be in the image.
+# it, flash_geom.h). The core, the Lua runtime and the platform are single precision: no
+# double-precision FPU instruction (any .f64 mnemonic) and no call of the compiler's double
+# helpers may be in their objects. Only the interpreter's own files ($FW/lua) and the C library's
+# math behind them may use double, as on the F4 (docs/UNIVERSAL_C.md).
 f7check() {
     est=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "_estack" { print $1 }')
     rst=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "Reset_Handler" { print $1 }')
@@ -474,14 +477,14 @@ f7check() {
     done
     [ $n -eq 126 ] || { echo "f7check: only $n vector words" >&2; bad=1; }
     [ "$(wc -c < "$FW/cefi.bin")" -le $((768 * 1024)) ] || { echo "f7check: image over 768 KB" >&2; bad=1; }
-    if ${CROSS}objdump -d "$FW/cefi.elf" | grep -qE '^[[:space:]]*[0-9a-f]+:.*[[:space:]]v[a-z0-9]*\.f64'; then
-        echo "f7check: double-precision instructions in the image" >&2
+    if ${CROSS}objdump -d "$FW"/*.o | grep -qE '^[[:space:]]*[0-9a-f]+:.*[[:space:]]v[a-z0-9]*\.f64'; then
+        echo "f7check: double-precision instructions in the core, the runtime or the platform" >&2
         bad=1
     fi
-    dbl=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 ~ /^(__aeabi_d[a-z0-9]+|__[a-z]+df[0-9]|__[a-z]+df)$/ { print $3 }' | tr '\n' ' ')
-    [ -z "$dbl" ] || { echo "f7check: double-precision helpers in the image: $dbl" >&2; bad=1; }
+    dbl=$(${CROSS}nm "$FW"/*.o | awk '$1 == "U" && $2 ~ /^(__aeabi_[a-z]+2d|__aeabi_c?d[a-z0-9]+|__[a-z]+df[0-9]|__[a-z]+df)$/ { print $2 }' | sort -u | tr '\n' ' ')
+    [ -z "$dbl" ] || { echo "f7check: double-precision helpers called by the core, the runtime or the platform: $dbl" >&2; bad=1; }
     [ $bad -eq 0 ] || exit 1
-    echo "f7check: $n vectors, SP $est, reset $rst, image fits, no double-precision code"
+    echo "f7check: $n vectors, SP $est, reset $rst, image fits, no double precision in the core, the runtime and the platform"
 }
 
 # The trigger stimulator: portable pattern code from the core, plus the F4 start-up,
