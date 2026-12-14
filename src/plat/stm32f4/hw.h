@@ -49,7 +49,6 @@ int      hw_can_init(uint32_t btr, int silent);
 int      hw_can_rx(ce_can_frame *f);
 /* queue a frame for the mailboxes: 1 if queued, 0 if the controller is off or the queue is full */
 int      hw_can_tx(const ce_can_frame *f);
-unsigned hw_can_tx_free(void);        /* free places in the transmit queue */
 void     hw_can_poll(void);
 /* The SD card is never waited for: each of these does at most the SPI work the tick's
    budget allows (hw_sd_tick opens it, about 100 us) and keeps its place.

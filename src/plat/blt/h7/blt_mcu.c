@@ -66,9 +66,7 @@ void hw_dfu_check(void)
     }
 }
 
-/* The flags are cleared (RMVF) unless a power-on or brown-out is among them: the application's
-   hw_dfu_check reads the same register to know whether its RAM has been written since the
-   power came, so the bootloader leaves that evidence for it. The cause the bootloader acts
+/* The flags stay set for the application. The cause the bootloader acts
    on prefers watchdog, then software (as stm32_reset_cause.cpp), so a stale POR flag in a
    later reset does not change it. */
 int blt_mcu_reset_cause(void)
@@ -80,9 +78,16 @@ int blt_mcu_reset_cause(void)
         c = CE_BLT_RST_WDG;
     else if (rsr & RSR_SFT)
         c = CE_BLT_RST_SOFT;
-    if (!(rsr & (RSR_POR | RSR_BOR)))
-        RCC_RSR = RSR_RMVF;
     return c;
+}
+
+/* Not with a power-on or brown-out among them: the application's hw_dfu_check reads the same
+   register to know whether its RAM has been written since the power came, also when the
+   bootloader stays first and starts the application after an update. */
+void blt_mcu_reset_flags_clear(void)
+{
+    if (!(RCC_RSR & (RSR_POR | RSR_BOR)))
+        RCC_RSR = RSR_RMVF;
 }
 
 /* TIM2 counts microseconds: the same prescaler as the application's hw.c (200 MHz) */

@@ -342,7 +342,8 @@ typedef struct ce_engine {
     unsigned char sd_logging_state;    /* sdLoggingState: the log trigger's state (CE_SDL_*); set by the platform */
     struct ce_dyno *dyno;              /* the virtual dyno (0: none); set by the platform */
     const struct ce_err *err;          /* the error state (0: none): a critical error cuts fuel and spark and switches the drivers
-                                          off; set by the platform */
+                                          and the auxiliary outputs off; set by the platform */
+    int halted;                        /* a critical error is latched: 1 seen by the slow loop, 2 the output queue is emptied too */
     unsigned char sd_wb_status;    /* canReWidebandCmdStatus (ce_wbc, ce_wbsd): CE_WBC_* */
     p_u16 dtc_recent[8];       /* ce_dtc_channels, every slow tick */
     p_u16 dtc_last;

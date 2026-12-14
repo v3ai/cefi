@@ -162,6 +162,13 @@ static void bench(ce_engine *e)
     ce_bench *b = &e->bench;
     p_u32 ms = e->ms;
 
+    if (e->halted) {                      /* a critical error: a test under way ends, none starts, no priming */
+        b->left = 0;
+        b->pending = 0;
+        e->bench_aux_until = ms;
+        e->bench_status = 0;
+        return;
+    }
     if (b->left > 0) {
         if (e->rpm != 0u || e->trig.sync != CE_SYNC_NONE) {
             b->left = 0;                 /* the engine is turning: stop at once */
@@ -230,6 +237,28 @@ int ce_engine_bench(ce_engine *e, int out, int count, p_u32 on_ms, p_u32 off_ms)
     b->off_ms = off_ms;
     b->next_ms = e->ms;
     return 1;
+}
+
+/* A critical error (ce_err): every function off until a reset, whatever the controllers above asked for, also on a
+   board whose drivers have no common enable (PIN_DRV_EN). Two stay, as in rusEFI: the main relay follows the key
+   (rusEFI's turnAllPinsOff drops it and MainRelayController::onSlowCallback takes it up again 50 ms later; without it
+   some ECUs lose their own supply and the error could not be read), and the check-engine lamp goes on.
+   The channels show what the pins do. */
+static void halt(ce_engine *e, p_s32 *duty)
+{
+    int i;
+
+    for (i = 0; i < CE_NFN; i++)
+        if (i != CE_FN_MAIN)
+            duty[i] = i == CE_FN_CEL ? 1000 : 0;
+    e->pump = e->fan = e->fan2 = e->ac = e->n2o = 0;
+    e->idle_pos10 = e->vvt_duty10 = e->boost_duty10 = e->alt_duty10 = 0;
+    e->vvt_cl = e->idle_cl = 0;
+    for (i = 0; i < 2; i++) {
+        e->gp10[i] = 0;
+        e->gp_on[i] = 0;
+    }
+    e->status &= ~(p_u32)(CE_ST_AC | CE_ST_N2O | CE_ST_VVT | CE_ST_IDLE_CL);
 }
 
 void ce_aux_slow(ce_engine *e, p_u32 dt)
@@ -331,6 +360,8 @@ void ce_aux_slow(ce_engine *e, p_u32 dt)
     duty[CE_FN_GP2] = c->gp2_hz ? e->gp10[1] : (e->gp_on[1] ? 1000 : 0);  hz[CE_FN_GP2] = c->gp2_hz;
     duty[CE_FN_N2O] = e->n2o ? 1000 : 0;
     duty[CE_FN_RUN] = running ? 1000 : 0;
+    if (e->halted)
+        halt(e, duty);
 
     fns[CE_AUX_IACV] = c->out_iacv;
     fns[CE_AUX_VVT] = c->out_vvt;

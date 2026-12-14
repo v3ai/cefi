@@ -595,6 +595,8 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
     ce_fx_cycle(e, dt, cut_fuel, e->dfco);
 
     /* everything else: idle, VVT, boost, alternator, fans, relays, PWM outputs */
+    if (fatal && !e->halted)
+        e->halted = 1;                    /* the next publish empties the queue */
     e->drivers = e->tune_ok && !fatal && ms >= (p_u32)c->drv_delay * 10u;
     ce_aux_slow(e, dt);
     ce_knock_slow(e, dt);
@@ -631,6 +633,21 @@ void ce_engine_slow(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc)
         e->status |= CE_ST_SPARK_CUT;
 }
 
+/* nothing queued runs any more, and every output is switched off now */
+static void all_off(ce_engine *e, p_u32 now_us)
+{
+    int i;
+
+    e->q.n = 0;
+    ce_kick_reset(&e->kick);                /* its pending release went with the queue */
+    for (i = 0; i < CE_NOUT; i++)
+        ce_q_add(&e->q, now_us, i, 0);
+    e->armed = 0;
+    e->inj_seen = 0;
+    e->knock_seen = 0;
+    e->map_seen = 0;
+}
+
 int ce_engine_publish(ce_engine *e, p_u32 now_us)
 {
     int i, did = 0;
@@ -638,6 +655,13 @@ int ce_engine_publish(ce_engine *e, p_u32 now_us)
 
     e->cur = e->next;
     ce_p2_sens_publish(e);
+    if (e->halted == 1) {
+        /* a critical error: what the teeth and the bench test had queued does not run (rusEFI: turnAllPinsOff,
+           and setHardwareSchedulerTimer arms no more events); the cuts in e->cur keep new events out */
+        e->halted = 2;
+        all_off(e, now_us);
+        did = 1;
+    }
     if (b->pending) {
         p_u32 t = now_us + 100u;
         b->pending = 0;
@@ -1133,18 +1157,9 @@ void ce_engine_cam_front(ce_engine *e, int input, int level, p_u32 now_us)
 
 int ce_engine_stall(ce_engine *e, p_u32 now_us)
 {
-    int i;
-
     if (!ce_trig_timeout(&e->trig, now_us))
         return 0;
-    e->q.n = 0;
-    ce_kick_reset(&e->kick);                /* its pending release went with the queue */
-    for (i = 0; i < CE_NOUT; i++)
-        ce_q_add(&e->q, now_us, i, 0);
-    e->armed = 0;
-    e->inj_seen = 0;
-    e->knock_seen = 0;
-    e->map_seen = 0;
+    all_off(e, now_us);
     return 1;
 }
 

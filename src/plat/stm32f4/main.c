@@ -157,6 +157,17 @@ static void ts_exec(void *ctx, char *line)
     (void)ce_con_line(&con, line);
 }
 
+/* 'e' and 't' (rusEFI handleGetConfigErorr): the critical error, else the configuration error, else nothing. rusEFI
+   then shows its last warning's text; the warning store's (eng.dtc) is not fed yet. Code: the last warning's */
+static const char *ts_error(void *ctx, int *code)
+{
+    const ce_err *e = hw_fault_state();
+
+    (void)ctx;
+    *code = (int)eng.dtc_last;
+    return e->has_critical ? e->critical_msg : e->has_config_error ? e->config_msg : "";
+}
+
 /* The big buffer's stop function (ce_bigbuf_steal): the trigger check, run with the engine
    stopped, needs the buffer and may take it from the tooth / composite logger (TunerStudio's
    or the SD writer's). The logger is stopped and, once the buffer is free again, started again
@@ -342,7 +353,7 @@ static void restart_engine(void)
     eng.cyl = &cyl_view;
     ce_dyno_clear(&dyno);                  /* the wheel size and the SAE factors are computed again */
     eng.dyno = &dyno;
-    eng.err = hw_fault_state();            /* a critical error: no fuel, no spark, drivers off until a reset */
+    eng.err = hw_fault_state();            /* a critical error: no fuel, no spark, the outputs off until a reset (ce_aux.c) */
     eng.lua = &lua.stat;                   /* the platform pointers: ce_engine_init cleared them */
     eng.ext_status = ext;
     ce_trig_level(&eng.trig, 0, hw_in(0));
@@ -900,7 +911,7 @@ static void tick_1ms(void)
             comm_blink > 0u,
             fault_seen || (st & (CE_ST_MAP_FAIL | CE_ST_CLT_FAIL | CE_ST_IAT_FAIL | CE_ST_TPS_FAIL |
                    CE_ST_DEFAULTS | CE_ST_KNOCK)) != 0u,
-            (st & (CE_ST_HSE_FAIL | CE_ST_TUNE_BAD | CE_ST_LAM_CUT | CE_ST_OVERBOOST)) != 0u);
+            eng.halted || (st & (CE_ST_HSE_FAIL | CE_ST_TUNE_BAD | CE_ST_LAM_CUT | CE_ST_OVERBOOST)) != 0u);
     if (comm_blink)
         comm_blink--;
 #ifdef CE_BLT_APP
@@ -1015,6 +1026,7 @@ int main(void)
     h.version = "cefi v" CE_VERSION;
     h.build = __DATE__;
     h.uptime = ts_uptime;
+    h.error = ts_error;
     h.text = ts_text;
     h.exec = ts_exec;
     h.tlog = &tlog;                         /* TunerStudio's tooth and composite loggers */

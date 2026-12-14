@@ -39,7 +39,10 @@ with both (`build/fw/<board>-blt/cefi_full.bin`) for the first flash through DFU
 1. Reads the reset cause. Watchdog and software resets are counted in the shared RAM; more than
    10 watchdog or 15 software resets in a row (the application crashing in a loop) keep the
    bootloader running so the application can be replaced. The application clears the counters after
-   3 s of running. Any other reset (power, pin) clears them.
+   3 s of running. Any other reset (power, pin) clears them. The chip's reset flags are left for the
+   application, which reads them for its fault report and clears them at its start; once the bootloader
+   stays (a request, a loop, a host connected, no valid image) it clears them itself, so that a
+   press of the reset pin is not taken for one more watchdog reset.
 2. Stays if the application asked for it (shared byte 0 = 1; the request is cleared).
 3. Otherwise waits 200 ms for a host to connect (CAN CONNECT, or `FF` in a serial packet). Without
    one, it checks the application image and jumps to it. A host that connected keeps the
@@ -147,8 +150,15 @@ What the integrator changes in each platform directory when it takes these files
    `-I src/plat/blt -I src/plat/blt/<mcu>`.
 5. The application base in `tools/bltsum.c` and the hex address in `build.sh` (0x08020000 on the H7).
 
+6. The reset flags (`RCC_CSR`, on the H7 `RCC_RSR`): the bootloader leaves them set when it starts the
+   application and clears them only when it stays (`blt_mcu_reset_flags_clear()`). The application has
+   to read and clear them at every start, as the F4's `hw_fault_init()` does. Without that a watchdog flag
+   stays set for good: every later reset counts as a watchdog reset and after ten of them the
+   bootloader stays. On the H7 the platform's `hw_dfu_check()` already clears them; it has to hand the
+   value on to the fault report.
+
 Differences between the MCUs the host tests cannot show, and that were not run on hardware:
 the H7 programs a flash word of 256 bits exactly once (the protocol layer buffers the host's
 packets into whole words, `ce_blt_nvm_*`); the F7's ART cache is flushed after every erase and
 program; the H7's data cache is invalidated over what was erased or programmed; the H7
-bootloader leaves the power-on reset flag for the application's own start-up check.
+bootloader never clears a power-on reset flag, also when it stays: the application's own start-up check needs it.

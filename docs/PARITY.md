@@ -111,8 +111,13 @@ What changed in cefi's behaviour or status when these three ports were merged (d
   rusEFI's own setter names (`set cranking_rpm`...) are not aliased; `set engineSnifferRpmThreshold N` replaces step 6's command of that name.
   `showconfig` comes out in parts as the host reads it. `reset`, `hard_fault` and the burn are refused with the engine running.
 - **Fault report** (console): a hard fault, a critical error and the boot count are kept in the backup SRAM and reported in the text log at
-  the next start, with the registers and the stack words. **Behaviour change**: a critical error cuts fuel and spark and turns the drivers
-  off until a restart. `rethrowHardFault` (off, as in rusEFI) makes the fault of the last run such an error. **Deviation kept**: rusEFI
+  the next start, with the registers and the stack words. **Behaviour change**: a critical error stops the engine until a reset:
+  fuel and spark cut, the output queue emptied (a bench pulse or a dwell under way ends at once), bench tests and priming refused, the
+  drivers' enable released where the board has one, and every auxiliary output off whatever its function (fuel pump, fans, idle, VVT,
+  boost, alternator, A/C, nitrous, generic PWM, sensor heater). Two outputs stay, as in rusEFI: the main relay keeps following the key
+  (rusEFI drops it and its main relay controller takes it up again within 50 ms) and the check-engine lamp goes on. On a board with a
+  drivers' enable (miata-ecus) these two go off with the rest. rusEFI switches off only injectors, coils and fuel pump on boards other than
+  Hellen's; cefi's fans, idle and the rest go off everywhere. The message is TunerStudio's 'e' answer and the error LED is on. `rethrowHardFault` (off, as in rusEFI) makes the fault of the last run such an error. **Deviation kept**: rusEFI
   also latches a critical error after a watchdog reset; cefi reports it (`errorFlags`, `resetCause`) and lets the engine run again.
 - **Virtual dyno and torque table** (console): DynoView runs every 50 ms on the tune's `dyno*` settings and gives the `hp` and `torque`
   channels; the tire and air constants are taken at the start, as in rusEFI. The generator fills `torqueTable` from the VE table on a

@@ -97,7 +97,7 @@ int main(void)
     ce_bltgeom g;
     ce_bltf_ops ops;
     static char station[48];
-    int cause, loop, wd = 0, hse, usb_on, can_ok = 0, app_checked = 0;
+    int cause, loop, wd = 0, hse, usb_on, can_ok = 0, app_checked = 0, staying = 0;
     unsigned i;
 
     cause = blt_mcu_reset_cause();
@@ -185,6 +185,12 @@ int main(void)
         if (!app_checked && ce_blt_boot_poll(&boot, &blt.cfg, ce_blt_connected(&blt), ms) == CE_BLT_START) {
             app_checked = 1;                      /* only once: the check reads the whole image */
             ce_bltf_start(&flash);                /* returns if there is no valid program */
+            staying = 1;
+            blt_mcu_reset_flags_clear();
+        }
+        if (!staying && (boot.stay || boot.was_connected)) {
+            staying = 1;                          /* the application will not read them: the next reset gets its own */
+            blt_mcu_reset_flags_clear();
         }
     }
 }

@@ -287,12 +287,6 @@ int hw_can_tx(const ce_can_frame *f)
     return 1;
 }
 
-/* free entries in the transmit queue (callers that must not lose a frame, e.g. ISO-TP) */
-unsigned hw_can_tx_free(void)
-{
-    return (ctx_t + CTX - ctx_h - 1u) % CTX;
-}
-
 /* main loop: move queued frames into free mailboxes */
 void hw_can_poll(void)
 {

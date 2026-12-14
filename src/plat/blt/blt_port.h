@@ -12,8 +12,10 @@
 /* the MCU's name for the station id ("cefi.<board>" is built from BOARD_NAME) */
 extern const char blt_mcu_name[];
 
-/* reset cause as ce_blt.h's CE_BLT_RST_*; clears the flags that are only for the bootloader */
+/* reset cause as ce_blt.h's CE_BLT_RST_*; the flags stay set for the application, which reads and clears them */
 int      blt_mcu_reset_cause(void);
+/* clear the flags: called once the bootloader stays, so that the next reset reads only its own cause */
+void     blt_mcu_reset_flags_clear(void);
 /* a free running microsecond counter (32 bit, wraps) */
 void     blt_mcu_timer_start(void);
 uint32_t blt_mcu_us(void);

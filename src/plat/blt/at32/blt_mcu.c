@@ -47,8 +47,12 @@ int blt_mcu_reset_cause(void)
         c = CE_BLT_RST_WDG;
     else if (csr & (1u << 28))
         c = CE_BLT_RST_SOFT;
-    RCC_CSR |= 1u << 24;
     return c;
+}
+
+void blt_mcu_reset_flags_clear(void)
+{
+    RCC_CSR |= 1u << 24;
 }
 
 /* TMR2 counts microseconds (32-bit with PMEN, as the application's hw.c) */

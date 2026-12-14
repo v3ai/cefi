@@ -330,8 +330,10 @@ static void start_app(void *ctx)
 
 /* ---- reset cause (stm32_reset_cause.cpp) ---- */
 
-/* The flags stay set: the application reads them for its own report and clears them
-   (hw_fault_init); clearing them here would hide every watchdog reset from it. */
+/* The flags stay set for the application, which reads them for its own report and clears them
+   (hw_fault_init): clearing them here would hide every watchdog reset from it. They are
+   cleared (clear_reset_flags) once the bootloader stays instead: left set, the next reset by
+   the pin would still read as a watchdog reset and the counters would never go back to 0. */
 static int reset_cause(void)
 {
     uint32_t csr = RCC_CSR;
@@ -342,6 +344,11 @@ static int reset_cause(void)
     else if (csr & (1u << 28))
         c = CE_BLT_RST_SOFT;                      /* SFTRSTF */
     return c;
+}
+
+static void clear_reset_flags(void)
+{
+    RCC_CSR |= 1u << 24;                          /* RMVF */
 }
 
 /* ---- the LEDs ---- */
@@ -375,7 +382,7 @@ int main(void)
     /* rusEFI's USB boards set BOOT_BACKDOOR_ENTRY_TIMEOUT_MS to 0 (the bootloader is entered
        by request only); cefi keeps the 200 ms wait of the default (ce_blt_cfg_defaults) unless
        the board defines BOARD_BLT_WAIT_MS */
-    int cause, loop, wd = 0, usb_on, can_on = 0, app_checked = 0;
+    int cause, loop, wd = 0, usb_on, can_on = 0, app_checked = 0, staying = 0;
     unsigned i;
 
     cause = reset_cause();
@@ -457,6 +464,12 @@ int main(void)
         if (!app_checked && ce_blt_boot_poll(&boot, &blt.cfg, ce_blt_connected(&blt), ms) == CE_BLT_START) {
             app_checked = 1;                      /* only once: the check reads the whole image */
             start_app(0);                         /* returns if there is no valid program */
+            staying = 1;
+            clear_reset_flags();
+        }
+        if (!staying && (boot.stay || boot.was_connected)) {
+            staying = 1;
+            clear_reset_flags();
         }
     }
 }
