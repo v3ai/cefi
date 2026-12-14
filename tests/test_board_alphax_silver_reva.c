@@ -32,6 +32,16 @@ void test_board_alphax_silver_reva(void)
     BOARD_CHECK_WIRING();
     ce_cfg_defaults(&c);
     BOARD_TUNE_DEFAULTS(&c);
+    BOARD_CHECK_CONTROLS(&c);
+    EQ(CE_B(&c, boardUseTempPullUp), 1);
+    EQ(CE_B(&c, boardSelTachPullUp), 0);
+    /* the TLE9104's inputs turn the output on when low (tle9104.cpp writePad), and its channels count from 0 */
+    for (k = 0; k < N_OF(sm); k++) {
+        CHECK(CHIP_LOW_ON(sm[k].kind));
+        CHECK(!CHIP_LSB_FIRST(sm[k].kind));
+        EQ(CHIP_PIN(sm[k].kind, sm[k].ch), sm[k].ch);
+    }
+    EQ(c.inj_mode, CE_INJ_SEQ);
     EQ(N_OF(outs), 12);
     /* injectionPins = TLE9104_0_OUT_0, OUT_1, OUT_2, OUT_3: direct pins D3, A9, D11, D10 */
     for (k = 0; k < 4; k++)

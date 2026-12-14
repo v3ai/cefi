@@ -98,20 +98,23 @@ static void board_check_wiring(const char *name, const pin *outs, int nout, cons
                                const pin *shigh, int nshigh, const pin *ihigh, int nihigh,
                                const board_etb *etbs, int netb,
                                const board_chip *chips, int nchips,
-                               const board_smart_out *sm, int nsm)
+                               const board_smart_out *sm, int nsm, int spi)
 {
     pin etbp[32], ctl[96];
     int i, j, k, n = 0, nu = 0;
+
+    CHECK(netb <= 10 && nextra + nslow + nihigh + nshigh + 3 * netb <= 96);
+    if (netb > 10 || nextra + nslow + nihigh + nshigh + 3 * netb > 96)
+        return;
 
     /* the ETB bridges: three distinct fitted pins each, not outputs or inputs */
     for (i = 0; i < netb; i++) {
         if (!bw_valid(etbs[i].pwm))
             continue;
         CHECK(bw_valid(etbs[i].dir) && bw_valid(etbs[i].dis));
-        etbp[3 * i] = etbs[i].pwm;
-        etbp[3 * i + 1] = etbs[i].dir;
-        etbp[3 * i + 2] = etbs[i].dis;
-        n += 3;
+        etbp[n++] = etbs[i].pwm;
+        etbp[n++] = etbs[i].dir;
+        etbp[n++] = etbs[i].dis;
     }
     /* the pins driven or reserved by the board: pairwise distinct, none an output or input */
     for (i = 0; i < nextra; i++)
@@ -124,7 +127,6 @@ static void board_check_wiring(const char *name, const pin *outs, int nout, cons
         ctl[nu++] = shigh[i];
     for (i = 0; i < n; i++)
         ctl[nu++] = etbp[i];
-    CHECK(nu < 96);
     bw_disjoint(name, "board", ctl, nu, outs, nout);
     bw_disjoint(name, "board", ctl, nu, others, nother);
     for (i = 0; i < nadc; i++) {
@@ -145,7 +147,7 @@ static void board_check_wiring(const char *name, const pin *outs, int nout, cons
     /* chips */
     for (i = 0; i < nchips; i++) {
         const board_chip *ch = &chips[i];
-        pin p4[4];
+        pin p4[3];
         CHECK(ch->kind >= CHIP_TLE9104 && ch->kind < CHIP_NKINDS);
         CHECK(ch->spi >= 1 && ch->spi <= 6);
         /* chip select: a fitted pin, held high from reset */
@@ -163,7 +165,14 @@ static void board_check_wiring(const char *name, const pin *outs, int nout, cons
             CHECK(!bw_in(extra, nextra, p4[j]));
             CHECK(!bw_in(slow, nslow, p4[j]));
             CHECK(!bw_in(shigh, nshigh, p4[j]));
+            CHECK(!bw_in(etbp, n, p4[j]));
+            for (k = 0; k < nadc; k++)
+                CHECK(!same_pin(bw_adc_pin(adc[k]), p4[j]));
+            for (k = 0; k < j; k++)
+                CHECK(!same_pin(p4[k], p4[j]));
         }
+        /* the chips sit on the bus the platform drives */
+        CHECK(ch->spi == spi);
         /* a TLE9104's EN and RESN are driven high by the board from reset */
         if (ch->kind == CHIP_TLE9104) {
             CHECK(bw_valid(ch->en) && bw_in(ihigh, nihigh, ch->en));
@@ -233,6 +242,41 @@ static void board_check_wiring(const char *name, const pin *outs, int nout, cons
         }
 }
 
+#ifdef BOARD_CONTROLS
+/* the board switches the tune sets (BOARD_CONTROLS): with the factory tune each has the level hw_outputs_safe gives it
+   from reset (BOARD_INIT_HIGH, BOARD_SAFE_LOW), and turning its bit changes that pin only */
+typedef struct bw_ctl {
+    pin p[16];
+    int on[16];
+    int n;
+} bw_ctl;
+
+static void bw_ctl_add(bw_ctl *t, p_u32 port, unsigned bit, int on)
+{
+    CHECK(t->n < 16);
+    if (t->n < 16) {
+        t->p[t->n].port = port;
+        t->p[t->n].bit = bit;
+        t->on[t->n++] = on != 0;
+    }
+}
+
+#define BW_CTL(port_, bit_, on_) bw_ctl_add(&ctl_, (port_), (bit_), (on_))
+#define BOARD_CHECK_CONTROLS(c) do { \
+        static const pin slow_[] = BW_SAFE_LOW; \
+        static const pin ihigh_[] = BW_INIT_HIGH; \
+        bw_ctl ctl_; \
+        int i_; \
+        ctl_.n = 0; \
+        BOARD_CONTROLS(c, BW_CTL); \
+        for (i_ = 0; i_ < ctl_.n; i_++) { \
+            EQ(bw_in(ihigh_, N_OF(ihigh_), ctl_.p[i_]), ctl_.on[i_]); \
+            EQ(bw_in(slow_, N_OF(slow_), ctl_.p[i_]), !ctl_.on[i_]); \
+        } \
+        EQ(ctl_.n, N_OF(slow_) + 1);      /* every safe-low pin and the temperature pull-up */ \
+    } while (0)
+#endif
+
 #define BOARD_CHECK_WIRING() do { \
         static const pin outs_[] = BOARD_OUTS; \
         static const pin others_[] = { PIN_CRANK, PIN_CAM, PIN_VSS_ PIN_FLEX_ PIN_SW_AC_ \
@@ -249,7 +293,7 @@ static void board_check_wiring(const char *name, const pin *outs, int nout, cons
         board_check_wiring(BOARD_NAME, outs_, N_OF(outs_), others_, N_OF(others_), adc_, N_OF(adc_), \
                            extra_, N_OF(extra_), slow_, N_OF(slow_), shigh_, N_OF(shigh_), \
                            ihigh_, N_OF(ihigh_), etbs_, N_OF(etbs_), chips_, N_OF(chips_), \
-                           sm_, N_OF(sm_)); \
+                           sm_, N_OF(sm_), BOARD_CHIPS_SPI); \
     } while (0)
 
 #endif

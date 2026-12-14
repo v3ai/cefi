@@ -74,6 +74,8 @@ static void keep_board(ce_cfg *c)
     p_u16 map_v0 = c->map_v0, map_v1 = c->map_v1, map_p0 = c->map_p0, map_p1 = c->map_p1;
     p_u16 tps_v0 = c->tps_v0, tps_v1 = c->tps_v1;
     p_s16 clt_mv[16], clt_t[16], iat_mv[16], iat_t[16];
+    float clt_pu = c->clt_bias_resistor, iat_pu = c->iat_bias_resistor;   /* the board's pull-ups, the sensor layer's copy */
+    float at1_pu = c->auxTempSensor1_bias_resistor, at2_pu = c->auxTempSensor2_bias_resistor;
 
     memcpy(inj, c->inj_pin, sizeof(inj));
     memcpy(ign, c->ign_pin, sizeof(ign));
@@ -97,6 +99,10 @@ static void keep_board(ce_cfg *c)
     memcpy(c->clt_t, clt_t, sizeof(clt_t));
     memcpy(c->iat_mv, iat_mv, sizeof(iat_mv));
     memcpy(c->iat_t, iat_t, sizeof(iat_t));
+    c->clt_bias_resistor = clt_pu;
+    c->iat_bias_resistor = iat_pu;
+    c->auxTempSensor1_bias_resistor = at1_pu;
+    c->auxTempSensor2_bias_resistor = at2_pu;
     memcpy(c->inj_pin, inj, sizeof(inj));
     memcpy(c->ign_pin, ign, sizeof(ign));
     c->pin_iacv = aux[0];

@@ -102,6 +102,8 @@
         (c)->map_v0 = 204; (c)->map_p0 = 200; (c)->map_v1 = 4896; (c)->map_p1 = 2500; \
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
         HELLEN_TUNE(c, 4700); \
+        (c)->ign_mode = CE_IGN_COP;   /* ignitionMode = IM_INDIVIDUAL_COILS */ \
+        (c)->inj_mode = CE_INJ_SEQ;   /* rusEFI's base: IM_SEQUENTIAL */ \
         (c)->vvt_cam_mode1 = 1; (c)->vvt_cam_mode2 = 1;   /* vvtMode[0], [1] VVT_SINGLE_TOOTH */ \
         (c)->vvt_cam_in1 = 1; (c)->vvt_cam_in2 = 1; (c)->vvt_cam_in3 = 1; (c)->vvt_cam_in4 = 1; \
     } while (0)

@@ -25,7 +25,16 @@ P_BEGIN_DECLS
 #define CE_P2_BOARDS_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
 #define CE_P2_BOARDS_OCH2_SIZE 0
 
-#define CE_P2_BOARDS_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */
+#define CE_P2_BOARDS_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
+ X(boardUseTempPullUp, 14636, 0, "Piggyback Mode", "With Pull Ups", 23) \
+ X(boardSelTachPullUp, 14636, 1, "+5V", "+12V", 23) \
+ X(boardEnHall1PullUp, 14636, 2, "Disable", "Enable", 23) \
+ X(boardEnHall2PullUp, 14636, 3, "Disable", "Enable", 23) \
+ X(boardEnHall34PullUp, 14636, 4, "Disable", "Enable", 23) \
+ X(boardEnHall3PullUp, 14636, 5, "Disable", "Enable", 23) \
+ X(boardEnHall4PullUp, 14636, 6, "Disable", "Enable", 23)
+/* the bits above: the board switches of the alphaX Silver (Hall 3+4 together) and rev A (Hall 3 and 4 apart), rusEFI's
+   board_engine_configuration.txt, live (BOARD_CONTROLS in their board.h); other boards ignore them */
 #define CE_P2_BOARDS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
 #define CE_P2_BOARDS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
  X(triggerSimulatorPins, 4) X(camSimulatorPin, 4) X(logicAnalyzerPins, 4)

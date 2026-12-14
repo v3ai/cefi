@@ -57,6 +57,7 @@
                 (c)->iat_mv[j_] = ntc_mv_[j_]; \
                 (c)->iat_t[j_] = ntc_t_[j_]; \
             } \
+            (c)->clt_bias_resistor = 2700; (c)->iat_bias_resistor = 2700; \
         } \
         /* rusEFI engine type 41: MT_GM_3_BAR MAP, tpsMin 100 / tpsMax 650 (counts of 5 mV: 0.5 V and 3.25 V) */ \
         (c)->map_v0 = 631; (c)->map_p0 = 400; (c)->map_v1 = 4914; (c)->map_p1 = 3040; \

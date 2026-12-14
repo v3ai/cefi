@@ -68,6 +68,8 @@
         (c)->map_v0 = 200; (c)->map_p0 = 200; (c)->map_v1 = 4800; (c)->map_p1 = 4000; \
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
         HELLEN_TUNE(c, 4700); \
+        (c)->ign_mode = CE_IGN_COP;   /* ignitionMode = IM_INDIVIDUAL_COILS */ \
+        (c)->inj_mode = CE_INJ_SEQ;   /* rusEFI's base: IM_SEQUENTIAL */ \
     } while (0)
 
 /* inputs (each on its own EXTI line number) */

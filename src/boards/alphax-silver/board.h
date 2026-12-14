@@ -11,7 +11,8 @@
  * switch it. The ignition outputs are MCU pins. rusEFI's board assigns no job but injectors and
  * coils (setInjectorPins / setIgnitionPins); the others are left for the user.
  *
- * Outputs as the tune numbers them (all active high):
+ * Outputs as the tune numbers them (the TLE9104 inputs are active low: the platform drives those
+ * slots inverted, smart.h CHIP_LOW_ON; the others are active high):
  *    1.. 4  injectors 1..4: TLE9104 #0 direct pins PD3, PA9, PD11, PD10 (rusEFI wires
  *           cylinder 1..4 to OUT_0, OUT_2, OUT_1, OUT_3)
  *    5.. 8  ignition 1..4 (MM100_IGN1..4: PC13 PE5 PE4 PE3)
@@ -33,6 +34,12 @@
 #define BOARD_NAME   "alphax-silver"
 #define BOARD_NTC_PULLUP 4700   /* setDefaultHellenAtPullUps() (hellenMegaModule): clt/iat/aux temp 4.7k */
 #define BOARD_HSE_HZ 8000000u
+/* the smart chips this board has, for the size of ce_chips (build.sh reads these lines, ce_chips.h) */
+#define CE_CHIPS_N_TLE9104 3
+#define CE_CHIPS_HAVE_TLE8888 0
+#define CE_CHIPS_HAVE_MC33810 0
+#define CE_CHIPS_HAVE_L9779 0
+#define CE_CHIPS_HAVE_TLE6240 0
 
 #define BOARD_OUTS { \
     { GPIOD, 3 }, { GPIOA, 9 }, { GPIOD, 11 }, { GPIOD, 10 }, \
@@ -49,6 +56,10 @@
 
 /* TLE9104 chips on SPI3: kind, inst, spi, cs, en (EN, B15), rst (RESN, B14), aux1, io[] =
    the MCU pins wired to the chip's IN1..IN4 in channel order (rusEFI direct_io) */
+#define BOARD_CHIPS_SPI 3
+#define PIN_CHIPS_SCK  { GPIOC, 10 }
+#define PIN_CHIPS_MISO { GPIOC, 11 }
+#define PIN_CHIPS_MOSI { GPIOC, 12 }
 #define BOARD_CHIPS { \
     { CHIP_TLE9104, 0, 3, { GPIOA, 15 }, { GPIOB, 15 }, { GPIOB, 14 }, PIN_NONE, \
       { { GPIOD, 3 }, { GPIOD, 11 }, { GPIOA, 9 }, { GPIOD, 10 }, PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE } }, \
@@ -57,21 +68,28 @@
     { CHIP_TLE9104, 2, 3, { GPIOE, 1 }, { GPIOB, 15 }, { GPIOB, 14 }, PIN_NONE, \
       { { GPIOD, 12 }, { GPIOD, 14 }, PIN_NONE, { GPIOA, 10 }, PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE } } }
 
-/* Board-switched controls (board_configuration.cpp InitHardware / OnConfigurationChange).
-   The boardUse... / boardEn... tune bits are fixed at rusEFI's defaults here (they need tune
-   page 2): boardUseTempPullUp = true (setupDefaultSensorInputs), so the temperature pull-up
-   switch MM100_IGN8 (PE6) is high and the CLT/IAT pull-ups are in circuit; the TLE9104 RESN and
-   EN (PB14, PB15) are driven high at start-up. Off by default, low from reset: tach select PWM1 (PD13), Hall 1 / 2 / 3+4 pull-ups IGN5..IGN7 (PE2 PB8 PB9). */
+/* Board-switched controls (board_configuration.cpp InitHardware / OnConfigurationChange), set by the
+   tune's boardUse... / boardEn... bits (page 2): temperature pull-up switch MM100_IGN8 (PE6), tach
+   pull-up select PWM1 (PD13), Hall 1 / 2 / 3+4 pull-ups IGN5..IGN7 (PE2 PB8 PB9). Until the tune is
+   read they have rusEFI's defaults: boardUseTempPullUp on (setupDefaultSensorInputs), the CLT/IAT
+   pull-ups in circuit, the others off. The TLE9104 RESN and EN (PB14, PB15) are driven high at
+   start-up. */
+#define BOARD_CONTROLS(c, W) do { \
+        W(GPIOE, 6, CE_B(c, boardUseTempPullUp)); W(GPIOD, 13, CE_B(c, boardSelTachPullUp)); \
+        W(GPIOE, 2, CE_B(c, boardEnHall1PullUp)); W(GPIOB, 8, CE_B(c, boardEnHall2PullUp)); \
+        W(GPIOB, 9, CE_B(c, boardEnHall34PullUp)); \
+    } while (0)
 #define BOARD_INIT_HIGH { { GPIOE, 6 }, { GPIOB, 14 }, { GPIOB, 15 } }
 #define BOARD_SAFE_LOW { { GPIOD, 13 }, { GPIOE, 2 }, { GPIOB, 8 }, { GPIOB, 9 } }
 /* chip selects of the TLE9104s (initPin + setValue(1) in board_init_ext_gpios) and the
    accelerometer CS2 (hellenMegaAccelerometerPreInitCS2Pin, H_SPI1_CS2 = PB7) stay deselected
    from reset */
 #define BOARD_SAFE_HIGH { { GPIOA, 15 }, { GPIOB, 12 }, { GPIOE, 1 }, { GPIOB, 7 } }
-/* SPI3 bus (enableHellenSpi3), the VR threshold pin (vrThreshold[0] = MM100_OUT_PWM2, PC6), the
+/* SPI3 bus (enableHellenSpi3), the VR threshold pin (vrThreshold[0] = MM100_OUT_PWM2, PC6: not driven, cefi's
+   threshold PWM (ce_vrpwm.h) has no timer on the platform yet), the
    pull-up controls above, the I2C pins of the LPS25 baro (setHellenMMbaro: PB10 SCL, PB11 SDA),
    USART2 (PD5 / PD6, PRIMARY_COMMUNICATION_PORT_USART2) and the board-ID pins (PD8 / PD9) */
-#define BOARD_EXTRA_PINS { GPIOC, 10 }, { GPIOC, 11 }, { GPIOC, 12 }, { GPIOC, 6 }, \
+#define BOARD_EXTRA_PINS PIN_CHIPS_SCK, PIN_CHIPS_MISO, PIN_CHIPS_MOSI, { GPIOC, 6 }, \
     { GPIOB, 10 }, { GPIOB, 11 }, { GPIOD, 5 }, { GPIOD, 6 }, { GPIOD, 8 }, { GPIOD, 9 },
 
 /* Power management (setHellenMegaEnPin: H144_GP8 = MM100_GP8 = PE10, "Force PWR_EN as TLE9104s
@@ -79,7 +97,9 @@
 #define PIN_PWR_EN  { GPIOE, 10 }
 
 /* Factory tune (rusEFI: setInline4 = 4 cylinders 1-3-4-2; injectors and coils as above; the
-   other jobs are unassigned; MPXH6400 on-board MAP (H144_IN_MAP2)). Analog front end
+   other jobs are unassigned; MPXH6400 on-board MAP (H144_IN_MAP2)). rusEFI's silver leaves ignitionMode at
+   the base's one coil, which would fire one of the four coils wired: this factory tune keeps cefi's wasted
+   spark, which fires them all (an engine type starts from one coil, as rusEFI's). Analog front end
    HELLEN_TUNE (hellen.h): 2.0 input divider, 33k/6.8k battery divider, 3.3 V, 4.7k NTC pull-ups. */
 #define BOARD_TUNE_DEFAULTS(c) do { \
         int k_; \
@@ -96,6 +116,8 @@
         (c)->pin_cel = 0; (c)->pin_tach = 0; (c)->pin_ls7 = 0; \
         (c)->map_v0 = 200; (c)->map_p0 = 200; (c)->map_v1 = 4800; (c)->map_p1 = 4000; \
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
+        (c)->inj_mode = CE_INJ_SEQ;   /* rusEFI's base (IM_SEQUENTIAL) */ \
+        CE_SETB(c, boardUseTempPullUp, 1);   /* setupDefaultSensorInputs() */ \
         HELLEN_TUNE(c, 4700); \
     } while (0)
 

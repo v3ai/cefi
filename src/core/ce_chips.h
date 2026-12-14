@@ -26,7 +26,7 @@
  * them as they are; the stepped chips count milliseconds, and ce_chips derives a millisecond counter that wraps at 2^32
  * ms of its own (adding the elapsed microseconds across the wrap), which their wrap-safe deadlines need.
  *
- * Size: the objects are the platform's (R7 of the tune plan): one ce_chips instance in src/plat/<mcu>/main.c, in the SRAM,
+ * Size: the objects are the platform's (R7 of the tune plan): one ce_chips instance in src/plat/<mcu>/chips.c, in the SRAM,
  * on a board that declares chips, and only the chips that board has. The board header (src/boards/<board>/board.h)
  * defines, as plain digits:
  *   CE_CHIPS_N_TLE9104       0 .. 4 TLE9104 chips (default 4)
@@ -37,10 +37,8 @@
  * way of compiling them differently, ce_chips_init is renamed by the configuration (ce_chips_init_c<N>_<8888><33810>
  * <9779><6240>): a unit with another configuration references another symbol and the link fails.
  * A chip that is compiled out makes ce_chips_add return -1 for it. The defaults (every chip) are the superset the host
- * tests use: 2432 bytes on the ARM build. The budget link (build.sh) uses the board's set, or for a board that declares
- * none a conservative upper bound: TLE8888 + MC33810 + TLE6240 (848 bytes), at least as big as any single real F4
- * board's set (microRusEFI's TLE8888 472, four TLE9104 808, an L9779 832); it is not a real board (rusEFI's Subaru EG33
- * is an F7 board with two MC33810, a TLE6240 and an MC33972, and cefi's ce_chips has one MC33810: step 10). docs/
+ * tests use: 2432 bytes on the ARM build (microRusEFI's TLE8888 472, three TLE9104 620, an L9779 832). A board without
+ * chips has no object. ce_chips holds one MC33810; rusEFI allows two (its Subaru EG33, an F7 board, has them). docs/
  * TUNE_LAYOUT.md has the row. ce_engine.chips points at it for the output channels. */
 #ifndef CE_CHIPS_H
 #define CE_CHIPS_H
@@ -79,8 +77,8 @@ struct ce_cfg;
 #define ce_chips_init CE_CHIPS_INIT_NAME(CE_CHIPS_N_TLE9104, CE_CHIPS_HAVE_TLE8888, CE_CHIPS_HAVE_MC33810, \
                                          CE_CHIPS_HAVE_L9779, CE_CHIPS_HAVE_TLE6240)
 
-/* chip kinds (the numbers of the board header's CHIP_* where the board header has the chip; the boards' smart.h has
-   CHIP_NKINDS at 7: when the boards merge (step 10) CHIP_L9779 7 is added there and CHIP_NKINDS becomes 8) */
+/* chip kinds (the numbers of the board header's CHIP_*, src/boards/shared/smart.h; 5 and 6 are the MC33972 and the
+   MC33816 there) */
 #define CE_CHIPS_TLE9104 1
 #define CE_CHIPS_MC33810 2
 #define CE_CHIPS_TLE8888 3

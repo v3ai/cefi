@@ -92,6 +92,9 @@ comment lists each with its number. Not run on any of these boards yet.
 | `hellen121vag`, `hellen128` | hellen/<same> | original MCU 176 |
 | `hellen-miata-na6`, `-na96`, `-nb1`, `-nb2` | hellen/hellenMiata* | 176 (NA6, NB2), 144 (NA96, NB1); the factory tune is the matching cefi year preset |
 | `hellen-small-can-board` | hellen/small-can-board | mega-mcu64, CAN I/O only: no trigger inputs, 4 outputs |
+| `microrusefi-f4` | microrusefi (mre_f4) | STM32F4 with a TLE8888 on SPI1: injectors, coil pre-drivers, idle, GP outputs |
+| `microrusefi-legacy-f4` | microrusefi (mre-legacy_f4) | the same with a W25Q settings flash on SPI2 (not used by cefi) instead of the SD card |
+| `alphax-silver`, `alphax-silver-reva` | hellen/alphax-silver, alphax-silver-revA | mega-mcu100 with three / two TLE9104 on SPI3 |
 | `frankenso-na6` | frankenso_na6 (+ engines/custom_engine.cpp, f407-discovery) | STM32F407 Discovery + Frankenso, NA6 harness |
 
 What the Hellen headers share (`src/plat/stm32f4/hellen.h`): 4.7k/4.7k input divider (x2.0),
@@ -111,9 +114,23 @@ and 4chan boards are the mega-module revisions only (2chan rev E and later, 4cha
 rusEFI decides at run time from the board ID, and drives H144_OUT_IO3 (PG14) on the older ones;
 cefi drives PE10, which is another module pin there.
 
-Not done: `alphax-silver`, `alphax-silver-revA` (injectors are TLE9104 outputs), `microrusefi`
-(TLE8888 does injectors, coils and watchdogs), and every F7/H7 board. They need those driver
-chips first.
+Smart driver chips: a board that has them lists them as data (`BOARD_CHIPS`, `BOARD_SMART_OUTS`,
+`src/boards/shared/smart.h`): the SPI bus and chip selects, the enable and reset pins, the MCU pins
+wired to the chips' direct inputs, and which output number is which channel. `src/plat/stm32f4/chips.c`
+runs the drivers (`src/core/ce_chips.h`) from that: they set the chips up, serve their watchdogs and read
+their diagnostics from the 1 kHz loop, as rusEFI's driver threads do. An output with a direct input is
+switched by its pin; one without (the microRusEFI's GP out 3 and 4) by an SPI frame of the next
+millisecond. **The TLE9104's inputs are active low** (rusEFI `tle9104.cpp`): its pins are high from reset and
+the platform inverts those outputs, so in the tune every output is "on = 1". The TLE8888's ignition and
+injector enables stay low until its driver has set it up. The header's `CE_CHIPS_*` lines give the size of
+`ce_chips` (`build.sh` reads them). Not run on these boards yet.
+
+The alphaX Silver's board switches (temperature pull-ups, tach pull-up voltage, Hall pull-ups) are rusEFI's
+`boardUseTempPullUp`, `boardSelTachPullUp` and `boardEnHall*PullUp` (Chips menu), driven by
+`BOARD_CONTROLS` in the board header when a checked tune is taken over.
+
+Not done: the VR threshold pins of the Hellen boards (`vrThreshold`), their LPS25 barometer and
+accelerometer, the ETB bridges (`BOARD_ETBS` names the microRusEFI's), and every F7/H7 board.
 
 ## Engine types (rusEFI `engine_type`)
 

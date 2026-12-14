@@ -324,25 +324,13 @@ firmware() {
     # stack reserve and the margin still fit and the two Lua heap regions add up to the 55296 bytes
     # that an 8270-byte script needs (ce_lua_heap_min, stm32f405vg.ld). When a branch merges, its
     # real objects replace its stand-in: delete that branch's line, and not before. Lua is merged:
-    # its runtime and heap regions are real in every link. The tune itself is real; sa_cfg_growth grows it to
+    # its runtime and heap regions are real in every link, and so are the smart chips on the boards
+    # that have them (src/plat/stm32f4/chips.c). The tune itself is real; sa_cfg_growth grows it to
     # CE_CFG_RAM_MAX, the most a tune may declare.
     mkdir -p "$FW/budget"
     cat > "$FW/budget/standin.c" <<'EOF'
 #include "ce_cfg.h"
 #include "ce_cfg2.h"
-/* the smart chips: the board's (CE_CHIPS_* from its board.h, passed as -D by build.sh like the core and platform get them)
-   or, for a board that declares none, a conservative upper bound: the largest reduced configuration, TLE8888 + MC33810 +
-   TLE6240 (848 bytes), is at least as big as any single real F4 board's set (microRusEFI's TLE8888 472, four TLE9104
-   808, an L9779 832). It is not a real board (rusEFI's Subaru EG33 is an F7 board with two MC33810, a TLE6240 and an
-   MC33972). */
-#ifndef CE_CHIPS_N_TLE9104
-#define CE_CHIPS_N_TLE9104 0
-#define CE_CHIPS_HAVE_TLE8888 1
-#define CE_CHIPS_HAVE_MC33810 1
-#define CE_CHIPS_HAVE_L9779 0
-#define CE_CHIPS_HAVE_TLE6240 1
-#endif
-#include "ce_chips.h"
 #include "ce_act.h"
 #define CCM __attribute__((section(".ccm"), aligned(8)))
 /* the one tune (cfg, in the CCM) grown to CE_CFG_RAM_MAX (the worst case a tune may declare) */
@@ -353,7 +341,6 @@ unsigned char sa_fuel2[524];                /* the protection, launch, trim, fue
 unsigned char sa_transient[1200];          /* the libraries not yet instanced by the platform (ARM sizeof): ce_accel 636, ce_fuelout 228, ce_pmap 60 and the views ce_accel_cfg 72, ce_crank_cfg 44, ce_inj_cfg 160 */
 unsigned char sa_etb[1428];
 cea_rt sa_act;                              /* the actuator libraries' state (step 9d): the real object, as the platform instances it */
-ce_chips sa_chips;                          /* the board's smart chips, or the conservative bound above: the real object sized by the macros above (no firmware board declares chips yet) */
 unsigned char sa_drvio[3492];
 unsigned char sa_drvsens[1208];
 unsigned char sa_gdi[450];
@@ -366,7 +353,7 @@ unsigned char sa_och[152];                  /* the output channels grown to rusE
 unsigned char sa_caches[3000];              /* the libraries' derived caches */
 EOF
     KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb
-    KEEP=$KEEP,sa_act,sa_chips,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_blt,sa_console,sa_conn,sa_och,sa_caches
+    KEEP=$KEEP,sa_act,sa_drvio,sa_drvsens,sa_gdi,sa_trigio,sa_blt,sa_console,sa_conn,sa_och,sa_caches
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core $CHIPSDEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
     U=

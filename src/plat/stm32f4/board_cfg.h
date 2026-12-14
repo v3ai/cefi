@@ -6,7 +6,8 @@
  *   BOARD_NAME          "name"
  *   BOARD_HSE_HZ        the crystal, used if measuring it at start-up fails
  *   BOARD_OUTS          { pin, ... }  every switchable output, numbered 1..n in the
- *                       tune (inj_pin, ign_pin, pin_* settings); all active high
+ *                       tune (inj_pin, ign_pin, pin_* settings); all active high, except a slot
+ *                       BOARD_SMART_OUTS names as a TLE9104 channel (its input is active low)
  *   PIN_CRANK, PIN_CAM  trigger inputs (each on its own EXTI line number)
  *   BOARD_ADC_CH        ADC1 channel for each CE_AN_* input (VBAT, VIGN, TPS, MAP, CLT,
  *                       IAT, AFR, AUX1..3); a channel may appear twice
@@ -22,6 +23,10 @@
  *                       devices that must stay deselected (TLE9104/TLE8888 CS, accelerometer CS2)
  *   BOARD_INIT_HIGH     { pin, ... }  control pins rusEFI drives high from its defaults (board-switched
  *                       pull-ups, chip enables): high from reset, like BOARD_SAFE_HIGH but not chip selects
+ *   BOARD_CONTROLS(c, W)  W(port, bit, level) for each board switch the tune sets (pull-up and
+ *                       supply selects): written when a checked tune is taken over
+ *   BOARD_CHIPS, BOARD_SMART_OUTS, BOARD_CHIPS_SPI, PIN_CHIPS_SCK/MISO/MOSI, CE_CHIPS_*
+ *                       the smart driver chips (src/boards/shared/smart.h, chips.c)
  *   PIN_DRV_EN          open-drain driver enable, low = drivers on
  *   PIN_PWR_EN          board power-management enable (rusEFI setHellenEnPin/MegaEnPin:
  *                       PWR_EN, E10 on the Hellen mega modules): driven high in hw_init
@@ -73,6 +78,9 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #endif
 #ifndef BOARD_SAFE_HIGH
 #define BOARD_SAFE_HIGH { PIN_NONE }
+#endif
+#ifdef BOARD_CHIPS
+#define HW_HAVE_CHIPS 1          /* chips.c runs them */
 #endif
 #ifndef BOARD_INIT_HIGH
 #define BOARD_INIT_HIGH { PIN_NONE }

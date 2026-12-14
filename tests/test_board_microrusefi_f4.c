@@ -35,6 +35,10 @@ void test_board_microrusefi_f4(void)
     BOARD_CHECK_WIRING();
     ce_cfg_defaults(&c);
     BOARD_TUNE_DEFAULTS(&c);
+    EQ(c.tle8888spiDevice, 1);
+    /* the TLE8888: inputs active high, frames LSB first, TLE8888_PIN_1 is the driver's channel 0 */
+    CHECK(!CHIP_LOW_ON(CHIP_TLE8888) && CHIP_LSB_FIRST(CHIP_TLE8888));
+    EQ(CHIP_PIN(CHIP_TLE8888, 24), 23);
     EQ(N_OF(outs), 24);
     /* MRE_INJ_1..4 = TLE8888_PIN_1..4, direct pins PE14..PE11 */
     for (k = 0; k < 4; k++) {

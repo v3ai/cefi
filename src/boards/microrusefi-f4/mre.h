@@ -16,9 +16,9 @@
  *
  * Outputs as the tune numbers them (all active high):
  *    1.. 4  TLE8888 OUT1..4: injectors 1..4 (MRE_INJ_1..4, pins PE14 PE13 PE12 PE11)
- *    5.. 8  ignition 1..4 (PD4 PD3 PD2 PD1): MCU pins, but they only feed the TLE8888's IGN
- *           pre-drivers, which also need IGN_EN (PD10) driven by the TLE8888 driver. Until
- *           that chip library is connected the MRE has no working outputs except 15..24.
+ *    5.. 8  ignition 1..4 (PD4 PD3 PD2 PD1): MCU pins that feed the TLE8888's IGN
+ *           pre-drivers, which also need IGN_EN (PD10), driven by the TLE8888 driver once the
+ *           chip is set up
  *    9      TLE8888 OUT5 "lowside 2" (MRE_LS_2, idle solenoid, pin PE10; connector pin 3)
  *   10      TLE8888 OUT6 "open drain 4.5 A" (MRE_LS_1, pin PE9; connector pin 7)
  *   11, 12  TLE8888 OUT21 / OUT22: GP out 1 fuel pump, GP out 2 fan (pins PE8, PE7)
@@ -55,6 +55,10 @@
 
 /* TLE8888 on SPI1 (PB3 SCK, PB4 MISO, PB5 MOSI), cs PD5; en = ignition enable, aux1 =
    injector enable. io[0..3] are IN1..IN4, io[4..7] the remappable IN9..IN12 */
+#define BOARD_CHIPS_SPI 1
+#define PIN_CHIPS_SCK  { GPIOB, 3 }
+#define PIN_CHIPS_MISO { GPIOB, 4 }
+#define PIN_CHIPS_MOSI { GPIOB, 5 }
 #define BOARD_CHIPS { \
     { CHIP_TLE8888, 0, 1, { GPIOD, 5 }, { GPIOD, 10 }, PIN_NONE, { GPIOD, 11 }, \
       { { GPIOE, 14 }, { GPIOE, 13 }, { GPIOE, 12 }, { GPIOE, 11 }, \
@@ -71,7 +75,7 @@
    WP PB10, HOLD PB11; boardInitMfs drives CS, WP and HOLD high), no SD card */
 #define BOARD_SAFE_HIGH { MRE_SAFE_HIGH_, { GPIOE, 15 } }
 #define BOARD_INIT_HIGH { { GPIOB, 10 }, { GPIOB, 11 } }
-#define BOARD_EXTRA_PINS { GPIOB, 3 }, { GPIOB, 4 }, { GPIOB, 5 }, { GPIOD, 8 }, { GPIOD, 9 }, \
+#define BOARD_EXTRA_PINS PIN_CHIPS_SCK, PIN_CHIPS_MISO, PIN_CHIPS_MOSI, { GPIOD, 8 }, { GPIOD, 9 }, \
     { GPIOB, 13 }, { GPIOB, 14 }, { GPIOB, 15 }, \
     { GPIOC, 10 }, { GPIOC, 11 },
 #else
@@ -80,7 +84,7 @@
    (PC10 / PC11; its MOSI PC12 and CS PA15 are outputs 23, 24; SPI3 is not enabled by
    default); the console / Bluetooth USART3 pins (PB10 / PB11, EFI_CONSOLE_TX/RX_BRAIN_PIN)
    and the K-line pins (PD8 / PD9, KLINE_SERIAL_DEVICE_TX / RX) */
-#define BOARD_EXTRA_PINS { GPIOB, 3 }, { GPIOB, 4 }, { GPIOB, 5 }, { GPIOB, 10 }, \
+#define BOARD_EXTRA_PINS PIN_CHIPS_SCK, PIN_CHIPS_MISO, PIN_CHIPS_MOSI, { GPIOB, 10 }, \
     { GPIOB, 11 }, { GPIOD, 8 }, { GPIOD, 9 }, \
     { GPIOC, 10 }, { GPIOC, 11 },
 #endif
@@ -101,8 +105,9 @@
         (c)->pin_ac = 0; (c)->pin_cel = 0; (c)->pin_tach = 0; (c)->pin_ls7 = 0; \
         (c)->map_v0 = 204; (c)->map_p0 = 200; (c)->map_v1 = 4896; (c)->map_p1 = 2500; \
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
-        HELLEN_TUNE(c, 2700);          /* 2.7k thermistor pull-ups: the NTC tables and 3.3 V */ \
+        HELLEN_FRONT(c, 2700);         /* 2.7k thermistor pull-ups: the NTC tables and 3.3 V */ \
         (c)->an_div = 1680; (c)->vbat_div = 8232; \
+        (c)->tle8888spiDevice = 1;     /* SPI_DEVICE_1 (the chip select, D5, is BOARD_CHIPS') */ \
     } while (0)
 #define BOARD_NTC_PULLUP 2700   /* clt/iat bias_resistor = 2700 in microrusefi_boardConfigOverrides */
 

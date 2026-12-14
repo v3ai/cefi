@@ -24,8 +24,16 @@
 #define HELLEN_NTC_MV_4700 { 54, 83, 117, 170, 221, 291, 387, 520, 703, 954, 1290, \
                              1725, 2255, 2847, 3965, 4649 }
 
-/* statements: the Hellen analog front end for pull-up `bias` (2700 or 4700) */
+/* statements: the Hellen analog front end for pull-up `bias` (2700 or 4700), the two spare temperature inputs
+   included (rusEFI setHellenAtPullUps) */
 #define HELLEN_TUNE(c, bias) do { \
+        HELLEN_FRONT(c, bias); \
+        (c)->auxTempSensor1_bias_resistor = (bias); \
+        (c)->auxTempSensor2_bias_resistor = (bias); \
+    } while (0)
+
+/* the same without the spare inputs (the microRusEFI sets CLT and IAT only) */
+#define HELLEN_FRONT(c, bias) do { \
         static const p_s16 ntc_t_[16] = HELLEN_NTC_T; \
         static const p_s16 ntc_mv_[16] = HELLEN_NTC_MV_##bias; \
         int j_; \
@@ -38,6 +46,8 @@
             (c)->iat_mv[j_] = ntc_mv_[j_]; \
             (c)->iat_t[j_] = ntc_t_[j_]; \
         } \
+        (c)->clt_bias_resistor = (bias);   /* the sensor layer's pull-ups (rusEFI clt/iat.config.bias_resistor) */ \
+        (c)->iat_bias_resistor = (bias); \
     } while (0)
 
 #endif

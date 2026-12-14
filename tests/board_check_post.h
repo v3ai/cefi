@@ -63,6 +63,21 @@
 #else
 #define PIN_SD_
 #endif
+/* a Hellen board's pull-up is in both places, the NTC tables and the sensor layer's bias resistors, also after a year
+   preset (BOARD_NTC_PULLUP 0: rusEFI does not force one on the small CAN board; its tables are the 4700 ohm ones) */
+#ifdef HELLEN_TUNE
+#define BIAS_WANT_ (BOARD_NTC_PULLUP ? BOARD_NTC_PULLUP : 4700)
+#define BIAS_CHECK_(c) do { EQ((c)->clt_bias_resistor, BIAS_WANT_); EQ((c)->iat_bias_resistor, BIAS_WANT_); } while (0)
+#else
+#define BIAS_CHECK_(c) (void)(c)
+#endif
+/* every output is an MCU pin, except on a board whose smart chips have SPI-only channels
+   (board_check_smart.h checks that such a slot is one) */
+#ifdef BOARD_SMART_OUTS
+#define OUTS_ARE_PINS_ 0
+#else
+#define OUTS_ARE_PINS_ 1
+#endif
 /* a board without a car in its factory tune: the board part is all of it (board_cfg.h does the same) */
 #ifndef BOARD_TUNE_BOARD
 #define BOARD_TUNE_BOARD(c) BOARD_TUNE_DEFAULTS(c)

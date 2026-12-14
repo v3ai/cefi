@@ -57,6 +57,8 @@ void test_board_proteus(void)
         CHECK(same_pin(outs[c.pin_fan - 1], ls[10]));
         CHECK(same_pin(outs[c.pin_mainrly - 1], ls[11]));
         EQ(c.pin_mainrly, 12);
+        EQ(c.clt_bias_resistor, BOARD_NTC_PULLUP);
+        EQ(c.iat_bias_resistor, BOARD_NTC_PULLUP);
         /* setupVbatt: vbattDividerCoeff 92 / 10; enableSoftwareKnock */
         EQ(c.vbat_div, 9200);
         EQ(c.knock_on, 1);

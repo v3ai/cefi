@@ -27,6 +27,8 @@ void test_board_hellen_alphax_4chan(void)
         int i, j, n = 0;
         ce_cfg_defaults(&c);
         BOARD_TUNE_DEFAULTS(&c);
+        EQ(c.ign_mode, CE_IGN_COP);
+        EQ(c.inj_mode, CE_INJ_SEQ);
         (void)outs;
         memset(page, 0, sizeof(page));
         ce_cfg_encode(&c, page);

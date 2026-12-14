@@ -27,7 +27,7 @@ static int same_pin(pin a, pin b)
 
 /* outs: the board's outputs; others: every other fitted pin it names */
 static void board_check(const char *name, const pin *outs, int nout, const pin *others, int nother,
-                        const unsigned char *adc, int nadc, ce_cfg *c)
+                        const unsigned char *adc, int nadc, int all_pins, ce_cfg *c)
 {
     int i, j, k;
     p_u8 aux[CE_NAUX_PINS];
@@ -48,9 +48,7 @@ static void board_check(const char *name, const pin *outs, int nout, const pin *
     CHECK(c->pin_tach <= nout);
     /* no MCU pin twice, among the outputs or between outputs and the rest */
     for (i = 0; i < nout; i++) {
-        /* a slot without an MCU pin (port 0) is a smart-chip channel reached over SPI only;
-           board_check_smart.h checks that the board lists it as one */
-        CHECK(outs[i].port == 0UL || outs[i].bit < 16u);
+        CHECK((outs[i].port != 0UL || !all_pins) && outs[i].bit < 16u);
         for (j = i + 1; j < nout; j++)
             if (same_pin(outs[i], outs[j])) {
                 printf("  %s: outputs %d and %d are the same pin\n", name, i + 1, j + 1);
@@ -101,7 +99,9 @@ static void board_check(const char *name, const pin *outs, int nout, const pin *
         static ce_cfg c_; \
         ce_cfg_defaults(&c_); \
         BOARD_TUNE_DEFAULTS(&c_); \
-        board_check(BOARD_NAME, outs_, N_OF(outs_), others_, N_OF(others_), adc_, N_OF(adc_), &c_); \
+        board_check(BOARD_NAME, outs_, N_OF(outs_), others_, N_OF(others_), adc_, N_OF(adc_), \
+                    OUTS_ARE_PINS_, &c_); \
+        BIAS_CHECK_(&c_); \
     } while (0)
 
 #endif
