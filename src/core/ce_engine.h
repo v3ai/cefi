@@ -414,6 +414,7 @@ int   ce_engine_bench(ce_engine *e, int out, int count, p_u32 on_ms, p_u32 off_m
 #define CE_SYS_WBO      3   /* flash the wideband controller */
 #define CE_SYS_LOG_NEW  4   /* close the SD log and start a new file */
 #define CE_SYS_LUA_RESET 5  /* reload the Lua script (the console "luareset") */
+#define CE_SYS_MSC_SD   6   /* toggle: the SD card as a USB drive (the log pauses meanwhile) */
 int   ce_engine_cmd(ce_engine *e, unsigned sub, unsigned idx);
 
 /* Knock: a sampling window has ended. samples: ADC counts (12-bit, biased to mid-

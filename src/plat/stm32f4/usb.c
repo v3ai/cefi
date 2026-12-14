@@ -3,12 +3,22 @@
  * interrupts. Endpoints: 0 control, 0x01 bulk OUT, 0x81 bulk IN, 0x82 interrupt IN.
  * Platform code (C99).
  *
+ * A composite device, as rusEFI's (serial_over_usb plus hw_layer/mass_storage): interface
+ * 0/1 the CDC serial port (TunerStudio), interface 2 mass storage (bulk-only, SCSI) on
+ * endpoints 0x03 OUT and 0x83 IN, driven by the core's ce_msc state machine. The CDC pair
+ * is grouped with an interface association descriptor so Windows binds its serial driver
+ * to it inside a composite device. -DUSB_NO_MSC builds the plain serial device (the
+ * trigger stimulator uses that).
+ *
  * VID/PID 0483:5740 is ST's virtual COM port ID, which ST lets its MCUs' VCP
  * firmware use (rusEFI does the same). Use your own (e.g. from pid.codes) if you
  * distribute boards. */
 #include <string.h>
 #include "stm32f4.h"
 #include "usb.h"
+#ifndef USB_NO_MSC
+#include "ce_msc.h"
+#endif
 
 #ifndef USB_PRODUCT
 #define USB_PRODUCT "cefi engine controller"
@@ -22,14 +32,31 @@
 #define STALL  (1u << 21)
 #define USBAEP (1u << 15)
 
+#ifndef USB_NO_MSC
+/* device class 0xEF/2/1: interface association descriptors in use */
+static const uint8_t dev_desc[18] = {
+    18, 1, 0x00, 0x02, 0xEF, 0x02, 0x01, 64,
+    0x83, 0x04, 0x40, 0x57, 0x00, 0x02, 1, 2, 3, 1   /* bcdDevice 2.00: the composite device differs from
+                                                        the CDC-only 1.00 under the same VID/PID, so a
+                                                        host that cached the old descriptors asks again */
+};
+#else
 static const uint8_t dev_desc[18] = {
     18, 1, 0x00, 0x02, 0x02, 0x00, 0x00, 64,
     0x83, 0x04, 0x40, 0x57, 0x00, 0x01, 1, 2, 3, 1
 };
+#endif
 
+#ifndef USB_NO_MSC
+static const uint8_t cfg_desc[98] = {
+    9, 2, 98, 0, 3, 1, 0, 0x80, 100,
+    8, 0x0B, 0, 2, 0x02, 0x02, 0x01, 0,     /* IAD: interfaces 0 and 1 are one CDC ACM function */
+    /* interface 0: CDC communication, ACM */
+#else
 static const uint8_t cfg_desc[67] = {
     9, 2, 67, 0, 2, 1, 0, 0x80, 50,
     /* interface 0: CDC communication, ACM */
+#endif
     9, 4, 0, 0, 1, 0x02, 0x02, 0x01, 0,
     5, 0x24, 0x00, 0x10, 0x01,              /* header, CDC 1.10 */
     5, 0x24, 0x01, 0x00, 1,                 /* call management */
@@ -39,8 +66,24 @@ static const uint8_t cfg_desc[67] = {
     /* interface 1: CDC data */
     9, 4, 1, 0, 2, 0x0A, 0, 0, 0,
     7, 5, 0x01, 0x02, 64, 0, 0,             /* bulk OUT */
+#ifndef USB_NO_MSC
+    7, 5, 0x81, 0x02, 64, 0, 0,             /* bulk IN */
+    /* interface 2: mass storage, SCSI transparent command set, bulk-only transport */
+    9, 4, 2, 0, 2, 0x08, 0x06, 0x50, 0,
+    7, 5, 0x03, 0x02, 64, 0, 0,             /* bulk OUT */
+    7, 5, 0x83, 0x02, 64, 0, 0              /* bulk IN */
+#else
     7, 5, 0x81, 0x02, 64, 0, 0              /* bulk IN */
+#endif
 };
+
+#ifndef USB_NO_MSC
+/* mass storage: the state machine of the core and the endpoint 3 transfers around it */
+static ce_msc msc;
+static uint8_t msc_rx[64];
+static size_t msc_rx_n;
+static int msc_rx_pending, msc_rx_armed, msc_tx_busy, msc_halt_in, msc_halt_out;
+#endif
 
 static uint8_t setup[8];
 static uint8_t ep0_buf[64];
@@ -125,6 +168,141 @@ static void flush_fifos(void)
         ;
 }
 
+#ifndef USB_NO_MSC
+static void msc_out_arm(void)
+{
+    OTG_DOEPTSIZ(3) = (1u << 19) | 64u;
+    OTG_DOEPCTL(3) |= EPENA | CNAK;
+    msc_rx_armed = 1;
+}
+
+/* Bulk-Only Reset, or a new configuration: the transport starts over, the halts clear and
+   both data toggles go back to DATA0 */
+static void msc_hw_reset(void)
+{
+    if (OTG_DIEPCTL(3) & EPENA) {
+        /* RM0090 "IN endpoint disable": clearing EPENA does nothing on an armed endpoint.
+           NAK it, wait for the NAK to take effect (INEPNE), disable it (EPDIS), wait for
+           EPDISD; bounded loops, the core is dead if they run out and a bus reset follows */
+        uint32_t t;
+
+        OTG_DIEPCTL(3) |= SNAK;
+        for (t = 0; !(OTG_DIEPINT(3) & (1u << 6)) && t < 100000u; t++)
+            ;
+        OTG_DIEPCTL(3) |= EPDIS | SNAK;
+        for (t = 0; !(OTG_DIEPINT(3) & (1u << 1)) && t < 100000u; t++)
+            ;
+        OTG_DIEPINT(3) = (1u << 1) | (1u << 6) | 1u;
+    }
+    OTG_DIEPCTL(3) = (OTG_DIEPCTL(3) & ~STALL) | SD0PID | SNAK;
+    OTG_DOEPCTL(3) = (OTG_DOEPCTL(3) & ~STALL) | SD0PID;
+    OTG_GRSTCTL = (1u << 5) | (3u << 6);               /* flush TX FIFO 3 */
+    while (OTG_GRSTCTL & (1u << 5))
+        ;
+    msc_tx_busy = 0;
+    msc_rx_pending = 0;
+    msc_halt_in = msc_halt_out = 0;
+    ce_msc_reset(&msc);
+    if (!msc_rx_armed)
+        msc_out_arm();
+}
+
+/* the transport's turn: a packet that came in, the next packet out, halts it asks for */
+static void msc_service(void)
+{
+    uint8_t pkt[64];
+    unsigned st;
+    int n;
+    uint32_t d;
+
+    d = OTG_DOEPINT(3);
+    if (d & 1u) {
+        OTG_DOEPINT(3) = 1u;
+        msc_rx_armed = 0;
+    }
+    d = OTG_DIEPINT(3);
+    if (d & 1u) {
+        OTG_DIEPINT(3) = 1u;
+        msc_tx_busy = 0;
+    }
+    ce_msc_poll(&msc);
+    if (msc_rx_pending && ce_msc_out_ready(&msc)) {
+        ce_msc_out(&msc, msc_rx, msc_rx_n);
+        msc_rx_pending = 0;
+    }
+    st = ce_msc_stall(&msc);
+    if ((st & CE_MSC_STALL_IN) && !msc_halt_in) {
+        OTG_DIEPCTL(3) |= STALL;
+        msc_halt_in = 1;
+    }
+    if ((st & CE_MSC_STALL_OUT) && !msc_halt_out) {
+        OTG_DOEPCTL(3) |= STALL;
+        msc_halt_out = 1;
+    }
+    if (!msc_tx_busy && !msc_halt_in) {
+        n = ce_msc_in(&msc, pkt, sizeof(pkt));
+        if (n >= 0) {
+            OTG_DIEPTSIZ(3) = (1u << 19) | (uint32_t)n;
+            OTG_DIEPCTL(3) |= EPENA | CNAK;
+            if (n)
+                fifo_write(3, pkt, (size_t)n);
+            msc_tx_busy = 1;
+        }
+    }
+    if (!msc_rx_armed && !msc_rx_pending && !msc_halt_out && ce_msc_out_ready(&msc))
+        msc_out_arm();
+}
+
+void usb_msc_attach(int lun, ce_blk_rd rd, ce_blk_wr wr, void *ctx, uint32_t nblocks)
+{
+    ce_msc_attach(&msc, lun, rd, wr, ctx, nblocks);
+}
+
+int usb_msc_lun_quiet(int lun)
+{
+    return ce_msc_lun_quiet(&msc, lun);
+}
+
+void usb_msc_describe(int lun, const char *product, const char *serial)
+{
+    ce_msc_set_lun(&msc, lun, "cefi", product, serial);
+}
+
+/* class-specific requests of the mass storage interface; 1 if handled */
+static int msc_request(unsigned type, unsigned req, unsigned windex, unsigned wlength)
+{
+    uint8_t b;
+
+    if (windex != 2u)
+        return 0;
+    if (type == 0xA1u && req == 0xFEu) {               /* Get Max LUN */
+        b = (uint8_t)ce_msc_max_lun(&msc);
+        ep0_send(&b, wlength < 1u ? wlength : 1u);
+        return 1;
+    }
+    if (type == 0x21u && req == 0xFFu) {               /* Bulk-Only Mass Storage Reset */
+        msc_hw_reset();
+        ep0_send(0, 0);
+        return 1;
+    }
+    return 0;
+}
+
+/* CLEAR_FEATURE(ENDPOINT_HALT) on endpoint 0x03 / 0x83 */
+static void msc_clear_halt(unsigned ep)
+{
+    if (ep == 0x83u) {
+        OTG_DIEPCTL(3) = (OTG_DIEPCTL(3) & ~STALL) | SD0PID;
+        msc_halt_in = 0;
+        ce_msc_unstall(&msc, CE_MSC_STALL_IN);
+    } else if (ep == 0x03u) {
+        OTG_DOEPCTL(3) = (OTG_DOEPCTL(3) & ~STALL) | SD0PID;
+        msc_halt_out = 0;
+        ce_msc_unstall(&msc, CE_MSC_STALL_OUT);
+    }
+}
+#endif
+
 static size_t string_desc(unsigned idx, uint8_t *out)
 {
     static const char *const s[3] = { "cefi", USB_PRODUCT, 0 };
@@ -175,12 +353,18 @@ static void activate_endpoints(void)
     tx_len = tx_off = 0;
     tx_busy = tx_zlp = 0;
     ep1_out_arm();
+#ifndef USB_NO_MSC
+    OTG_DIEPCTL(3) = USBAEP | (2u << 18) | (3u << 22) | 64u | SD0PID | SNAK;   /* bulk IN, FIFO 3 */
+    OTG_DOEPCTL(3) = USBAEP | (2u << 18) | 64u | SD0PID;                       /* bulk OUT */
+    msc_rx_armed = 0;
+    msc_hw_reset();
+#endif
     configured = 1;
 }
 
 static void handle_setup(void)
 {
-    uint8_t buf[68];
+    uint8_t buf[100];
     unsigned type = setup[0], req = setup[1];
     unsigned wvalue = setup[2] | ((unsigned)setup[3] << 8);
     unsigned wlength = setup[6] | ((unsigned)setup[7] << 8);
@@ -232,6 +416,12 @@ static void handle_setup(void)
             ep0_send(buf, 2);
             return;
         case 1:                                         /* CLEAR_FEATURE */
+#ifndef USB_NO_MSC
+            if (type == 0x02u && wvalue == 0u)          /* ENDPOINT_HALT of an endpoint */
+                msc_clear_halt(setup[4]);
+#endif
+            ep0_send(0, 0);
+            return;
         case 3:                                         /* SET_FEATURE */
         case 11:                                        /* SET_INTERFACE */
             ep0_send(0, 0);
@@ -241,7 +431,11 @@ static void handle_setup(void)
             return;
         }
     }
-    if ((type & 0x60u) == 0x20u) {                     /* class: CDC */
+    if ((type & 0x60u) == 0x20u) {                     /* class: mass storage or CDC */
+#ifndef USB_NO_MSC
+        if (msc_request(type, req, setup[4] | ((unsigned)setup[5] << 8), wlength))
+            return;
+#endif
         switch (req) {
         case 0x20:                                      /* SET_LINE_CODING: 7 bytes follow */
             line_coding_pending = 1;
@@ -270,7 +464,7 @@ static void bus_reset(void)
         OTG_DOEPINT(i) = 0xFFu;
     }
     flush_fifos();
-    OTG_DAINTMSK = (1u << 0) | (1u << 1) | (1u << 16) | (1u << 17);
+    OTG_DAINTMSK = (1u << 0) | (1u << 1) | (1u << 16) | (1u << 17) | (1u << 3) | (1u << 19);
     OTG_DOEPMSK = (1u << 0) | (1u << 3);               /* XFRC, STUP */
     OTG_DIEPMSK = 1u << 0;                             /* XFRC */
     OTG_DCFG &= ~(0x7Fu << 4);
@@ -305,11 +499,12 @@ void usb_init(void)
     OTG_PCGCCTL = 0;
     OTG_DCFG = (OTG_DCFG & ~3u) | 3u;                  /* full speed */
     OTG_DCTL |= 1u << 1;                               /* stay disconnected while setting up */
-    /* FIFO RAM (320 words): RX 128, EP0 IN 64, EP1 IN 64, EP2 IN 16 */
+    /* FIFO RAM (320 words): RX 128, EP0 IN 64, EP1 IN 64, EP2 IN 16, EP3 IN 32 (mass storage) */
     OTG_GRXFSIZ = 128u;
     OTG_DIEPTXF0 = (64u << 16) | 128u;
     OTG_DIEPTXF(1) = (64u << 16) | 192u;
     OTG_DIEPTXF(2) = (16u << 16) | 256u;
+    OTG_DIEPTXF(3) = (32u << 16) | 272u;
     flush_fifos();
     OTG_GINTMSK = 0;                                   /* polled */
     OTG_GAHBCFG = 0;
@@ -345,6 +540,12 @@ void usb_poll(void)
             } else if (ep == 1u && bcnt <= sizeof(rxbuf) - rx_n) {
                 fifo_read(rxbuf + rx_n, bcnt);
                 rx_n += bcnt;
+#ifndef USB_NO_MSC
+            } else if (ep == 3u && bcnt <= sizeof(msc_rx)) {
+                fifo_read(msc_rx, bcnt);
+                msc_rx_n = bcnt;
+                msc_rx_pending = 1;
+#endif
             } else {
                 fifo_read(0, bcnt);
             }
@@ -368,8 +569,12 @@ void usb_poll(void)
     d = OTG_DIEPINT(0);
     if (d & 1u)
         OTG_DIEPINT(0) = 1u;
-    if (!configured)
+    if (!configured) {
+#ifndef USB_NO_MSC
+        ce_msc_poll(&msc);          /* a card request left over from before the cable went */
+#endif
         return;
+    }
     /* EP1 OUT: packet in, re-arm when there is room for another */
     d = OTG_DOEPINT(1);
     if (d & 1u) {
@@ -398,6 +603,9 @@ void usb_poll(void)
             tx_len = tx_off = 0;
         tx_busy = 1;
     }
+#ifndef USB_NO_MSC
+    msc_service();
+#endif
 }
 
 int usb_configured(void)
