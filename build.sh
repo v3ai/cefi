@@ -469,22 +469,12 @@ ce_extdev sa_xd;                            /* 10a: the external devices, the re
 /* 10b: TunerStudio over CAN (BOARD_TS_CAN, rusEFI's EFI_CAN_SERIAL, on wherever there is CAN; off on the boards so far): the real
    objects, its protocol object and the ISO-TP channel, as a board with BOARD_TS_CAN links them */
 struct { ce_ts ts; ce_tscan can; } sa_tscan;
-/* step 10c, integrated on its branch and not merged here: what it adds to the linked firmware, from its .elf against this base's
-   (nm; docs/TUNE_LAYOUT.md, "RAM"). It goes when its step merges. */
-unsigned char sa_conn[1244];                /* 10c: the USB drives */
-#ifdef SA_TS_UART1
-unsigned char sa_uart[sizeof(ce_ts) + 932]; /* 10c: the TunerStudio UART: its channel (a protocol object and 416), the DMA ring 512, 4 */
-unsigned char sa_uart_ccm[212] CCM;         /* 10c: the Bluetooth setup */
-#endif
 unsigned char sa_caches[3000];              /* the libraries' derived caches (computed values only, rule R4; the libraries' run-time state has its own rows) */
 EOF
     KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb
-    KEEP=$KEEP,sa_act,sa_chips,sa_xd,sa_gdi,sa_trigio,sa_sniffer,sa_sd,sa_tscan,sa_conn,sa_caches
-    # the boards that get the TunerStudio UART with step 10c (BOARD_TS_UART1 in their board.h there)
-    SADEF=
-    case $BOARD in proteus-f4*) SADEF=-DSA_TS_UART1; KEEP=$KEEP,sa_uart,sa_uart_ccm ;; esac
+    KEEP=$KEEP,sa_act,sa_chips,sa_xd,sa_gdi,sa_trigio,sa_sniffer,sa_sd,sa_tscan,sa_caches
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core $CHIPSDEF $SADEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
+    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core $CHIPSDEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
     U=
     for sym in $(echo "$KEEP" | tr , ' '); do U="$U -Wl,-u,$sym"; done
     # shellcheck disable=SC2086

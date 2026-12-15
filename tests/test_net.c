@@ -679,6 +679,143 @@ static void net_close(void)
     t_mix_u32(net.n_rx);
 }
 
+/* ce_tslink on a scripted connection (what ce_net and ce_winc share), the two rules a TCP client
+   needs: a client that leaves in the middle of a long answer takes the rest of it with it, and a
+   client that stops reading loses its answer after CE_TS_STALL_MS without holding up the link */
+typedef struct fconn {
+    const unsigned char *in;
+    size_t in_n;
+    unsigned char out[2048];
+    size_t out_n;
+    size_t room;               /* the most out_n may reach: the client stops reading there */
+} fconn;
+
+static size_t fc_peek(void *conn, const unsigned char **p)
+{
+    fconn *c = (fconn *)conn;
+
+    *p = c->in;
+    return c->in_n;
+}
+
+static void fc_drop(void *conn, size_t n)
+{
+    fconn *c = (fconn *)conn;
+
+    c->in += n;
+    c->in_n -= n;
+}
+
+static size_t fc_write(void *conn, const unsigned char *p, size_t n)
+{
+    fconn *c = (fconn *)conn;
+    size_t k = c->room - c->out_n;
+
+    if (k > 100u)
+        k = 100u;                  /* a TCP segment's worth at a time */
+    if (k > n)
+        k = n;
+    memcpy(c->out + c->out_n, p, k);
+    c->out_n += k;
+    return k;
+}
+
+static void net_tslink(void)
+{
+    static ce_ts ts;
+    static fconn c1, c2;
+    static const ce_tslink_io io = { fc_peek, fc_drop, fc_write };
+    ce_tslink l;
+    ce_ts_hooks h;
+    unsigned char cmd[1], fa[16], ff[16];
+    size_t na, nf;
+    p_u32 ms = 1000;
+    int i;
+
+    memset(&h, 0, sizeof(h));
+    h.page_size[0] = sizeof(page);
+    h.page_read = net_prd;
+    h.page_write = net_pwr;
+    h.signature = "cefi test";
+    h.och = och;
+    h.och_size = 1100;
+    ce_ts_init(&ts, &h);
+    memset(&l, 0, sizeof(l));
+    cmd[0] = 'A';
+    ts_cmd(cmd, 1, fa, &na);
+    cmd[0] = 'F';
+    ts_cmd(cmd, 1, ff, &nf);
+
+    /* client 1 asks for every output channel (1100 bytes: five pieces) and leaves after 600 */
+    memset(&c1, 0, sizeof(c1));
+    c1.in = fa;
+    c1.in_n = na;
+    c1.room = 600;
+    for (i = 0; i < 20; i++)
+        ce_tslink_service(&l, &ts, &io, &c1, 1, 1ul, ms++);
+    EQ(c1.out_n, 600);
+    EQ(c1.in_n, 0);
+    EQ(ce_rd16be(c1.out), 1 + 1100);
+    CHECK(ce_ts_more(&ts));
+    /* client 2: the next connection asks for the protocol version and gets exactly its answer */
+    memset(&c2, 0, sizeof(c2));
+    c2.in = ff;
+    c2.in_n = nf;
+    c2.room = sizeof(c2.out);
+    for (i = 0; i < 20; i++)
+        ce_tslink_service(&l, &ts, &io, &c2, 1, 2ul, ms++);
+    EQ(c2.out_n, 2 + 1 + 3 + 4);
+    EQ(ce_rd16be(c2.out), 1 + 3);
+    EQ(c2.out[2], CE_TS_OK);
+    CHECK(memcmp(c2.out + 3, "001", 3) == 0);
+    EQ(p_load_u32be(c2.out + 6), ce_crc32(0, c2.out + 2, 4));
+    t_mix(c2.out, c2.out_n);
+
+    /* a client that stops reading in the middle of 'A': after 1 s the rest is given up, the link
+       is free (nothing more is made), and a new request on the same connection is answered once
+       the client reads again */
+    memset(&c1, 0, sizeof(c1));
+    c1.in = fa;
+    c1.in_n = na;
+    c1.room = 300;
+    for (i = 0; i < 900; i++)
+        ce_tslink_service(&l, &ts, &io, &c1, 1, 3ul, ms++);
+    EQ(c1.out_n, 300);
+    CHECK(ce_ts_more(&ts));             /* 0.9 s: still waiting for the client */
+    for (i = 0; i < 200; i++)
+        ce_tslink_service(&l, &ts, &io, &c1, 1, 3ul, ms++);
+    EQ(c1.out_n, 300);
+    CHECK(!ce_ts_more(&ts));            /* given up: the rest of the answer is not made */
+    EQ(ts.st.err_other, 1);
+    c1.in = ff;
+    c1.in_n = nf;
+    c1.room = sizeof(c1.out);
+    for (i = 0; i < 20; i++)
+        ce_tslink_service(&l, &ts, &io, &c1, 1, 3ul, ms++);
+    /* the piece already in tx (taken before the stall) goes out, then the answer to 'F' */
+    CHECK(c1.out_n >= 300u + 10u);
+    EQ(ce_rd16be(c1.out + c1.out_n - 10), 1 + 3);
+    CHECK(memcmp(c1.out + c1.out_n - 7, "001", 3) == 0);
+    EQ(ts.txn, 0);
+    CHECK(!ce_ts_more(&ts));
+
+    /* a slow client is not a stalled one: 10 bytes every 50 ms takes about 6 s for the 1100 bytes,
+       and every byte arrives */
+    memset(&c1, 0, sizeof(c1));
+    c1.in = fa;
+    c1.in_n = na;
+    c1.room = 0;
+    for (i = 0; i < 8000 && c1.out_n < 2u + 1u + 1100u + 4u; i++) {
+        if (i % 50 == 0)
+            c1.room = c1.out_n + 10u;
+        ce_tslink_service(&l, &ts, &io, &c1, 1, 4ul, ms++);
+    }
+    EQ(c1.out_n, 2 + 1 + 1100 + 4);
+    EQ(p_load_u32be(c1.out + 3 + 1100), ce_crc32(0, c1.out + 2, 1 + 1100));
+    EQ(c1.out[3 + 1099], (unsigned char)1099);
+    t_mix_u32((p_u32)i);
+}
+
 void test_net(void)
 {
     net_basic();
@@ -686,4 +823,5 @@ void test_net(void)
     net_flow();
     net_window();
     net_close();
+    net_tslink();
 }

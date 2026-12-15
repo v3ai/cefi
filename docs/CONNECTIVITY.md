@@ -96,9 +96,11 @@ is the channel's own (console speed on the primary; rusEFI restores `tunerStudio
 A pin code of the tune that names a port above GPIOI is ignored. `./build.sh uart2check` compiles
 the secondary path on every board. The four settings are tune fields with rusEFI's names (system
 area, applied at the next power-up); a pin is `1 + 16 x port + bit` (PC10 is 43), as it is the
-controller's own pin and not one of the board's numbered outputs. RAM per channel: the protocol's
-buffers 2.6 KB, the ring 256 and the DMA buffer 512 bytes; the Bluetooth setup
-is 212 bytes (CCM): it makes each command when it is due.
+controller's own pin and not one of the board's numbered outputs. RAM per channel: 1504 bytes (the
+protocol's state with a 300-byte piece of a response, the ring 256 and the rest), the DMA buffer 512
+bytes; the Bluetooth setup is 212 bytes (CCM): it makes each command when it is due. A long response
+goes out in pieces of up to 256 bytes of data (docs/TUNE_LAYOUT.md, "Long TunerStudio responses"); a
+Bluetooth setup asked for meanwhile waits until the last piece is out.
 
 Pins as rusEFI's board files give them (hardware-correct: USART2 TX is PD5, RX PD6):
 
@@ -121,7 +123,10 @@ hardware.
 `ce_net`: ARP, IPv4, ICMP echo and one TCP server connection, polled, no heap, written for cefi
 from the RFCs. `ce_net_ts_service()` runs the TunerStudio binary protocol on it (`ce_tslink`, shared
 with the WiFi server), port 29001,
-address 192.168.10.239/24, MAC C2:AF:51:03:CF:46, one connection at a time, keep-alive 5 s / 1 s
+address 192.168.10.239/24, MAC C2:AF:51:03:CF:46, one connection at a time (a new client, or a
+closed connection, drops what is left of the old one's response; a client that takes no byte of
+a response for 1 s loses the rest of it, as rusEFI's BINARY_IO_TIMEOUT; a slow one that keeps
+taking gets all of it), keep-alive 5 s / 1 s
 / 3 probes: all rusEFI's settings (`lwipopts.h`, `ETHERNET_PORT`). lwIP (BSD, in ChibiOS' tree)
 was not vendored: it needs `<stdint.h>`, does not build clean under the core's warning set, its
 socket API needs an RTOS thread pair, and the raw API polled would still be 40-60 kB for a

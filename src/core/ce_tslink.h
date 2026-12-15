@@ -3,7 +3,9 @@
  * in common. rusEFI's ethernet_console.cpp and wifi_console.cpp each derive a TsChannelBase for it.
  * The connection gives its received bytes, and takes the response in pieces as it has room. A
  * new client starts with a clean protocol: neither a half-received frame nor the rest of a
- * response of the client before it survives. */
+ * response of the client before it survives (ce_ts_drop). A long response goes out in pieces
+ * (ce_ts.h): every byte the connection takes restarts its CE_TS_STALL_MS wait, and a client that
+ * takes nothing for that long loses the rest of the response. */
 #ifndef CE_TSLINK_H
 #define CE_TSLINK_H
 

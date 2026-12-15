@@ -186,23 +186,23 @@ curves about 2 KB, the Lua script 8000 bytes.
   Placement is `src/plat/stm32f4/board_ram.h`: `CE_RAM_CPU` is the CCM (CPU only: **no DMA can
   reach it, interrupts may use it**; `.ccm` is NOLOAD, so `main()` initialises what lives there),
   `CE_RAM_DMA` is the SRAM. Nothing in a `CE_RAM_CPU` object is ever a DMA source or target.
-  **The table is the budget link** (`./build.sh fw`, `build/fw/<board>/budget/budget.map`) of the tree after step 9d with the
-  levers below: the linked firmware, a stand-in for what is not merged or not instanced yet, the tune at its cap. *real* is an object of the
-  firmware, *object* a library's own state type that no platform instances yet (so each link measures it as it is now; the platform code that will drive it is not counted), *branch* what a
-  step integrated on its own branch adds to the firmware there. miata-ecus; proteus-f4 is the same but for its UART row.
+  **The table is the budget link** (`./build.sh fw`, `build/fw/<board>/budget/budget.map`) of the tree after step 10c with the
+  levers below: the linked firmware, a stand-in for what is not instanced yet, the tune at its cap. *real* is an object of the
+  firmware, *object* a library's own state type that no platform instances yet (so each link measures it as it is now; the platform code that will drive it is not counted).
+  Since step 10c no step is a stand-in of its own branch any more. miata-ecus; proteus-f4 is the same but for its UART and Bluetooth rows.
 
   **CCM, 65536 (CPU only)**
 
   | Item | Bytes | |
   |---|---:|---|
-  | `cfg`, the one tune, 18300 today (18256 before step 10b, 18128 before step 10a), grown to the cap `CE_CFG_RAM_MAX` (`sa_cfg_growth` 1156) | 19456 | cap |
+  | `cfg`, the one tune, 18312 today (18300 before step 10c, 18256 before step 10b, 18128 before step 10a), grown to the cap `CE_CFG_RAM_MAX` (`sa_cfg_growth` 1144) | 19456 | cap |
   | `tune` (`ce_tune`: the 768-byte hold, 96 ranges since step 10a, counters) | 1572 | real |
   | `eng` (`ce_engine`; 18720 of it the rusEFI trigger `ce_trigrf`; 28984 before lever 1, 24504 before step 10b) | 24520 | real |
   | `sens_rt` (the sensor layer; 8576 before step 10a) | 8628 | real |
   | `lua` (the Lua runtime, `ce_lua_eng`) | 4672 | real |
-  | `cyl_view` (the per-cylinder view) 120, alignment | 128 | real |
-  | Lua heap, region 1 (what is left) | 6560 | measured |
-  | proteus-f4: the Bluetooth setup of step 10c (`sa_uart_ccm` 212, less 4 of alignment), which leaves region 1 6352 | 208 | branch |
+  | `cyl_view` (the per-cylinder view) 120 (128 with the alignment before step 10c) | 120 | real |
+  | Lua heap, region 1 (what is left) | 6568 | measured |
+  | proteus-f4: the Bluetooth setup of step 10c (`bt1`, `ce_bt` 212, and 4 of alignment), which leaves region 1 6352 | 216 | real |
 
   **SRAM, 131072**
 
@@ -222,13 +222,13 @@ curves about 2 KB, the Lua script 8000 bytes.
   | the SD card (`sa_sd`), what it adds to the `logger` it replaces: `ce_sdm` 2876 (the file system 1712 of it), `ce_dtc_past` 76, the largest of the three writers 1000 (DTC freeze frame: `ce_sdw_dtc` 920 and `ce_dtcm` 80; tooth log 820; MLG 820), `ce_wbsd` 672 (616 before step 10b: it reads for `ce_wbc`), less 1996 | 2628 | object |
   | step 10a, the external devices (`ce_extdev`, merged: pin repository 1856, I2C manager 440, GPIO hub 296, SENT 212 and the chips; the plan's drv-io 3492 + drv-sens 1208). The real object, linked as `sa_xd` because no firmware instances it yet; its platform side (`ce_xd_io`, a const call table) is not written and **not counted** | 4276 | object |
   | step 10b, TunerStudio over CAN (`BOARD_TS_CAN`; rusEFI's F4 `efifeatures.h` sets `EFI_CAN_SERIAL` wherever there is CAN; off on these boards so far): its real objects as a board links them, `sa_tscan`: a `ce_ts` 1088 and a `ce_tscan` 768 (`ce_tscan_serve` feeds the protocol from the receive queue in place: the 68 of a buffer between them are gone; 3628 before lever 3; 764 before the review of 10b, which keeps whether the protocol has more of the answer it last sent) | 1856 | object |
-  | step 10c, the USB drives (`sa_conn`; the plan 2064) | 1244 | branch |
+  | step 10c, the USB drives (merged: `msc` 816, `rdisk` 300, the USB packet and the drive's flags 128; the plan 2064) | 1244 | real |
   | derived caches of all the libraries (computed values only, rule R4; their run-time state has its own rows) | 3000 | estimate |
   | alignment | 8 | measured |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
   | `ce_ram_margin`, never allocated (4096 in the plan; 3840 since step 4d, L7 in part) | 3840 | design |
   | Lua heap, region 0 (what is left) | 55088 | measured |
-  | proteus-f4: the TunerStudio UART of step 10c (`sa_uart`: the channel 1504, the DMA ring 512, 4, less 4 of the alignment miata-ecus has; 3736 before lever 3), which leaves region 0 53072 | 2016 | branch |
+  | proteus-f4: the TunerStudio UART of step 10c (merged: `c1`, the channel with its `ce_ts`, 1504; `dma1`, the DMA ring, 512; 8 of alignment; 3736 before lever 3), which leaves region 0 53064 | 2024 | real |
 
   | Lua heap, every branch merged | SRAM | CCM | Total | over `CE_LUA_HEAP_MIN` 55296 |
   |---|---:|---:|---:|---:|
@@ -240,8 +240,10 @@ curves about 2 KB, the Lua script 8000 bytes.
   | step 10a merged (`ce_extdev` real in the link, its CCM stand-in gone), miata-ecus | 55088 | 6576 | 61664 | +6368 |
   | step 10a merged (`ce_extdev` real in the link, its CCM stand-in gone), proteus-f4 | 53072 | 6360 | 59432 | +4136 |
   | step 10b merged (its stand-ins gone: the console, the text log, the fault state and the wideband update over CAN are linked; TunerStudio over CAN its real objects), miata-ecus | 55096 | 6560 | 61656 | +6360 |
-  | now, after the review of 10b (`ce_tscan` +4), miata-ecus | 55088 | 6560 | 61648 | +6352 |
-  | now, proteus-f4 (the same before and after the review: the 4 fit in its alignment) | 53072 | 6352 | 59424 | +4128 |
+  | after the review of 10b (`ce_tscan` +4), miata-ecus | 55088 | 6560 | 61648 | +6352 |
+  | after the review of 10b, proteus-f4 (the same before and after the review: the 4 fit in its alignment) | 53072 | 6352 | 59424 | +4128 |
+  | step 10c merged (no stand-in of it left: the USB drives, and on proteus-f4 the TunerStudio UART and the Bluetooth setup, are linked), miata-ecus | 55088 | 6568 | 61656 | +6360 |
+  | step 10c merged, proteus-f4 | 53064 | 6352 | 59416 | +4120 |
 
   55296 is the measured need of an 8270-byte dense script (an 8000-byte one needs about 54.1 KB). Off on the F405, as in rusEFI: the
   knock spectrogram, the perf trace, the histograms (11176 + 3616) and `ce_net`. Step 10d takes the conservative chip set (856) away on the boards
@@ -818,6 +820,16 @@ curves about 2 KB, the Lua script 8000 bytes.
   (the channel 3220 with its 2048-byte transmit buffer, the DMA ring 512) and 212 of CCM (the Bluetooth setup); a secondary UART is 3732 more. `ce_net` and `ce_winc`
   are in no firmware. The budget link on this step's base: miata-ecus 53496 + 2280 = 55776, +480; **proteus-f4 49760 + 2072 = 51832, 3464 short**, until steps 10a and
   10b replace their stand-ins by less. **Flash**: 134 KB, of which the .ini is 125 KB.
+  **Landed on port-integ** (after step 10b): the UART fields' revision 23 is 26 (`tests/tune_fields_rev26.txt`), after 10a's 23 and 24 and 10b's 25;
+  the sys area holds 10a's key input and 10b's `rethrowHardFault` (8104 - 8107) next to them. System commands: 5 Lua, 6 the SD card as a USB drive, 16 and 17
+  the bootloader and the wideband update over CAN, 18 kept for hwmisc, 19 the torque table. The budget link has no stand-in of 10c left: `msc`, `rdisk`,
+  and on proteus-f4 `c1`, `dma1` and `bt1` are linked; with TunerStudio responses in pieces (lever 3) a UART channel is 1504 bytes, not 3220. Lua heap
+  with every branch merged: miata-ecus SRAM 55088 + CCM 6568 = 61656 (+6360), proteus-f4 53064 + 6352 = 59416 (+4120); the firmware itself, without
+  stand-ins, has 81176 + 7712 (miata-ecus) and 79160 + 7496 (proteus-f4). Flash: miata-ecus 646032 bytes of text (503000 before), proteus-f4 623192
+  (475984). Two fixes the review of 10c asked for, in `ce_tslink` (Ethernet and WiFi): a new client, or none, drops what is left of the old client's
+  response (`ce_ts_drop`), and the protocol is ticked also while a piece waits, so a client that takes nothing for 1 s loses the rest of its answer
+  as on the other channels, while every byte a connection takes restarts that wait (`ce_ts_alive`), so a slow client gets all of it (tests/test_net.c
+  `net_tslink`). A pending Bluetooth setup waits for the end of a long response on its channel.
 
 ## Adding a field
 

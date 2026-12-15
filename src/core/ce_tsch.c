@@ -171,7 +171,8 @@ int ce_tsch_service(ce_tsch *c, p_u32 ms)
             return flush(c, c->btx, &c->btx_pos, &c->btx_n);
         }
         /* armed: starts when the link has been quiet (rusEFI: a one-byte read timed out) */
-        if (ce_time_since(ms, c->last_rx_ms) >= CE_TSCH_SILENT && c->ts.txn == 0u && c->ts.rxn == 0u)
+        if (ce_time_since(ms, c->last_rx_ms) >= CE_TSCH_SILENT && c->ts.txn == 0u && c->ts.rxn == 0u &&
+            !ce_ts_more(&c->ts))
             ce_bt_disconnect_notify(c->bt, ms);
     }
     /* protocol: a response may free room for more input, so a few rounds */
