@@ -4,18 +4,31 @@ Goal: most people who run rusEFI today could switch to cefi without new hardware
 without re-tuning from nothing. cefi is still built from a POSIX shell and a cross
 compiler, with the engine logic in Universal C.
 
-## Where things stand (0.3)
+## Where things stand (2026-12, after the rusEFI port was integrated)
 
-Done:
-- 1–12 cylinders with any firing order;
-- coil-on-plug, wasted spark and single-coil ignition;
-- sequential, batch and simultaneous injection;
-- the Miata NA and NB triggers, any missing-tooth wheel (with an optional cam tooth),
-  and the first table-driven shapes (M2);
-- boards defined by one header, with outputs assigned in the tune;
-- the Miata-relevant rusEFI feature set (docs/FEATURES.md).
+Since 2026-12-08 rusEFI's code is translated into cefi area by area (docs/PORTING.md); the
+ported areas were merged on one branch and checked together on 2026-12-15. Counted in
+[PARITY.md](PARITY.md) ("1. Totals per area"): of 588 rusEFI features, 259 are done and
+run by the engine, 134 partial, 109 ported as libraries (tested against rusEFI's numbers,
+on the tune, but not yet run by a platform), 8 missing and 78 not applicable.
 
-It has been stress-tested in simulation (docs/STRESS.md), but **never run on hardware**.
+Run by the engine:
+- 1-12 cylinders with any firing order; coil-on-plug, wasted spark and single-coil
+  ignition; sequential, batch and simultaneous injection;
+- 100 of rusEFI's 104 trigger types, byte for byte against rusEFI's trigger export and
+  replayed from 53 real-engine captures, with rusEFI's cam decoders;
+- the Miata-relevant rusEFI feature set (docs/FEATURES.md), rusEFI's fans, OBD-II, CAN
+  dashes, TunerStudio over CAN, the tooth and composite logger, Lua 5.4 with rusEFI's
+  bindings (several setters stored only);
+- 49 boards on STM32F4, STM32F7, STM32H7 and AT32F435, each with rusEFI's pin-out.
+
+Ported as libraries, not yet run (each needs the platform hooks and a hardware check):
+the electronic throttle, GDI, the idle controller and stepper, VVT, boost, the
+transmission controller, long-term fuel trim, the second tables and blends, launch,
+traction and the limp manager, multispark and the rest of rusEFI's ignition corrections.
+
+It has been stress-tested in simulation (docs/STRESS.md), but **never run on hardware**:
+not the engine control, not the stored tune's upgrade path, not any board.
 
 ## Who the users are
 
@@ -88,6 +101,12 @@ NA, NB, 36-1 and 60-2. Coverage: about 5 % of users, plus anyone happy to bench-
 *Exit:* the `.msq` files from rusEFI's own example tunes import and run in the simulator.
 The tooth log of a stimulated 36-2-2-2 is readable.
 
+*Status (2026-12-15):* the importer carries rusEFI's settings by their names (the
+settings-2 page uses rusEFI's field names and labels); rusEFI's example tunes import with
+every rusEFI constant of a cefi field carried over except pins and ADC channels (board
+specific) and a few retired labels. The tooth and composite logger is in (not yet checked
+with a real TunerStudio).
+
 ### M2. Trigger library as data (about 60 % of users need a non-generic trigger; about 2 months)
 
 rusEFI implements each trigger as its own code. cefi should describe a trigger as a
@@ -134,6 +153,9 @@ Also:
 noise, step and stall scenarios. The tooth angles come from manufacturer documentation
 or measurement (see "Licence" below).
 
+*Status (2026-12-15):* superseded by the port: rusEFI's own trigger shapes and decoder are
+translated (100 of 104 types), so the table-driven decoder stays for cefi's own shapes.
+
 ### M3. STM32F7 and H7, the Hellen module, more boards (about 50 % of users; 2–3 months)
 
 1. **STM32F7 platform**:
@@ -168,6 +190,11 @@ or measurement (see "Licence" below).
 
 Coverage with M0–M3, cable-throttle installs only: about 30–40 %.
 
+*Status (2026-12-15):* done in software: the STM32F7 and STM32H7 platforms, the Hellen
+and alphaX boards, uaEFI, microRusEFI and Proteus F7 / H7 build and pass their board
+tests (49 boards). Still to do: the per-board .ini with the board's pin names (item 5;
+only the Lua script size gives some boards their own .ini). None has run on the bench.
+
 ### M4. Electronic throttle (about 35–50 % of users; 2–3 months)
 
 This is what turns "some" into "most". Each piece is checked against rusEFI's behaviour
@@ -187,6 +214,10 @@ Verification:
 *Exit:* every failure case ends in the safe state in simulation and on the bench.
 Coverage after M4: most users, around 60–70 %.
 
+*Status (2026-12-15):* rusEFI's ETB controller, PID, jam detection, limp states and the
+redundant sensors are ported and tested against rusEFI's numbers; the 500 Hz task, the
+H-bridge pins and the bench checks are still to do.
+
 ### M5. The features most installs touch (about 1–2 months)
 
 - stepper idle valves (the driver and its settings are in, `ce_extdev`; the pins of a board are missing);
@@ -201,6 +232,9 @@ Coverage after M4: most users, around 60–70 %.
 
 *Exit:* each feature has a simulator test, and its TunerStudio page matches rusEFI's
 closely enough that the importer can map it.
+
+*Status (2026-12-15):* each is ported as a library with rusEFI's tests and fields; wall
+wetting runs in the engine; the rest are not yet run by the engine.
 
 ### M6. CAN integration without Lua (about 20–40 % of plug-and-play installs; 1–2 months)
 
@@ -222,11 +256,17 @@ Whether to add **Lua** (a small optional module) is a decision for later, made w
 the M6 profiles in hand. The remaining users are those whose scripts do something the
 tables can't.
 
+*Status (2026-12-15):* the decision was to port rusEFI's: Lua 5.4 with rusEFI's bindings
+runs in every firmware, and rusEFI's built-in dashes and CAN sensors are in.
+
 ### M7. GDI (about 3–8 %; 2 months)
 
 The high-pressure pump control and the GDI injector drivers (the PT2001 chip on the
 Power4GDI and 4K-GDI boards). Last, because it serves the fewest users and needs the
 most hardware.
+
+*Status (2026-12-15):* rusEFI's HPFP control and the PT2001 driver are ported as
+libraries; not run by a platform.
 
 ## Total
 
