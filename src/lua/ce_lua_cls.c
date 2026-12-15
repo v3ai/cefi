@@ -18,8 +18,9 @@
  *  - criticalError() / criticalAssertVoid() (fatal in rusEFI) are Lua errors here: a Pid
  *    with min >= max, a Biquad with a sampling rate outside 2.5x..1000x the cutoff
  *  - a division by a zero dTime, by a zero P factor, or by a zero denominator is skipped
- *    where rusEFI divides in IEEE float (C leaves it undefined)
- *  - PidCic and conditionalIntegration are not translated: no script class uses them */
+ *    where rusEFI divides in IEEE float (C leaves it undefined): ce_fpid's rules
+ *  - Pid and IndustrialPid are the core's ce_fpid (the one PID of the libraries), each object
+ *    with its own pid_s; a Pid userdata is about 240 bytes of the Lua heap */
 #include <string.h>
 #include <stdio.h>
 #include "lua.h"
@@ -28,6 +29,7 @@
 #include "ce_lua.h"
 #include "ce_lua_int.h"
 #include "ce_fmath.h"
+#include "ce_fpid.h"
 
 /* ---- Timer (libfirmware timer.cpp) ---- */
 typedef struct tm_obj {
@@ -220,14 +222,10 @@ static int bq_lowpass(lua_State *L)
     return 0;
 }
 
-/* ---- Pid, IndustrialPid (efi_pid.cpp, lua_pid.h) ---- */
+/* ---- Pid, IndustrialPid (lua_pid.h): the core's PID (ce_fpid, efi_pid.cpp) on a pid_s of their own ---- */
 typedef struct pid_obj {
-    float p, i, d, offset;
-    float min, max;                     /* int16_t in rusEFI's pid_s */
-    float iterm, dterm, prev_err, output, input, target;
-    float amp;                          /* errorAmplificationCoef */
-    float aw_freq, d_loss;              /* PidIndustrial */
-    int ind;
+    ce_fpid_cfg cfg;                    /* m_params: offset and periodMs 0, the limits int16_t */
+    ce_fpid pid;                        /* reads cfg in place (userdata never moves) */
     tm_obj last;
 } pid_obj;
 
@@ -242,13 +240,6 @@ static float to_s16f(float v)
     return (float)n;                    /* static_cast<int16_t>(float) */
 }
 
-static void pid_reset_state(pid_obj *p)
-{
-    p->dterm = p->iterm = 0.0f;
-    p->output = p->input = p->target = p->prev_err = 0.0f;
-    p->amp = 1.0f;
-}
-
 static int pid_make(lua_State *L, int ind)
 {
     pid_obj *p;
@@ -260,13 +251,12 @@ static int pid_make(lua_State *L, int ind)
         return luaL_error(L, "Lua: minValue %d/maxValue %d", (int)mn, (int)mx);
     p = (pid_obj *)lua_newuserdatauv(L, sizeof *p, 0);
     memset(p, 0, sizeof *p);
-    p->p = luaL_checknumber(L, 1);
-    p->i = luaL_checknumber(L, 2);
-    p->d = luaL_checknumber(L, 3);
-    p->min = mn;
-    p->max = mx;
-    p->ind = ind;
-    pid_reset_state(p);
+    p->cfg.p = luaL_checknumber(L, 1);
+    p->cfg.i = luaL_checknumber(L, 2);
+    p->cfg.d = luaL_checknumber(L, 3);
+    p->cfg.min_v = mn;
+    p->cfg.max_v = mx;
+    ce_fpid_init(&p->pid, &p->cfg, ind ? CE_FPID_INDUSTRIAL : CE_FPID_PARALLEL);
     tm_reset(ce_lua_of(L), &p->last);
     luaL_setmetatable(L, ind ? "IndustrialPid" : "Pid");
     return 1;
@@ -282,76 +272,6 @@ static int ipid_new(lua_State *L)
     return pid_make(L, 1);
 }
 
-/* Pid::updateITerm */
-static void pid_iterm(pid_obj *p, float v)
-{
-    p->iterm += v;
-    if (p->iterm > p->max * 100.0f)
-        p->iterm = p->max * 100.0f;
-    if (p->iterm > 1000000.0f)
-        p->iterm = 1000000.0f;
-    if (p->iterm < -p->max * 100.0f)
-        p->iterm = -p->max * 100.0f;
-    if (p->iterm < -1000000.0f)
-        p->iterm = -1000000.0f;
-}
-
-static float pid_limit(const pid_obj *p, float v)
-{
-    if (v < p->min)
-        v = p->min;
-    if (v > p->max)
-        v = p->max;
-    return v;
-}
-
-/* Pid::getOutput(target, input, dTime) */
-static float pid_out(pid_obj *p, float target, float input, float dt)
-{
-    float err, pterm, out;
-
-    p->target = target;
-    p->input = input;
-    err = (target - input) * p->amp;
-    pterm = p->p * err;
-    pid_iterm(p, p->i * dt * err);
-    p->dterm = dt > 0.0f ? p->d / dt * (err - p->prev_err) : 0.0f;
-    p->prev_err = err;
-    if (dt <= 0.0f)
-        out = pterm + p->offset;                 /* "PID: unexpected dTime" */
-    else
-        out = pterm + p->iterm + p->dterm + p->offset;
-    out = pid_limit(p, out);
-    p->output = out;
-    return out;
-}
-
-/* PidIndustrial::getOutput */
-static float ipid_out(pid_obj *p, float target, float input, float dt)
-{
-    float ad, bd, err, pterm, out, lim;
-
-    err = (target - input) * p->amp;
-    pterm = p->p * err;
-    if (ce_fabs(p->d_loss) > 2.220446049250313e-16f) {
-        float Td = (p->p > 0.0f || p->p < 0.0f) ? p->d / p->p : 0.0f;
-        float den = Td + dt / p->d_loss;
-
-        ad = (den > 0.0f || den < 0.0f) ? Td / den : 0.0f;
-        bd = p->p * ad / p->d_loss;
-    } else {
-        ad = 0.0f;
-        bd = dt > 0.0f ? p->d / dt : 0.0f;
-    }
-    p->dterm = p->dterm * ad + (err - p->prev_err) * bd;
-    pid_iterm(p, p->i * dt * err);
-    out = pterm + p->iterm + p->dterm + p->offset;
-    lim = pid_limit(p, out);
-    p->iterm += dt * p->aw_freq * (lim - out);
-    p->prev_err = err;
-    return lim;
-}
-
 static int pid_get_common(lua_State *L, const char *cls)
 {
     ce_lua *rt = ce_lua_of(L);
@@ -361,7 +281,7 @@ static int pid_get_common(lua_State *L, const char *cls)
     float dt = 1.0f / 1000000.0f * tm_elapsed_us(rt, &p->last);
 
     tm_reset(rt, &p->last);                      /* getElapsedSecondsAndReset */
-    lua_pushnumber(L, p->ind ? ipid_out(p, target, input, dt) : pid_out(p, target, input, dt));
+    lua_pushnumber(L, ce_fpid_out(&p->pid, target, input, dt));
     return 1;
 }
 
@@ -379,8 +299,8 @@ static int pid_set_offset_common(lua_State *L, const char *cls)
 {
     pid_obj *p = (pid_obj *)luaL_checkudata(L, 1, cls);
 
-    p->offset = to_s16f(luaL_checknumber(L, 2));
-    pid_reset_state(p);
+    p->cfg.offset = to_s16f(luaL_checknumber(L, 2));
+    ce_fpid_reset(&p->pid);
     return 0;
 }
 
@@ -396,13 +316,13 @@ static int ipid_set_offset(lua_State *L)
 
 static int pid_reset(lua_State *L)
 {
-    pid_reset_state((pid_obj *)luaL_checkudata(L, 1, "Pid"));
+    ce_fpid_reset(&((pid_obj *)luaL_checkudata(L, 1, "Pid"))->pid);
     return 0;
 }
 
 static int ipid_reset(lua_State *L)
 {
-    pid_reset_state((pid_obj *)luaL_checkudata(L, 1, "IndustrialPid"));
+    ce_fpid_reset(&((pid_obj *)luaL_checkudata(L, 1, "IndustrialPid"))->pid);
     return 0;
 }
 
@@ -410,8 +330,8 @@ static int ipid_set_dloss(lua_State *L)
 {
     pid_obj *p = (pid_obj *)luaL_checkudata(L, 1, "IndustrialPid");
 
-    p->d_loss = luaL_checknumber(L, 2);
-    pid_reset_state(p);
+    p->pid.deriv_filter_loss = luaL_checknumber(L, 2);
+    ce_fpid_reset(&p->pid);
     return 0;
 }
 
@@ -419,8 +339,8 @@ static int ipid_set_awfreq(lua_State *L)
 {
     pid_obj *p = (pid_obj *)luaL_checkudata(L, 1, "IndustrialPid");
 
-    p->aw_freq = luaL_checknumber(L, 2);
-    pid_reset_state(p);
+    p->pid.antiwindup_freq = luaL_checknumber(L, 2);
+    ce_fpid_reset(&p->pid);
     return 0;
 }
 
