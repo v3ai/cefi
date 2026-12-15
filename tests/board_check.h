@@ -22,6 +22,10 @@ typedef struct pin { unsigned long port; unsigned bit; } pin;
 #define GPIOG 7UL
 #define GPIOH 8UL
 #define GPIOI 9UL
+/* highest ADC1 channel number a board may name: 15 on the F4, a test of an H7 board sets 19 */
+#ifndef BOARD_ADC_MAX
+#define BOARD_ADC_MAX 15u
+#endif
 
 static int same_pin(pin a, pin b)
 {
@@ -51,7 +55,12 @@ static void board_check(const char *name, const pin *outs, int nout, const pin *
     CHECK(c->pin_tach <= nout);
     /* no MCU pin twice, among the outputs or between outputs and the rest */
     for (i = 0; i < nout; i++) {
+#ifdef BOARD_NO_ENGINE_IO
+        CHECK(outs[i].port == 0UL);              /* a safe-by-default board: only the unfitted placeholder */
+        (void)all_pins;
+#else
         CHECK((outs[i].port != 0UL || !all_pins) && outs[i].bit < 16u);
+#endif
         for (j = i + 1; j < nout; j++)
             if (same_pin(outs[i], outs[j])) {
                 printf("  %s: outputs %d and %d are the same pin\n", name, i + 1, j + 1);
@@ -69,10 +78,10 @@ static void board_check(const char *name, const pin *outs, int nout, const pin *
                 printf("  %s: pins %d and %d are the same\n", name, i, j);
                 CHECK(0);
             }
-    /* ADC1 channels 0..15 are pins */
+    /* ADC1 channels 0..15 are pins (the H7 board test raises the limit to 19) */
     EQ(nadc, 10);
     for (i = 0; i < nadc; i++)
-        CHECK(adc[i] <= 15u);
+        CHECK(adc[i] <= BOARD_ADC_MAX);
 }
 
 /* the board's sensor calibration survived the car preset: the CLT and IAT tables equal

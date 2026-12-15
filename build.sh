@@ -4,12 +4,14 @@
 #   ./build.sh fw        firmware for one board (arm-none-eabi-gcc), BOARD=name,
 #                        default miata-ecus; boards are src/boards/<name>/board.h
 #                        -> build/fw/<board>/cefi.elf .bin .hex. A board for another MCU
-#                        family has a file src/boards/<name>/plat (src/plat/stm32f7: the
+#                        family has a file src/boards/<name>/plat: src/plat/stm32f7 (the
 #                        STM32F76x/F77x, Cortex-M7; a second line "f746" there: the
-#                        STM32F74x/F75x); the default platform is src/plat/stm32f4. QEMU has
-#                        no F7 machine: an F7 image is checked by its own tables (f7check)
+#                        STM32F74x/F75x) or src/plat/stm32h7 (the STM32H743, Cortex-M7; a second
+#                        line "h723" there: the STM32H723); the default platform is
+#                        src/plat/stm32f4. QEMU has no F7 or H7 machine: an F7 image is checked
+#                        by its own tables (f7check)
 #   ./build.sh boards    firmware for every board
-#   BLT=1 ./build.sh fw  the same firmware linked behind the bootloader (from 0x08008000,
+#   BLT=1 ./build.sh fw  the same firmware linked behind the bootloader (from 0x08008000, H7 0x08020000,
 #                        signed with its size and CRC): build/fw/<board>-blt/cefi.bin
 #   ./build.sh blt       the OpenBLT-protocol bootloader (USB and CAN, src/plat/blt) for one
 #                        board, the application behind it, the two joined for a first
@@ -46,8 +48,8 @@
 #   ./build.sh all       test, tools and their tests, strict, every board's fw, the checks of the
 #                        links no board uses yet (ethcheck, uart2check, wificheck), the stim
 #                        fw and its QEMU boot, the bootloader with the application behind it and
-#                        their QEMU boot (an F4 board's; an F7 board's bootloader and application
-#                        are linked and checked by their tables), armtest, armtest7
+#                        their QEMU boot (an F4 board's; an F7 and an H7 board's bootloader and
+#                        application are linked and checked by their tables), armtest, armtest7
 #   ./build.sh clean
 #
 # Env: STIMBOOT_WAIT, BLTBOOT_WAIT (seconds the QEMU boot checks wait: raise on a loaded machine)
@@ -70,7 +72,7 @@ CWARN="$WARN -Wfloat-equal -Wdouble-promotion"
 FPFLAGS="-ffp-contract=off"
 BOARD=${BOARD:-miata-ecus}
 # the F4's console (ce_con.h, ce_logc.h): a pool of 32 text lines (rusEFI 64) and 48 commands. Every file that
-# sees the structures gets them: the core and the platform. The F7 has the RAM for the core's own sizes: 64 lines
+# sees the structures gets them: the core and the platform. The F7 and the H7 have the RAM for the core's own sizes: 64 lines
 # (rusEFI's EFI_LOG_LINE_BUFFER_COUNT) and 128 commands
 CONDEF="-DCE_LOGC_LINES=32 -DCE_CON_MAX_ACTIONS=48"
 CONDEF_F7=
@@ -262,7 +264,8 @@ ARMFLAGS="-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard $FPFLAGS \
 -ffunction-sections -fdata-sections"
 # the Cortex-M7 boards (src/boards/<name>/plat): the F76x/F77x have the double-precision-capable
 # FPv5 (fpv5-d16, as rusEFI's stm32f7 hw_ports.mk builds them), the F74x/F75x only the single-
-# precision one (fpv5-sp-d16). The core is single precision either way (UNIVERSAL_C.md); f7check
+# precision one (fpv5-sp-d16), and the STM32H7 boards are built with the single-precision one as
+# well (the double-precision unit is not used). The core is single precision either way (UNIVERSAL_C.md); f7check
 # refuses any double-precision instruction in an F7 image.
 ARMFLAGS_M7="-mcpu=cortex-m7 -mthumb -mfpu=fpv5-sp-d16 -mfloat-abi=hard $FPFLAGS \
 -ffunction-sections -fdata-sections"
@@ -351,6 +354,7 @@ firmware() {
     MCUDEF=
     LDSCRIPT=$PLAT/stm32f405vg.ld
     BLTMCU=f4
+    BLTBASE=0x08008000              # the application behind the bootloader (its 32 KB; 128 KB on the H7)
     IRQS="EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 CAN1_RX0 CAN2_RX0"
     # the Lua heap the two linker regions must add up to (ce_lua_heap_min; docs/TUNE_LAYOUT.md, "RAM"):
     # 55296 for an 8270-byte script, the measured need of a full 8192-byte page 3
@@ -368,6 +372,20 @@ firmware() {
             LDSCRIPT=$PLAT/stm32f746.ld
         fi
         HEAPNAMES="SRAM DTCM"
+        PLATCON=$CONDEF_F7
+    fi
+    if [ "$PLATNAME" = stm32h7 ]; then
+        ARMFLAGS=$ARMFLAGS_M7
+        LDSCRIPT=$PLAT/stm32h743.ld
+        BLTMCU=h7
+        # the STM32H723 (one 1 MB flash bank, other USB and RAM): the second line of plat
+        if [ -f "src/boards/$BOARD/plat" ] && [ "$(sed -n '2p' "src/boards/$BOARD/plat")" = h723 ]; then
+            MCUDEF=-DSTM32H723xx
+            LDSCRIPT=$PLAT/stm32h723.ld
+        fi
+        BLTBASE=0x08020000
+        IRQS="EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 FDCAN1_IT0 FDCAN2_IT0"
+        HEAPNAMES="AXI DTCM"
         PLATCON=$CONDEF_F7
     fi
     CHIPSDEF="$(chips_defs "$BOARD") $PLATCON"
@@ -396,7 +414,7 @@ firmware() {
     fi
     rm -rf "$FW"
     mkdir -p "$FW"
-    # CE_CB_BUSES 2: the F405 has two CAN controllers (the bus layer's queue is 32 frames a bus, 896 bytes: a third bus is for boards that have one)
+    # CE_CB_BUSES 2: the F405 has two CAN controllers, the H743 two FDCANs (the bus layer's queue is 32 frames a bus, 896 bytes: a third bus is for boards that have one)
     # The core is universal C; the platform files are the isolated, chip-specific
     # part (UNIVERSAL_C.md section 11) and are built as C99 for the register
     # access idioms, still with every warning an error.
@@ -569,15 +587,17 @@ EOF
     # QEMU has no STM32F7 machine, so for an F7 board check the image by its own tables (before the signature goes
     # into the reserved vectors)
     if [ "$PLATNAME" = stm32f7 ]; then f7check; fi
+    # the H7's hand-over to the ST ROM (behind the bootloader that is the bootloader's, checked by blt)
+    if [ "$PLATNAME" = stm32h7 ] && [ "${BLT:-}" != 1 ]; then dfuvtor "$FW/cefi.elf" 0x1ff09800 || exit 1; fi
     if [ "${BLT:-}" = 1 ]; then
         # the bootloader runs an image only if its size and CRC-32 are in the vector table
         bltsum_tool
         build/bltsum "$FW/cefi.bin" "$FW/cefi.signed"
         mv "$FW/cefi.signed" "$FW/cefi.bin"
-        ${CROSS}objcopy -I binary -O ihex --change-addresses 0x08008000 "$FW/cefi.bin" "$FW/cefi.hex"
+        ${CROSS}objcopy -I binary -O ihex --change-addresses $BLTBASE "$FW/cefi.bin" "$FW/cefi.hex"
         build/bltsum -c "$FW/cefi.bin"
         ${CROSS}size "$FW/cefi.elf"
-        echo "firmware: $FW/cefi.bin (board $BOARD, behind the bootloader: flash at 0x08008000)"
+        echo "firmware: $FW/cefi.bin (board $BOARD, behind the bootloader: flash at $BLTBASE)"
         ARMFLAGS=$ARMFLAGS_KEEP
         return 0
     fi
@@ -597,7 +617,7 @@ bltsum_tool() {
 }
 
 # The bootloader (src/plat/blt): OpenBLT's protocol over USB and CAN, in the first 32 KB of
-# flash, for the board's pins and crystal. Then the application behind it (BLT=1) and the
+# flash (the H7's first sector, 128 KB), for the board's pins and crystal. Then the application behind it (BLT=1) and the
 # two joined into one image to flash first (DFU: dfu-util -a 0 -s 0x08000000 -D ...).
 blt() {
     find_cross
@@ -612,6 +632,7 @@ blt() {
     BARM=$ARMFLAGS
     BMCU=
     BLD=
+    BSIZE=32768                     # the bootloader's flash: 32 KB, the H7's sector 0 128 KB
     rm -rf "$FW"
     mkdir -p "$FW"
     # the protocol code is the universal core's; the chip-specific parts are platform code. The
@@ -649,6 +670,28 @@ blt() {
             -c $PLAT/startup.c $PLAT/clock.c $PLAT/usb.c src/plat/blt/blt_loop.c src/plat/blt/blt_shared.c \
             src/plat/blt/f7/blt_mcu.c src/plat/blt/f7/flash.c src/plat/blt/blt_bxcan.c
         ;;
+    stm32h7)
+        # the generic loop with the H7's flash (256-bit words, two banks), reset, jump and polled FDCAN glue
+        # (src/plat/blt/h7); start-up, clock and USB are the application's platform files. The bootloader is
+        # flash sector 0, 128 KB (rusEFI's FlashGetUserProgOffset() on the H7)
+        BARM=$ARMFLAGS_M7
+        BLD=src/plat/blt/h7/blt.ld
+        BSIZE=131072
+        if [ "$(sed -n '2p' "src/boards/$BOARD/plat")" = h723 ]; then
+            echo "blt: no bootloader for the STM32H723 (src/plat/blt/h7 has the H743's flash and RAM)" >&2
+            exit 1
+        fi
+        # shellcheck disable=SC2086
+        ${CROSS}gcc -std=c89 $BARM -Os -g $CWARN -Isrc/core -c \
+            src/core/ce_blt.c src/core/ce_math.c src/core/p_util.c src/core/ce_bltgeom.c src/core/ce_bltflash.c \
+            src/core/ce_h7.c
+        # shellcheck disable=SC2086
+        ${CROSS}gcc -std=c99 $BARM -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
+            -Isrc/core -I"src/boards/$BOARD" -I$PLAT -Isrc/plat/blt -Isrc/plat/blt/h7 \
+            -DUSB_PRODUCT='"cefi bootloader"' -DUSB_NO_MSC \
+            -c $PLAT/startup.c $PLAT/clock.c $PLAT/usb.c src/plat/blt/blt_loop.c src/plat/blt/blt_shared.c \
+            src/plat/blt/h7/blt_mcu.c src/plat/blt/h7/flash.c src/plat/blt/h7/blt_fdcan.c
+        ;;
     *)
         echo "blt: no bootloader for platform $PLATNAME" >&2
         exit 1
@@ -663,23 +706,27 @@ blt() {
     ${CROSS}objcopy -O ihex "$FW/blt.elf" "$FW/blt.hex"
     ${CROSS}size "$FW/blt.elf"
     if [ "$PLATNAME" = stm32f7 ]; then
-        dfuvtor "$FW/blt.elf" || exit 1
+        dfuvtor "$FW/blt.elf" 0x1ff00000 || exit 1
         echo "blt: the ROM hand-over sets VTOR"
     fi
-    # the application, linked at 0x08008000 and signed
+    if [ "$PLATNAME" = stm32h7 ]; then
+        dfuvtor "$FW/blt.elf" 0x1ff09800 || exit 1
+        echo "blt: the ROM hand-over sets VTOR"
+    fi
+    # the application, linked behind it (0x08008000, the H7's 0x08020000) and signed
     ( BLT=1; export BLT; firmware )
     APP=build/fw/$BOARD-blt
-    # the full image: the bootloader padded with 0xFF to 32 KB, the application after it
+    # the full image: the bootloader padded with 0xFF to its size, the application after it
     cp "$FW/blt.bin" "$APP/cefi_full.bin"
     sz=$(wc -c < "$FW/blt.bin")
-    if [ "$sz" -gt 32768 ]; then
-        echo "blt: the bootloader is $sz bytes, over its 32 KB" >&2
+    if [ "$sz" -gt "$BSIZE" ]; then
+        echo "blt: the bootloader is $sz bytes, over its $BSIZE" >&2
         exit 1
     fi
-    dd if=/dev/zero bs=1 count=$((32768 - sz)) 2>/dev/null | tr '\0' '\377' >> "$APP/cefi_full.bin"
+    dd if=/dev/zero bs=1 count=$((BSIZE - sz)) 2>/dev/null | tr '\0' '\377' >> "$APP/cefi_full.bin"
     cat "$APP/cefi.bin" >> "$APP/cefi_full.bin"
     ${CROSS}objcopy -I binary -O ihex "$APP/cefi_full.bin" "$APP/cefi_full.hex"
-    echo "blt: $FW/blt.bin ($sz bytes of 32768), $APP/cefi_full.bin (bootloader + application at 0x08000000)"
+    echo "blt: $FW/blt.bin ($sz bytes of $BSIZE), $APP/cefi_full.bin (bootloader + application at 0x08000000)"
 }
 
 # The image of an STM32F7 board, read back from the .bin: the first words are the
@@ -718,27 +765,27 @@ f7check() {
     fi
     dbl=$(${CROSS}nm "$FW"/*.o | awk '$1 == "U" && $2 ~ /^(__aeabi_[a-z]+2d|__aeabi_c?d[a-z0-9]+|__[a-z]+df[0-9]|__[a-z]+df)$/ { print $2 }' | sort -u | tr '\n' ' ')
     [ -z "$dbl" ] || { echo "f7check: double-precision helpers called by the core, the runtime or the platform: $dbl" >&2; bad=1; }
-    dfuvtor "$FW/cefi.elf" || bad=1
+    dfuvtor "$FW/cefi.elf" 0x1ff00000 || bad=1
     [ $bad -eq 0 ] || exit 1
     echo "f7check: $n vectors, SP $est, reset $rst, image fits, no double precision in the core, the runtime and the platform, DFU sets VTOR"
 }
 
-# The F7's hand-over to the ST ROM bootloader (hw_dfu_check, in an engine image or the cefi
+# The F7's and the H7's hand-over to the ST ROM bootloader (hw_dfu_check, in an engine image or the cefi
 # bootloader), read from its disassembly: before the stack pointer is loaded ("msr MSP") the
-# ROM's vector table goes into SCB_VTOR (0xE000ED08, stored with the 0xD08 offset from
+# ROM's vector table ($2: 0x1ff00000 on the F7, 0x1ff09800 on the H743) goes into SCB_VTOR (0xE000ED08, stored with the 0xD08 offset from
 # 0xE000E000 or through a literal 0xE000ED08), then dsb, as rusEFI's stm32f7/dfu_init.h. The
 # VTOR at reset is BOOT_ADD0's (cefi's table): without this the ROM's USB interrupts land there.
 dfuvtor() {
     ${CROSS}objdump -d --disassemble=hw_dfu_check "$1" | sed -n '/<hw_dfu_check>:/,$p' > "$1.dfu"
     lit=0
     grep -q '\.word[[:space:]]*0xe000ed08' "$1.dfu" && lit=1
-    if ! grep -q '\.word[[:space:]]*0x1ff00000' "$1.dfu" ||
+    if ! grep -q "\\.word[[:space:]]*$2" "$1.dfu" ||
        ! awk -v lit="$lit" '
             /[[:space:]]str(\.w)?[[:space:]]/ && (/0xd08/ || lit) { st = 1 }
             /[[:space:]]dsb[[:space:]]/ && st { db = 1 }
             /[[:space:]]msr[[:space:]]+MSP/ { ok = db; exit }
             END { exit !ok }' "$1.dfu"; then
-        echo "dfuvtor: $1: hw_dfu_check does not set SCB_VTOR to the ROM (0x1FF00000) before the jump" >&2
+        echo "dfuvtor: $1: hw_dfu_check does not set SCB_VTOR to the ROM ($2) before the jump" >&2
         return 1
     fi
     rm -f "$1.dfu"
@@ -1074,7 +1121,7 @@ case ${1:-fw} in
     ini)     ini ;;
     tools)   tools ;;
     all)     host_test; tools_test; strict; all_boards; ethcheck; uart2check; wificheck; stim; stimboot; blt; bltboot
-             ( BOARD=proteus-f7; blt ); armtest; armtest7; boards_ok ;;
+             ( BOARD=proteus-f7; blt ); ( BOARD=proteus-h7; blt ); armtest; armtest7; boards_ok ;;
     clean)   rm -rf build ;;
     *)       sed -n '2,59p' "$0"; exit 1 ;;
 esac

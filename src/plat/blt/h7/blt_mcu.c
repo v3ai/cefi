@@ -62,6 +62,11 @@ void hw_dfu_check(void)
     (void)ce_blt_sp_write(blt_shared, CE_BLT_SP_DFU, 0u);
     {
         uint32_t sp = *(volatile uint32_t *)(SYSMEM_BASE), pc = *(volatile uint32_t *)(SYSMEM_BASE + 4u);
+        /* the ROM's vector table, as on the F7 (rusEFI's stm32f7/dfu_init.h; f7/blt_mcu.c): the VTOR at
+           reset is BOOT_ADD0's, which is this bootloader's table, so without it the ROM's USB interrupts
+           would land here */
+        SCB_VTOR = SYSMEM_BASE;
+        __asm__ volatile ("dsb\n\tisb" ::: "memory");
         __asm__ volatile ("msr msp, %0\n\tbx %1" :: "r"(sp), "r"(pc));
     }
 }

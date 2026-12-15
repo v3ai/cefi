@@ -183,7 +183,9 @@ src/plat/stm32f7/  STM32F74x/75x/76x/77x (Cortex-M7, 216 MHz): the F4 platform w
                    `plat` file (src/boards/proteus-f7); registers from RM0385/RM0410; the bootloader is
                    src/plat/blt/f7 (./build.sh blt with an F7 board); no TunerStudio UART (rusEFI's F7
                    builds have none)
-src/plat/qemu/     start-up for running the tests on an emulated Cortex-M4
+src/plat/stm32h7/  STM32H743 and H723 (Cortex-M7, 400 MHz), the F4 platform's files plus clock.c, adc.c and
+                   flash.c (the tune store in 256-bit flash words); see docs/STM32H7.md
+src/plat/qemu/     start-up for running the tests on an emulated Cortex-M4 (and M7)
 tests/             unit tests and an engine simulator
 tools/mkini.c      writes ini/cefi.ini from tools/cefi.ini.in and the tune layout
 tools/msq2cefi.c   host tool: rusEFI .msq -> cefi .msq (see Tuning)

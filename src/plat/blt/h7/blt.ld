@@ -25,6 +25,7 @@ SECTIONS
     .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > DTCM AT > FLASH
     .bss (NOLOAD) : { _sbss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > DTCM
     .noinit (NOLOAD) : { *(.noinit*) . = ALIGN(4); _enoinit = .; } > DTCM
+    .ccm (NOLOAD) : { . = ALIGN(8); _sccm = .; *(.ccm*) . = ALIGN(8); __ccm_end = .; } > DTCM   /* the platform's startup.c clears it (none here) */
     .shared (NOLOAD) : { *(.shared*) } > SHARED
     end = .;
     _end = .;

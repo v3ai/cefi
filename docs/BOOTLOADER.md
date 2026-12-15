@@ -99,8 +99,10 @@ The bootloader files of these MCUs are written against the platform directories
 `src/plat/stm32f7`, `src/plat/stm32h7` and `src/plat/at32f435`. The STM32F7 platform has taken
 them (the list below, done): `BOARD=<an F7 board> ./build.sh blt` builds the bootloader
 (`build/fw/blt-<board>/blt.bin`, about 12 KB of its 32), the application behind it (flash at
-`0x08008000`) and the full image, and `./build.sh all` builds it for the Proteus F7. The H7 and
-AT32 use them once their platforms do. What is shared and tested on the host:
+`0x08008000`) and the full image, and `./build.sh all` builds it for the Proteus F7. The STM32H7
+platform has taken them as well (about 14 KB of its 128, the application at `0x08020000`; `./build.sh all`
+builds it for the Proteus H7). The AT32 uses them once its platform does. What is shared and tested on
+the host:
 
 | Part | Where |
 |---|---|
@@ -172,6 +174,24 @@ Its DFU hand-over (`hw_dfu_check()`, from `Reset_Handler` when the application a
 `stm32f7/dfu_init.h` and the platform's own `periph.c` do: the VTOR at reset is BOOT_ADD0's, which is the
 bootloader's table, and the ROM's USB interrupts would end in its `Default_Handler`. `build.sh` checks it in the
 disassembly of both images (`dfuvtor`, from `f7check` and `blt`).
+
+On the STM32H7 (`src/plat/stm32h7`, H743 boards): 1. `startup.c` sets VTOR from `_isr_vector`; 2.
+`stm32h743.ld` (and `stm32h723.ld`, though there is no H723 bootloader: `src/plat/blt/h7` has the H743's
+flash, and `build.sh blt` refuses an H723 board) have the glue with 128 KB (`BLT_SIZE` overrides it),
+`.shared` the first 32 bytes of the DTCM. The 64 no-init bytes (the DFU request and the reset flags) are
+the first 64 bytes of the DTCM in an image without the bootloader, as before, and move to the start of
+the AXI SRAM (`0x24000000`) behind it: the bootloader uses only the DTCM and SRAM1, so nothing it does
+reaches them (the script asserts the address); 3. `periph.c`'s `hw_reboot()` calls `blt_app_request()`,
+`main.c` is the shared one, `shared.h` is `blt_shared.h`; 4. `build.sh blt` takes `src/plat/blt/h7` (with
+`blt_fdcan.c` and the core's `ce_h7.c`) for a board whose `plat` file names `stm32h7`, pads the bootloader to
+128 KB and puts the application at `0x08020000` (`tools/bltsum.c` checks an image from its first byte, so
+it needs no base); 6. the H7's RAMs have ECC and are not cleared by a reset: `hw_dfu_check()` reads and
+clears `RCC_RSR` at every start and keeps it in a no-init word, `hw_reset_rsr`, that `fault.c` maps onto the
+F4's `RCC_CSR` bits for the reset cause. Behind the bootloader `hw_dfu_check()` only writes the DFU word
+(the bootloader does the DFU hand-over), so the application never reads a no-init word that a power-on left
+unwritten. The bootloader's own DFU hand-over (`h7/blt_mcu.c`) and the image's without it write
+`SCB_VTOR = 0x1FF09800` before the jump, as the F7's do, and `build.sh` checks both (`dfuvtor`). FDCAN
+drops remote frames in its global filter (GFC), so the receive path needs no test for them.
 
 Differences between the MCUs the host tests cannot show, and that were not run on hardware:
 the H7 programs a flash word of 256 bits exactly once (the protocol layer buffers the host's

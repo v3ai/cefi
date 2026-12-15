@@ -1072,8 +1072,14 @@ page3[CE_PAGE3_SIZE]`, rusEFI's per-board size), the tune's cap (`CE_PLAT_CFG_RA
 the console has 64 lines, and the Lua heap is the leftover (over 300 KB on the F767 and H743; the
 H7's records are padded to 32 bytes for its 256-bit flash words). Their CPU RAM is the DTCM and
 their DMA RAM a non-cacheable SRAM (MPU), as in rusEFI. The F7 port (`src/plat/stm32f7`) leaves the data
-cache off instead, so its SRAM needs no such region. The heap a board must have (`ce_lua_heap_min`) grows with
+cache off instead, so its SRAM needs no such region. On the H7 (`src/plat/stm32h7`) the stack is at the top
+of the DTCM (as ChibiOS has it), so the margin and the guard (`__stack_guard`) are below it there, above Lua
+heap region 1; `.data`, `.bss` and region 0 are in the AXI SRAM; the big buffer is in the DMA window. A flash
+programmed in words wider than 32 bits sets `ce_store2_map.fw` and gives `ce_store2_io.fword`. The heap a board must have (`ce_lua_heap_min`) grows with
 its script: 55296 bytes for the 8192-byte page, 4.77 bytes more for each byte above it (245180 for the Proteus F7's 48000).
+On the H7 boards the leftover is AXI 458240 + DTCM 46432 bytes on the Proteus H7 (least allowed 80615, for its bigger script page),
+AXI 464296 / 463568 on Atlas / Hellen81 and AXI 266960 on the H723 uaEFI (SRAM1/2 only), each with DTCM 46432 (least 55296).
+Behind the bootloader the H7's 64 no-init bytes move from the DTCM to the start of the AXI SRAM (`.data` after them).
 
 ## Storage and the protocol, briefly
 

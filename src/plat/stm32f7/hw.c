@@ -600,6 +600,7 @@ static int tune_geometry(void)
         tune_map.sec[0] = (const unsigned char *)(uintptr_t)g.addr[0];
         tune_map.sec[1] = (const unsigned char *)(uintptr_t)g.addr[1];
         tune_map.size = (size_t)g.size;
+        tune_map.fw = 4;                           /* word-programmable flash, as the F4 */
         tune_snb[0] = (uint32_t)g.snb[0];
         tune_snb[1] = (uint32_t)g.snb[1];
         tune_known = 1;
@@ -710,6 +711,7 @@ int hw_tune_save(int id, const ce_store_src *src)
     io.end = tune_end;
     io.erase = tune_erase;
     io.word = tune_word;
+    io.fword = 0;                                  /* the F7 programs 32-bit words */
     if (!tune_geometry())
         return 0;
     return ce_store2_save(&tune_map, &io, id, src);

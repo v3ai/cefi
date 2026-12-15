@@ -576,7 +576,7 @@ void hw_wdg_feed(void)
    with its sequence word (ce_store.h, "two sectors, A/B") */
 static const ce_store2_map tune_map = {
     { (const unsigned char *)(uintptr_t)TUNE_ADDR_A, (const unsigned char *)(uintptr_t)TUNE_ADDR_B },
-    TUNE_SIZE
+    TUNE_SIZE, 4                                   /* word-programmable flash */
 };
 
 /* the newest valid record of page pg (0..2), as mapped flash (no copy; valid until the next burn),
@@ -665,6 +665,7 @@ int hw_tune_save(int id, const ce_store_src *src)
     io.end = tune_end;
     io.erase = tune_erase;
     io.word = tune_word;
+    io.fword = 0;                                  /* the F4 programs 32-bit words */
     return ce_store2_save(&tune_map, &io, id, src);
 }
 

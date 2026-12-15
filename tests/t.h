@@ -183,5 +183,10 @@ void test_board_microrusefi_f7(void);
 void test_board_subaru_eg33(void);
 void test_board_nucleo_f767(void);
 void test_board_proteus_f7_tcu(void);
+void test_board_proteus_h7(void);
+void test_board_atlas(void);
+void test_board_uaefi_h7(void);
+void test_board_hellen81(void);
+void test_h7(void);
 
 #endif
