@@ -541,14 +541,15 @@ blt() {
     PLAT=src/plat/stm32f4
     rm -rf "$FW"
     mkdir -p "$FW"
-    # the protocol code is the universal core's; the chip-specific parts are platform code
+    # the protocol code is the universal core's; the chip-specific parts are platform code. The
+    # bootloader's USB device is the plain serial port (no drives: USB_NO_MSC, as the stimulator's)
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -c \
         src/core/ce_blt.c src/core/ce_math.c src/core/p_util.c
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
         -Isrc/core -I"src/boards/$BOARD" -I$PLAT -Isrc/plat/blt \
-        -DUSB_PRODUCT='"cefi bootloader"' \
+        -DUSB_PRODUCT='"cefi bootloader"' -DUSB_NO_MSC \
         -c $PLAT/startup.c $PLAT/clock.c $PLAT/usb.c $PLAT/shared.c \
         src/plat/blt/main.c src/plat/blt/flash.c
     mv ./*.o "$FW"/
