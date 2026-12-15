@@ -2233,7 +2233,7 @@ static const unmapped not_carried[] = {
     { "launchControlEnabled", "launch control (launch*): set cefi's launch_* by hand" },
     { "multisparkMaxRpm", "multispark: not in cefi" },
     { "etbFunctions", "electronic throttle (etb*, pedal, TPS2): not in cefi (roadmap)" },
-    { "idle_stepperStepPin", "stepper idle valve: not in cefi (roadmap); cefi drives a PWM idle valve" },
+    { "idle_stepperStepPin", "stepper idle valve: its settings are carried over, its pins are not (set them by hand), and no board of cefi drives a stepper yet" },
     { "stft_deadband", "closed-loop fuel trim (stft*, ltft*): cefi's stft_* settings are different; set them by hand" },
     { "boostPid_pFactor", "boost control (boost*, turbo*): set cefi's boost_* by hand" },
     { "vvtPins1", "VVT valve control (vvtPins, auxPid*, vvtTable*, vvtControl*): set cefi's vvt_* by hand. The cam inputs themselves (vvtMode, vvtOffsets, camInputs, engineSyncCam) are carried over for triggers that run on rusEFI's decoder (vvt_cam_*); the Miata NB keeps cefi's own cam decoding" },

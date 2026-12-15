@@ -168,6 +168,7 @@ typedef struct ce_lua_host {
     void  (*pwm_freq)(void *ctx, int idx, float hz);
     void  (*pwm_stop_all)(void *ctx);
     void  (*dac)(void *ctx, int ch, float volts);
+    int   (*sent)(void *ctx, int input, p_u16 *sig0, p_u16 *sig1);  /* SENT input 1..: -1 not here, 0 no frame yet, 1 the signals */
     void  (*print)(void *ctx, const char *msg);        /* print() and diagnostics */
     void  (*warning)(void *ctx, const char *msg);      /* script errors (code C6730) */
     void  (*burn)(void *ctx);

@@ -1,6 +1,7 @@
 /* ce_p2_idle2.c - tune page 2, area "idle2": defaults, checks, output channels. */
 #include "ce_cfg.h"
 #include "ce_engine.h"
+#include "ce_stepper.h"
 
 void ce_p2_idle2_defaults(ce_cfg *c)
 {
@@ -9,6 +10,10 @@ void ce_p2_idle2_defaults(ce_cfg *c)
        table of 100 %, which the library takes up as the same 100 % start. The learning is off (ltitEnabled). */
     int i;
 
+    /* the stepper idle valve, default_base_engine.cpp's; the parking extra steps, the micro steps and the duties have none */
+    c->idleStepperTotalSteps = CE_STEPPER_DEFAULT_TOTAL_STEPS;
+    c->idleStepperReactionTime = CE_STEPPER_DEFAULT_REACTION_MS;
+    CE_SETB(c, stepperForceParkingEveryRestart, 1);
     c->ltitEmaAlpha = 1;
     c->ltitStableRpmThreshold = 1;
     c->ltitStableTime = 1;

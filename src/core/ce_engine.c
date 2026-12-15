@@ -3,6 +3,7 @@
  * boost, alternator, fans, A/C, generic PWM, relays, bench test) are in ce_aux.c,
  * knock processing in ce_knock.c. See ce_engine.h for the call pattern. */
 #include "ce_engine.h"
+#include "ce_extdev.h"
 #include "ce_trigrf.h"
 #include "p_util.h"
 #include "ce_fmath.h"
@@ -216,8 +217,9 @@ static void sensors(ce_engine *e, p_u32 ms, p_u32 now_us, const p_u16 *adc, int 
     e->vign = ema(e->vign, e->mv[CE_AN_VIGN], 2, first);
 
     /* key sense (2003-05: the ECU holds the main relay, so the key is read on VIGN) */
-    if (c->ign_sense) {
-        int on = e->vign > 6000;
+    if (c->ign_sense || (e->xd != 0 && e->xd->ign_pin)) {
+        /* isIgnVoltage(): the digital key input (ignitionKeyDigitalPin) has priority over the analog one */
+        int on = (e->xd != 0 && e->xd->ign_pin) ? e->xd->ign : e->vign > 6000;
         if (e->key_on && !on)
             e->key_off_ms = ms;
         e->key_on = on;

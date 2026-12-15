@@ -1621,6 +1621,28 @@ static void t_tps_smoothing2(void)
     FEQ(ce_sensor_or_zero(&S.reg, CE_ST_DriverThrottleIntent), 25.0f);
     CHECK(!ce_sensor_redundant(&S.reg, CE_ST_Tps1));
 
+    /* SentHasOneResolvedProvider: the SENT throttle replaces the analog pair, filtered like it */
+    fresh(); smooth_cfg();
+    C.sent_tps = 1;
+    C.tps_alpha = 0.5f;
+    ce_sensors_start(&S, &C);
+    CHECK(sens_of(CE_ST_Tps1Unfiltered) == &S.sent_tps);
+    CHECK(sens_of(CE_ST_Tps1Primary) == 0);
+    CHECK(ce_sensor_redundant(&S.reg, CE_ST_Tps1));
+    ce_sensors_sent_tps(&S, 20.0f, S.reg.now_us);
+    FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps1), 20.0f);
+    ce_sensors_sent_tps(&S, 40.0f, S.reg.now_us);
+    FEQ(ce_sensor_or_zero(&S.reg, CE_ST_Tps1), 30.0f);
+    ce_sensors_time(&S, S.reg.now_us + 201000u);
+    EQ(ce_sensor_get(&S.reg, CE_ST_Tps1).code, CE_SC_TIMEOUT);
+    ce_sensors_stop(&S);
+    CHECK(sens_of(CE_ST_Tps1Unfiltered) == 0);
+    C.sent_tps = 0;
+    ce_sensors_start(&S, &C);
+    CHECK(sens_of(CE_ST_Tps1Unfiltered) != &S.sent_tps);
+    ce_sensors_sent_tps(&S, 60.0f, S.reg.now_us);       /* not selected: no effect */
+    CHECK(!ce_sensor_get(&S.reg, CE_ST_Tps1).ok);
+
     /* DisagreementIsCheckedBeforeFiltering */
     fresh(); smooth_cfg();
     C.tps1s.ch = 2; C.tps1s.closed = 800.0f; C.tps1s.open = 200.0f;

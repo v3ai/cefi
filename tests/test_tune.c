@@ -77,8 +77,12 @@ static void random_tune(ce_cfg *c)
         for (k = 0; k < ce_field_count(f); k++) {
             if (f->ty == CE_T_F32 && ce_field_restart(i)) {
                 /* the restart floats (the trigger gap override) stay at their default 0: the 64 hold ranges are the
-                   capacity test_hold_full pins, and an F32 per element would need more than the whole-tune transfer has */
-                p_store_u32le(e, 0u);
+                   capacity test_hold_full pins, and an F32 per element would need more than the whole-tune transfer has;
+                   one whose limits exclude 0 (the idle stepper's reaction time) is at its lowest */
+                ce_range rr;
+
+                ce_field_range(f, &rr);
+                p_store_u32le(e, rr.on && (rr.flo > 0.0f || rr.fhi < 0.0f) ? ce_f32_to_bits(rr.flo) : 0u);
             } else if (f->ty == CE_T_F32) {
                 /* a float within its limits (a limit above 0, like misfireK's 0.5, excludes 0) */
                 ce_range fr;
@@ -190,7 +194,7 @@ static void test_fields(void)
     CE_P4_RESTART_BITS(CHK_RS)
 #undef CHK_RS
     EQ(nrs, n_restart_names);
-    EQ(n_restart_names, 48 + 32 + 2 + 3 + 2 + 13 + 2 + 6 + 1 + 6 + 8 + 11 + 11 + 54);                  /* today's layout_changed + cams + outputs, and the firing order; + the 32 sensor inputs, + the two inputs that switch the second tables, + the Lua pins and pin modes (3), + the SD log button pin and its mode (tslog), + the emulator, comparator, VR pins, logic analyzer pins and MAP cam settings (trigio: 13), + twoStroke and allow_no_sync (twostroke), + kick-start, the noiseless decoder, the gap override (3 bits, the length, the 2 ratio arrays: enginetests), + isSdCardEnabled (sdcard), + the ETB hardware (etb: etbFunctions1/2, etbFreq and the three bridge bits), + the GDI hardware (the valve pin and its mode, the MC33816 pins and SPI device, injectorCompensationMode: 8), + the chips' hardware (the tle8888 mode, four chip selects, three pin modes, three SPI devices: 11), + the actuators' hardware (the fuel pump mode, its second relay and mode, the two aux valve pins, the four GPPWM pins, the two Harley ACR pins: 11), + the transmission control's hardware (tcuEnabled, the two controller modes, 20 pins, 18 pin modes, 6 ADC channels, 3 solenoid frequencies and the shaft teeth and filters: 54) */
+    EQ(n_restart_names, 48 + 32 + 2 + 3 + 2 + 13 + 2 + 6 + 1 + 6 + 8 + 11 + 11 + 54 + 53 + 21);                  /* today's layout_changed + cams + outputs, and the firing order; + the 32 sensor inputs, + the two inputs that switch the second tables, + the Lua pins and pin modes (3), + the SD log button pin and its mode (tslog), + the emulator, comparator, VR pins, logic analyzer pins and MAP cam settings (trigio: 13), + twoStroke and allow_no_sync (twostroke), + kick-start, the noiseless decoder, the gap override (3 bits, the length, the 2 ratio arrays: enginetests), + isSdCardEnabled (sdcard), + the ETB hardware (etb: etbFunctions1/2, etbFreq and the three bridge bits), + the GDI hardware (the valve pin and its mode, the MC33816 pins and SPI device, injectorCompensationMode: 8), + the chips' hardware (the tle8888 mode, four chip selects, three pin modes, three SPI devices: 11), + the actuators' hardware (the fuel pump mode, its second relay and mode, the two aux valve pins, the four GPPWM pins, the two Harley ACR pins: 11), + the transmission control's hardware (tcuEnabled, the two controller modes, 20 pins, 18 pin modes, 6 ADC channels, 3 solenoid frequencies and the shaft teeth and filters: 54), + the external devices (step 10a): the I2C buses, the MC33972, DRV8860 and PCA9685, the stepper and the key input (53), the SENT input, the accelerometer, DAC, MAX3185x and LPS2x pins and the K-line (21) */
     CHECK(ce_field_restart(ce_tune_find("rev_limit")) == 0);
     EQ(ce_tune_find("no_such_field"), -1);
 }

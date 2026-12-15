@@ -33,17 +33,25 @@ P_BEGIN_DECLS
 #define CE_P2_MISC_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
  X(kickStartCranking, 7826, 0, "no", "yes", 6) \
  X(useNoiselessTriggerDecoder, 7827, 0, "no", "yes", 6) \
- X(overrideTriggerGaps, 7828, 0, "no", "yes", 6)
+ X(overrideTriggerGaps, 7828, 0, "no", "yes", 6) \
+ X(kLineDoHondaSend, 7978, 0, "no", "yes", 24) \
+ X(verboseKLine, 7978, 1, "no", "yes", 24) \
+ X(enableKline, 7979, 0, "disabled", "enabled", 24)
 #define CE_P2_MISC_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
- X(kickStartCranking) X(useNoiselessTriggerDecoder) X(overrideTriggerGaps)
+ X(kickStartCranking) X(useNoiselessTriggerDecoder) X(overrideTriggerGaps) \
+ X(enableKline)
 #define CE_P2_MISC_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
  X(vinNumber, 2) X(gapTrackingLengthOverride, 6) X(primingDelay, 6) X(triggerGapOverrideFrom, 6) \
- X(triggerGapOverrideTo, 6)
+ X(triggerGapOverrideTo, 6) \
+ X(kLinePeriodUs, 24) X(kLineBaudRate, 24)
 #define CE_P2_MISC_SCALARS(X) \
  X(gapTrackingLengthOverride, S08, 7829, "count", "1", "0", "18", 0, "") \
- X(primingDelay, U08, 7830, "sec", "0.01", "0", "1", 2, "")
+ X(primingDelay, U08, 7830, "sec", "0.01", "0", "1", 2, "") \
+ X(kLinePeriodUs, S16, 7976, "us", "1", "0", "30000", 0, "") \
+ X(kLineBaudRate, U16, 7980, "", "1", "0", "32000", 0, "")
 #define CE_P2_MISC_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
- X(gapTrackingLengthOverride) X(triggerGapOverrideFrom) X(triggerGapOverrideTo)
+ X(gapTrackingLengthOverride) X(triggerGapOverrideFrom) X(triggerGapOverrideTo) \
+ X(kLineBaudRate)
 #define CE_P2_MISC_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
  X(primingDelay, 0.01f)
 /* vinNumber: rusEFI vin_number_t, 17 characters, getVin() of a script; declared here by the Lua port, the

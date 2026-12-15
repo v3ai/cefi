@@ -17,9 +17,10 @@
  *   - feeds pulses to ce_sensors_vss_edge() and so on, the fast MAP average to
  *     ce_sensors_map_fast();
  *   - reads results with ce_sensor_get(&S->reg, CE_ST_...).
- * Not ported: SENT digital TPS (isDigitalTps1 / sentEtbType) and consumeObdSensors (an OBD
- * provider that replaces native TPS registration); rusEFI's TpsSmoothing.SentHasOneResolvedProvider
- * and ObdProviderIsNotReplaced are therefore not translated either.
+ * The SENT throttle (isDigitalTps1: sentEtbType) and the SENT GM fuel pressure sensor are registered here and fed by
+ * the decoder's owner (ce_extdev.c) with ce_sensors_sent_tps and ce_sensors_sent_fuel.
+ * Not ported: consumeObdSensors (an OBD provider that replaces native TPS registration); rusEFI's
+ * TpsSmoothing.ObdProviderIsNotReplaced is therefore not translated either.
  * Channel fields follow rusEFI: 0 = not used (EFI_ADC_NONE), anything else is a channel the
  * board maps to an ADC input. */
 #ifndef CE_SENSP_H
@@ -164,6 +165,8 @@ typedef struct {
     p_u8 oss_enabled, oss_filter_recip, oss_teeth;     /* outputShaftSpeedSensor* */
     p_u8 flex_enabled;
     p_u8 aux_analog[CE_SENS_AUX_N];     /* auxAnalogInputs channels */
+    p_u8 sent_tps;                      /* isDigitalTps1(): sentEtbType is set, TPS 1 comes from SENT */
+    p_u8 sent_fuel_high;                /* FuelHighPressureSentType, 0 without a FuelHighPressureSentInput */
 } ce_scfg;
 
 /* rusEFI's defaults for everything above */
@@ -249,6 +252,7 @@ typedef struct ce_sensors {
     /* throttle and pedal */
     ce_lsu tps1p, tps1s, tps2p, tps2s, pedp, peds, wastegate, idle_pos;
     ce_rpair tps1, tps2, ped;
+    ce_sens sent_tps;              /* SentTps: Tps1Unfiltered from a SENT throttle body, redundant by nature */
     ce_sens tps1_filt, tps2_filt, pps_filt, driver_intent;
     ce_tpsfilt tps1_flt, tps2_flt;
     ce_expavg pps_avg;
@@ -304,6 +308,10 @@ void ce_sensors_vss_edge(ce_sensors *S, p_u32 now_us);
 void ce_sensors_turbo_edge(ce_sensors *S, p_u32 now_us);
 void ce_sensors_iss_edge(ce_sensors *S, p_u32 now_us);
 void ce_sensors_oss_edge(ce_sensors *S, p_u32 now_us);
+/* SENT: a decoded throttle position (sentTpsDecode, percent) and the average of the fuel pressure sensor's two signals
+   (sentPressureDecode, raw); no effect unless the settings select the sensor */
+void ce_sensors_sent_tps(ce_sensors *S, float pct, p_u32 now_us);
+void ce_sensors_sent_fuel(ce_sensors *S, float raw, p_u32 now_us);
 void ce_sensors_flex_edge(ce_sensors *S, p_u32 now_us, int level);
 
 /* initMapDecoder / updateFixedBaroFromMap: call the update every slow callback (10 Hz or so) */

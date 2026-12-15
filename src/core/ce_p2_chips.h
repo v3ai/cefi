@@ -43,13 +43,19 @@ P_BEGIN_DECLS
  X(mc33810Gpgd1Mode, 11538, 4, "no", "yes", 20) \
  X(mc33810Gpgd2Mode, 11538, 5, "no", "yes", 20) \
  X(mc33810Gpgd3Mode, 11538, 6, "no", "yes", 20) \
- X(mc33810DisableRecoveryMode, 11538, 7, "no", "yes", 20)
-#define CE_P2_CHIPS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */
+ X(mc33810DisableRecoveryMode, 11538, 7, "no", "yes", 20) \
+ X(pca96851_inverted, 11554, 0, "Normal", "Inverted", 23) \
+ X(pca96851_od, 11555, 0, "Push-Pull", "Open Drain", 23)
+#define CE_P2_CHIPS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
+ X(pca96851_inverted) X(pca96851_od)
 #define CE_P2_CHIPS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
  X(tle8888mode, 20) X(mc33810maxDwellTimer, 20) X(mc33810Nomi, 20) X(mc33810Maxi, 20) \
  X(tle8888_cs, 20) X(mc33810_cs, 20) X(l9779_cs, 20) X(tle6240_cs, 20) \
  X(tle8888_csPinMode, 20) X(mc33810_csPinMode, 20) X(tle6240_csPinMode, 20) \
- X(tle8888spiDevice, 20) X(l9779spiDevice, 20) X(tle6240spiDevice, 20)
+ X(tle8888spiDevice, 20) X(l9779spiDevice, 20) X(tle6240spiDevice, 20) \
+ X(mc33972_cs, 23) X(drv8860_cs, 23) X(drv8860_miso, 23) X(pca96851_pwm_freq, 23) \
+ X(mc33972_csPinMode, 23) X(mc33972spiDevice, 23) X(drv8860_csPinMode, 23) X(drv8860spiDevice, 23) \
+ X(pca96851_i2c_bus, 23) X(pca96851_i2c_addr, 23)
 #define CE_P2_CHIPS_SCALARS(X) \
  X(tle8888mode, U08, 11520, "", "1", "0", "3", 0, "\"Auto\", \"SemiAuto\", \"Manual\", \"Hall\"") \
  X(mc33810maxDwellTimer, U08, 11521, "", "1", "0", "5", 0, "\"2 mS\", \"4 mS\", \"8 mS\", \"16 mS\", \"32 mS\", \"64 mS\"") \
@@ -64,10 +70,23 @@ P_BEGIN_DECLS
  X(tle6240_csPinMode, U08, 11534, "", "1", "0", "3", 0, "\"default\", \"default inverted\", \"open collector\", \"open collector inverted\"") \
  X(tle8888spiDevice, U08, 11535, "", "1", "0", "6", 0, "\"Off\", \"SPI1\", \"SPI2\", \"SPI3\", \"SPI4\", \"SPI5\", \"SPI6\"") \
  X(l9779spiDevice, U08, 11536, "", "1", "0", "6", 0, "\"Off\", \"SPI1\", \"SPI2\", \"SPI3\", \"SPI4\", \"SPI5\", \"SPI6\"") \
- X(tle6240spiDevice, U08, 11537, "", "1", "0", "6", 0, "\"Off\", \"SPI1\", \"SPI2\", \"SPI3\", \"SPI4\", \"SPI5\", \"SPI6\"")
+ X(tle6240spiDevice, U08, 11537, "", "1", "0", "6", 0, "\"Off\", \"SPI1\", \"SPI2\", \"SPI3\", \"SPI4\", \"SPI5\", \"SPI6\"") \
+ X(mc33972_cs, U16, 11540, "", "1", "0", "32", 0, "") \
+ X(drv8860_cs, U16, 11542, "", "1", "0", "32", 0, "") \
+ X(drv8860_miso, U16, 11544, "", "1", "0", "32", 0, "") \
+ X(pca96851_pwm_freq, U16, 11546, "Hz", "1", "0", "1526", 0, "") \
+ X(mc33972_csPinMode, U08, 11548, "", "1", "0", "3", 0, "\"default\", \"default inverted\", \"open collector\", \"open collector inverted\"") \
+ X(mc33972spiDevice, U08, 11549, "", "1", "0", "6", 0, "\"Off\", \"SPI1\", \"SPI2\", \"SPI3\", \"SPI4\", \"SPI5\", \"SPI6\"") \
+ X(drv8860_csPinMode, U08, 11550, "", "1", "0", "3", 0, "\"default\", \"default inverted\", \"open collector\", \"open collector inverted\"") \
+ X(drv8860spiDevice, U08, 11551, "", "1", "0", "6", 0, "\"Off\", \"SPI1\", \"SPI2\", \"SPI3\", \"SPI4\", \"SPI5\", \"SPI6\"") \
+ X(pca96851_i2c_bus, U08, 11552, "", "1", "0", "4", 0, "\"None\", \"I2C 1\", \"I2C 2\", \"I2C 3\", \"I2C 4\"") \
+ X(pca96851_i2c_addr, U08, 11553, "", "1", "0", "119", 0, "")
 #define CE_P2_CHIPS_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
  X(tle8888mode) X(tle8888_cs) X(mc33810_cs) X(l9779_cs) X(tle6240_cs) \
- X(tle8888_csPinMode) X(mc33810_csPinMode) X(tle6240_csPinMode) X(tle8888spiDevice) X(l9779spiDevice) X(tle6240spiDevice)
+ X(tle8888_csPinMode) X(mc33810_csPinMode) X(tle6240_csPinMode) X(tle8888spiDevice) X(l9779spiDevice) X(tle6240spiDevice) \
+ X(mc33972_cs) X(drv8860_cs) X(drv8860_miso) X(pca96851_pwm_freq) \
+ X(mc33972_csPinMode) X(mc33972spiDevice) X(drv8860_csPinMode) X(drv8860spiDevice) \
+ X(pca96851_i2c_bus) X(pca96851_i2c_addr)
 #define CE_P2_CHIPS_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \
  X(mc33810Nomi, 0.25f)
 #define CE_P2_CHIPS_ARRAYS(X)
@@ -94,7 +113,13 @@ P_BEGIN_DECLS
  X(mc33810Faults, U16, 766, "", "1", 0) \
  X(l9779Errors, U16, 768, "", "1", 0) \
  X(l9779WdaFail, U16, 770, "", "1", 0) \
- X(tle6240Updates, U16, 772, "", "1", 0)
+ X(tle6240Updates, U16, 772, "", "1", 0) \
+ X(pca9685Errors, U16, 774, "", "1", 0) \
+ X(mc33972Inputs, U32, 776, "", "1", 0) \
+ X(idleStepperPosition, S16, 780, "", "1", 0) \
+ X(kLineBytes, U16, 782, "", "1", 0) \
+ X(egtChipStates, U32, 784, "", "1", 0) \
+ X(extPinErrors, U16, 788, "", "1", 0)
 
 struct ce_cfg;
 struct ce_engine;

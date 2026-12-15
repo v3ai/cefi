@@ -1,11 +1,15 @@
 /* ce_p2_misc.c - tune page 2, area "instant rpm and miscellaneous": defaults, checks, output channels. */
 #include "ce_cfg.h"
 #include "ce_engine.h"
+#include "ce_kline.h"
 #include "ce_fmath.h"
 
 void ce_p2_misc_defaults(ce_cfg *c)
 {
     c->primingDelay = 50;               /* rusEFI default: 0.5 s (0.01 s counts) */
+    CE_SETB(c, kLineDoHondaSend, 1);    /* the K-line of default_base_engine.cpp */
+    c->kLineBaudRate = CE_KLINE_BAUD;
+    c->kLinePeriodUs = 300;
 }
 
 const char *ce_p2_misc_check(const ce_cfg *c)

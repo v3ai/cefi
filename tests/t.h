@@ -76,6 +76,11 @@ void test_canio(void);
 void test_cdash(void);
 void test_cdev(void);
 void test_cdash_engine(void);
+void test_sent(void);
+void test_drv_a(void);
+void test_drv_b(void);
+void test_accel2(void);
+void test_sflash_wspi(void);
 void test_stim(void);
 void test_tle6240(void);
 void test_mc33810(void);
@@ -123,5 +128,11 @@ void test_tle9104(void);
 void test_chips(void);
 void test_act(void);
 void test_tinymt(void);
+void test_gpio(void);
+void test_spichips(void);
+void test_i2c(void);
+void test_stepper(void);
+void test_extdev(void);
+void test_drvmisc(void);
 
 #endif

@@ -189,7 +189,7 @@ Coverage after M4: most users, around 60–70 %.
 
 ### M5. The features most installs touch (about 1–2 months)
 
-- stepper idle valves;
+- stepper idle valves (the driver and its settings are in, `ce_extdev`; the pins of a board are missing);
 - dwell vs. rpm;
 - multispark;
 - long-term fuel trim;

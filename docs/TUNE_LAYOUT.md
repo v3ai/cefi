@@ -221,7 +221,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   | the engine sniffer (`ce_wchart`, rusEFI `WAVE_LOGGING_SIZE` 5000; a buffer of its own, as on rusEFI's F4) | 5076 | object |
   | smart chips (`ce_chips`: the board's, or for a board that declares none a TLE8888, an MC33810 and a TLE6240, at least as big as any single real F4 board's set) | 856 | object |
   | the SD card (`sa_sd`), what it adds to the `logger` it replaces: `ce_sdm` 2876 (the file system 1712 of it), `ce_dtc_past` 76, the largest of the three writers 1000 (DTC freeze frame: `ce_sdw_dtc` 920 and `ce_dtcm` 80; tooth log 820; MLG 820), `ce_wbsd` 616, less 1996 | 2572 | object |
-  | step 10a, the external devices (`ce_extdev`; the plan's drv-io 3492 + drv-sens 1208). Its size only: no firmware instances it yet, and the platform side (`ce_xd_io`) is not written and **not counted** | 4276 | object |
+  | step 10a, the external devices (`ce_extdev`, merged: pin repository 1856, I2C manager 440, GPIO hub 296, SENT 212 and the chips; the plan's drv-io 3492 + drv-sens 1208). The real object, linked as `sa_xd` because no firmware instances it yet; its platform side (`ce_xd_io`, a const call table) is not written and **not counted** | 4276 | object |
   | step 10b, blt 96 (the wideband update over CAN) and console 4988 (32 log lines 4928, rusEFI has 64; errors 1048; dyno 280; its `ce_con` is 1272 smaller than today's); the plan had 1232 + 6664 and counted today's `con` twice | 5084 | branch |
   | step 10b, TunerStudio over CAN (`BOARD_TS_CAN`; rusEFI's F4 `efifeatures.h` sets `EFI_CAN_SERIAL` wherever there is CAN): a `ce_ts` 1088, `ce_tscan` 756, the buffer between them 68 (3628 before lever 3) | 1912 | object |
   | step 10c, the USB drives (`sa_conn`; the plan 2064) | 1244 | branch |
@@ -756,6 +756,23 @@ curves about 2 KB, the Lua script 8000 bytes.
   tcuEnabled; the solenoid and PWM outputs, the buttons and the digital range pins are not mapped to pins (the tune's ids are not mapped by any platform), and the shaft edges
   need the platform to call `ce_sensors_iss_edge` / `ce_sensors_oss_edge`. **Channels** 1600 - 1620 (tcu_controller_s, `ISSValue`, `issEdgeCounter`, `outputShaftSpeed`).
   Output block 1664 bytes. The restart fields are 199 and **`CE_HOLD_RANGES` is 80** (`ce_tune` +64 bytes of CCM). Not done: the range ADC's rusEFI low-pass, the tcusolbench console command, a Lua TCU binding.
+
+- **Step 10a (drv-io, drv-sens, accel2)**: tune revisions 23 (`tests/tune_fields_rev23.txt`, 57 fields) and 24 (`tests/tune_fields_rev24.txt`, 28 fields), rusEFI's names,
+  storage types and limits; the pins are the board's output and input numbers (U16, 0 - 32). **boards**: `i2c1..4_sclPin/sdaPin` 14606 - 14621, `i2c1..4_speed`
+  14622 - 14625, `lps25BaroSensorScl/Sda` 14626 - 14629, `i2c1..4_enabled` 14630 - 14633, `hondaKcltGaugeAdder` 14634 (40 of 64 bytes used). **chips**:
+  `mc33972_*`, `drv8860_*`, `pca96851_*` 11540 - 11555 (34 of 40). **idle2**: the stepper, 18004 - 18052. **sys**: `ignitionKeyDigitalPin` and its mode, 8104 - 8106. **sens**:
+  `adcVcc`, the SENT throttle, `sentInputPins1`, the accelerometer, DAC and MAX3185x pins, 5320 - 5356. **misc**: the K-line, 7976 - 7981. All but `adcVcc`,
+  `customSentTpsMin/Max`, the stepper's parking steps and duties, `stepperForceParkingEveryRestart`, `kLinePeriodUs`, `kLineDoHondaSend`, `verboseKLine` and
+  `hondaKcltGaugeAdder` are restart fields (74, 273 in all). A whole tune sent while the engine runs is held: every restart field changed takes 77 ranges and 616 of the 768 bytes, the random tune of `tests/test_tune.c` (some fields unchanged, which splits the runs) 88 ranges, so **`CE_HOLD_RANGES` is 96** (`ce_tune` +128 bytes of CCM). Defaults are rusEFI's (200 steps, 3 ms, forced parking, 10400 baud, 300 us, adcVcc 3.0). **Read in
+  place**: `ce_extdev` (one object a board instances and the platform points `ce_engine.xd` at) fills the drivers' small settings from the tune at its
+  start and refreshes the live ones every pass. It replaces the RAM stand-ins of both branches in `build.sh` (3492 + 1208 bytes): the real object is 4276 bytes; `ce_sensors` grows by 48 (the SENT throttle), `ce_scfg` by 4, `ce_cfg` by 128 inside its cap. **Duplicates unified**: the I2C
+  and SPI interfaces are `ce_i2c_bus` and `ce_spi_ops` (drv-sens's `ce_i2c` and `ce_spi` are gone), the accelerometer driver is
+  `ce_accelerometer` (`ce_accel` is the acceleration enrichment), the TLE9201 is `ce_tle9201`, the K-line CRC `ce_crc8`, the H-bridge of the stepper is the throttle's
+  `ce_dcm`, the pin diagnostics of `ce_gpio.h` are `ce_chipdiag.h`'s. **Channels**: boards 864 - 879 (`egt7`, `egt8`, `value0`, `value1`, `errorRate`,
+  `idleStepperTargetPosition`, `extDevState`), chips 774 - 789 (`pca9685Errors`, `mc33972Inputs`, `idleStepperPosition`, `kLineBytes`, `egtChipStates`, `extPinErrors`); `egt1..6` and
+  `accelerationLat/Lon/Vert` take the on-board devices' values. **Not wired**: no platform fills in `ce_xd_io` and no board declares
+  any of these devices, so nothing runs on a car yet; the smart chips of `ce_chips` and the board's outputs are not registered in the GPIO hub; HIP9011, the external
+  ADCs, the MCP4728, the serial flash, the GPS, the WS2812 and the H-bridge GPIO driver are libraries without an owner.
 
 ## Adding a field
 
