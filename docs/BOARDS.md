@@ -129,9 +129,11 @@ The alphaX Silver's board switches (temperature pull-ups, tach pull-up voltage, 
 `boardUseTempPullUp`, `boardSelTachPullUp` and `boardEnHall*PullUp` (Chips menu), driven by
 `BOARD_CONTROLS` in the board header when a checked tune is taken over. The alphaX 2chan, 4chan and 8chan rev A
 switch their CLT / IAT pull-ups the same way (`boardUseTempPullUp` on H144_OUT_IO4, PG5, high from reset as
-rusEFI's default); their other switches (tach, crank, cam and 2-step pull-ups / pull-downs) are not driven yet.
-A year preset keeps the board's switches and its smart chip settings (the chips area), as it keeps the
-board's pins and calibration.
+rusEFI's default), and the alphaX 8chan (MM176) on MM176_OUT_IO12 (PA8); their other switches (tach, crank, cam,
+Hall, flex and 2-step pull-ups / pull-downs) are not driven yet.
+A year preset (the preset button) sets the board's switches and its smart chip settings (the chips area) back to
+the board's values, as rusEFI's reset re-applies the board's defaults, so a user's edit of them is undone; it keeps
+the board's pins and calibration as they are (a cefi behaviour: rusEFI's reset would put those back too).
 
 The microRusEFI's TLE8888 direct inputs: the board's `io[0..3]` are IN1..IN4 (the injectors) and `io[4..7]`
 the remappable IN9..IN12 (PE10..PE7), which the driver numbers 8..11 after the ignition inputs IN5..IN8 (rusEFI's

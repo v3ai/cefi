@@ -101,6 +101,7 @@
         (c)->pin_cel = 0; (c)->pin_tach = 0; (c)->pin_ls7 = 0; \
         (c)->map_v0 = 204; (c)->map_p0 = 200; (c)->map_v1 = 4896; (c)->map_p1 = 2500; \
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
+        CE_SETB(c, boardUseTempPullUp, 1);   /* the board default: boardUseTempPullUp = true */ \
         HELLEN_TUNE(c, 4700); \
         (c)->ign_mode = CE_IGN_COP;   /* ignitionMode = IM_INDIVIDUAL_COILS */ \
         (c)->inj_mode = CE_INJ_SEQ;   /* rusEFI's base: IM_SEQUENTIAL */ \
@@ -137,6 +138,16 @@
 /* ADC1 channels in the core's CE_AN_* order: VBAT, VIGN, TPS, MAP, CLT, IAT, AFR, AUX1..3
    (Hellen standard analog inputs; MAP sensor MT_MPX4250) */
 #define BOARD_ADC_CH { 5, 5, 4, 10, 12, 13, 0, 8, 14, 7 }
+
+/* board switches (alphax-8chan/board_configuration.cpp): the CLT / IAT pull-ups are switched in by MM176_OUT_IO12 (PA8,
+   tempPullUp), high = in circuit, the board default (boardUseTempPullUp = true) the 4700 ohm NTC tables assume. Driven
+   high from reset, then by the tune's bit (Board control dialog). Not driven yet: rusEFI's crank pull-up (MM176_GP16, PH7),
+   Hall 1-5 pull-downs (MM176_OUT_IO10 PG12, MM176_GP21..GP24 PI11..PI8) and flex pull-down (MM176_GP25, PI4) of this
+   board, all off by default in rusEFI (their bits come with the F7 alphaX boards). */
+#define BOARD_INIT_HIGH { { GPIOA, 8 } }
+#define BOARD_CONTROLS(c, W) do { \
+        W(GPIOA, 8, CE_B(c, boardUseTempPullUp)); \
+    } while (0)
 
 /* power-management enable: rusEFI setHellenEnPin(MM176_EN_PIN) drives MM176_GP8 = H144_GP8 (E10, PWR_EN)
    high at start-up (enableBoardOnStartUp); cefi drives it high in hw_init */

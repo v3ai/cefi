@@ -113,6 +113,7 @@ static void board_part_(ce_cfg *c)
     BOARD_TUNE_BOARD(c);
 }
 #ifdef BOARD_CONTROLS
+#include "ce_p2_boards.h"
 /* the board switches the tune sets (BOARD_CONTROLS): with the factory tune each has the level hw_outputs_safe gives it
    from reset (BOARD_INIT_HIGH, BOARD_SAFE_LOW); none is an output; there is one for every safe-low pin and the
    temperature pull-up (a board's switches are its safe-low pins and the pull-up it drives high) */
@@ -179,13 +180,17 @@ static int bc_fitted(const pin *l, int n)
         } \
         EQ(ctl_.n, bc_fitted(slow_, N_OF(slow_)) + 1); \
     } while (0)
-/* a year preset (ce_cfg_preset, the CE_CMD_PRESET button) keeps the board's switches: the controls still pass after each */
+/* a year preset (the CE_CMD_PRESET button: ce_cfg_preset_board with the board's hook) gives the board switches back
+   their board values, as rusEFI's reset re-applies the board's defaults: with every switch bit turned over by the user
+   first, the controls pass after each preset */
+#define BC_FLIP_(name, byte, bit, off, on, since) CE_SETB(&py_, name, !CE_B(&py_, name));
 #define BOARD_CHECK_CONTROLS_PRESETS(c) do { \
         static ce_cfg py_; \
         int k_; \
         for (k_ = 1; k_ <= CE_NPRESETS; k_++) { \
             py_ = *(c); \
-            EQ(ce_cfg_preset(&py_, k_), 1); \
+            CE_P2_BOARDS_BITS(BC_FLIP_) \
+            EQ(ce_cfg_preset_board(&py_, k_, board_part_), 1); \
             BOARD_CHECK_CONTROLS(&py_); \
             CHECK(ce_cfg_check(&py_) == 0); \
         } \

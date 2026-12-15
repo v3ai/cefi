@@ -466,7 +466,7 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
         if (p3.edit != 0)
             return CE_TS_BUSY;            /* the new tune's trigger is checked in the big buffer,
                                              which holds the script being edited: burn it first */
-        if (!ce_cfg_preset(&cfg, (int)idx))
+        if (!ce_cfg_preset_board(&cfg, (int)idx, board_only))
             return CE_TS_RANGE;           /* the tune, in RAM; "burn" keeps it */
         ce_tune_replaced(&tune);
         restart_engine();

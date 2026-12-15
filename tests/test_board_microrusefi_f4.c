@@ -39,12 +39,25 @@ void test_board_microrusefi_f4(void)
     BOARD_TUNE_DEFAULTS(&c);
     EQ(c.tle8888spiDevice, 1);
     {
-        /* a year preset keeps the board's chip settings (the chips area) */
+        /* a year preset without the board's hook keeps the chip settings (the chips area) as they are; the button's
+           preset (with the hook) gives them their board values back, as rusEFI's reset does, undoing a user's edit */
         static ce_cfg py;
         for (k = 1; k <= CE_NPRESETS; k++) {
             py = c;
             EQ(ce_cfg_preset(&py, k), 1);
             EQ(py.tle8888spiDevice, 1);
+            py = c;
+            py.tle8888spiDevice = 2;
+            py.mc33810Nomi = 20;
+            CE_SETB(&py, verboseTLE8888, 1);
+            EQ(ce_cfg_preset_board(&py, k, board_part_), 1);
+            EQ(py.tle8888spiDevice, 1);
+            EQ(py.mc33810Nomi, c.mc33810Nomi);
+            EQ(CE_B(&py, verboseTLE8888), CE_B(&c, verboseTLE8888));
+            py = c;
+            py.tle8888spiDevice = 2;
+            EQ(ce_cfg_preset(&py, k), 1);
+            EQ(py.tle8888spiDevice, 2);
         }
     }
     /* the TLE8888: inputs active high, frames LSB first, TLE8888_PIN_1 is the driver's channel 0 */

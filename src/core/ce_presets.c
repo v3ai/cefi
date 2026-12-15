@@ -67,7 +67,7 @@ static void nb(ce_cfg *c)
 
 /* the board's smart chip settings (the chips area: chip selects, SPI devices, modes, currents) and its switches (the
    boards area's pull-up bits): board data, which rusEFI's setBoardDefaultConfiguration applies again under every engine
-   preset. Kept as their bytes and bits: 18 bytes and 15 bits today. */
+   preset. Saved as their bytes and bits: 18 bytes and 15 bits today. */
 #define KB_SAVE_(name, ty, off, u, s, lo, hi, d, o) memcpy(hw->b + n, &c->name, sizeof(c->name)); n += sizeof(c->name);
 #define KB_LOAD_(name, ty, off, u, s, lo, hi, d, o) memcpy(&c->name, hw->b + n, sizeof(c->name)); n += sizeof(c->name);
 #define KB_SIZE_(name, ty, off, u, s, lo, hi, d, o) + sizeof(((ce_cfg *)0)->name)
@@ -101,8 +101,11 @@ static void kb_load(ce_cfg *c, const kb_hw *hw)
         ce_cfg_bit_set(c, kb_bits[i], hw->bit[i]);
 }
 
-/* the year preset button's reset: the factory tune with the board's choices kept */
-static void keep_board(ce_cfg *c)
+/* the year preset button's reset: the factory tune with the board's pins and calibration kept. The chips area and the
+   board switch bits go back to the board's own values (board: its hook, run over the defaults as rusEFI's
+   setBoardDefaultConfiguration runs before every preset), so a user's edit of them is undone as in rusEFI; with no
+   hook they are kept as they are. */
+static void keep_board(ce_cfg *c, void (*board)(ce_cfg *))
 {
     /* what the board, not the engine, decides: the output assignment, the analog front
        end (reference, divider, battery divider), the thermistor tables for the board's
@@ -126,6 +129,11 @@ static void keep_board(ce_cfg *c)
     aux[CE_NAUX_PINS] = c->pin_tach;
     kb_save(c, &hw);
     ce_cfg_defaults(c);
+    if (board) {
+        board(c);
+        kb_save(c, &hw);
+        ce_cfg_defaults(c);
+    }
     kb_load(c, &hw);
     c->vref = vref;
     c->an_div = an_div;
@@ -161,9 +169,14 @@ static void keep_board(ce_cfg *c)
 
 int ce_cfg_preset(ce_cfg *c, int preset)
 {
+    return ce_cfg_preset_board(c, preset, 0);
+}
+
+int ce_cfg_preset_board(ce_cfg *c, int preset, void (*board)(ce_cfg *))
+{
     if (preset < 1 || preset > CE_NPRESETS)
         return 0;
-    keep_board(c);
+    keep_board(c, board);
     switch (preset) {
     case CE_PRESET_NA6:
         break;

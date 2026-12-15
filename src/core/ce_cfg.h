@@ -765,6 +765,10 @@ void ce_cfg_aux_pins(const ce_cfg *c, p_u8 *pins);
 /* The preset applied to c in place (the engine stopped, and restarted after it, see
    ce_tune_replaced). Returns 0 if `preset` is unknown (the tune is left unchanged). */
 int  ce_cfg_preset(ce_cfg *c, int preset);
+/* The same, with the board's hook (its part of the tune without a car, main.c board_only): the chips area and the
+   board switch bits go back to the values the hook gives, as rusEFI's reset re-applies the board's defaults.
+   ce_cfg_preset (no hook) keeps them as they are. The board's pins and calibration are kept either way. */
+int  ce_cfg_preset_board(ce_cfg *c, int preset, void (*board)(ce_cfg *));
 
 P_END_DECLS
 

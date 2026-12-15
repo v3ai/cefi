@@ -688,8 +688,9 @@ curves about 2 KB, the Lua script 8000 bytes.
   Output block 1664 bytes. The restart fields are 199 and **`CE_HOLD_RANGES` is 80** (`ce_tune` +64 bytes of CCM). Not done: the range ADC's rusEFI low-pass, the tcusolbench console command, a Lua TCU binding.
 - **Step 10d (boards, boards2)**: tune revision 23 (`tests/tune_fields_rev23.txt`), 7 BITs in the boards area, byte 14636 bits 0 - 6: rusEFI's alphaX Silver switches
   `boardUseTempPullUp`, `boardSelTachPullUp`, `boardEnHall1PullUp`, `boardEnHall2PullUp`, `boardEnHall34PullUp` (Silver), `boardEnHall3PullUp`, `boardEnHall4PullUp`
-  (rev A); the alphaX 2chan, 4chan and 8chan rev A use `boardUseTempPullUp` too (PG5); live, not restart fields: the platform drives the pins
-  (`BOARD_CONTROLS`) when a checked tune is taken over, and a year preset keeps them (with the chips area). Page 1 gets no field. The engine presets
+  (rev A); the alphaX 2chan, 4chan and 8chan rev A use `boardUseTempPullUp` too (PG5), the alphaX 8chan (MM176) on PA8; live, not restart fields:
+  the platform drives the pins (`BOARD_CONTROLS`) when a checked tune is taken over, and a year preset gives them (and the chips area) the
+  board's values again (`ce_cfg_preset_board`). Page 1 gets no field. The engine presets
   (`ce_etype`, rusEFI's engine types) write the fields of pages 2 and 4 too (`ce_etype_p2.c`). **The smart chips are real** on the four boards that have them
   (`src/plat/stm32f4/chips.c`), so `sa_chips` left the budget link: a board without chips has no object.
 
