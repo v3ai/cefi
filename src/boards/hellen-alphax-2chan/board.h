@@ -100,13 +100,20 @@
    (Hellen standard analog inputs; MAP sensor MT_MPXH6400) */
 #define BOARD_ADC_CH { 5, 5, 4, 11, 12, 13, 1, 8, 14, 7 }
 
-/* board switches (alphax-2chan/board_configuration.cpp): the CLT / IAT pull-ups are switched in by H144_OUT_IO4 (PG5,
-   alphaTempPullUp), high = in circuit, the board default (boardUseTempPullUp = true) the 4700 ohm NTC tables assume. Driven
-   high from reset, then by the tune's bit (Board control dialog). Not driven yet: rusEFI's tach, crank, cam and 2-step
-   pull-up / pull-down switches of this board (their bits come with the F7 alphaX boards). */
+/* board switches (alphax-2chan/board_configuration.cpp, alphax_2chan_boardInitHardware), each set from its tune bit
+   (Board control dialogs): the CLT / IAT pull-ups are switched in by H144_OUT_IO4 (PG5, alphaTempPullUp), high = in
+   circuit, the board default (boardUseTempPullUp = true) the 4700 ohm NTC tables assume, so driven high from reset; the
+   tach pull-up (OUT_IO1, PD3), the crank +/- pull-ups (OUT_IO2 / OUT_IO5, PA9 / PD2), the 2-step pull-down (OUT_IO7,
+   PG3) and the cam pull-down (OUT_IO8, PG4), all off in rusEFI's default tune, are driven low from reset. */
 #define BOARD_INIT_HIGH { { GPIOG, 5 } }
+#define BOARD_SAFE_LOW { { GPIOD, 3 }, { GPIOA, 9 }, { GPIOD, 2 }, { GPIOG, 3 }, { GPIOG, 4 } }
 #define BOARD_CONTROLS(c, W) do { \
-        W(GPIOG, 5, CE_B(c, boardUseTempPullUp)); \
+        W(GPIOD, 3, CE_B(c, boardUseTachPullUp));      /* OUT_IO1 */ \
+        W(GPIOG, 5, CE_B(c, boardUseTempPullUp));      /* OUT_IO4 */ \
+        W(GPIOA, 9, CE_B(c, boardUseCrankPullUp));     /* OUT_IO2: crank + */ \
+        W(GPIOD, 2, CE_B(c, boardUseCrankPullUp));     /* OUT_IO5: crank - */ \
+        W(GPIOG, 3, CE_B(c, boardUse2stepPullDown));   /* OUT_IO7 */ \
+        W(GPIOG, 4, CE_B(c, boardUseCamPullDown));     /* OUT_IO8 */ \
     } while (0)
 
 /* power-management enable: only the mega-module revisions are supported. rusEFI setHellenMegaEnPin() (mega-module revisions; before them rusEFI uses H144_OUT_IO3 = G14) drives H144_GP8 = MM100_GP8 (E10, PWR_EN)

@@ -773,6 +773,13 @@ curves about 2 KB, the Lua script 8000 bytes.
   `board_config.txt`) of the alphaX boards: the seven of the alphaX Silver and rev A at 14636 (the Gold has five of them, the 4chan and 8chan one), then the 4chan's, the 8chan's and the Gold's. They are live: `hw_board_controls`
   writes a board's pins (`BOARD_CONTROLS` in its `board.h`) when a checked tune is taken over; a switch on a pin that is also an output with a job is left to the output. Not added: rusEFI's
   `etbIo` pins (no platform drives an H-bridge yet; the bridges are board data, `BOARD_ETBS`).
+  **Landed on port-integ** (after step 10d): the seven bits at 14636 are step 10d's (revision 27, one copy); the other 20 (`boardUseTachPullUp` ..
+  `boardEnHall6PullUp`, bytes 14637 - 14639) are **revision 28** (`tests/tune_fields_rev28.txt`; 23 on the branch). The F4 alphaX 2chan, 4chan, 8chan and 8chan rev A
+  drive them too (`BOARD_CONTROLS`, the pins of rusEFI's board files; the F4 4chan leaves the D2 pull-down to output 21, which has its pin). The
+  year preset (`ce_cfg_preset_board`) keeps step 10d's list (outputs, MAP / TPS, thermistor tables, bias resistors), runs the board's hook in full when
+  there is one (the chips and switch areas from the board's defaults otherwise), then the car (`miata`) and the year. The F7 boards share
+  `src/plat/stm32common/main.c` with the F4, so every console, CAN, USB drive and bootloader path is the same code; F7 RAM: proteus-f7 Lua heap SRAM
+  258688 + DTCM 66976 (the least allowed 245180).
 
 - **Step 10a (drv-io, drv-sens, accel2)**: tune revisions 23 (`tests/tune_fields_rev23.txt`, 57 fields) and 24 (`tests/tune_fields_rev24.txt`, 28 fields), rusEFI's names,
   storage types and limits; the pins are the board's output and input numbers (U16, 0 - 32). **boards**: `i2c1..4_sclPin/sdaPin` 14606 - 14621, `i2c1..4_speed`

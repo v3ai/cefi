@@ -118,13 +118,24 @@
    (Hellen standard analog inputs; MAP sensor MT_MPX4250) */
 #define BOARD_ADC_CH { 5, 5, 4, 11, 12, 13, 0, 8, 14, 7 }
 
-/* board switches (alphax-8chan-revA/board_configuration.cpp): the CLT / IAT pull-ups are switched in by H144_OUT_IO4 (PG5,
-   alphaTempPullUp), high = in circuit, the board default (boardUseTempPullUp = true) the 4700 ohm NTC tables assume. Driven
-   high from reset, then by the tune's bit (Board control dialog). Not driven yet: rusEFI's tach, crank, cam and 2-step
-   pull-up / pull-down switches of this board (their bits come with the F7 alphaX boards). */
+/* board switches (alphax-8chan-revA/board_configuration.cpp, alphax_8chan_revA_boardInitHardware), each set from its
+   tune bit (Board control dialogs): the CLT / IAT pull-ups are switched in by H144_OUT_IO4 (PG5, alphaTempPullUp), high =
+   in circuit, the board default (boardUseTempPullUp = true) the 4700 ohm NTC tables assume, so driven high from reset;
+   the crank pull-up (OUT_IO5, PD2), the tach pull-up (OUT_IO6, PG11), the 2-step pull-down (OUT_IO7, PG3), the cam
+   pull-down (OUT_IO8, PG4) and the D2 / D3 / D4 pull-downs (the SPI3 SCK / MISO / MOSI pins PC10 / PC11 / PC12), all off
+   in rusEFI's default tune, are driven low from reset. rusEFI leaves the cam VR and D5 switches of this revision out. */
 #define BOARD_INIT_HIGH { { GPIOG, 5 } }
+#define BOARD_SAFE_LOW { { GPIOD, 2 }, { GPIOG, 11 }, { GPIOG, 3 }, { GPIOG, 4 }, { GPIOC, 10 }, { GPIOC, 11 }, \
+    { GPIOC, 12 } }
 #define BOARD_CONTROLS(c, W) do { \
-        W(GPIOG, 5, CE_B(c, boardUseTempPullUp)); \
+        W(GPIOG, 5, CE_B(c, boardUseTempPullUp));      /* OUT_IO4 */ \
+        W(GPIOD, 2, CE_B(c, boardUseCrankPullUp));     /* OUT_IO5 */ \
+        W(GPIOG, 11, CE_B(c, boardUseTachPullUp));     /* OUT_IO6 */ \
+        W(GPIOG, 3, CE_B(c, boardUse2stepPullDown));   /* OUT_IO7 */ \
+        W(GPIOG, 4, CE_B(c, boardUseCamPullDown));     /* OUT_IO8 */ \
+        W(GPIOC, 10, CE_B(c, boardUseD2PullDown));     /* SPI3 SCK */ \
+        W(GPIOC, 11, CE_B(c, boardUseD3PullDown));     /* SPI3 MISO */ \
+        W(GPIOC, 12, CE_B(c, boardUseD4PullDown));     /* SPI3 MOSI */ \
     } while (0)
 
 /* power-management enable: rusEFI setHellenEnPin(H144_OUT_IO3) (G14) high at start-up

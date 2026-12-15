@@ -140,14 +140,23 @@
    (Hellen standard analog inputs; MAP sensor MT_MPX4250) */
 #define BOARD_ADC_CH { 5, 5, 4, 10, 12, 13, 0, 8, 14, 7 }
 
-/* board switches (alphax-8chan/board_configuration.cpp): the CLT / IAT pull-ups are switched in by MM176_OUT_IO12 (PA8,
-   tempPullUp), high = in circuit, the board default (boardUseTempPullUp = true) the 4700 ohm NTC tables assume. Driven
-   high from reset, then by the tune's bit (Board control dialog). Not driven yet: rusEFI's crank pull-up (MM176_GP16, PH7),
-   Hall 1-5 pull-downs (MM176_OUT_IO10 PG12, MM176_GP21..GP24 PI11..PI8) and flex pull-down (MM176_GP25, PI4) of this
-   board, all off by default in rusEFI (their bits come with the F7 alphaX boards). */
+/* board switches (alphax-8chan/board_configuration.cpp, alphax_8chan_boardInitHardware), each set from its tune bit
+   (Board control dialogs): the CLT / IAT pull-ups are switched in by MM176_OUT_IO12 (PA8, tempPullUp), high = in
+   circuit, the board default (boardUseTempPullUp = true) the 4700 ohm NTC tables assume, so driven high from reset; the
+   crank pull-up (MM176_GP16, PH7), the Hall 1-5 pull-downs (MM176_OUT_IO10 PG12, MM176_GP21..GP24 PI11..PI8) and the
+   flex pull-down (MM176_GP25, PI4), all off in rusEFI's default tune, are driven low from reset. */
 #define BOARD_INIT_HIGH { { GPIOA, 8 } }
+#define BOARD_SAFE_LOW { { GPIOH, 7 }, { GPIOG, 12 }, { GPIOI, 11 }, { GPIOI, 10 }, { GPIOI, 9 }, { GPIOI, 8 }, \
+    { GPIOI, 4 } }
 #define BOARD_CONTROLS(c, W) do { \
-        W(GPIOA, 8, CE_B(c, boardUseTempPullUp)); \
+        W(GPIOH, 7, CE_B(c, boardUseCrankPullUp));     /* GP16 */ \
+        W(GPIOG, 12, CE_B(c, boardUseH1PullDown));     /* OUT_IO10 */ \
+        W(GPIOI, 11, CE_B(c, boardUseH2PullDown));     /* GP21 */ \
+        W(GPIOI, 10, CE_B(c, boardUseH3PullDown));     /* GP22 */ \
+        W(GPIOI, 9, CE_B(c, boardUseH4PullDown));      /* GP23 */ \
+        W(GPIOI, 8, CE_B(c, boardUseH5PullDown));      /* GP24 */ \
+        W(GPIOI, 4, CE_B(c, boardUseFlexPullDown));    /* GP25 */ \
+        W(GPIOA, 8, CE_B(c, boardUseTempPullUp));      /* OUT_IO12 */ \
     } while (0)
 
 /* power-management enable: rusEFI setHellenEnPin(MM176_EN_PIN) drives MM176_GP8 = H144_GP8 (E10, PWR_EN)
