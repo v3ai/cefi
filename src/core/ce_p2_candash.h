@@ -41,7 +41,7 @@ P_BEGIN_DECLS
  X(canWbo2_type, 19) X(canWbo2_reId, 19) X(canWbo2_aemId, 19) X(imuType, 19) X(msIoBox0_id, 19) X(msIoBox0_vss, 19)
 #define CE_P2_CANDASH_SCALARS(X) \
  X(canNbcType, U08, 11008, "", "1", "0", "13", 0, "\"None\", \"FIAT\", \"VAG\", \"MAZDA RX8\", \"BMW E46\", \"W202\", \"BMW E90\", \"Haltech\", \"VAG MQB\", \"Nissan VQ35\", \"Genesis Coupe\", \"Honda K\", \"AiM\", \"MS Simplified Broadcast\"") \
- X(canBroadcastUseChannel, U08, 11009, "", "1", "0", "2", 0, "\"CAN1\", \"CAN2\", \"CAN3\"") \
+ X(canBroadcastUseChannel, U08, 11009, "", "1", "0", "2", 0, "\"Primary CAN\", \"Secondary CAN\", \"Third CAN\"") \
  X(canWbo1_type, U08, 11010, "", "1", "0", "2", 0, "\"RusEFI\", \"AEM X-series\", \"Disabled/Analog\"") \
  X(canWbo1_reId, U08, 11011, "", "1", "0", "15", 0, "\"ID1 0x190/191\", \"ID2 0x192/193\", \"ID3 0x194/195\", \"ID4 0x196/197\", \"ID5 0x198/199\", \"ID6 0x19A/19B\", \"ID7 0x19C/19D\", \"ID8 0x19E/19F\", \"ID9 0x1A0/1A1\", \"ID10 0x1A2/1A3\", \"ID11 0x1A4/1A5\", \"ID12 0x1A6/1A7\", \"ID13 0x1A8/1A9\", \"ID14 0x1AA/1AB\", \"ID15 0x1AC/1AD\", \"ID16 0x1AE/1AF\"") \
  X(canWbo1_aemId, U08, 11012, "", "1", "0", "15", 0, "\"ID1 0x0000180\", \"ID2 0x0000181\", \"ID3 0x0000182\", \"ID4 0x0000183\", \"ID5 0x0000184\", \"ID6 0x0000185\", \"ID7 0x0000186\", \"ID8 0x0000187\", \"ID9 0x0000188\", \"ID10 0x0000189\", \"ID11 0x000018A\", \"ID12 0x000018B\", \"ID13 0x000018C\", \"ID14 0x000018D\", \"ID15 0x000018E\", \"ID16 0x000018F\"") \

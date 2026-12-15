@@ -37,16 +37,16 @@ P_BEGIN_DECLS
  X(sens_use_lambda, 4357, 0, "off", "on", 1) \
  X(sens_use_vss, 4358, 0, "off", "on", 1) \
  X(sens_vss_en, 4359, 0, "off", "on", 1) \
- X(useFixedBaroCorrFromMap, 4402, 0, "off", "on", 1) \
+ X(useFixedBaroCorrFromMap, 4402, 0, "no", "yes", 1) \
  X(useLinearCltSensor, 4403, 0, "off", "on", 1) \
  X(useLinearIatSensor, 4404, 0, "off", "on", 1) \
- X(cltSensorPulldown, 4405, 0, "off", "on", 1) \
- X(iatSensorPulldown, 4406, 0, "off", "on", 1) \
+ X(cltSensorPulldown, 4405, 0, "no", "yes", 1) \
+ X(iatSensorPulldown, 4406, 0, "no", "yes", 1) \
  X(injectorPressureType, 4820, 0, "Low", "High", 1) \
- X(enableAemXSeries, 4848, 0, "off", "on", 1) \
- X(useFordRedundantTps, 4944, 0, "off", "on", 1) \
- X(useFordRedundantPps, 4945, 0, "off", "on", 1) \
- X(allowIdenticalPps, 4946, 0, "off", "on", 1) \
+ X(enableAemXSeries, 4848, 0, "no", "yes", 1) \
+ X(useFordRedundantTps, 4944, 0, "no", "yes", 1) \
+ X(useFordRedundantPps, 4945, 0, "no", "yes", 1) \
+ X(allowIdenticalPps, 4946, 0, "no", "yes", 1) \
  X(isMapAveragingEnabled, 4992, 0, "disabled", "enabled", 1) \
  X(measureMapOnlyInOneCylinder, 4993, 0, "no", "yes", 1) \
  X(gearDetectionUseOutputShaftSpeed, 4996, 0, "Main Vehicle Speed", "Output Shaft Speed", 1) \
@@ -129,7 +129,7 @@ P_BEGIN_DECLS
  X(max31855_cs6, 24) X(max31855_cs7, 24) X(max31855_cs8, 24) X(sentEtbType, 24) \
  X(EtbSentInput, 24) X(accelerometerCsPinMode, 24) X(accelerometerSpiDevice, 24) X(max31855spiDevice, 24)
 #define CE_P2_SENS_SCALARS(X) \
- X(map_sensor_type, U08, 4360, "", "1", "0", "16", 0, "\"Custom\", \"DENSO183\", \"MPX4250\", \"HONDA3BAR\", \"DODGE_NEON_2003\", \"SUBY_DENSO\", \"GM_3_BAR\", \"MPX4100\", \"TOYOTA_89420_02010\", \"MPX4250A\", \"BOSCH_2_5\", \"MAZDA_1_BAR\", \"GM_2_BAR\", \"GM_1_BAR\", \"MPXH6400\", \"MPXH6300\", \"BOSCH_3_BAR\"") \
+ X(map_sensor_type, U08, 4360, "", "1", "0", "16", 0, "\"Custom\", \"DENSO183\", \"MPX4250\", \"HONDA3BAR\", \"NEON_2003\", \"22012AA090\", \"GM 3 Bar\", \"MPX4100\", \"Toyota 89420-02010\", \"MPX4250A\", \"Bosch 2.5\", \"Mazda1Bar\", \"GM 2 Bar\", \"GM 1 Bar\", \"MPXH6400\", \"MPXH6300\", \"Bosch 3 Bar\"") \
  X(map_sensor_hwChannel, U08, 4361, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
  X(map_sensor_lowValue, F32, 4364, "kPa", "1", "-400", "800", 2, "") \
  X(map_sensor_highValue, F32, 4368, "kPa", "1", "-400", "800", 2, "") \
@@ -137,7 +137,7 @@ P_BEGIN_DECLS
  X(mapHighValueVoltage, F32, 4376, "V", "1", "0", "10", 2, "") \
  X(mapErrorDetectionTooLow, F32, 4380, "kPa", "1", "-100", "100", 2, "") \
  X(mapErrorDetectionTooHigh, F32, 4384, "kPa", "1", "-100", "800", 2, "") \
- X(baroSensor_type, U08, 4388, "", "1", "0", "16", 0, "\"Custom\", \"DENSO183\", \"MPX4250\", \"HONDA3BAR\", \"DODGE_NEON_2003\", \"SUBY_DENSO\", \"GM_3_BAR\", \"MPX4100\", \"TOYOTA_89420_02010\", \"MPX4250A\", \"BOSCH_2_5\", \"MAZDA_1_BAR\", \"GM_2_BAR\", \"GM_1_BAR\", \"MPXH6400\", \"MPXH6300\", \"BOSCH_3_BAR\"") \
+ X(baroSensor_type, U08, 4388, "", "1", "0", "16", 0, "\"Custom\", \"DENSO183\", \"MPX4250\", \"HONDA3BAR\", \"NEON_2003\", \"22012AA090\", \"GM 3 Bar\", \"MPX4100\", \"Toyota 89420-02010\", \"MPX4250A\", \"Bosch 2.5\", \"Mazda1Bar\", \"GM 2 Bar\", \"GM 1 Bar\", \"MPXH6400\", \"MPXH6300\", \"Bosch 3 Bar\"") \
  X(baroSensor_hwChannel, U08, 4389, "", "1", "0", "10", 0, "\"none\", \"VBAT (not for sensors)\", \"VIGN (not for sensors)\", \"TPS\", \"MAP\", \"CLT\", \"IAT\", \"AFR\", \"AUX1\", \"AUX2\", \"AUX3\"") \
  X(baroSensor_lowValue, F32, 4392, "kPa", "1", "-400", "800", 2, "") \
  X(baroSensor_highValue, F32, 4396, "kPa", "1", "-400", "800", 2, "") \

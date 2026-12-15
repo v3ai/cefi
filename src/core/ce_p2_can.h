@@ -64,7 +64,7 @@ P_BEGIN_DECLS
  X(can3BaudRate, U08, 10242, "", "1", "0", "8", 0, "\"33.33kbps\", \"50kbps\", \"83.33kbps\", \"100kbps\", \"125kbps\", \"250kbps\", \"500kbps\", \"666kbps\", \"1Mbps\"") \
  X(canVssNbcType, U08, 10243, "", "1", "0", "5", 0, "\"BMW_e46\", \"W202\", \"BMW E8x/E9x MK60e5\", \"Nissan 350\", \"Hyundai PB\", \"Honda Civic9\"") \
  X(canVssScaling, U16, 10244, "ratio", "0.0001", "0.5", "1.5", 4, "") \
- X(canSnifferTxBus, U08, 10249, "", "1", "0", "3", 0, "\"None\", \"CAN1\", \"CAN2\", \"CAN3\"")
+ X(canSnifferTxBus, U08, 10249, "", "1", "0", "3", 0, "\"None\", \"Primary CAN\", \"Secondary CAN\", \"Third CAN\"")
 #define CE_P2_CAN_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
 
 #define CE_P2_CAN_F(X)   /* X(name, factor): an accessor CE_F_<name>(c) ((float)(c)->name * factor) for a scaled field; the factor is the field's scale */ \

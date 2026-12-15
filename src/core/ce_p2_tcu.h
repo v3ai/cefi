@@ -60,14 +60,14 @@ P_BEGIN_DECLS
  X(tcu_tcc_pwm_solenoid_mode, U08, 25395, "", "1", "0", "3", 0, "\"default\", \"default inverted\", \"open collector\", \"open collector inverted\"") \
  X(tcu_pc_solenoid_pin_mode, U08, 25396, "", "1", "0", "3", 0, "\"default\", \"default inverted\", \"open collector\", \"open collector inverted\"") \
  X(tcu_32_solenoid_pin_mode, U08, 25397, "", "1", "0", "3", 0, "\"default\", \"default inverted\", \"open collector\", \"open collector inverted\"") \
- X(tcuUpshiftButtonPinMode, U08, 25398, "", "1", "0", "2", 0, "\"default\", \"pull-up\", \"pull-down\"") \
- X(tcuDownshiftButtonPinMode, U08, 25399, "", "1", "0", "2", 0, "\"default\", \"pull-up\", \"pull-down\"") \
- X(tcu_rangeInputMode1, U08, 25400, "", "1", "0", "2", 0, "\"default\", \"pull-up\", \"pull-down\"") \
- X(tcu_rangeInputMode2, U08, 25401, "", "1", "0", "2", 0, "\"default\", \"pull-up\", \"pull-down\"") \
- X(tcu_rangeInputMode3, U08, 25402, "", "1", "0", "2", 0, "\"default\", \"pull-up\", \"pull-down\"") \
- X(tcu_rangeInputMode4, U08, 25403, "", "1", "0", "2", 0, "\"default\", \"pull-up\", \"pull-down\"") \
- X(tcu_rangeInputMode5, U08, 25404, "", "1", "0", "2", 0, "\"default\", \"pull-up\", \"pull-down\"") \
- X(tcu_rangeInputMode6, U08, 25405, "", "1", "0", "2", 0, "\"default\", \"pull-up\", \"pull-down\"") \
+ X(tcuUpshiftButtonPinMode, U08, 25398, "", "1", "0", "2", 0, "\"DEFAULT\", \"PULLUP\", \"PULLDOWN\"") \
+ X(tcuDownshiftButtonPinMode, U08, 25399, "", "1", "0", "2", 0, "\"DEFAULT\", \"PULLUP\", \"PULLDOWN\"") \
+ X(tcu_rangeInputMode1, U08, 25400, "", "1", "0", "2", 0, "\"DEFAULT\", \"PULLUP\", \"PULLDOWN\"") \
+ X(tcu_rangeInputMode2, U08, 25401, "", "1", "0", "2", 0, "\"DEFAULT\", \"PULLUP\", \"PULLDOWN\"") \
+ X(tcu_rangeInputMode3, U08, 25402, "", "1", "0", "2", 0, "\"DEFAULT\", \"PULLUP\", \"PULLDOWN\"") \
+ X(tcu_rangeInputMode4, U08, 25403, "", "1", "0", "2", 0, "\"DEFAULT\", \"PULLUP\", \"PULLDOWN\"") \
+ X(tcu_rangeInputMode5, U08, 25404, "", "1", "0", "2", 0, "\"DEFAULT\", \"PULLUP\", \"PULLDOWN\"") \
+ X(tcu_rangeInputMode6, U08, 25405, "", "1", "0", "2", 0, "\"DEFAULT\", \"PULLUP\", \"PULLDOWN\"") \
  X(tcu_rangeAnalogInput1, U08, 25406, "", "1", "0", "16", 0, "") \
  X(tcu_rangeAnalogInput2, U08, 25407, "", "1", "0", "16", 0, "") \
  X(tcu_rangeAnalogInput3, U08, 25408, "", "1", "0", "16", 0, "") \

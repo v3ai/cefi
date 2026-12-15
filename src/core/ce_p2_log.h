@@ -32,7 +32,7 @@ P_BEGIN_DECLS
 #define CE_P2_LOG_BITS(X)         /* X(name, byte, bit, "off", "on", since): one bit of a byte, see ce_cfg.h */ \
  X(sdCardConditionalLogging, 7698, 0, "disabled", "enabled", 3) \
  X(engineSnifferFocusOnInputs, 7704, 0, "no", "yes", 4) \
- X(isSdCardEnabled, 7707, 0, "no", "yes", 8) \
+ X(isSdCardEnabled, 7707, 0, "disabled", "enabled", 8) \
  X(alwaysWriteSdCard, 7708, 0, "no", "yes", 8)
 /* the SD card manager (sdcard, tune revision 8): isSdCardEnabled starts the card at boot (a restart bit: its byte is its own),
    alwaysWriteSdCard keeps the log files open while the card is ejected from the PC side. ce_sdm_configure copies them with

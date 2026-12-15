@@ -220,6 +220,28 @@ report_has rejected "$T/bad.rep" 'wasted spark needs an even number'
 SIM=tests/fixtures/rusefi_simulator_tune.msq
 run $SIM $T/sim4.out $T/sim4.rep
 eq "twoStroke Four Stroke" "$(val $T/sim4.out twoStroke)" "Four Stroke"
+# every option constant of rusEFI's simulator tune that cefi has comes out with the same label; the exceptions are
+# the analog inputs and pins ("Disabled" / "NONE" is cefi's "none"; the lists are the board's) and the trigger
+# (cefi's own name for the 60-2 wheel)
+awk '
+FNR == 1 { f++ }
+/<constant name="[^"]*"[^>]*>"[^"]*"<\/constant>/ {
+    n = $0; sub(/.*<constant name="/, "", n); sub(/".*/, "", n)
+    v = $0; sub(/^[^>]*>"/, "", v); sub(/"<\/constant>.*/, "", v)
+    if (f == 1) a[n] = v; else b[n] = v
+}
+END {
+    for (n in b) if (n in a) {
+        c++
+        if (a[n] == b[n] || n == "trigger_type") continue
+        if ((a[n] == "Disabled" || a[n] == "NONE") && b[n] == "none") continue
+        if (a[n] == "no" && b[n] == "off" || a[n] == "yes" && b[n] == "on") continue
+        print "  " n ": \"" a[n] "\" -> \"" b[n] "\""
+    }
+    print c " labels"
+}' $SIM $T/sim4.out > $T/sim4.lbl
+eq "simulator tune labels" "$(grep -c '^  ' $T/sim4.lbl)" 0
+[ "$(sed -n 's/ labels$//p' $T/sim4.lbl)" -ge 300 ] || bad "simulator tune labels: $(tail -1 $T/sim4.lbl)"
 # the 32-bit fields, all four bytes: rusEFI's UART speeds are above 65535 (115200 read back as 49664 once)
 eq "uartConsoleSerialSpeed" "$(val $T/sim4.out uartConsoleSerialSpeed)" 115200
 eq "tunerStudioSerialSpeed" "$(val $T/sim4.out tunerStudioSerialSpeed)" 38400
@@ -567,8 +589,9 @@ eq p2_p1 "$(val $T/p2.out displacement_cc)" 1597
 # and the blend bins carry over by rusEFI's names; the revision stamps are never imported
 cat > $T/bit.msq <<'EOF'
 <msq><page><constant name="useLinearCltSensor">"true"</constant>
-<constant name="enableAemXSeries">"on"</constant>
+<constant name="enableAemXSeries">"yes"</constant>
 <constant name="allowIdenticalPps">"false"</constant>
+<constant name="useLinearIatSensor">"yes"</constant>
 <constant name="gearDetectionUseOutputShaftSpeed">"Output Shaft Speed"</constant>
 <constant name="secondVeBlendBins" rows="8" cols="1"> 0 10 20 30 40 50 60 70 </constant>
 <constant name="torqueTable" rows="6" cols="6"> 10 20 30 40 50 60 10 20 30 40 50 60 10 20 30 40 50 60 10 20 30 40 50 60 10 20 30 40 50 60 10 20 30 40 50 60 </constant>
@@ -578,10 +601,11 @@ EOF
 run $T/bit.msq $T/bit.out $T/bit.rep
 eq "bit status" "$rc" 0
 eq bit_true "$(val $T/bit.out useLinearCltSensor)" on
-eq bit_label "$(val $T/bit.out enableAemXSeries)" on
-eq bit_false "$(val $T/bit.out allowIdenticalPps)" off
+eq bit_label "$(val $T/bit.out enableAemXSeries)" yes
+eq bit_false "$(val $T/bit.out allowIdenticalPps)" no
+eq bit_synonym "$(val $T/bit.out useLinearIatSensor)" on
 eq bit_label2 "$(val $T/bit.out gearDetectionUseOutputShaftSpeed)" "Output Shaft Speed"
-eq bit_untouched "$(val $T/bit.out useFordRedundantTps)" off
+eq bit_untouched "$(val $T/bit.out useFordRedundantTps)" no
 eq p4_bins "$(arr $T/bit.out secondVeBlendBins)" "0.0 10.0 20.0 30.0 40.0 50.0 60.0 70.0"
 eq p4_torque "$(elem $T/bit.out torqueTable 5)" 60
 report_has bit "$T/bit.rep" 'secondVeBlendBins'

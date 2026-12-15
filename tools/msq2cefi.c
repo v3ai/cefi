@@ -2438,6 +2438,16 @@ static void map_page2(void)
                         break;
                     }
                 }
+            if (j == opt_count(f->opts) && f->ty == CE_T_BIT) {
+                /* no label matched: a bit also reads the other usual spellings (an older rusEFI wrote
+                   "no" / "yes" where the field shows "off" / "on" now, and the other way round) */
+                int on = (!strcmp(s, "yes") || !strcmp(s, "on") || !strcmp(s, "enabled")) ? 1
+                       : (!strcmp(s, "no") || !strcmp(s, "off") || !strcmp(s, "disabled")) ? 0 : -1;
+                if (on >= 0) {
+                    store(f->name, 0, (double)on);
+                    mapped(f->name, f->name, f->page == CE_PG_SECOND ? "page 4" : "page 2");
+                }
+            }
         } else if (is_mcu_pin(f->name) && !get_num(f->name, &v)) {
             if (!get_str(f->name, s, sizeof(s)))
                 continue;

@@ -67,7 +67,7 @@ P_BEGIN_DECLS
  X(mc33816_rstb, U16, 15138, "", "1", "0", "32", 0, "") \
  X(mc33816_driven, U16, 15140, "", "1", "0", "32", 0, "") \
  X(mc33816_flag0, U16, 15142, "", "1", "0", "32", 0, "") \
- X(mc33816spiDevice, U08, 15144, "", "1", "0", "4", 0, "\"None\", \"SPI1\", \"SPI2\", \"SPI3\", \"SPI4\"") \
+ X(mc33816spiDevice, U08, 15144, "", "1", "0", "4", 0, "\"Off\", \"SPI1\", \"SPI2\", \"SPI3\", \"SPI4\"") \
  X(hpfpCamLobes, U08, 15564, "lobes/cam", "1", "0", "255", 0, "") \
  X(hpfpCam, U08, 15565, "", "1", "0", "4", 0, "\"NONE\", \"Intake 1\", \"Exhaust 1\", \"Intake 2\", \"Exhaust 2\"") \
  X(hpfpMinAngle, U08, 15566, "deg", "1", "0", "255", 0, "") \
