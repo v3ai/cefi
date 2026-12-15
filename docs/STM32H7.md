@@ -28,7 +28,7 @@ by hand with a rusEFI checkout; the command is in the file).
 | DMA buffers (`CE_RAM_DMA`: ADC, knock, the big buffer) | SRAM | first 32 KB of SRAM1 (`.dma`), MPU region non-cacheable |
 | Lua heap | what is left of SRAM and CCM | what is left of AXI SRAM and DTCM |
 | No-init words | in the SRAM after `.bss` | the first 64 bytes of the DTCM, the same place in every build |
-| Caches | ART accelerator | I- and D-cache on; D-cache invalidated over the tune sectors after an erase and a burn |
+| Caches | ART accelerator | I- and D-cache on; D-cache invalidated over the tune sectors after an erase and a burn; the backup SRAM (fault record) non-cacheable by MPU region 1 |
 | Tune | sectors 10 and 11, 128 KB each, A/B; an erase stalls the CPU | sectors 6 and 7 of bank 2 (0x081C0000, 0x081E0000), A/B, no stall: code runs from bank 1 |
 | Clock | HSE measured on TIM11 (HSE/RTCPRE) | HSE measured on TIM17 (TI1SEL = HSE 1 MHz clock) against the 64 MHz HSI; PLL1 800 MHz VCO /2 (wide range); PLL3 for 48 MHz USB (VCO 48 x Q); references of 2..16 MHz nearest 5 MHz with the wide-range VCO, the medium-range one only for a 1..2 MHz reference (RM0433; ChibiOS picks by the VCO frequency alone); either falls back to HSI. PLL3 not locking costs only the USB; without PLL1 the core stays on the HSI and the microsecond timer is set for it. Both set `CE_ST_HSE_FAIL` |
 | D2 SRAM | - | SRAM1..3 clocks enabled in `Reset_Handler` before the `.dma` zeroing (RCC_AHB2ENR bits 29..31), as ChibiOS and ST's SystemInit |
@@ -63,7 +63,14 @@ a power-on or brown-out one (RCC_RSR, read and cleared at every start, kept in t
 `hw_reset_rsr` for the fault report). Behind the bootloader the no-init words are at the start of the
 AXI SRAM and only written (docs/BOOTLOADER.md). The fault record (`fault.c`, as the F4's and the F7's)
 is in the backup SRAM at `0x38800000`, kept by the backup regulator (PWR_CR2.BREN); if the regulator
-was off at the start the record is cleared before it is read, as its ECC is then not valid.
+was off at the start the record is cleared before it is read, as its ECC is then not valid. The backup
+SRAM lies in the Cortex-M7's SRAM region, which the default memory map makes write-back cached, and the
+D-cache is on: `startup.c` gives it MPU region 1 (4 KB, normal memory, not cached, no execute), so the
+boot count, the reboot reason and the first-start clearing reach the SRAM directly (and no line fill
+reads a word never written). The hard fault handler runs with the MPU off (HFNMIENA 0), in the cached
+default map, so `hw_fault_c` cleans the record's cache lines (DCCMVAC) before SYSRESETREQ, as
+`hw_fault_note_reboot` does before a commanded reset; a fault switches off only the stack guard
+(region 7), never the whole MPU.
 
 As rusEFI's `flash_int.cpp` does (`intFlashSetPVD`, `intFlashGetPVDStatus`), the
 programmable voltage detector is armed (PLS level 5) and the supply is checked before the

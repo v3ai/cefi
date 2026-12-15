@@ -5,7 +5,7 @@
  * the other variables and most of the Lua heap in the AXI SRAM, the DMA buffers (CE_RAM_DMA)
  * in SRAM1 at 0x30000000. The caches are on for flash and AXI SRAM; the MPU makes the SRAM1
  * window the DMA buffers live in non-cacheable, so no cache maintenance is needed for
- * DMA. The only data that is both cached and written behind the CPU's back is the tune's
+ * DMA, and the backup SRAM (the fault record) too. The only data that is both cached and written behind the CPU's back is the tune's
  * flash sectors, which flash.c invalidates. */
 /* The cache invalidation follows ARM CMSIS core_cm7.h (SCB_InvalidateDCache, Apache
  * License 2.0). The MPU window and the vector layout are cefi's own. */
@@ -24,9 +24,16 @@ void _fini(void) {}
 
 /* The MPU window of the DMA buffers: SRAM1's first 32 KB, normal memory, shareable,
    neither cached nor buffered (TEX 001, C 0, B 0, S 1), full access, no execute.
-   Everything else keeps the default memory map (PRIVDEFENA). */
+   Region 1, the same attributes over the 4 KB backup SRAM: the fault record (fault.c) is
+   written just before a reset, and in the default memory map it would be write-back cached
+   (0x38800000 is in the SRAM region) and lost with the dirty lines at the reset; nor may a
+   line fill read its ECC words before they were written. Everything else keeps the default
+   memory map (PRIVDEFENA). The hard fault handler runs without the MPU (HFNMIENA 0): fault.c
+   cleans the record's cache lines itself there. */
 #define DMA_WINDOW_BASE 0x30000000u
 #define DMA_WINDOW_LOG2 15u                     /* 32 KB */
+#define BKPSRAM_WINDOW_BASE 0x38800000u
+#define BKPSRAM_WINDOW_LOG2 12u                 /* 4 KB */
 
 static void mpu_init(void)
 {
@@ -40,6 +47,14 @@ static void mpu_init(void)
                (1u << 18) |                    /* S */
                ((DMA_WINDOW_LOG2 - 1u) << 1) | /* SIZE */
                1u;                             /* ENABLE */
+    MPU_RNR = 1;
+    MPU_RBAR = BKPSRAM_WINDOW_BASE;
+    MPU_RASR = (1u << 28) |                    /* XN */
+               (3u << 24) |                    /* AP: read/write */
+               (1u << 19) |                    /* TEX 001: normal, not cached */
+               (1u << 18) |                    /* S */
+               ((BKPSRAM_WINDOW_LOG2 - 1u) << 1) |
+               1u;
     MPU_CTRL = (1u << 2) | 1u;                 /* PRIVDEFENA, ENABLE */
     dsb();
     isb();

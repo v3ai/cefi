@@ -25,6 +25,7 @@
 #define SCB_ICIALLU     REG(0xE000EF50u)
 #define SCB_DCIMVAC     REG(0xE000EF5Cu)
 #define SCB_DCISW       REG(0xE000EF60u)
+#define SCB_DCCMVAC     REG(0xE000EF68u)
 #define SCB_ICSR        REG(0xE000ED04u)
 #define SCB_SHPR3       REG(0xE000ED20u)
 #define SYST_CSR        REG(0xE000E010u)

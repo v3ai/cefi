@@ -31,7 +31,8 @@ SECTIONS
     _end = .;
     _estack = ORIGIN(DTCM) + LENGTH(DTCM);
     ASSERT(_enoinit + 4096 <= _estack, "less than 4 KB left for the stack")   /* end is in SHARED here */
-    /* the stack stays within these 4 KB: the application's .noinit ends 4 KB below the same top (its linker script asserts it) */
-    ASSERT(_enoinit <= ORIGIN(DTCM) + 16K, "the bootloader's data may reach the application's .noinit")   /* kept from 16 KB on: docs/BOOTLOADER.md */
+    /* a size limit only: the application keeps its no-init words in the AXI SRAM (0x24000000, its linker script with
+       HAS_BOOTLOADER), which the bootloader never touches, and shares only .shared with it here */
+    ASSERT(_enoinit <= ORIGIN(DTCM) + 16K, "the bootloader's data are over 16 KB of the DTCM")
     .dma (NOLOAD) : { . = ALIGN(32); _sdma = .; *(.dma*) . = ALIGN(32); _edma = .; } > SRAM1
 }

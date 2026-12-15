@@ -177,6 +177,50 @@ What changed in cefi's behaviour or status when these ports were merged (details
   other channels do.
 - Not affected: the trigger stimulator keeps the plain serial device (`USB_NO_MSC`).
 
+## Integration step 11a (port-integ): the STM32F7 platform and the F7 boards
+
+What changed in cefi's behaviour or status when the F7 platform and its boards were merged (details in docs/STM32F7.md, docs/BOARDS.md):
+
+- **The F7 boards run the shared `src/plat/stm32common/main.c`**, with everything the F4 gained since the platform was copied: the fault
+  report (backup SRAM at 0x40024000), `hw_reboot(mode)` through the bootloader's shared RAM, the composite USB device with the SD card as a
+  drive, the TLE8888 input remap, `BOARD_NTC_PULLUP`, `BOARD_TS_CAN`. TunerStudio over a UART is a stub on the F7, as rusEFI's F7 builds
+  have no serial TunerStudio port.
+- **Board switches** (tune revision 28, 20 bits after step 10d's seven): the alphaX F7 boards and, since this step, the F4 alphaX 2chan, 4chan,
+  8chan and 8chan rev A drive the tach, crank, 2-step, cam, cam VR, D2 - D5, Hall and flex pull-ups and pull-downs of rusEFI's
+  board_configuration.cpp: low from reset, then as the tune says. **Behaviour change on the F4 alphaX boards**: those pins were left floating
+  before. A switch on a pin that is also an output is left to the output while that output has a job (the F4 4chan's D2 pull-down on PG6, its
+  output 21).
+- **Year presets** keep step 10d's saved list and run the board's hook, so a board's pull-up switches and thermistor curves survive a preset.
+- **Bootloader** (blt2 glue): `BLT=1` builds the F7 application at 0x08008000 behind a 32 KB bootloader; an ordinary build is unchanged.
+  **Behaviour change, rusEFI's**: the DFU hand-over (`hw_dfu_check`, in the application and in the bootloader) sets VTOR to the ST ROM's
+  table (0x1FF00000) before the jump, as rusEFI's `stm32f7/dfu_init.h`; before, the ROM's USB interrupts could land in cefi's table.
+
+## Integration step 11b (port-integ): the STM32H7 platform and the H7 boards
+
+What changed in cefi's behaviour or status when the H7 platform and its boards (proteus-h7, atlas, uaefi-h7, hellen81) were merged (details in
+docs/STM32H7.md, docs/BOOTLOADER.md):
+
+- **The H7 boards run the shared `src/plat/stm32common/main.c`** (renamed from the F4's `main.c`; every change port-integ made to it since the
+  H7 branch was cut is kept), with the F4's and F7's platform interface: fault reports, `hw_reboot(mode)`, the composite USB device with the SD
+  card as a drive, `BOARD_INIT_HIGH`, `BOARD_LEDS_INVERTED`, `BOARD_NTC_PULLUP`, `BOARD_TS_CAN`, board switches. TunerStudio over a UART is a
+  stub, as rusEFI builds its serial ports only on the F4. **Not yet**: the smart chips' SPI (TLE8888, TLE9104, MC33810) is the F4's and F7's
+  only; a board that asks for it on the H7 fails to compile (none of the four does).
+- **Fault record**: in the backup SRAM at 0x38800000 (RCC_RSR mapped onto the F4's reset cause bits). The backup SRAM is made non-cacheable by
+  an MPU region and the hard fault handler cleans the record's cache lines before the reset, so the record, the reboot reason and the boot count
+  survive the reset on the H7's write-back D-cache. A fault switches off only the stack guard, never the whole MPU.
+- **Hellen H7 boards** (hellen81, uaefi-h7): **behaviour change, rusEFI's**: they take `HELLEN_TUNE` as the F4
+  and F7 Hellen boards, with the 3.3 V reference (`adcVcc`) and the sensor layer's CLT/IAT bias resistors (4.7k, `setDefaultHellenAtPullUps`)
+  instead of the branch's fixed thermistor voltage tables; the 4.7k pull-up is forced after every load (`BOARD_NTC_PULLUP`).
+- **uaefi-h7**: **behaviour change, rusEFI's**: fixed rail pressure injector compensation on by default (`injectorCompensationMode` =
+  ICM_FixedRailPressure, `fuelReferencePressure` 300 kPa), as rusEFI's uaEFI board defaults.
+- **proteus-h7**: **behaviour change, rusEFI's**: the Proteus F4's 3.3 V reference, 2.7k CLT/IAT pull-ups (`PROTEUS_DEFAULT_AT_PULLUP`, forced
+  after every load) and software knock on (`enableSoftwareKnock` of proteus_boardDefaultConfiguration).
+- **Bootloader** (blt2 glue): `BLT=1` builds an H743 application at 0x08020000 behind a 128 KB bootloader (`build.sh blt` refuses the H723);
+  `.shared` is the first 32 bytes of the DTCM, and behind the bootloader the 64 no-init bytes (the DFU word and the reset flags) move to the
+  start of the AXI SRAM, which the bootloader never touches. An ordinary build is unchanged. VTOR is set from `_isr_vector`.
+  **Behaviour change, rusEFI's**: the DFU hand-over sets VTOR to the ST ROM's table (0x1FF09800) before the jump, in the application and the
+  bootloader, as on the F7.
+
 ## Triggers (trigger_type_e, every TT_ value)
 
 Source of the list: `enum class trigger_type_e` in firmware/controllers/algo/engine_types.h. It has **105 enumerators** (TT_TOOTHED_WHEEL = 0 .. TT_UNUSED = 104). The decoder function is the one `TriggerWaveform::initializeTriggerWaveform()` (controllers/trigger/decoders/trigger_structure.cpp) calls for that value, following case fall-through. The line count is the whole decoder file. "yaml" = the shape is also exported as data in firmware/config/triggers.yaml (97 entries, generated by bin/triggers_to_yaml.py from the unit-test trigger dump; it predates TT_GM_LT1_OPTISPARK_8, TT_SUZUKI_36_2_2, TT_NISSAN_VK56DE(_CAM), TT_BMW_VANOS_RELUCTOR and still names 96 "TT_UNUSED_96").

@@ -9,8 +9,18 @@
  * flags are RCC_RSR, which hw_dfu_check (periph.c) takes at reset into hw_reset_rsr. The H7's RAMs
  * carry ECC and are not initialised by hardware: the backup SRAM is read only if its regulator was
  * already on at this start (the backup domain kept power: VDD, or VBAT with a battery), else it is
- * written first. The vectors of HardFault, MemManage, BusFault and UsageFault in startup.c point here
- * (weak aliases of Default_Handler there, so an image that does not link this file is unchanged). */
+ * written first, up to the end of its last cache line.
+ *
+ * The backup SRAM is in the Cortex-M7's SRAM region (0x20000000-0x3FFFFFFF), which the default
+ * memory map makes write-back cached, and the H7 runs with the D-cache on: a record left in a dirty
+ * line is lost at the reset that follows it. startup.c's MPU region 1 makes the 4 KB non-cacheable,
+ * which covers every write from thread mode and the first-start zeroing (no line fill reads its
+ * unwritten ECC words). The hard fault handler runs with the MPU off (HFNMIENA 0) and so in the
+ * default, cached map: hw_fault_c cleans the record's lines (DCCMVAC) before SYSRESETREQ, and
+ * hw_fault_note_reboot does too, whatever context it is called from.
+ *
+ * The vectors of HardFault, MemManage, BusFault and UsageFault in startup.c point here (weak
+ * aliases of Default_Handler there, so an image that does not link this file is unchanged). */
 #include "stm32h7.h"
 #include "hw.h"
 #include "ce_err.h"
@@ -24,12 +34,27 @@
 #define SCB_MMFAR      REG(0xE000ED34u)
 #define SCB_BFAR       REG(0xE000ED38u)
 
+#define RECORD_LINES   ((sizeof(ce_err_backup) + 31u) / 32u)   /* 32-byte D-cache lines */
+
 typedef char fault_record_fits[sizeof(ce_err_backup) <= 4096u ? 1 : -1];  /* must fit the backup SRAM */
 
 static ce_err g_err;
 static ce_err_backup *backup(void)
 {
     return (ce_err_backup *)(uintptr_t)BKPSRAM_BASE;
+}
+
+/* the record out of the D-cache into the SRAM (CMSIS SCB_CleanDCache_by_Addr): needed where the
+   default memory map applies (the hard fault handler), harmless where the MPU region does */
+static void record_clean(void)
+{
+    uint32_t n;
+
+    dsb();
+    for (n = 0; n < RECORD_LINES; n++)
+        SCB_DCCMVAC = BKPSRAM_BASE + n * 32u;
+    dsb();
+    isb();
 }
 
 static void shutdown_outputs(void *ctx)
@@ -69,7 +94,7 @@ const ce_err *hw_fault_init(void)
     if (!kept) {                            /* a new backup domain: write every word once (ECC) */
         volatile uint32_t *w = (volatile uint32_t *)(uintptr_t)BKPSRAM_BASE;
 
-        for (n = 0; n < (sizeof(ce_err_backup) + 3u) / 4u; n++)
+        for (n = 0; n < RECORD_LINES * 8u; n++)
             w[n] = 0u;
         dsb();
     }
@@ -88,6 +113,7 @@ ce_err *hw_fault_state(void)
 void hw_fault_note_reboot(uint32_t reason)
 {
     ce_err_log_reboot(backup(), (p_u32)reason);
+    record_clean();
 }
 
 extern uint32_t _estack;
@@ -110,22 +136,28 @@ void hw_fault_critical(const char *msg)
 
 /* The common part, on the stacked frame, as src/plat/stm32f4/fault.c (its comment has the deviation
    from rusEFI's evidence-first order): interrupts off and the outputs safe first, only the words below
-   _estack are read, the MPU is switched off (the DMA window of startup.c and the stack guard of
-   hw_mpu_guard; rusEFI's mpuDisable()). CFSR is stored in full. */
+   _estack are read, the stack guard of hw_mpu_guard (region 7) is switched off (rusEFI's mpuDisable();
+   the hard fault handler ignores the MPU anyway, HFNMIENA 0). The other regions stay: a fault handler
+   at a configurable priority (MemManage, BusFault, UsageFault enabled in SHCSR) runs with the MPU, and
+   with it off the backup SRAM would be cached. The record is cleaned out of the D-cache before the
+   reset. CFSR is stored in full. */
 void hw_fault_c(uint32_t *sp);
 void hw_fault_c(uint32_t *sp)
 {
     uint32_t ipsr, addr, s = (uint32_t)(uintptr_t)sp;
 
     irq_disable();
-    MPU_CTRL = 0;
+    MPU_RNR = 7u;
+    MPU_RASR = 0u;                          /* the stack guard off, the other regions stay */
+    dsb();
+    isb();
     hw_outputs_safe();
     __asm__ volatile ("mrs %0, ipsr" : "=r" (ipsr));
     ipsr &= 0x1FFu;
     addr = ipsr == 4u ? SCB_MMFAR : (ipsr == 5u || ipsr == 3u ? SCB_BFAR : 0u);
     ce_err_log_hard_fault(backup(), ipsr, addr, (const volatile p_u32 *)(void *)sp,
                           (p_u32)s, stack_words(s), SCB_CFSR);
-    dsb();
+    record_clean();                         /* the hard fault ran in the default, cached map */
     SCB_AIRCR = 0x05FA0004u;                /* SYSRESETREQ */
     for (;;)
         ;

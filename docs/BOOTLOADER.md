@@ -167,7 +167,8 @@ On the STM32F7 (`src/plat/stm32f7`): 1. `startup.c` sets VTOR from `_isr_vector`
 `.noinit` stays 16 KB above the start of SRAM1 and 4 KB below the bootloader's stack top; 3. `periph.c`'s
 `hw_reboot()` calls `blt_app_request()`, the shared `src/plat/stm32common/main.c` does the rest, and
 `shared.h` is `blt_shared.h`; 4. `build.sh blt` takes `src/plat/blt/f7` for a board whose `plat` file names
-`stm32f7` (`f746` on its second line: `-DSTM32F746xx` and the F746 layout); 6. `fault.c` reads and clears
+`stm32f7` (`f746` on its second line: `-DSTM32F746xx` and the F746 layout); 5. the application base is the
+F4's `0x08008000`, so `tools/bltsum.c` and `build.sh` need nothing; 6. `fault.c` reads and clears
 `RCC_CSR` as the F4's does. `f7/blt_mcu.c` gives `usb.c` its microsecond clock (`hw_us`, TIM2) as the H7's does.
 Its DFU hand-over (`hw_dfu_check()`, from `Reset_Handler` when the application asked for DFU) writes
 `SCB_VTOR = 0x1FF00000` (then dsb, isb) before it loads the ROM's stack pointer, as rusEFI's
@@ -184,8 +185,8 @@ the AXI SRAM (`0x24000000`) behind it: the bootloader uses only the DTCM and SRA
 reaches them (the script asserts the address); 3. `periph.c`'s `hw_reboot()` calls `blt_app_request()`,
 `main.c` is the shared one, `shared.h` is `blt_shared.h`; 4. `build.sh blt` takes `src/plat/blt/h7` (with
 `blt_fdcan.c` and the core's `ce_h7.c`) for a board whose `plat` file names `stm32h7`, pads the bootloader to
-128 KB and puts the application at `0x08020000` (`tools/bltsum.c` checks an image from its first byte, so
-it needs no base); 6. the H7's RAMs have ECC and are not cleared by a reset: `hw_dfu_check()` reads and
+128 KB and puts the application at `0x08020000`; 5. `build.sh` sets the hex address `0x08020000` (`BLTBASE`),
+and `tools/bltsum.c` checks an image from its first byte, so it needs no base; 6. the H7's RAMs have ECC and are not cleared by a reset: `hw_dfu_check()` reads and
 clears `RCC_RSR` at every start and keeps it in a no-init word, `hw_reset_rsr`, that `fault.c` maps onto the
 F4's `RCC_CSR` bits for the reset cause. Behind the bootloader `hw_dfu_check()` only writes the DFU word
 (the bootloader does the DFU hand-over), so the application never reads a no-init word that a power-on left
