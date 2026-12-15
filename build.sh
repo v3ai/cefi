@@ -29,11 +29,15 @@
 #   ./build.sh bench     instructions per trigger tooth (12 cyl COP/seq, 60-2, 8000 rpm;
 #                        cefi's decoders against rusEFI's shapes) on the Cortex-M4 in
 #                        QEMU (tools/bench.c)
+#   ./build.sh ethcheck  compile the Ethernet link (BOARD_ETH, eth.c) that no board uses yet
+#   ./build.sh uart2check compile the secondary TunerStudio UART (BOARD_TS_UART2) that no board uses yet
+#   ./build.sh wificheck compile the WiFi module SPI glue (BOARD_WIFI_SPI, winc.c), unused too
 #   ./build.sh ini       regenerate ini/cefi.ini and src/core/ce_cfg_gen.h from the tune layout (cc)
 #   ./build.sh tools     host tools (cc): build/msq2cefi, the rusEFI .msq importer;
 #                        build/trigdump, every trigger shape as rusEFI's triggers.txt;
 #                        build/trigcap, rusEFI's trigger capture tests (tests/capture)
-#   ./build.sh all       test, tools and their tests, strict, every board's fw, the stim
+#   ./build.sh all       test, tools and their tests, strict, every board's fw, the checks of the
+#                        links no board uses yet (ethcheck, uart2check, wificheck), the stim
 #                        fw and its QEMU boot, the bootloader with the application behind it and
 #                        their QEMU boot, armtest
 #   ./build.sh clean
@@ -41,7 +45,7 @@
 # Env: STIMBOOT_WAIT, BLTBOOT_WAIT (seconds the QEMU boot checks wait: raise on a loaded machine)
 # Env: BENCH_OPT (optimisation flag for bench, default -O2), CC (host compiler, default cc), CROSS (default arm-none-eabi-), JOBS, BOARD,
 # WBO_IMAGE (optional wideband controller binary to build in, see wbo_image below), WBO_CAN_IMAGE (the wideband controller's image for the update over CAN),
-# BLT=1 (fw: link behind the bootloader),
+# BLT=1 (fw: link behind the bootloader), FW_DEFS (fw: more -D flags for the platform files, e.g. -DBOARD_ETH),
 # LUA=0 (leave Lua scripting out of the host and Cortex-M4 tests; src/lua). Every firmware has Lua.
 # If arm-none-eabi-gcc is not on PATH, the Arm GNU Toolchain unpacked under
 # ~/.local/opt/arm-gnu-toolchain-*/ is used.
@@ -296,6 +300,16 @@ wbo_image() {
     } > "$out"
 }
 
+# The TunerStudio .ini (ini/cefi.ini), packed sector by sector, as a C array built in for the USB
+# drive (ce_rdisk serves it as a read-only FAT volume and unpacks with ce_secz). Packing needs
+# the host compiler, as the .ini generator does: tools/mksecz.c.
+ini_image() {
+    mkdir -p build/host
+    $CC -std=c99 -O1 -Isrc/core tools/mksecz.c src/core/ce_secz.c src/core/ce_math.c \
+        src/core/p_util.c -o build/host/mksecz
+    ./build/host/mksecz -c ini_image ini/cefi.ini "$FW/ini_image.c"
+}
+
 firmware() {
     find_cross
     [ -f "src/boards/$BOARD/board.h" ] || {
@@ -336,7 +350,7 @@ firmware() {
     LFW_LIB=$(ls "$FW"/lua/*.o)
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
-        $BLTDEF -Isrc/core -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS $CHIPSDEF -c $PLATSRC
+        $BLTDEF -Isrc/core -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS $CHIPSDEF ${FW_DEFS:-} -c $PLATSRC
     mv ./*.o "$FW"/
     # TunerStudio over CAN: no board sets BOARD_TS_CAN yet, so compile that path of main.c once
     # (with and without the bootloader) to keep it building; the objects are not linked
@@ -357,6 +371,8 @@ firmware() {
     wbo_image
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/wbo_image.c" -o "$FW/wbo_image.o"
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/wbo_can_image.c" -o "$FW/wbo_can_image.o"
+    ini_image
+    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/ini_image.c" -o "$FW/ini_image.o"
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
         -T $PLAT/stm32f405vg.ld $BLTLD -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
@@ -582,7 +598,7 @@ stim() {
         src/core/ce_stim.c src/core/ce_math.c src/core/p_util.c
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
-        -Isrc/core -Isrc/plat/stim -I$PLAT -DUSB_PRODUCT='"cefi trigger stimulator"' \
+        -Isrc/core -Isrc/plat/stim -I$PLAT -DUSB_PRODUCT='"cefi trigger stimulator"' -DUSB_NO_MSC \
         -c $PLAT/startup.c $PLAT/clock.c $PLAT/usb.c src/plat/stim/main.c
     mv ./*.o "$FW"/
     # shellcheck disable=SC2086
@@ -648,6 +664,46 @@ bltboot_run() {
             exit 1
         }
     fi
+}
+
+# The Ethernet link (BOARD_ETH: eth.c, ce_net) is compiled by no board of this tree yet; this
+# compiles main.c and eth.c with it on, so it cannot rot. Build a firmware with it using
+# FW_DEFS=-DBOARD_ETH ./build.sh fw.
+ethcheck() {
+    find_cross
+    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
+        -DCE_BOARD_RAM -DCE_CB_BUSES=2 -Isrc/core -I"src/boards/$BOARD" -Isrc/plat/stm32f4 -Isrc/lua -DBOARD_ETH -fsyntax-only \
+        src/plat/stm32f4/main.c src/plat/stm32f4/eth.c
+    echo "ethcheck: ok"
+}
+
+# The secondary TunerStudio UART (BOARD_TS_UART2: tsuart.c, the tune's pins, Bluetooth on it) is
+# defined by no board yet; this compiles it on every board, so it cannot rot (a board without
+# BOARD_TS_UART1 has only the secondary, proteus-f4 both channels).
+uart2check() {
+    find_cross
+    for b in $(ls src/boards); do
+        ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
+            -DCE_BOARD_RAM -DCE_CB_BUSES=2 -Isrc/core -I"src/boards/$b" -Isrc/plat/stm32f4 -Isrc/lua \
+            -DBOARD_TS_UART2=3u -fsyntax-only \
+            src/plat/stm32f4/tsuart.c src/plat/stm32f4/main.c
+    done
+    echo "uart2check: ok"
+}
+
+# The WiFi module's SPI glue (winc.c, BOARD_WIFI_SPI) is used by no board of this tree yet;
+# this compiles it for SPI1, SPI2 and SPI3 with made-up pins so it cannot rot.
+wificheck() {
+    find_cross
+    for s in 1 2 3; do
+        ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
+            -Isrc/core -I"src/boards/$BOARD" -Isrc/plat/stm32f4 -DBOARD_WIFI_SPI=$s \
+            '-DPIN_WIFI_SCK={0x40020400u,3}' '-DPIN_WIFI_MISO={0x40020400u,4}' \
+            '-DPIN_WIFI_MOSI={0x40020400u,5}' '-DPIN_WIFI_CS={0x40020400u,6}' \
+            '-DPIN_WIFI_RESET={0x40020400u,7}' '-DPIN_WIFI_IRQ={0x40020400u,8}' \
+            -fsyntax-only src/plat/stm32f4/winc.c
+    done
+    echo "wificheck: ok"
 }
 
 all_boards() {
@@ -783,6 +839,7 @@ tools_test() {
     sh tests/triggers_test.sh
     sh tests/captures_test.sh
     sh tests/trigadc_test.sh
+    CC=$CC sh tests/rdisk_test.sh
 }
 
 case ${1:-fw} in
@@ -790,6 +847,9 @@ case ${1:-fw} in
     boards)  all_boards ;;
     blt)     blt ;;
     bltboot) bltboot ;;
+    ethcheck) ethcheck ;;
+    uart2check) uart2check ;;
+    wificheck) wificheck ;;
     stim)    stim ;;
     stimboot) stimboot ;;
     test)    host_test; tools_test ;;
@@ -798,7 +858,7 @@ case ${1:-fw} in
     bench)   bench ;;
     ini)     ini ;;
     tools)   tools ;;
-    all)     host_test; tools_test; strict; all_boards; stim; stimboot; blt; bltboot; armtest ;;
+    all)     host_test; tools_test; strict; all_boards; ethcheck; uart2check; wificheck; stim; stimboot; blt; bltboot; armtest ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,47p' "$0"; exit 1 ;;
+    *)       sed -n '2,51p' "$0"; exit 1 ;;
 esac

@@ -482,17 +482,23 @@ static int past_wanted(ce_sdm *s)
 /* ---------------------------------------------------------------- the mode machine */
 
 /* sdModeSelector */
-static int selector(const ce_sdm *s)
+int ce_sdm_select(int req, int usb, int ign, int always_write, int msd)
 {
-    if (s->target_req)
-        return s->target;               /* preserved until power off */
-    if (!s->usb && !s->ign)
+    if (req >= 0)
+        return req;                     /* preserved until power off */
+    if (!usb && !ign)
         return CE_SDMODE_UNMOUNT;       /* about to switch off */
-    if (s->cfg.always_write)
+    if (always_write)
         return CE_SDMODE_ECU;
-    if (s->usb && s->hw.msd_attach)
+    if (usb && msd)
         return CE_SDMODE_PC;
     return CE_SDMODE_ECU;
+}
+
+static int selector(const ce_sdm *s)
+{
+    return ce_sdm_select(s->target_req ? s->target : -1, s->usb, s->ign, s->cfg.always_write,
+                         s->hw.msd_attach != 0);
 }
 
 

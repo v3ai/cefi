@@ -144,6 +144,11 @@ int main(void)
     test_drvmisc();
     test_con();
     test_condiag();
+    test_msc();
+    test_bt();
+    test_net();
+    test_tsch();
+    test_winc();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);
     return t_fail ? 1 : 0;

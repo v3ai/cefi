@@ -133,7 +133,7 @@ any function, as rusEFI's pin assignments do.
 | OBD-II mode 01 | Done | Load, coolant, trim, MAP, rpm, speed, timing, IAT, TPS, voltage, ethanol |
 | Wideband firmware update | Done | Over the board's UART to the F103's ROM bootloader, with read-back verify; the image is built in with `WBO_IMAGE=` |
 | Tooth / composite logger | Not done | |
-| USB mass storage (read the SD card over USB) | Not done | Take the card out |
+| USB mass storage (the .ini and the SD card as USB drives) | Done | The PC has the card while USB is connected, unless "Always write the card" is set; not tried on hardware |
 | Lua scripting | Partial | rusEFI's interpreter (Lua 5.4.8, 32-bit integers and floats) and its bindings run in every firmware, in slices of the 1 ms loop; the script is tuner page 3, its settings, curves and tables are tune fields. Several actuator setters are stored only (idle, ETB, boost, PWM, DAC): see docs/PARITY.md, "Lua" |
 | Text console, engine sniffer, trigger simulator | Not done | |
 | Multiple tunes / table switching / blending | Not done | |

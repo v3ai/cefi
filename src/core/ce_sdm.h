@@ -169,6 +169,10 @@ void ce_sdm_init(ce_sdm *s, const ce_sdm_hw *hw, const ce_sdm_cfg *cfg);
 /* Every main-loop pass. ms: the millisecond clock. usb, ign: see the struct. */
 void ce_sdm_poll(ce_sdm *s, p_u32 ms, int usb, int ign);
 
+/* rusEFI's sdModeSelector by itself: the mode the card should be in (CE_SDMODE_*). req: the
+   mode asked for from TunerStudio or the console, -1 none; usb: the cable is in; ign: there is
+   ignition voltage; always_write: alwaysWriteSdCard; msd: the board can hand the card to USB. */
+int  ce_sdm_select(int req, int usb, int ign, int always_write, int msd);
 /* rusEFI: sdCardRequestMode. 0 accepted, -1 SD card not enabled, -2 no card */
 int  ce_sdm_request(ce_sdm *s, int mode);
 /* rusEFI: sdCardGetCurrentMode */

@@ -138,5 +138,10 @@ void test_extdev(void);
 void test_drvmisc(void);
 void test_con(void);
 void test_condiag(void);
+void test_msc(void);
+void test_bt(void);
+void test_net(void);
+void test_tsch(void);
+void test_winc(void);
 
 #endif

@@ -57,6 +57,7 @@ void     hw_can_poll(void);
    same arguments, 0 done, -1 failed. */
 void     hw_sd_tick(void);
 int      hw_sd_init_step(void);
+p_u32    hw_sd_blocks(void);        /* the card's size in blocks from its CSD (0 unknown), valid after init */
 int      hw_sd_read(void *ctx, p_u32 lba, unsigned char *buf);
 int      hw_sd_write(void *ctx, p_u32 lba, const unsigned char *buf);
 void     hw_wbo_uart(int on);

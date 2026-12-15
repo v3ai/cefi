@@ -809,6 +809,15 @@ curves about 2 KB, the Lua script 8000 bytes.
   retry sent during the flow-control wait is answered; every frame sent restarts the stall limit
   with `ce_ts_alive`), and the SD writer of a tooth log gives its buffer back when sdLoggerMode becomes MLG and when conditional
   logging pauses it (tests/test_blt.c `test_tscan_session`, tests/test_tslog.c `test_sdlog_tooth_idle`).
+- **Step 10c (conn, tsuart, wifi)**: tune revision 26 (`tests/tune_fields_rev26.txt`; revision 23 on its branch), 4 fields of the sys area, rusEFI's names, types and limits, all
+  restart fields: `uartConsoleSerialSpeed` 8108, `tunerStudioSerialSpeed` 8112 (U32), `binarySerialTxPin` 8116, `binarySerialRxPin` 8118 (U16, `1 + 16 x port +
+  bit`: the controller's own pins; 0 - 144). 8104 - 8107 are left for steps 10a and 10b. No fields for Bluetooth, Ethernet and WiFi: rusEFI takes the first from the
+  console and has the others as constants. `alwaysWriteSdCard` and `isSdCardEnabled` (revision 8) are read by the firmware now. Channels: no new bytes, `sdFlags` bit 4
+  is rusEFI's `sd_msd`; the SD channels 480 - 484 are published. System command id: 6 the SD card as a USB drive. **RAM**, measured: 1260 bytes of SRAM on every board (the mass storage
+  state 816, the virtual drive 300, the USB packet 64, flags), where the plan had 2064 for it; a board with a primary TunerStudio UART (proteus-f4) adds 3736 of SRAM
+  (the channel 3220 with its 2048-byte transmit buffer, the DMA ring 512) and 212 of CCM (the Bluetooth setup); a secondary UART is 3732 more. `ce_net` and `ce_winc`
+  are in no firmware. The budget link on this step's base: miata-ecus 53496 + 2280 = 55776, +480; **proteus-f4 49760 + 2072 = 51832, 3464 short**, until steps 10a and
+  10b replace their stand-ins by less. **Flash**: 134 KB, of which the .ini is 125 KB.
 
 ## Adding a field
 

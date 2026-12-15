@@ -424,7 +424,8 @@ int   ce_engine_bench(ce_engine *e, int out, int count, p_u32 on_ms, p_u32 off_m
 #define CE_SYS_LOG_NEW  4   /* close the SD log and start a new file */
 #define CE_SYS_LUA_RESET 5  /* reload the Lua script (the console "luareset") */
 /* 6: the SD card as a USB drive (conn); 16 and 17 kept from the bootloader branch, 18: remove
-   the flash write protection (hwmisc) */
+   the flash write protection (hwmisc, not merged yet: keep 18 free for it) */
+#define CE_SYS_MSC_SD   6   /* toggle: the SD card as a USB drive (the log pauses meanwhile) */
 #define CE_SYS_BLT      16  /* reboot into the OpenBLT bootloader (rusEFI console "reboot_openblt";
                                only in a firmware linked behind it, BLT=1) */
 #define CE_SYS_WBC      17  /* update the wideband controllers over CAN (rusEFI's "update wideband
