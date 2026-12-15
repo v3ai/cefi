@@ -8,9 +8,9 @@
  * feeds the characters to ce_canio_slcan_put and drains ce_canio_slcan_read. The sniffer lists the frames received on the buses the
  * tune's canSniffer<n>_read selects, and the frames the ECU sent where canSniffer<n>_listenOurs says (after the controller took them).
  *
- * The dashes (ce_cdash), the AEM X-series wideband and EGT receivers, the CAN IMU and the MS I/O box (ce_cdash.h, ce_cdev.h) run on
+ * The dashes (ce_cdash), the CAN widebands and the AEM X-series EGT kit (ce_rcan.h), the CAN IMU and the MS I/O box (ce_cdev.h) run on
  * the same bus layer: the dash frames go out at the 200 Hz cycle, the receivers see every frame. The wideband bus is
- * widebandOnSecondBus (rusEFI's getWidebandBus()): the wideband controller's status frame and the AEM sensors use it.
+ * widebandOnSecondBus (rusEFI's getWidebandBus()): the wideband controller's status frame and the widebands use it.
  *
  * Settings are the tune's (ce_p2_can.h) and are read in place: canWriteEnabled and canReadEnabled live, the bit
  * rates, listen modes, the OEM vehicle speed and the OBD sensors when ce_canio_configure runs (every restart and
@@ -28,6 +28,7 @@
 #include "ce_cecu.h"
 #include "ce_cdash.h"
 #include "ce_cdev.h"
+#include "ce_rcan.h"
 
 P_BEGIN_DECLS
 
@@ -36,20 +37,20 @@ typedef int (*ce_canio_send_fn)(void *ctx, int bus, const ce_can_frame *f);
 
 typedef struct ce_canio {
     ce_cb cb;                   /* the bus layer */
-    ce_can can;                 /* the wideband and the broadcast */
+    ce_can can;                 /* the wideband's ECU status and the broadcast */
     ce_obd_in obd_in;           /* the values the OBD-II answers are made of, refreshed every loop */
     ce_obd2 obd;
     ce_canvss vss;
     ce_cansens obds[4];         /* the OBD-II sensors of consumeObdSensors: Rpm, Clt, Iat, Tps1 */
-    int obds_on, vss_on;        /* registered with the bus layer and the registry */
+    int obds_on, vss_on;        /* on the bus layer's listener table (and in the registry) */
     ce_sreg *reg;               /* the sensor registry the consumers publish to (NULL: none) */
     p_u32 baud_applied[CE_CB_BUSES];   /* bit rates the controllers were last asked for (bps) */
     int listen_applied[CE_CB_BUSES];   /* listen-only modes they were last started with (-1: not yet) */
     p_u32 now_ms;
     ce_cdash dash;              /* the dash protocols' counters (canNbcType) */
     int dash_err;               /* the last ce_cdash_update refused: an unsupported dash, or Haltech off 1 Mbit/s (rusEFI: a fatal error) */
-    ce_aem aem[2];              /* canWbo[0] and canWbo[1] when their type is AEM X-series */
-    ce_aem_egt egt;             /* the AEM EGT gauge kit (enableAemXSeriesEgt) */
+    ce_rcan rcan;               /* the widebands canWbo[0] and canWbo[1] (enableAemXSeries: they are Lambda1 and Lambda2) */
+    ce_aem_egt egt;             /* the AEM EGT gauge kit (enableAemXSeriesEgt: EGT1 .. EGT6) */
     ce_imu imu;                 /* the CAN IMU (imuType, not useSpiImu) */
     ce_iobox iobox;             /* the MS I/O box (msIoBox0_id) */
     int iobox_id;               /* the id the box was configured with */
@@ -67,11 +68,14 @@ void ce_canio_init(ce_canio *io, ce_engine *e, int nbuses, const char *cal_id);
    of the sensor layer; NULL: not published). Returns 1 if a controller's bit rate changed (the platform restarts it:
    ce_canio_baud gives the new rate). */
 int  ce_canio_configure(ce_canio *io, ce_engine *e, ce_sreg *reg);
+/* take every sensor fed from the bus off the registry and off the listener table: before the sensor library restarts (it may take a
+   type back: an input that was a CAN sensor), ce_canio_configure puts them back. ce_p2_sens_configure calls it. */
+void ce_canio_release(ce_canio *io);
 /* the bit rate of a bus in bits per second, and its listen-only mode */
 p_u32 ce_canio_baud(const ce_canio *io, int bus);
 int   ce_canio_listen_only(const ce_engine *e, int bus);
-/* a received frame: the bus layer's listeners (OBD-II, CAN VSS, OBD sensors) and the wideband. Returns 1 if the
-   wideband took it. */
+/* a received frame: the bus layer's listeners (OBD-II, CAN VSS, OBD sensors) and the widebands. Returns 1 if the
+   first wideband took it (a lambda sample or a diagnostic frame). */
 int  ce_canio_rx(ce_canio *io, ce_engine *e, int bus, const ce_can_frame *f, p_u32 now_ms);
 /* every loop: the periodic traffic into the bus layer's queues, the OBD-II multi-frame answers and requests, then the
    queued frames to `send`. */

@@ -323,6 +323,7 @@ void ce_scfg_defaults(ce_scfg *c)
         c->aux_analog[i] = 0;
     c->sent_tps = 0;
     c->sent_fuel_high = 0;
+    c->consume_obd = 0;
 }
 
 /* ================================================================ AdcSubscription */
@@ -846,6 +847,13 @@ static void init_tps(ce_sensors *S)
 
     ce_smartavg_reset(&S->tps1_flt.avg);
     ce_smartavg_reset(&S->tps2_flt.avg);
+    if (c->consume_obd) {
+        /* consumeObdSensors: no analog TPS, pedal, wastegate or idle position at all (the CAN provider registers Tps1,
+           ce_cansens.h); only the driver intent routing below remains */
+        S->driver_intent.src1 = (p_u8)(c->pedp.ch != 0 ? CE_ST_AcceleratorPedal : CE_ST_Tps1);
+        reg(S, &S->driver_intent);
+        return;
+    }
     sec_max = c->tps_sec_max < 20.0f ? 20.0f : c->tps_sec_max;     /* no split point under 20% */
     if (c->sent_tps) {
         ce_sens_invalidate(&S->sent_tps, CE_SC_UNKNOWN);
@@ -1174,8 +1182,10 @@ void ce_sensors_start(ce_sensors *S, ce_scfg *cfg)
     S->injector_p.src1 = (p_u8)(cfg->injector_pressure_high ? CE_ST_FuelPressureHigh : CE_ST_FuelPressureLow);
     reg(S, &S->injector_p);
     /* initThermistors */
-    tsens_start(S, &S->clt, &cfg->clt, cfg->clt_linear, cfg->clt_pulldown, "clt");
-    tsens_start(S, &S->iat, &cfg->iat, cfg->iat_linear, cfg->iat_pulldown, "iat");
+    if (!cfg->consume_obd) {                     /* consumeObdSensors: another ECU sends both */
+        tsens_start(S, &S->clt, &cfg->clt, cfg->clt_linear, cfg->clt_pulldown, "clt");
+        tsens_start(S, &S->iat, &cfg->iat, cfg->iat_linear, cfg->iat_pulldown, "iat");
+    }
     tsens_start(S, &S->oil_t, &cfg->oil_temp, 0, 0, "oil temp");
     tsens_start(S, &S->fuel_t, &cfg->fuel_temp, 0, 0, "fuel temp");
     tsens_start(S, &S->ambient_t, &cfg->ambient_temp, 0, 0, "ambient temp");

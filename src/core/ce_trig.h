@@ -18,6 +18,7 @@
 #include "ce_tcam.h"
 #include "ce_trignf.h"
 #include "ce_irpm.h"
+#include "ce_spinup.h"
 
 P_BEGIN_DECLS
 
@@ -47,7 +48,6 @@ typedef struct ce_trigrf {
                                       way to the next one are worked out at each edge
                                       (ce_trigrf_phase, ce_trigrf_next_gap) */
     ce_tcam cam;                   /* rusEFI TriggerCentral's cam side and engine phase */
-    ce_irpm irpm;                  /* rusEFI InstantRpmCalculator: the speed at each tooth */
     int ok;                        /* the shape is usable */
     p_s32 cyc;                     /* engine cycle, cdeg: CE_CYCLE, or CE_REV on a two-stroke
                                       (rusEFI getEngineCycle(operation mode)) */
@@ -61,6 +61,11 @@ typedef struct ce_trigrf {
     int map_tdc;                   /* TDC marks seen since the stop (0..2): the MAP cam's rpm is known from the 2nd */
     float instant_map;             /* the instant MAP, kPa, for VVT_MAP_V_TWIN (ce_trigrf_map) */
     p_bool self_stim;              /* directSelfStimulation: the sensors are ignored (ce_engine) */
+    ce_spinup_cfg ik;              /* isFasterEngineSpinUpEnabled, alwaysInstantRpm: the interrupt's copy
+                                      (ce_trigrf_spinup_cfg; all off: cefi's own rpm) */
+    ce_irpm irpm;                  /* rusEFI InstantRpmCalculator: the speed at each tooth */
+    ce_spinup sp;                  /* the spinning-up state around it */
+    int ir_ok;                     /* the shape fits the instant rpm (ce_spinup_usable) */
 } ce_trigrf;
 
 #define CE_SYNC_NONE 0
@@ -147,6 +152,8 @@ void ce_tsk_defaults(ce_tsk_cfg *k);
 struct ce_cfg;
 /* the settings the tune holds (page 2, area sys: twoStroke, allow_no_sync) */
 void ce_tsk_tune(ce_tsk_cfg *k, const struct ce_cfg *c);
+/* isFasterEngineSpinUpEnabled and alwaysInstantRpm of the tune (page 2, area misc) */
+void ce_spinup_tune(ce_spinup_cfg *k, const struct ce_cfg *c);
 
 void ce_trig_init(ce_trig *t, int type, p_s32 offset_cdeg, p_s32 cam_sync_cdeg,
                   int invert_crank, int invert_cam);

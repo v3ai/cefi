@@ -39,29 +39,6 @@ static void w16(unsigned char *p, p_s32 v, int is_signed)
     ce_wr16le(p, v < 0 ? (p_u32)(v + 65536L) : (p_u32)v);
 }
 
-/* ---------------------------------------------------------------- receive */
-
-int ce_can_rx(ce_can *s, ce_engine *e, const ce_can_frame *f)
-{
-    const ce_cfg *c = e->cfg;
-    p_u32 base = CE_CAN_WBO_DATA + 2u * (p_u32)c->canWbo1_reId;   /* canWbo[0].reId: 0x190 + 2 * id (AemXSeriesLambda::getReCanId) */
-
-    s->rx++;
-    if (!f->ext && f->id == base && f->len == 8 && f->d[0] == 0xA0u) {
-        e->wbo_valid = (f->d[1] & 1u) != 0u;
-        e->wbo_lam = (p_s32)ce_udiv_round((p_u64)ce_rd16le(f->d + 2), (p_u64)10u);   /* x10000 -> x1000 */
-        e->wbo_temp = ce_rd16le_s(f->d + 4);
-        e->wbo_ms = e->ms;
-        e->wbo_seen = 1;
-        return 1;
-    }
-    if (!f->ext && f->id == base + 1u && f->len == 8) {
-        e->wbo_status = f->d[5];
-        return 1;
-    }
-    return 0;
-}
-
 /* ---------------------------------------------------------------- transmit */
 
 void ce_can_bcast(const ce_engine *e, int k, ce_can_frame *f)
@@ -138,6 +115,11 @@ void ce_can_bcast(const ce_engine *e, int k, ce_can_frame *f)
     }
 }
 
+int ce_can_heater(const ce_engine *e)
+{
+    return e->run_ms != 0u && e->rpm > 0u;
+}
+
 int ce_can_tx(ce_can *s, ce_engine *e, p_u32 ms, ce_can_frame *out, int max)
 {
     const ce_cfg *c = e->cfg;
@@ -158,7 +140,7 @@ int ce_can_tx(ce_can *s, ce_engine *e, p_u32 ms, ce_can_frame *out, int max)
     if (c->lambda_src == CE_LAM_CAN && !ce_time_before(ms, s->next_status) && n < max) {
         clear(&out[n], CE_CAN_WBO_ECU, 1, 2);
         out[n].d[0] = u8c(ce_muldiv(e->vbat, 1L, 100L));
-        out[n].d[1] = (e->run_ms != 0u && e->rpm > 0u) ? 1u : 0u;
+        out[n].d[1] = ce_can_heater(e) ? 1u : 0u;
         n++;
         s->next_status = ms + 100u;
     }

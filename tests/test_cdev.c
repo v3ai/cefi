@@ -1,5 +1,5 @@
-/* test_cdev.c - CAN devices (ce_cdev): AEM X-series lambda and EGT receivers, CAN IMUs and
- * the MS I/O box. The AEM cases are rusEFI's own CanWideband tests
+/* test_cdev.c - CAN devices: AEM X-series lambda and EGT receivers (ce_rcan), CAN IMUs and
+ * the MS I/O box (ce_cdev). The AEM cases are rusEFI's own CanWideband tests
  * (unit_tests/tests/controllers/can/test_can_wideband.cpp), which also pass when run
  * in rusEFI's rusefi_test at 4185dc5; the IMU and I/O box cases are derived from
  * can_rx.cpp and can_gpio_msiobox.cpp. */
@@ -7,6 +7,7 @@
 #include "t.h"
 #include "ce_cfg.h"
 #include "ce_cdev.h"
+#include "ce_rcan.h"
 
 static void frame(ce_can_frame *f, p_u32 id, int ext, int len, const unsigned char *d)
 {
@@ -22,115 +23,124 @@ static void frame(ce_can_frame *f, p_u32 id, int ext, int len, const unsigned ch
 /* the tune the receivers read in place */
 static ce_cfg tc;
 
+/* a frame for wideband `idx`: 1 if it gave a valid lambda */
+static int wrx(ce_rcan *h, int idx, const ce_can_frame *f, p_u32 ms)
+{
+    unsigned r = ce_rcan_rx(h, &tc, 0, f, ms * 1000u) >> (idx * CE_RCAN_SHIFT);
+
+    return (r & CE_RCAN_SAMPLE) != 0u && h->wbo[idx].afr_valid && !h->wbo[idx].is_fault;
+}
+
 static void test_aem(void)
 {
-    ce_aem a;
+    ce_rcan h;
+    const ce_rcan_wbo *a = &h.wbo[0];
     ce_can_frame f;
     /* AcceptFrameId0 / AcceptFrameId1 */
     ce_cfg_defaults(&tc);
     tc.canWbo1_type = CE_WBO_AEM; tc.canWbo1_reId = 0; tc.canWbo1_aemId = 0; tc.afrExpAverageAlpha = 1.0f;
     frame(&f, 0x180, 1, 8, 0);
-    CHECK(ce_aem_accept(&tc, 0, &f));                    /* AEM: extended 0x180 */
+    CHECK(ce_rcan_accept(&tc, 0, 0, &f));                    /* AEM: extended 0x180 */
     f.ext = 0;
-    CHECK(!ce_aem_accept(&tc, 0, &f));                   /* with a standard id: no */
+    CHECK(!ce_rcan_accept(&tc, 0, 0, &f));                   /* with a standard id: no */
     tc.canWbo1_type = CE_WBO_RUSEFI;
     f.id = 0x190;
-    CHECK(ce_aem_accept(&tc, 0, &f));                    /* rusEFI standard data */
+    CHECK(ce_rcan_accept(&tc, 0, 0, &f));                    /* rusEFI standard data */
     f.id = 0x191;
-    CHECK(ce_aem_accept(&tc, 0, &f));                    /* and diag */
+    CHECK(ce_rcan_accept(&tc, 0, 0, &f));                    /* and diag */
     f.ext = 1; f.id = 0x190;
-    CHECK(!ce_aem_accept(&tc, 0, &f));                   /* extended rusEFI id: no */
+    CHECK(!ce_rcan_accept(&tc, 0, 0, &f));                   /* extended rusEFI id: no */
     f.id = 0x191;
-    CHECK(!ce_aem_accept(&tc, 0, &f));
+    CHECK(!ce_rcan_accept(&tc, 0, 0, &f));
     tc.canWbo1_type = CE_WBO_AEM; tc.canWbo1_aemId = 1;
     f.id = 0x181;
-    CHECK(ce_aem_accept(&tc, 0, &f));
+    CHECK(ce_rcan_accept(&tc, 0, 0, &f));
     f.id = 0x180;
-    CHECK(!ce_aem_accept(&tc, 0, &f));
+    CHECK(!ce_rcan_accept(&tc, 0, 0, &f));
     tc.canWbo1_type = CE_WBO_RUSEFI; tc.canWbo1_reId = 1;
     f.ext = 0; f.id = 0x192;
-    CHECK(ce_aem_accept(&tc, 0, &f));
+    CHECK(ce_rcan_accept(&tc, 0, 0, &f));
     f.id = 0x193;
-    CHECK(ce_aem_accept(&tc, 0, &f));
+    CHECK(ce_rcan_accept(&tc, 0, 0, &f));
     f.id = 0x190;
-    CHECK(!ce_aem_accept(&tc, 0, &f));
+    CHECK(!ce_rcan_accept(&tc, 0, 0, &f));
     tc.canWbo1_type = CE_WBO_DISABLED;
     f.id = 0x192;
-    CHECK(!ce_aem_accept(&tc, 0, &f));
+    CHECK(!ce_rcan_accept(&tc, 0, 0, &f));
     tc.canWbo1_type = CE_WBO_AEM; tc.canWbo1_aemId = 0;
     frame(&f, 0x180, 1, 7, 0);                       /* DLC must be 8 */
-    CHECK(!ce_aem_accept(&tc, 0, &f));
+    CHECK(!ce_rcan_accept(&tc, 0, 0, &f));
 
     {   /* DecodeAemXSeriesInvalidLambda: byte 6 = 0b01000000 (valid bit clear) */
         static const unsigned char d[8] = { 0x1F, 0x40, 0, 0, 0x79, 0x6E, 0x40, 0 };
 
-        ce_aem_init(&a);
+        ce_rcan_init(&h);
         frame(&f, 0x180, 1, 8, d);
-        CHECK(!ce_aem_rx(&a, &tc, 0, &f, 100));
-        CHECK(!a.is_valid);
+        CHECK(!wrx(&h, 0, &f, 100));
+        CHECK(!a->st.is_valid);
     }
     {   /* DecodeAemXSeriesSensorFault: byte 7 = 0b10 */
         static const unsigned char d[8] = { 0x1F, 0x40, 0, 0, 0x79, 0x6E, 0, 0x02 };
 
-        ce_aem_init(&a);
+        ce_rcan_init(&h);
         frame(&f, 0x180, 1, 8, d);
-        CHECK(!ce_aem_rx(&a, &tc, 0, &f, 100));
+        CHECK(!wrx(&h, 0, &f, 100));
     }
     {   /* DecodeAemXSeriesValidLambda: 0x2F00 = 12032 -> 1.2032 */
         static const unsigned char d[8] = { 0x2F, 0x00, 0, 0, 0, 0, 0x82, 0 };
 
-        ce_aem_init(&a);
+        ce_rcan_init(&h);
         frame(&f, 0x180, 1, 8, d);
-        CHECK(ce_aem_rx(&a, &tc, 0, &f, 100));
-        NEAR((long)(a.lambda * 10000.0f + 0.5f), 12032, 1);
-        NEAR((long)(a.smoothed * 10000.0f + 0.5f), 12032, 1);
-        CHECK(a.fae);                                /* bit 1: LSU 4.9 detected */
-        EQ(a.state, CE_AEM_STATE_RUNNING);
-        EQ(a.can_silent, 0);
+        CHECK(wrx(&h, 0, &f, 100));
+        NEAR((long)(a->lambda * 10000.0f + 0.5f), 12032, 1);
+        NEAR((long)(a->smoothed * 10000.0f + 0.5f), 12032, 1);
+        CHECK(a->st.fae_detected);                                /* bit 1: LSU 4.9 detected */
+        EQ(a->st.state_code, CE_WBS_RUNNING);
+        EQ(a->st.can_silent, 0);
     }
     {   /* DecodeValidAemFormat: 0x1F40 = 8000 -> 0.8, then invalid data, then a fault */
         static const unsigned char ok[8] = { 0x1F, 0x40, 0, 0, 0, 0, 0x82, 0 };
         static const unsigned char inv[8] = { 0x1F, 0x40, 0, 0, 0, 0, 0x02, 0 };
         static const unsigned char flt[8] = { 0x1F, 0x40, 0, 0, 0, 0, 0x82, 0x40 };
 
-        ce_aem_init(&a);
-        CHECK(!a.is_valid);
+        ce_rcan_init(&h);
+        CHECK(!a->st.is_valid);
         frame(&f, 0x180, 1, 8, ok);
-        CHECK(ce_aem_rx(&a, &tc, 0, &f, 100));
-        CHECK(a.is_valid);
-        NEAR((long)(a.lambda * 10000.0f + 0.5f), 8000, 1);
+        CHECK(wrx(&h, 0, &f, 100));
+        CHECK(a->st.is_valid);
+        NEAR((long)(a->lambda * 10000.0f + 0.5f), 8000, 1);
         frame(&f, 0x180, 1, 8, inv);
-        CHECK(!ce_aem_rx(&a, &tc, 0, &f, 110));
-        CHECK(!a.is_valid);
-        EQ(a.state, CE_AEM_STATE_WARMUP);
+        CHECK(!wrx(&h, 0, &f, 110));
+        CHECK(!a->st.is_valid);
+        EQ(a->st.state_code, CE_WBS_WARMUP);
         frame(&f, 0x180, 1, 8, ok);
-        CHECK(ce_aem_rx(&a, &tc, 0, &f, 120));
+        CHECK(wrx(&h, 0, &f, 120));
         frame(&f, 0x180, 1, 8, flt);
-        CHECK(!ce_aem_rx(&a, &tc, 0, &f, 130));
-        CHECK(!a.is_valid);
-        EQ(a.state, CE_AEM_STATE_INVALID);
+        CHECK(!wrx(&h, 0, &f, 130));
+        CHECK(!a->st.is_valid);
+        EQ(a->st.state_code, CE_WBS_HACK_INVALID_AEM);
         /* the sensor falls silent: three missed frames */
         frame(&f, 0x180, 1, 8, ok);
-        CHECK(ce_aem_rx(&a, &tc, 0, &f, 200));
-        ce_aem_refresh(&a, 220);
-        CHECK(a.is_valid);
-        ce_aem_refresh(&a, 231);
-        CHECK(!a.is_valid);
-        EQ(a.can_silent, 1);
-        EQ(a.state, CE_AEM_STATE_CANSILENT);
+        CHECK(wrx(&h, 0, &f, 200));
+        ce_rcan_time(&h, &tc, 220u * 1000u);
+        CHECK(a->st.is_valid);
+        ce_rcan_time(&h, &tc, 231u * 1000u);
+        CHECK(!a->st.is_valid);
+        EQ(a->st.can_silent, 1);
+        EQ(a->st.state_code, CE_WBS_CAN_SILENT);
     }
     {   /* smoothing: ExpAverage, alpha 0.5 */
         static const unsigned char l1[8] = { 0x1F, 0x40, 0, 0, 0, 0, 0x82, 0 };
         static const unsigned char l2[8] = { 0x2F, 0x00, 0, 0, 0, 0, 0x82, 0 };
 
         tc.afrExpAverageAlpha = 0.5f;
-        ce_aem_init(&a);
+        ce_rcan_init(&h);
         frame(&f, 0x180, 1, 8, l1);
-        (void)ce_aem_rx(&a, &tc, 0, &f, 10);
+        (void)wrx(&h, 0, &f, 10);
         frame(&f, 0x180, 1, 8, l2);
-        (void)ce_aem_rx(&a, &tc, 0, &f, 20);
-        NEAR((long)(a.smoothed * 10000.0f + 0.5f), 10016, 1);   /* (0.8 + 1.2032) / 2 */
-        t_mix_u32((p_u32)(a.smoothed * 10000.0f));
+        (void)wrx(&h, 0, &f, 20);
+        NEAR((long)(a->smoothed * 10000.0f + 0.5f), 10016, 1);   /* (0.8 + 1.2032) / 2 */
+        t_mix_u32((p_u32)(a->smoothed * 10000.0f));
     }
     {   /* defaults: alpha 1 (default_base_engine.cpp:240), ids = sensor index; the smoothed
            value follows a second sample */
@@ -143,13 +153,13 @@ static void test_aem(void)
         EQ(tc.canWbo2_type, CE_WBO_RUSEFI);
         CHECK(tc.afrExpAverageAlpha > 0.99f && tc.afrExpAverageAlpha < 1.01f);
         tc.canWbo2_type = CE_WBO_AEM;
-        ce_aem_init(&a);
+        ce_rcan_init(&h);
         frame(&f, 0x181, 1, 8, l1);
-        CHECK(ce_aem_rx(&a, &tc, 1, &f, 10));
+        CHECK(wrx(&h, 1, &f, 10));
         frame(&f, 0x181, 1, 8, l2);
-        CHECK(ce_aem_rx(&a, &tc, 1, &f, 20));
-        NEAR((long)(a.smoothed * 10000.0f + 0.5f), 12032, 1);
-        NEAR((long)(a.lambda * 10000.0f + 0.5f), 12032, 1);
+        CHECK(wrx(&h, 1, &f, 20));
+        NEAR((long)(h.wbo[1].smoothed * 10000.0f + 0.5f), 12032, 1);
+        NEAR((long)(h.wbo[1].lambda * 10000.0f + 0.5f), 12032, 1);
     }
 }
 

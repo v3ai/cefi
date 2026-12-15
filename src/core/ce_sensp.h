@@ -19,8 +19,8 @@
  *   - reads results with ce_sensor_get(&S->reg, CE_ST_...).
  * The SENT throttle (isDigitalTps1: sentEtbType) and the SENT GM fuel pressure sensor are registered here and fed by
  * the decoder's owner (ce_extdev.c) with ce_sensors_sent_tps and ce_sensors_sent_fuel.
- * Not ported: consumeObdSensors (an OBD provider that replaces native TPS registration); rusEFI's
- * TpsSmoothing.ObdProviderIsNotReplaced is therefore not translated either.
+ * With consumeObdSensors the coolant, intake air, throttle, pedal, wastegate and idle position inputs are not set up:
+ * the OBD-II consumers (ce_cansens.h) provide Clt, Iat and Tps1.
  * Channel fields follow rusEFI: 0 = not used (EFI_ADC_NONE), anything else is a channel the
  * board maps to an ADC input. */
 #ifndef CE_SENSP_H
@@ -167,6 +167,7 @@ typedef struct {
     p_u8 aux_analog[CE_SENS_AUX_N];     /* auxAnalogInputs channels */
     p_u8 sent_tps;                      /* isDigitalTps1(): sentEtbType is set, TPS 1 comes from SENT */
     p_u8 sent_fuel_high;                /* FuelHighPressureSentType, 0 without a FuelHighPressureSentInput */
+    p_u8 consume_obd;                   /* consumeObdSensors: CLT, IAT and TPS come from another ECU over CAN */
 } ce_scfg;
 
 /* rusEFI's defaults for everything above */

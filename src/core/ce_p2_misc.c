@@ -2,6 +2,7 @@
 #include "ce_cfg.h"
 #include "ce_engine.h"
 #include "ce_kline.h"
+#include "ce_trigrf.h"
 #include "ce_fmath.h"
 #include "ce_dyno.h"
 #include "ce_math.h"
@@ -31,6 +32,7 @@ void ce_p2_misc_defaults(ce_cfg *c)
     c->referenceTorqueForGenerator = 250.0f;
     c->referenceMapForGenerator = 100.0f;
     c->referenceVeForGenerator = 75.0f;
+    CE_SETB(c, isFasterEngineSpinUpEnabled, 1);    /* rusEFI setDefaultCranking; alwaysInstantRpm is off */
 }
 
 const char *ce_p2_misc_check(const ce_cfg *c)
@@ -40,11 +42,11 @@ const char *ce_p2_misc_check(const ce_cfg *c)
 }
 
 /* rusEFI: instantRpm, instantRpmRange (U16), 0 until the decoder has a speed; hp and torque from the dyno;
-   what main.c sets: rtcUnixEpochTime, internalVref, internalMcuTemperature */
+   what main.c sets: rtcUnixEpochTime, internalVref, internalMcuTemperature. cefi: spinningUp */
 void ce_p2_misc_och(const ce_engine *e, unsigned char *b)
 {
-    p_s32 v = e->trig.rf.ok ? ce_f2i_round(e->trig.rf.irpm.rpm) : 0;
-    p_s32 r = e->trig.rf.ok ? ce_f2i_round(ce_irpm_range(&e->trig.rf.irpm)) : 0;
+    p_s32 v = e->trig.rf.ok ? ce_f2i_round(ce_trigrf_instant_rpm(&e->trig)) : 0;
+    p_s32 r = e->trig.rf.ok ? ce_f2i_round(ce_trigrf_instant_range(&e->trig)) : 0;
     p_s32 hp = e->dyno ? ce_clamp(ce_dyno_hp(e->dyno), -32768L, 32767L) : 0L;
     p_s32 tq = e->dyno ? ce_clamp(ce_dyno_torque(e->dyno), -32768L, 32767L) : 0L;
 
@@ -60,4 +62,5 @@ void ce_p2_misc_och(const ce_engine *e, unsigned char *b)
     ce_wr16le(b + 506, ((p_u32)e->rtc_epoch >> 16) & 0xFFFFu);
     ce_wr16le(b + 508, (p_u32)e->mcu_vref_mv & 0xFFFFu);
     b[510] = (unsigned char)((p_u32)e->mcu_temp & 0xFFu);
+    b[511] = (unsigned char)ce_trigrf_spinning_up(&e->trig);
 }

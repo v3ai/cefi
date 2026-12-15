@@ -68,11 +68,11 @@ void ce_p2_candash_och(const ce_engine *e, unsigned char *b)
         return;
     now = io->now_ms;
     for (i = 0; i < 2; i++) {
-        const ce_aem *a = &io->aem[i];
+        const ce_rcan_wbo *w = &io->rcan.wbo[i];
 
-        p16(b, 672 + 2 * i, lam(a->lambda, a->is_valid));
-        p16(b, 676 + 2 * i, lam(a->smoothed, a->is_valid));
-        b[680 + i] = a->state;
+        p16(b, 672 + 2 * i, lam(w->lambda, w->st.is_valid));
+        p16(b, 676 + 2 * i, lam(w->smoothed, w->st.is_valid));
+        b[680 + i] = w->st.state_code;
     }
     for (i = 0; i < CE_AEM_EGT_N; i++) {
         float v;

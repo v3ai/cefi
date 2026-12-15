@@ -93,15 +93,16 @@ void ce_cansens_decode(ce_cansens *s, int bus, const ce_can_frame *f, p_u32 now_
 
     (void)bus;
     if (s->obd) {
-        int iv;
+        long iv;                             /* 65535: more than a 16-bit int holds */
+
         if (f->len < 4 || f->d[2] != (unsigned char)s->pid)
             return;
         if (s->size == 2) {
             if (f->len < 5)
                 return;
-            iv = f->d[3] * 256 + f->d[4];
+            iv = (long)f->d[3] * 256L + (long)f->d[4];
         } else {
-            iv = f->d[3];
+            iv = (long)f->d[3];
         }
         v = (float)iv / s->obd_scale - (float)s->obd_offset;
         put(s, v, now_ms);
@@ -116,10 +117,10 @@ void ce_cansens_decode(ce_cansens *s, int bus, const ce_can_frame *f, p_u32 now_
         v = (float)(raw >= 128u ? (p_s32)raw - 256 : (p_s32)raw);
         break;
     case CE_CS_U16:
-        v = (float)(f->d[s->offset] | (f->d[s->offset + 1] << 8));
+        v = (float)((unsigned)f->d[s->offset] | ((unsigned)f->d[s->offset + 1] << 8));
         break;
     case CE_CS_S16:
-        raw = (p_u32)(f->d[s->offset] | (f->d[s->offset + 1] << 8));
+        raw = (p_u32)((unsigned)f->d[s->offset] | ((unsigned)f->d[s->offset + 1] << 8));
         v = (float)(raw >= 32768u ? (p_s32)raw - 65536L : (p_s32)raw);
         break;
     default:

@@ -200,19 +200,19 @@ curves about 2 KB, the Lua script 8000 bytes.
   |---|---:|---|
   | `cfg`, the one tune, 18312 today (18300 before step 10c, 18256 before step 10b, 18128 before step 10a), grown to the cap `CE_CFG_RAM_MAX` (`sa_cfg_growth` 1144) | 19456 | cap |
   | `tune` (`ce_tune`: the 768-byte hold, 96 ranges since step 10a, counters) | 1572 | real |
-  | `eng` (`ce_engine`; 18720 of it the rusEFI trigger `ce_trigrf`; 28984 before lever 1, 24504 before step 10b) | 24520 | real |
+  | `eng` (`ce_engine`; 18720 of it the rusEFI trigger `ce_trigrf`; 28984 before lever 1, 24504 before step 10b, 24520 before step 11c and wave D: the hwmisc channels, the spin-up and the first speed) | 24584 | real |
   | `sens_rt` (the sensor layer; 8576 before step 10a) | 8628 | real |
   | `lua` (the Lua runtime, `ce_lua_eng`) | 4672 | real |
   | `cyl_view` (the per-cylinder view) 120 (128 with the alignment before step 10c) | 120 | real |
-  | Lua heap, region 1 (what is left) | 6568 | measured |
-  | proteus-f4: the Bluetooth setup of step 10c (`bt1`, `ce_bt` 212, and 4 of alignment), which leaves region 1 6352 | 216 | real |
+  | Lua heap, region 1 (what is left) | 6496 | measured |
+  | proteus-f4: the Bluetooth setup of step 10c (`bt1`, `ce_bt` 212, less 4 of alignment), which leaves region 1 6288 | 208 | real |
 
   **SRAM, 131072**
 
   | Item | Bytes | |
   |---|---:|---|
   | big buffer `bb` (`ce_bigbuf.c`: tooth log 2 x 4024, trigger scope, Lua edit buffer, trigger-check scratch) | 8192 | real |
-  | `canio` 4128, `kn_buf` (the software knock's samples) 4096, `ltft_st` 2056, `logger` 1996 (3492 before lever 2), `ts` 1088 (2804 before lever 3); since step 10b the console: `conlog` (the text log, 32 lines; rusEFI has 64) 4928, `g_err` (the fault state) 1048, `con` 808 (2080 before), `dyno` 280, the wideband update over CAN (`wbc`, `wbcc`) 88; all other statics 3808 | 24324 | real |
+  | `canio` 4548 (4128 before wave D put the CAN widebands and the AEM EGT kit in the registry), `kn_buf` (the software knock's samples) 4096, `ltft_st` 2056, `logger` 1996 (3492 before lever 2), `ts` 1088 (2804 before lever 3); since step 10b the console: `conlog` (the text log, 32 lines; rusEFI has 64) 4928, `g_err` (the fault state) 1048, `con` 808 (2080 before), `dyno` 280, the wideband update over CAN (`wbc`, `wbcc`) 88; all other statics 3808 | 24744 | real |
   | ignidle 2632 (`ce_igx` 176, `ce_bx` 316, `ce_ix` 704, four `ce_vx` 276, two `ce_vl` 32, `ce_ignidle_out` 264) | 2632 | object |
   | fuel2 and protfuel (`ce_limp` 164, `ce_launch` 40, `ce_trq` 40, `ce_nos` 36, `ce_als` 60, `ce_dfco` 32, `ce_stft` 72, `ce_lmon` 24, `ce_roll` 60, `ce_stage` 8, two `ce_inj_model` 24, twelve `ce_injev` 12) | 728 | object |
   | transient (`ce_accel` 636, `ce_fuelout` 228, `ce_pmap` 60, the views 276) | 1200 | object |
@@ -230,8 +230,8 @@ curves about 2 KB, the Lua script 8000 bytes.
   | alignment | 8 | measured |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
   | `ce_ram_margin`, never allocated (4096 in the plan; 3840 since step 4d, L7 in part) | 3840 | design |
-  | Lua heap, region 0 (what is left) | 55944 | measured |
-  | proteus-f4: the TunerStudio UART of step 10c (merged: `c1`, the channel with its `ce_ts`, 1504; `dma1`, the DMA ring, 512; 8 of alignment; 3736 before lever 3), which leaves region 0 53920 | 2024 | real |
+  | Lua heap, region 0 (what is left) | 55504 | measured |
+  | proteus-f4: the TunerStudio UART of step 10c (merged: `c1`, the channel with its `ce_ts`, 1504; `dma1`, the DMA ring, 512; 8 of alignment; 3736 before lever 3), which leaves region 0 53488 | 2016 | real |
 
   | Lua heap, every branch merged | SRAM | CCM | Total | over `CE_LUA_HEAP_MIN` 55296 |
   |---|---:|---:|---:|---:|
@@ -252,6 +252,8 @@ curves about 2 KB, the Lua script 8000 bytes.
   | step 10d merged, the least of the boards with chips: alphax-silver | 55304 | 6568 | 61872 | +6576 |
   | step 11c merged (the hwmisc channels: `ce_engine` +8; the F7 and H7 steps add nothing to the F4), miata-ecus | 55928 | 6544 | 62472 | +7176 |
   | step 11c merged, proteus-f4 | 53904 | 6336 | 60240 | +4944 |
+  | wave D merged (the CAN widebands and the AEM EGT kit in the registry: `canio` +420; the spin-up and the first speed in `eng`), miata-ecus | 55504 | 6496 | 62000 | +6704 |
+  | wave D merged, proteus-f4 | 53488 | 6288 | 59776 | +4480 |
 
   55296 is the measured need of an 8270-byte dense script (an 8000-byte one needs about 54.1 KB). Off on the F405, as in rusEFI: the
   knock spectrogram, the perf trace, the histograms (11176 + 3616) and `ce_net`. Step 10d took the conservative chip set (856) away: the boards
@@ -460,7 +462,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   `ce_dsp` is the FFT, the windows and sin/cos/log10 only: its biquad is the shared `ce_biquad` (the sensors' file; `ce_biquad_lowpass`
   has rusEFI's default Q, `ce_biquad_lowpass_q` takes one, `ce_biquad_cook_steady_state`) and `ce_dsp_tanf_taylor` is `ce_tanf_taylor`.
   `ce_irpm` is port-instantrpm's (0dd7795: the arrays rotate in place, no 2.2 KB stack frame in the crank interrupt), run by
-  `ce_trigrf_edge` with the engine cycle of the trigger shape (`ce_tw_engine_cycle`: 360 on a two-stroke).
+  `ce_spinup` inside `ce_trigrf_edge` (one feed) with the engine cycle of the trigger shape (`ce_tw_engine_cycle`: 360 on a two-stroke).
   **Output channels: the block is 1536 bytes now (`CE_OCH_SIZE`; signature `och1536`)**: an area may own a second range past 1024
   (`CE_P2_<AREA>_OCH2_OFF` / `_SIZE`): knock 1024 - 1087 (the 16 spectrum words), ign2 1088 - 1103 (burst knock), prot 1104 - 1135
   (misfire), sys 1136 - 1159 (warningCounter, lastErrorCode, recentErrorCode1..8); the knock controller's own channels (`m_knockLevel`,
@@ -623,7 +625,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   `enableAemXSeriesEgt`, `useSpiImu`, `widebandOnSecondBus`; the MS broadcast id (1512), the I/O box period (20 ms) and bus (0) are rusEFI's constants, the AEM smoothing is the sens
   area's `afrExpAverageAlpha`, `canBaudRate` is the can area's. Placement: `msIoBox0_id` and `msIoBox0_vss` are in the candash area (11017 - 11018), not the chips area amendment A planned for them (chips: candash 4); they fit the
   16-byte candash budget, and the chips area keeps its 4 bytes for chips-a/b (move them there only if candash ever needs the room). The rusEFI wideband id is
-  `canWbo1_reId` (the id of `ce_can_rx`, 0x190 + 2 * id: rusEFI's list labels ID9 - ID16 as 0x200 - 0x20F, but AemXSeriesLambda::getReCanId decodes 0x1A0 - 0x1AF; the ini
+  `canWbo1_reId` (the id of `ce_rcan_accept`, 0x190 + 2 * id: rusEFI's list labels ID9 - ID16 as 0x200 - 0x20F, but AemXSeriesLambda::getReCanId decodes 0x1A0 - 0x1AF; the ini
   lists the ids that are decoded). The page-1 byte `wbo_idx` (1700, 0 - 7) is retired at revision 19: read-only, out of the ini and the .msq, and a page 1 stored before
   rev 19 moves its value to `canWbo1_reId` on load (unless the stored settings page is already rev 19: its value wins); the byte reads 0 and is never reused. Downgrade
   after a burn: older firmware sees id 0 (re-import the .msq). `egt1..6` are x0.25 deg C (PACK_MULT_EGTEMPERATURE 4). The platform restarts a CAN controller whose bit
@@ -636,7 +638,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   sum over the buses, 64000 at most; `canTxDrops`), candash 672 - 725 (`aemLambda1/2`, `aemSmoothedLambda1/2`, `aemState1/2`, `egt1..6`, `accelerationLat/Lon/Vert`, `gyroYaw`,
   `ioBoxState`, `ioBoxAdc1..7`, `ioBoxTach1..4`), published from the `ce_canio` at `ce_engine.canio`. **Duplicates**: `CanCycle` flags, `CanCategory` and `CanInterval` of
   the dashes are `ce_cbus`'s (`ce_cdash_flags`, `CE_CANCAT_*`, `CE_CI_*` are gone: the dash takes the bus layer's cycle flags, so the 200-tick wrap is the bus layer's);
-  `squirt_cycle` is cylfuel's `inj_spc`; the CAN sensors and CAN VSS are registry sensors (Rpm, Clt, Iat, Tps1, VehicleSpeed, WheelSlipRatio); the private OBD mode 01 of `ce_can_rx` is
+  `squirt_cycle` is cylfuel's `inj_spc`; the CAN sensors and CAN VSS are registry sensors (Rpm, Clt, Iat, Tps1, VehicleSpeed, WheelSlipRatio); the private OBD mode 01 of the old receiver is
   gone. **Where rusEFI's behaviour was reachable**: the request walk asks the newest listener first (TPS, IAT, CLT, RPM), the I/O box ping has DLC 1, the dash duty and the other sensors read
   zero on a failed sensor (getOrZero), a failed IAT/MAP/TPS/flex is 0 on the dashes. **Kept deviations**: the OBD supported-PID bitmaps list the next range and PID 0x10 (a scan tool
   can walk on; before the merge cefi's PID 0 bitmap had the next-range bit too), the throttle OBD sensor asks PID 0x11 (rusEFI asks PID 0x0F, a typo), the dash duty is the duty of the
@@ -910,6 +912,25 @@ curves about 2 KB, the Lua script 8000 bytes.
 
   The boards with smart chips pay for them in SRAM (alphaX Silver 640, rev A 440, microRusEFI 496); the legacy microRusEFI and the Frankenso
   have no SD card slot (80 bytes less). proteus-f4-vr is proteus-f4 with the VR inputs (the same header, the TunerStudio UART included).
+
+- **Sensors and the instant rpm (CAN-fed sensors, spin-up)**: tune revision 29 (`tests/tune_fields_rev29.txt`; revision 23 on its branch), two bits in the misc area, rusEFI's names, labels
+  and defaults: `isFasterEngineSpinUpEnabled` (byte 7982, bit 0, on) and `alwaysInstantRpm` (bit 1, off). Both are live: the slow loop hands them to the trigger
+  interrupt (`ce_spinup_tune`). Channel `spinningUp` (511, U08; `instantRpm` 496 and `instantRpmRange` 498 as before). **One feed of the instant rpm**: `ce_spinup` in
+  `ce_trigrf_edge`. **The first speed after a stop** makes the interrupt's targets cranking ones at that tooth (`first_speed`: squirt, advance, dwell), for every
+  decoder; while spinning up the engine is cranking at any speed (rusEFI `isCranking`). **Individual coils without the engine phase** (no cam, or not seen yet) fire
+  both coils of a wasted pair (rusEFI's isTwoWireWasted); before, only the first of each pair did, so half of the cylinders had no spark until the cam was seen.
+  **One receiver for the CAN widebands and the AEM EGT kit**: `ce_rcan` (in `ce_canio`) reads the tune in place and owns both controllers' frames and their
+  registry sensors (Lambda1 / 2 and EGT1..6, and the samples of SmoothedLambda1 / 2); the copies in `ce_can`, `ce_cdev` and the sensor branch are deleted. With `consumeObdSensors` the
+  board's Rpm, Clt, Iat and Tps1 are not registered, so the OBD ones take their places. On the branch `CE_HOLD_RANGES` went to 96 as well (the 201
+  restart fields of its base are 56 runs, and the page transfer test needed 81 of the 80); port-integ has had 96 since step 10a.
+  **Landed on port-integ** (after step 11c): the two bits' revision 23 is **29**, after 10a's 23 and 24, 10b's 25, 10c's 26, 10d's 27 and 11a's 28; byte 7982 is
+  free between 10a's `kLineBaudRate` (7980 - 7981) and 10b's `dynoSaeBaro` (7984). On the branch `spinningUp` was at 504, which step 11c gives
+  `rtcUnixEpochTime` (504 - 507, after 10b's `hp` and `torque` 500 - 503, `internalVref` 508, `internalMcuTemperature` 510), so it moved to **511**, the last
+  byte of the misc channels (496 - 511 now full). The SENT throttle and the SENT GM fuel pressure hooks of the sensor layer are one copy (`ce_sensors_sent_tps`,
+  `ce_sensors_sent_fuel`, fed by `ce_extdev`, step 10a); the CAN EGT kit (`ce_aem_egt`, in the registry since this step) and the MAX3185x converters of
+  `ce_extdev` share EGT1..6 as rusEFI's initEgt does: whichever registers first keeps the slot, `ce_extdev` skips a slot already taken.
+  RAM: `canio` 4548 (+420), `eng` 24584; budget link, every branch merged (least 55296): miata-ecus 55504 + 6496 = 62000 (+6704), proteus-f4
+  53488 + 6288 = 59776 (+4480); the firmware itself 80744 + 7640 (miata-ecus) and 78720 + 7424 (proteus-f4); text 686536 and 663768.
 
 ## Adding a field
 

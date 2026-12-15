@@ -73,6 +73,8 @@ int main(void)
     test_engine();
     test_trigrf();
     test_twostroke();
+    test_irpm();
+    test_spinup();
     test_trigio();
     test_irpm();
     test_dtc();
@@ -202,6 +204,7 @@ int main(void)
     test_board_m74();
     test_adc();
     test_hwmisc();
+    test_sensx();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);
     return t_fail ? 1 : 0;

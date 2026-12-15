@@ -416,7 +416,8 @@ static void test_can(void)
     f.len = 8;
     for (i = 0; i < 8; i++)
         f.d[i] = wbo[i];
-    EQ(ce_can_rx(&s, &r->e, &f), 1);
+    ce_canio_init(&CAN_IO.io, &r->e, 1, "CEFI");
+    EQ(ce_canio_rx(&CAN_IO.io, &r->e, 0, &f, 50u), 1);
     rig_run(r, 2500u, 10u);
     CHECK(r->e.lam_ok);
     EQ(r->e.lam_meas, 1050);

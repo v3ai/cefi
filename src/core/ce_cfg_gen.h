@@ -11906,6 +11906,20 @@
 #define CE_HI_enableKline (1)
 #define CE_RESTART_enableKline (1)
 
+#define CE_N_isFasterEngineSpinUpEnabled (1)
+#define CE_ROWS_isFasterEngineSpinUpEnabled (1)
+#define CE_COLS_isFasterEngineSpinUpEnabled (1)
+#define CE_LO_isFasterEngineSpinUpEnabled (0)
+#define CE_HI_isFasterEngineSpinUpEnabled (1)
+#define CE_RESTART_isFasterEngineSpinUpEnabled (0)
+
+#define CE_N_alwaysInstantRpm (1)
+#define CE_ROWS_alwaysInstantRpm (1)
+#define CE_COLS_alwaysInstantRpm (1)
+#define CE_LO_alwaysInstantRpm (0)
+#define CE_HI_alwaysInstantRpm (1)
+#define CE_RESTART_alwaysInstantRpm (0)
+
 #define CE_N_twoStroke (1)
 #define CE_ROWS_twoStroke (1)
 #define CE_COLS_twoStroke (1)
