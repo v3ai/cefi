@@ -767,6 +767,11 @@ void ce_cfg_aux_pins(const ce_cfg *c, p_u8 *pins);
 /* The preset applied to c in place (the engine stopped, and restarted after it, see
    ce_tune_replaced). Returns 0 if `preset` is unknown (the tune is left unchanged). */
 int  ce_cfg_preset(ce_cfg *c, int preset);
+/* The same on a board with its own defaults (`board`, or NULL): the factory tune, the board's defaults, then
+   the car, in the order of rusEFI's resetConfigurationExt. The board's pull-up switches, thermistor curves and
+   sensor scales stay, the car's cylinders, firing order and modes win, and the outputs and the analog scaling
+   c had are kept. The loader and the TunerStudio command both use it. */
+int  ce_cfg_preset_board(ce_cfg *c, int preset, void (*board)(ce_cfg *));
 
 P_END_DECLS
 

@@ -14,6 +14,8 @@
  *  - the chips chips.c runs: all on the board's chip bus, which is not the SD card's and has the alternate function the
  *    platform selects, chip selects high from reset, as many of each kind as the firmware is built for;
  *  - the tune's board switches (BOARD_CONTROLS) leave the pins at their reset levels with the factory tune;
+ *  - every year preset on the board passes the tune check, keeps those levels, the board's sensor curves and the outputs
+ *    the tune had, and is the preset's car and not the engine the board's factory tune names;
  *  - the trigger and frequency inputs are on different EXTI lines;
  *  - the CAN, SD (SPI) and knock pins have the alternate function / ADC3 channel the platform
  *    code selects for them. */
@@ -21,6 +23,7 @@
 #define BOARD_CHECK7_H
 
 #include <stdio.h>
+#include <string.h>
 #include "t.h"
 #include "ce_cfg.h"
 
@@ -537,6 +540,43 @@ static void b7_check(const char *name, const b7_in_t *b, ce_cfg *c)
 /* expands in a function body after board.h. The safe-high chip selects must not be outputs
    or inputs either, which the "others" duplicate check covers when they are in
    BOARD_EXTRA_PINS or a chip's cs. */
+/* year preset `p` on the board whose factory tune is `f`, as the TunerStudio command applies it; left in c */
+static void b7_preset(ce_cfg *c, const ce_cfg *f, int p, void (*board)(ce_cfg *))
+{
+    static const unsigned char order[12] = { 1, 3, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0 };
+    const char *m;
+
+    *c = *f;
+    c->inj_pin[0] = f->inj_pin[1];             /* outputs the owner moved */
+    c->inj_pin[1] = f->inj_pin[0];
+    c->an_div = (p_u16)(f->an_div + 1);
+    CHECK(!ce_cfg_preset_board(c, 0, board));
+    EQ(c->an_div, f->an_div + 1);
+    CHECK(ce_cfg_preset_board(c, p, board));
+    m = ce_cfg_check(c);
+    if (m)
+        printf("preset %d: %s\n", p, m);
+    CHECK(m == 0);
+    EQ(c->year_preset, p);
+    EQ(c->inj_pin[0], f->inj_pin[1]);
+    EQ(c->inj_pin[1], f->inj_pin[0]);
+    CHECK(memcmp(c->ign_pin, f->ign_pin, sizeof(c->ign_pin)) == 0);
+    EQ(c->pin_mainrly, f->pin_mainrly);
+    EQ(c->an_div, f->an_div + 1);
+    EQ(c->vref, f->vref);
+    CHECK(memcmp(c->clt_mv, f->clt_mv, sizeof(c->clt_mv)) == 0);
+    CHECK(memcmp(c->clt_t, f->clt_t, sizeof(c->clt_t)) == 0);
+    CHECK(memcmp(c->iat_mv, f->iat_mv, sizeof(c->iat_mv)) == 0);
+    CHECK(memcmp(c->iat_t, f->iat_t, sizeof(c->iat_t)) == 0);
+    EQ(c->map_v1, f->map_v1);
+    EQ(c->tps_v1, f->tps_v1);
+    EQ(c->cylinders, 4);
+    CHECK(memcmp(c->firing_order, order, sizeof(order)) == 0);
+    EQ(c->displacement_cc, p == CE_PRESET_NA6 ? 1597 : 1839);
+    EQ(c->ign_mode, CE_IGN_WASTED);
+    EQ(c->inj_mode, p == CE_PRESET_NA6 ? CE_INJ_BATCH : CE_INJ_SEQ);
+}
+
 #define BOARD7_CHECK() do { \
         static const pin outs_[] = BOARD_OUTS; \
         static const board_smart_out sm_[] = B7_SMART; \
@@ -555,7 +595,8 @@ static void b7_check(const char *name, const b7_in_t *b, ce_cfg *c)
                                        B7_N2O B7_KNOCKPIN PIN_NONE }; \
         static const unsigned char adc_[] = BOARD_ADC_CH; \
         static b7_in_t in_; \
-        static ce_cfg c_; \
+        static ce_cfg c_, cp_; \
+        int p_; \
         ce_cfg_defaults(&c_); \
         BOARD_TUNE_DEFAULTS(&c_); \
         in_.outs = outs_; in_.nout = N7(outs_); \
@@ -582,6 +623,10 @@ static void b7_check(const char *name, const b7_in_t *b, ce_cfg *c)
           in_.sd_sck = a_; in_.sd_miso = b_; in_.sd_mosi = c2_; in_.sd_cs = d_; } \
         b7_check(BOARD_NAME, &in_, &c_); \
         B7_CONTROLS(&c_, inithi_, N7(inithi_), safelo_, N7(safelo_), outs_, N7(outs_)); \
+        for (p_ = 1; p_ <= CE_NPRESETS; p_++) { \
+            b7_preset(&cp_, &c_, p_, b7_board); \
+            B7_CONTROLS(&cp_, inithi_, N7(inithi_), safelo_, N7(safelo_), outs_, N7(outs_)); \
+        } \
     } while (0)
 
 #endif

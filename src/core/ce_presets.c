@@ -63,7 +63,21 @@ static void nb(ce_cfg *c)
         c->clt_rev[i] = (p_s16)c->rev_limit;
 }
 
-int ce_cfg_preset(ce_cfg *c, int preset)
+/* what every preset is, whatever engine the board's own defaults name (an alphaX Gold's are for eight
+   cylinders): rusEFI's setMiata* set the same fields */
+static void miata(ce_cfg *c)
+{
+    static const p_u8 order[4] = { 1, 3, 4, 2 };
+
+    c->cylinders = 4;
+    memset(c->firing_order, 0, sizeof(c->firing_order));
+    memcpy(c->firing_order, order, sizeof(order));
+    c->displacement_cc = 1597;
+    c->inj_mode = CE_INJ_BATCH;
+    c->ign_mode = CE_IGN_WASTED;
+}
+
+int ce_cfg_preset_board(ce_cfg *c, int preset, void (*board)(ce_cfg *))
 {
     /* a preset describes the car, not the board: keep the output assignment and the
        board's analog scaling */
@@ -77,6 +91,8 @@ int ce_cfg_preset(ce_cfg *c, int preset)
     ce_cfg_aux_pins(c, aux);
     aux[CE_NAUX_PINS] = c->pin_tach;
     ce_cfg_defaults(c);
+    if (board)
+        board(c);                     /* its sensors and switches; the car comes after it, as in rusEFI's resetConfigurationExt */
     c->vref = vref;
     c->an_div = an_div;
     c->vbat_div = vbat_div;
@@ -93,6 +109,7 @@ int ce_cfg_preset(ce_cfg *c, int preset)
     c->pin_cel = aux[8];
     c->pin_ls7 = aux[9];
     c->pin_tach = aux[CE_NAUX_PINS];
+    miata(c);
     switch (preset) {
     case CE_PRESET_NA6:
         break;
@@ -127,4 +144,9 @@ int ce_cfg_preset(ce_cfg *c, int preset)
     }
     c->year_preset = (p_u8)preset;    /* kept: a refused tune falls back to this car */
     return 1;
+}
+
+int ce_cfg_preset(ce_cfg *c, int preset)
+{
+    return ce_cfg_preset_board(c, preset, 0);
 }

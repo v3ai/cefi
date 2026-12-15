@@ -51,6 +51,11 @@
 #define B7_CHMOSI PIN_NONE
 #define B7_CHCOUNT { 0, 0, 0, 0, 0, 0, 0, 0 }
 #endif
+/* the factory tune's board part as a function, as the platform passes it */
+static void b7_board(ce_cfg *c)
+{
+    BOARD_TUNE_DEFAULTS(c);
+}
 #ifdef BOARD_CONTROLS
 /* the board switches of the tune: with the factory tune each has the level the pin gets from reset (BOARD_INIT_HIGH, or low:
    BOARD_SAFE_LOW, or an output slot without a job), and every switch pin is there once for each of its writes */

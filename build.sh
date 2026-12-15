@@ -495,7 +495,7 @@ f7check() {
     done
     [ $n -eq 126 ] || { echo "f7check: only $n vector words" >&2; bad=1; }
     [ "$(wc -c < "$FW/cefi.bin")" -le $((768 * 1024)) ] || { echo "f7check: image over 768 KB" >&2; bad=1; }
-    if ${CROSS}objdump -d "$FW"/*.o | grep -qE '^[[:space:]]*[0-9a-f]+:.*[[:space:]]v[a-z0-9]*\.f64'; then
+    if ${CROSS}objdump -d "$FW"/*.o | grep -qE '^[[:space:]]*[0-9a-f]+:.*[[:space:]]v[a-z0-9]*(\.[a-z0-9]+)*\.f64'; then
         echo "f7check: double-precision instructions in the core, the runtime or the platform" >&2
         bad=1
     fi
