@@ -1505,7 +1505,9 @@ static void tsh_och(void *ctx, unsigned char *buf, size_t off, size_t n)
 /* The session as the firmware runs it (ce_tscan_serve). A host that asks for the output channels and
    stops after the first frame (no flow control): one abort after 1 s, the protocol drops the rest of
    the answer and the channel is free; when the host comes back its next request gets exactly its own
-   answer, not the tail of the old one (2 first frames, 1 abort in all). A slow host that asks for
+   answer, not the tail of the old one (2 first frames, 1 abort in all). A host that asks again while
+   the sender still waits for flow control of a short answer gets the answer to its retry once the
+   old one is aborted (it is not dropped with it). A slow host that asks for
    127 ms between frames (the most ISO-TP allows) gets all of a long answer: every frame restarts the
    protocol's 1 s stall limit, which would otherwise end the answer while a piece of about 40 frames
    waits behind the one on the bus. */
@@ -1550,6 +1552,31 @@ static void test_tscan_session(void)
     b[0] = 'S';
     n = ts_frame(fr, b, 1);
     EQ(ce_ts_rx(&ref, fr, n, 1), n);
+    EQ(h.n, ref.txn);
+    CHECK(h.n == ref.txn && memcmp(h.got, ref.tx, ref.txn) == 0);
+    t_mix(h.got, h.n);
+
+    /* a host that comes back during the flow-control wait: a short answer (one piece) with no
+       flow control, the same request again 300 ms later with flow control. The first answer is
+       aborted after 1 s; the retry's answer, already with the protocol, must not go with it. */
+    ce_ts_init(&ts, &hk);
+    ce_tscan_init(&c, &cc);
+    memset(&h, 0, sizeof(h));
+    tsh_send(&c, 'S', ms);
+    for (i = 0; i < 300u; i++)
+        tsh_pass(&c, &ts, &h, ms++);
+    EQ(h.first, 1);
+    EQ(c.tx_aborts, 0);
+    EQ(ce_ts_more(&ts), 0);
+    h.fc = 1;
+    h.n = 0;
+    tsh_send(&c, 'S', ms);
+    for (i = 0; i < 1200u; i++)
+        tsh_pass(&c, &ts, &h, ms++);
+    EQ(h.first, 2);
+    EQ(c.tx_aborts, 1);
+    EQ(ts.txn, 0);
+    EQ(ce_tscan_busy(&c), 0);
     EQ(h.n, ref.txn);
     CHECK(h.n == ref.txn && memcmp(h.got, ref.tx, ref.txn) == 0);
     t_mix(h.got, h.n);

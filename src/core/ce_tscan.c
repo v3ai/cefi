@@ -173,8 +173,13 @@ void ce_tscan_serve(ce_tscan *s, ce_ts *ts, p_u32 ms)
     size_t n = s->rq_n - s->rq_msg;
 
     if (s->tx_aborts != s->seen_aborts) {
+        /* the aborted answer goes only if the protocol is still on it: when its last piece
+           had been handed over, what ts holds now answers a newer command (a host that came
+           back during the flow-control wait), and that is sent once the channel is free */
         s->seen_aborts = s->tx_aborts;
-        ce_ts_drop(ts);
+        if (s->ts_tail)
+            ce_ts_drop(ts);
+        s->ts_tail = 0;
     }
     if (s->tx_frames != s->seen_tx) {
         s->seen_tx = s->tx_frames;
@@ -183,8 +188,10 @@ void ce_tscan_serve(ce_tscan *s, ce_ts *ts, p_u32 ms)
     if (n != 0 && ts->txn == 0)
         rx_take(s, ce_ts_rx(ts, s->rxq, n, ms));
     ce_ts_tick(ts, ms);
-    if (ts->txn != 0 && ce_tscan_write(s, ts->tx, ts->txn))
+    if (ts->txn != 0 && ce_tscan_write(s, ts->tx, ts->txn)) {
         ts->txn = 0;
+        s->ts_tail = ce_ts_more(ts) != 0;
+    }
 }
 
 /* ---- transmit: CanStreamerState::sendDataTimeout ---- */

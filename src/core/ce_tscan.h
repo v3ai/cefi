@@ -70,6 +70,7 @@ typedef struct ce_tscan {
     int quiet_set;
     p_u32 rx_frames, tx_frames, rx_errors, tx_aborts;
     p_u32 seen_tx, seen_aborts;         /* ce_tscan_serve: tx_frames and tx_aborts as it last saw them */
+    int ts_tail;                        /* ce_tscan_serve: the protocol has more of the answer it last wrote */
 } ce_tscan;
 
 void ce_tscan_init(ce_tscan *s, const ce_tscan_cfg *c);
@@ -90,8 +91,11 @@ int  ce_tscan_poll(ce_tscan *s, p_u32 ms, ce_can_frame *out);
 /* One main-loop pass of the TunerStudio session over CAN (rusEFI's CAN TS channel thread, as
    steps), before ce_tscan_poll: the bytes of complete messages go to the protocol ts (in place, what
    it does not take yet stays), and its response is offered to the sender. A response the host gave
-   up (a flow control abort, or none within timeout_ms) is dropped whole, so neither its rest nor a
-   half-received command survives into the next request; every frame sent restarts the protocol's
+   up (a flow control abort, or none within timeout_ms) is dropped whole while the protocol still has
+   pieces of it, so neither its rest nor a half-received command survives into the next request; if
+   its last piece was already out, the protocol is left alone: what it holds then answers a command
+   the host sent during the wait, and goes out next (rusEFI answers it after BINARY_IO_TIMEOUT too).
+   Every frame sent restarts the protocol's
    stall limit (ce_ts_alive), so a host that asks for up to 127 ms between frames gets all of a
    long response. */
 void ce_tscan_serve(ce_tscan *s, ce_ts *ts, p_u32 ms);
