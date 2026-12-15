@@ -86,6 +86,24 @@ static unsigned b7_ctl_diff(const b7_ctl *a, const b7_ctl *b)
             d |= 1u << i;
     return d;
 }
+/* output slot n (1-based) has a job in the tune (an injector or coil of a cylinder, the tach, an aux output), as
+   hw_map_outputs assigns them: a switch may share an output's pin only while the output has none (hw.c ctl_write) */
+static int b7_job(const ce_cfg *c, unsigned n)
+{
+    p_u8 aux[CE_NAUX_PINS];
+    int k;
+
+    for (k = 0; k < c->cylinders && k < (int)sizeof(c->inj_pin); k++)
+        if (c->inj_pin[k] == n || c->ign_pin[k] == n)
+            return 1;
+    if (c->pin_tach == n)
+        return 1;
+    ce_cfg_aux_pins(c, aux);
+    for (k = 0; k < CE_NAUX_PINS; k++)
+        if (aux[k] == n)
+            return 1;
+    return 0;
+}
 static void b7_ctl_check(const ce_cfg *c, const pin *hi, int nhi, const pin *lo, int nlo, const pin *outs, int nout)
 {
     b7_ctl t;
@@ -99,7 +117,10 @@ static void b7_ctl_check(const ce_cfg *c, const pin *hi, int nhi, const pin *lo,
         for (j = 0; j < nlo; j++)
             l |= b7_same(t.p[i], lo[j]);
         for (j = 0; j < nout; j++)
-            l |= b7_same(t.p[i], outs[j]);
+            if (b7_same(t.p[i], outs[j])) {
+                EQ(b7_job(c, (unsigned)j + 1u), 0);
+                l = 1;
+            }
         EQ(h, t.on[i]);
         EQ(l, !t.on[i]);
         for (j = 0; j < i; j++)

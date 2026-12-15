@@ -662,6 +662,10 @@ blt() {
     ${CROSS}objcopy -O binary "$FW/blt.elf" "$FW/blt.bin"
     ${CROSS}objcopy -O ihex "$FW/blt.elf" "$FW/blt.hex"
     ${CROSS}size "$FW/blt.elf"
+    if [ "$PLATNAME" = stm32f7 ]; then
+        dfuvtor "$FW/blt.elf" || exit 1
+        echo "blt: the ROM hand-over sets VTOR"
+    fi
     # the application, linked at 0x08008000 and signed
     ( BLT=1; export BLT; firmware )
     APP=build/fw/$BOARD-blt
@@ -714,8 +718,30 @@ f7check() {
     fi
     dbl=$(${CROSS}nm "$FW"/*.o | awk '$1 == "U" && $2 ~ /^(__aeabi_[a-z]+2d|__aeabi_c?d[a-z0-9]+|__[a-z]+df[0-9]|__[a-z]+df)$/ { print $2 }' | sort -u | tr '\n' ' ')
     [ -z "$dbl" ] || { echo "f7check: double-precision helpers called by the core, the runtime or the platform: $dbl" >&2; bad=1; }
+    dfuvtor "$FW/cefi.elf" || bad=1
     [ $bad -eq 0 ] || exit 1
-    echo "f7check: $n vectors, SP $est, reset $rst, image fits, no double precision in the core, the runtime and the platform"
+    echo "f7check: $n vectors, SP $est, reset $rst, image fits, no double precision in the core, the runtime and the platform, DFU sets VTOR"
+}
+
+# The F7's hand-over to the ST ROM bootloader (hw_dfu_check, in an engine image or the cefi
+# bootloader), read from its disassembly: before the stack pointer is loaded ("msr MSP") the
+# ROM's vector table goes into SCB_VTOR (0xE000ED08, stored with the 0xD08 offset from
+# 0xE000E000 or through a literal 0xE000ED08), then dsb, as rusEFI's stm32f7/dfu_init.h. The
+# VTOR at reset is BOOT_ADD0's (cefi's table): without this the ROM's USB interrupts land there.
+dfuvtor() {
+    ${CROSS}objdump -d --disassemble=hw_dfu_check "$1" | sed -n '/<hw_dfu_check>:/,$p' > "$1.dfu"
+    lit=0
+    grep -q '\.word[[:space:]]*0xe000ed08' "$1.dfu" && lit=1
+    if ! grep -q '\.word[[:space:]]*0x1ff00000' "$1.dfu" ||
+       ! awk -v lit="$lit" '
+            /[[:space:]]str(\.w)?[[:space:]]/ && (/0xd08/ || lit) { st = 1 }
+            /[[:space:]]dsb[[:space:]]/ && st { db = 1 }
+            /[[:space:]]msr[[:space:]]+MSP/ { ok = db; exit }
+            END { exit !ok }' "$1.dfu"; then
+        echo "dfuvtor: $1: hw_dfu_check does not set SCB_VTOR to the ROM (0x1FF00000) before the jump" >&2
+        return 1
+    fi
+    rm -f "$1.dfu"
 }
 
 # The trigger stimulator: portable pattern code from the core, plus the F4 start-up,

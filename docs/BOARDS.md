@@ -133,7 +133,9 @@ The alphaX Silver's board switches (temperature pull-ups, tach pull-up voltage, 
 `BOARD_CONTROLS` in the board header when a checked tune is taken over. The alphaX 2chan, 4chan and 8chan rev A
 switch their CLT / IAT pull-ups the same way (`boardUseTempPullUp` on H144_OUT_IO4, PG5, high from reset as
 rusEFI's default), and the alphaX 8chan (MM176) on MM176_OUT_IO12 (PA8); their other switches (tach, crank, cam,
-Hall, flex and 2-step pull-ups / pull-downs) are not driven yet.
+Hall, flex, 2-step and digital input pull-ups / pull-downs) are driven too, on the pins of rusEFI's board files. On the
+4chan the D2 pull-down shares its pin with output 21 (OUT_IO13, PG6): it follows its bit while output 21 has no job
+(none in the factory tune), and an output with a job keeps the pin, as on the F7 build.
 A year preset (the preset button) sets the board's switches and its smart chip settings (the chips area) back to
 the board's values, as rusEFI's reset re-applies the board's defaults, so a user's edit of them is undone; it keeps
 the board's pins and calibration as they are (a cefi behaviour: rusEFI's reset would put those back too).

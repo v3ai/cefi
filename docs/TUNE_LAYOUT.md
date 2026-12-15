@@ -775,9 +775,9 @@ curves about 2 KB, the Lua script 8000 bytes.
   `etbIo` pins (no platform drives an H-bridge yet; the bridges are board data, `BOARD_ETBS`).
   **Landed on port-integ** (after step 10d): the seven bits at 14636 are step 10d's (revision 27, one copy); the other 20 (`boardUseTachPullUp` ..
   `boardEnHall6PullUp`, bytes 14637 - 14639) are **revision 28** (`tests/tune_fields_rev28.txt`; 23 on the branch). The F4 alphaX 2chan, 4chan, 8chan and 8chan rev A
-  drive them too (`BOARD_CONTROLS`, the pins of rusEFI's board files; the F4 4chan leaves the D2 pull-down to output 21, which has its pin). The
+  drive them too (`BOARD_CONTROLS`, the pins of rusEFI's board files; the D2 pull-down shares its pin with output 21 on both 4chan builds: it follows its bit while the output has no job, `hw.c` `ctl_write` on the F4 and the F7). The
   year preset (`ce_cfg_preset_board`) keeps step 10d's list (outputs, MAP / TPS, thermistor tables, bias resistors), runs the board's hook in full when
-  there is one (the chips and switch areas from the board's defaults otherwise), then the car (`miata`) and the year. The F7 boards share
+  there is one (with no hook the chips area and switch bits are kept as the tune had them), then the car (`miata`) and the year. The F7 boards share
   `src/plat/stm32common/main.c` with the F4, so every console, CAN, USB drive and bootloader path is the same code; F7 RAM: proteus-f7 Lua heap SRAM
   258688 + DTCM 66976 (the least allowed 245180).
 

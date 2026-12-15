@@ -264,10 +264,32 @@ void hw_map_outputs(const struct ce_cfg *c)
             slot_write((unsigned)k, 0);
 }
 
+#ifdef BOARD_CONTROLS
+/* a board switch on a pin that is also an output slot with a job is the output's (hellen-alphax-4chan: the D2
+   pull-down, OUT_IO13 = output 21), as on the F7 */
+static void ctl_write(pin p, int on)
+{
+    unsigned i, n = 0;
+
+    for (i = 0; i < (unsigned)N_OUTS; i++)
+        if (outs[i].port == p.port && outs[i].bit == p.bit)
+            n = i + 1u;
+    if (n != 0u) {
+        for (i = 0; i < CE_NPIN; i++)
+            if (chan_out[i] == n)
+                return;
+        for (i = 0; i < CE_NAUX; i++)
+            if (aux_out[i] == n)
+                return;
+    }
+    pin_write(p, on);
+}
+#endif
+
 void hw_board_controls(const struct ce_cfg *c)
 {
 #ifdef BOARD_CONTROLS
-#define HW_CTL(port_, bit_, level_) do { pin p_; p_.port = (port_); p_.bit = (bit_); pin_write(p_, (level_)); } while (0)
+#define HW_CTL(port_, bit_, level_) do { pin p_; p_.port = (port_); p_.bit = (bit_); ctl_write(p_, (level_)); } while (0)
     BOARD_CONTROLS(c, HW_CTL);
 #undef HW_CTL
 #else

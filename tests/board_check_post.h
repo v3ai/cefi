@@ -115,8 +115,10 @@ static void board_part_(ce_cfg *c)
 #ifdef BOARD_CONTROLS
 #include "ce_p2_boards.h"
 /* the board switches the tune sets (BOARD_CONTROLS): with the factory tune each has the level hw_outputs_safe gives it
-   from reset (BOARD_INIT_HIGH, BOARD_SAFE_LOW); none is an output; there is one for every safe-low pin and the
-   temperature pull-up (a board's switches are its safe-low pins and the pull-up it drives high) */
+   from reset (BOARD_INIT_HIGH, BOARD_SAFE_LOW, or low as an output); a switch on an output's pin is allowed only while
+   that output has no job (hw.c ctl_write leaves the pin to an output with one: the 4chan's D2 pull-down on output 21);
+   there is one for every safe-low pin, every such output and the temperature pull-up (a board's switches are its
+   safe-low pins and the pull-up it drives high) */
 #ifdef BOARD_SAFE_LOW
 #define BC_SAFE_LOW_ BOARD_SAFE_LOW
 #else
@@ -164,21 +166,59 @@ static int bc_fitted(const pin *l, int n)
     return k;
 }
 
+/* output slot n (1-based) has a job in the tune: an injector or coil of a cylinder, the tach or an aux output, as
+   hw_map_outputs assigns them */
+static int bc_job(const ce_cfg *c, unsigned n)
+{
+    p_u8 aux[CE_NAUX_PINS];
+    int k;
+
+    for (k = 0; k < c->cylinders && k < (int)sizeof(c->inj_pin); k++)
+        if (c->inj_pin[k] == n || c->ign_pin[k] == n)
+            return 1;
+    if (c->pin_tach == n)
+        return 1;
+    ce_cfg_aux_pins(c, aux);
+    for (k = 0; k < CE_NAUX_PINS; k++)
+        if (aux[k] == n)
+            return 1;
+    return 0;
+}
+
+/* the output slot (1-based) on pin p, 0 for none */
+static unsigned bc_slot(const pin *l, int n, pin p)
+{
+    int i;
+
+    for (i = 0; i < n; i++)
+        if (same_pin(l[i], p))
+            return (unsigned)i + 1u;
+    return 0u;
+}
+
 #define BC_CTL(port_, bit_, on_) bc_ctl_add(&ctl_, (port_), (bit_), (on_))
 #define BOARD_CHECK_CONTROLS(c) do { \
         static const pin slow_[] = BC_SAFE_LOW_; \
         static const pin ihigh_[] = BC_INIT_HIGH_; \
         static const pin outs_[] = BOARD_OUTS; \
         bc_ctl ctl_; \
-        int i_; \
+        int i_, j_, o_ = 0; \
+        unsigned s_; \
         ctl_.n = 0; \
         BOARD_CONTROLS(c, BC_CTL); \
         for (i_ = 0; i_ < ctl_.n; i_++) { \
+            s_ = bc_slot(outs_, N_OF(outs_), ctl_.p[i_]); \
+            if (s_ != 0u) { \
+                EQ(bc_job(c, s_), 0); \
+                EQ(bc_in(slow_, N_OF(slow_), ctl_.p[i_]), 0); \
+                o_++; \
+            } \
             EQ(bc_in(ihigh_, N_OF(ihigh_), ctl_.p[i_]), ctl_.on[i_]); \
-            EQ(bc_in(slow_, N_OF(slow_), ctl_.p[i_]), !ctl_.on[i_]); \
-            EQ(bc_in(outs_, N_OF(outs_), ctl_.p[i_]), 0); \
+            EQ(bc_in(slow_, N_OF(slow_), ctl_.p[i_]) + (s_ != 0u), !ctl_.on[i_]); \
+            for (j_ = 0; j_ < i_; j_++) \
+                CHECK(!same_pin(ctl_.p[i_], ctl_.p[j_])); \
         } \
-        EQ(ctl_.n, bc_fitted(slow_, N_OF(slow_)) + 1); \
+        EQ(ctl_.n, bc_fitted(slow_, N_OF(slow_)) + 1 + o_); \
     } while (0)
 /* a year preset (the CE_CMD_PRESET button: ce_cfg_preset_board with the board's hook) gives the board switches back
    their board values, as rusEFI's reset re-applies the board's defaults: with every switch bit turned over by the user

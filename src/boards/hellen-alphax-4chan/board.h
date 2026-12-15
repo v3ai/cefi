@@ -120,9 +120,10 @@
    alphaTempPullUp), high = in circuit, the board default (boardUseTempPullUp = true) the 4700 ohm NTC tables assume, so
    driven high from reset; the tach pull-up (OUT_IO1, PD3), the crank +/- pull-ups (OUT_IO2 / OUT_IO5, PA9 / PD2), the
    2-step pull-down (OUT_IO7, PG3), the cam pull-down (GP_IO4, PG9), the cam VR pull-up (OUT_IO9, PG13) and the D3 / D4 /
-   D5 pull-downs (OUT_IO8 PG4, LS_7 PF13, LS_8 PF14), all off in rusEFI's default tune, are driven low from reset. Not
-   driven: the D2 pull-down, on OUT_IO13 (PG6), which here is output 21 (the alphax-4chan-f7 header leaves it to the
-   output when one is assigned there). */
+   D5 pull-downs (OUT_IO8 PG4, LS_7 PF13, LS_8 PF14), all off in rusEFI's default tune, are driven low from reset. The
+   D2 pull-down (OUT_IO13, PG6) is output 21 too: low from reset as an output, it follows boardUseD2PullDown while
+   output 21 has no job (none in the factory tune); with one the platform leaves the pin to the output (hw.c
+   ctl_write, as the F7's). */
 #define BOARD_INIT_HIGH { { GPIOG, 5 } }
 #define BOARD_SAFE_LOW { { GPIOD, 3 }, { GPIOA, 9 }, { GPIOD, 2 }, { GPIOG, 3 }, { GPIOG, 9 }, { GPIOG, 13 }, \
     { GPIOG, 4 }, { GPIOF, 13 }, { GPIOF, 14 } }
@@ -134,6 +135,7 @@
         W(GPIOG, 3, CE_B(c, boardUse2stepPullDown));   /* OUT_IO7 */ \
         W(GPIOG, 9, CE_B(c, boardUseCamPullDown));     /* GP_IO4 */ \
         W(GPIOG, 13, CE_B(c, boardUseCamVrPullUp));    /* OUT_IO9 */ \
+        W(GPIOG, 6, CE_B(c, boardUseD2PullDown));      /* OUT_IO13 (output 21) */ \
         W(GPIOG, 4, CE_B(c, boardUseD3PullDown));      /* OUT_IO8 */ \
         W(GPIOF, 13, CE_B(c, boardUseD4PullDown));     /* LS_7 */ \
         W(GPIOF, 14, CE_B(c, boardUseD5PullDown));     /* LS_8 */ \

@@ -167,6 +167,11 @@ On the STM32F7 (`src/plat/stm32f7`): 1. `startup.c` sets VTOR from `_isr_vector`
 `shared.h` is `blt_shared.h`; 4. `build.sh blt` takes `src/plat/blt/f7` for a board whose `plat` file names
 `stm32f7` (`f746` on its second line: `-DSTM32F746xx` and the F746 layout); 6. `fault.c` reads and clears
 `RCC_CSR` as the F4's does. `f7/blt_mcu.c` gives `usb.c` its microsecond clock (`hw_us`, TIM2) as the H7's does.
+Its DFU hand-over (`hw_dfu_check()`, from `Reset_Handler` when the application asked for DFU) writes
+`SCB_VTOR = 0x1FF00000` (then dsb, isb) before it loads the ROM's stack pointer, as rusEFI's
+`stm32f7/dfu_init.h` and the platform's own `periph.c` do: the VTOR at reset is BOOT_ADD0's, which is the
+bootloader's table, and the ROM's USB interrupts would end in its `Default_Handler`. `build.sh` checks it in the
+disassembly of both images (`dfuvtor`, from `f7check` and `blt`).
 
 Differences between the MCUs the host tests cannot show, and that were not run on hardware:
 the H7 programs a flash word of 256 bits exactly once (the protocol layer buffers the host's
