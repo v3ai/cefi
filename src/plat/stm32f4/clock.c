@@ -1,7 +1,8 @@
 /* clock.c - STM32F405/407/427/429 clock set-up: HSE (measured against HSI) and the
  * PLL to 168 MHz with the 48 MHz USB clock. Shared by the engine firmware and the stim
  * firmware. Platform code (C99). Register use per ST RM0090. The crystal frequency to
- * assume comes from the board.h on the include path (BOARD_HSE_HZ). */
+ * assume comes from the board.h on the include path (BOARD_HSE_HZ); BOARD_HSE_BYPASS
+ * there means the oscillator pin is driven by a clock (Nucleo boards). */
 #include "stm32f4.h"
 #include "board.h"
 #include "hw.h"
@@ -52,6 +53,9 @@ int hw_clock_init(void)
 
     RCC_APB1ENR |= 1u << 28;                       /* PWR */
     PWR_CR |= 1u << 14;                            /* VOS: scale 1 for 168 MHz */
+#ifdef BOARD_HSE_BYPASS
+    RCC_CR |= 1u << 18;                            /* HSEBYP: a clock from the ST-LINK, not a crystal */
+#endif
     RCC_CR |= 1u << 16;                            /* HSEON */
     for (n = 0; !(RCC_CR & (1u << 17)); n++)       /* HSERDY: ~50 ms at 16 MHz */
         if (n > 200000u) {

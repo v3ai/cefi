@@ -39,7 +39,8 @@ const char *ce_p2_misc_check(const ce_cfg *c)
     return 0;
 }
 
-/* rusEFI: instantRpm, instantRpmRange (U16); 0 until the decoder has a speed */
+/* rusEFI: instantRpm, instantRpmRange (U16), 0 until the decoder has a speed; hp and torque from the dyno;
+   what main.c sets: rtcUnixEpochTime, internalVref, internalMcuTemperature */
 void ce_p2_misc_och(const ce_engine *e, unsigned char *b)
 {
     p_s32 v = e->trig.rf.ok ? ce_f2i_round(e->trig.rf.irpm.rpm) : 0;
@@ -55,4 +56,8 @@ void ce_p2_misc_och(const ce_engine *e, unsigned char *b)
     b[499] = (unsigned char)(((p_u32)r >> 8) & 0xFFu);
     ce_wr16le(b + 500, (p_u32)hp & 0xFFFFu);
     ce_wr16le(b + 502, (p_u32)tq & 0xFFFFu);
+    ce_wr16le(b + 504, (p_u32)e->rtc_epoch & 0xFFFFu);
+    ce_wr16le(b + 506, ((p_u32)e->rtc_epoch >> 16) & 0xFFFFu);
+    ce_wr16le(b + 508, (p_u32)e->mcu_vref_mv & 0xFFFFu);
+    b[510] = (unsigned char)((p_u32)e->mcu_temp & 0xFFu);
 }

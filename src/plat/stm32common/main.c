@@ -1,5 +1,5 @@
-/* main.c - cefi on an STM32 board (the F4, F7 and H7 platforms share it): start-up, the 1 kHz loop,
- * the tuner link, CAN, the SD log, controller commands and the wideband flasher. Platform code
+/* main.c - cefi on an STM32 board (the F4, F7, H7 and AT32F435 platforms share it): start-up, the 1 kHz
+ * loop, the tuner link, CAN, the SD log, controller commands and the wideband flasher. Platform code
  * (C99). The engine logic itself is the universal-C core. It touches no register, only the
  * platform's hw.h, usb.h, board_cfg.h and board_ram.h, which build.sh puts on the include path
  * (-I src/plat/<platform>); that is why it lives here and not in a platform directory. */
@@ -39,6 +39,10 @@
 #include "ce_net.h"
 #include "eth.h"
 #endif
+#include "ce_rtc.h"
+#include "ce_opt.h"
+#include "ce_adc.h"
+#include "ce_fmath.h"
 #include "ce_version.h"
 #ifdef CE_BLT_APP
 #include "shared.h"
@@ -101,6 +105,9 @@ static int wbc_on;
 #if BOARD_TS_CAN
 static ce_ts ts_can;                /* TunerStudio over CAN: its own parser, same tune */
 static ce_tscan tscan;
+#endif
+#ifdef HW_HAVE_RTC
+static ce_rtc_cmdst rtc_cmd;        /* the pair of TunerStudio commands that sets the clock */
 #endif
 static unsigned char wbf_status;    /* shown as benchStatus: 2 flashing, 3 done, 4 failed */
 static unsigned sys_cmd;            /* reboot / DFU, done once the reply has gone */
@@ -691,8 +698,11 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
     }
     if (sub == CE_CMD_SYS) {
         switch (idx) {
-        case CE_SYS_REBOOT:
         case CE_SYS_DFU:
+#ifdef HW_NO_DFU                          /* hw.h: the platform has no verified jump to the chip's boot loader */
+            return CE_TS_RANGE;
+#endif
+        case CE_SYS_REBOOT:
             if (!engine_stopped())
                 return CE_TS_BUSY;
             sys_cmd = idx;
@@ -731,6 +741,12 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
             ce_log_stop(&logger, &eng);
             log_tried = 0;
             return CE_TS_OK;
+#ifdef HW_HAVE_OPT
+        case CE_SYS_WRP_REMOVE:           /* rusEFI console remove_wrp */
+            if (!engine_stopped())
+                return CE_TS_BUSY;
+            return hw_opt_wrp_remove() ? CE_TS_OK : CE_TS_BUSY;
+#endif
         case CE_SYS_LUA_RESET:
             ce_lua_reset(&lua.rt);        /* rusEFI "luareset": reload at the next pass (at rpm 0) */
             return CE_TS_OK;
@@ -748,6 +764,18 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
             return CE_TS_RANGE;
         }
     }
+#ifdef HW_HAVE_RTC                        /* hw.h: the platform has the real-time clock (hw_rtc_*) */
+    {
+        ce_datetime dt;
+        int rc = ce_rtc_cmd(&rtc_cmd, sub, idx, &dt);   /* set the clock: upper half, then lower */
+
+        if (rc != 0) {
+            if (rc == 2)
+                return hw_rtc_set(&dt) ? CE_TS_OK : CE_TS_BUSY;
+            return rc == 1 ? CE_TS_OK : CE_TS_RANGE;
+        }
+    }
+#endif
     r = ce_engine_cmd(&eng, sub, idx);
     return r > 0 ? CE_TS_OK : (r == 0 ? CE_TS_BUSY : CE_TS_RANGE);
 }
@@ -1083,6 +1111,35 @@ static void log_close(void)
     }
 }
 
+/* ten times a second: what the platform knows and the engine only shows (rusEFI's status loop: rtcUnixEpochTime,
+   internalMcuTemperature, internalVref) */
+static void mcu_channels(void)
+{
+#ifdef HW_HAVE_RTC
+    {
+        ce_datetime dt;
+
+        memset(&dt, 0, sizeof(dt));
+        (void)hw_rtc_get(&dt);            /* a clock that was never set counts from 1980, as in rusEFI */
+        eng.rtc_epoch = ce_rtc_epoch(&dt);
+    }
+#endif
+#if defined(HW_HAVE_ADC_MCU) && HW_HAVE_ADC_MCU
+    {
+        static ce_adc_mcu mcu;            /* rusEFI averages 4 rows of one batch; here the last 4 readings */
+        uint16_t t, v;
+        float vref, temp;
+
+        hw_adc_mcu(&t, &v);
+        ce_adc_mcu_push(&mcu, t, v, 0);
+        vref = ce_adc_mcu_vref(&mcu);
+        temp = ce_adc_mcu_temp(&mcu, (float)cfg.vref * 0.001f);
+        eng.mcu_vref_mv = (p_s16)ce_clamp(ce_f2i_round(vref * 1000.0f), 0L, 32767L);
+        eng.mcu_temp = (signed char)ce_clamp(ce_f2i(temp), -128L, 127L);
+    }
+#endif
+}
+
 static void tick_1ms(void)
 {
     uint16_t adc[CE_NAN];
@@ -1107,6 +1164,8 @@ static void tick_1ms(void)
     ce_tlog_slow(&tlog, &cfg, eng.rpm, hw_us());            /* the engine sniffer gate of the tooth logger */
     if (wbf_status)
         eng.bench_status = wbf_status;
+    if (ms_now % 100u == 0u)
+        mcu_channels();
     irq_disable();
     (void)ce_engine_publish(&eng, hw_us());   /* bench and priming pulses join the queue */
     if (ce_engine_stall(&eng, hw_us()))
@@ -1205,6 +1264,13 @@ int main(void)
 #ifdef HW_BOARD_ID
     hw_board_id_detect();               /* rusEFI getBoardId(): a Hellen board's ID resistors (about 0.4 s) or the fixed ID */
 #endif
+#ifdef HW_HAVE_RTC
+    ce_rtc_cmd_init(&rtc_cmd);
+    (void)hw_rtc_init();              /* a board without a running RTC just has no date */
+#endif
+#ifdef HW_HAVE_OPT
+    (void)hw_opt_apply();             /* the brown-out level, if the board asks for one */
+#endif
     /* .ccm is not cleared by the start-up code: what main() does not initialise itself is zeroed */
     memset(&sens_rt, 0, sizeof(sens_rt));
     ce_tcu_rt_init(&tcu_rt);
@@ -1232,6 +1298,10 @@ int main(void)
         ext |= CE_ST_TUNE_BAD;
     if (!hse)
         ext |= CE_ST_HSE_FAIL;
+#ifdef HW_TIMEBASE_OK                     /* hw.h: a platform whose timer can fail to come up (the AT32's 32-bit TIM2) */
+    if (!HW_TIMEBASE_OK())
+        ext |= CE_ST_HSE_FAIL;
+#endif
     eng.ext_status = ext;
     ce_logc_init(&conlog);
     ce_err_report(fe, boot_line, 0);
@@ -1335,7 +1405,11 @@ int main(void)
 #ifdef BOARD_ETH
     net_init(&h);
 #endif
+#ifdef HW_USB_OK
+    usb_on = HW_USB_OK();                 /* hw.h: the platform says whether USB has its 48 MHz */
+#else
     usb_on = hse;                         /* USB needs the crystal's accurate 48 MHz */
+#endif
     if (usb_on) {
         usb_init();
         /* drive 0: the .ini and a short note, read only; drive 1 stays empty until the SD

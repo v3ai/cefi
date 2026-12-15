@@ -2,6 +2,7 @@
  * rusEFI's proteus_meta.h (PROTEUS_LS_n, PROTEUS_IGN_n, PROTEUS_HS_n, PROTEUS_DIGITAL_n, ADC
  * channels), proteus/board_configuration.cpp and proteus/knock_config.h at 4185dc5. */
 #include "board_check.h"
+#include "ce_icu.h"
 #include "../src/boards/proteus-f4/board.h"
 /* the engine presets refused on this board (board_check_post.h): the BMW M73s: twelve injectors on outputs 1-12, where the board has its fuel pump, fan and main relay (rusEFI's M73 presets move those pins, cefi's presets set no pins) */
 #define BOARD_ETYPE_REFUSED { 1, 7, 8, 40, 63, 77, 90, 98 }
@@ -92,5 +93,17 @@ void test_board_proteus(void)
         EQ(c.clt_mv[0], 330);
         EQ(c.clt_t[10], 300);
         EQ(c.clt_mv[10], 3683);
+        {
+            /* both digital inputs could use timer capture: PC6 TIM3_CH1, PE11 TIM1_CH2 */
+            ce_icu_set s;
+            ce_icu_pin ip;
+            ce_icu_set_init(&s, 0x773Eu);
+            s.used[2] = 3u;
+            EQ(ce_icu_alloc(&s, 2u, 6u, &ip), 0);
+            EQ(ip.timer, 3);
+            EQ(ce_icu_alloc(&s, 4u, 11u, &ip), 0);
+            EQ(ip.timer, 1);
+            EQ(ip.chan, 2);
+        }
     }
 }

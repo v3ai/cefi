@@ -24,7 +24,7 @@ static void pin_mode(pin p, uint32_t mode, uint32_t otype, uint32_t pull)
     GPIO_MODER(p.port) = (GPIO_MODER(p.port) & ~(3u << s2)) | (mode << s2);
 }
 
-static void pin_af(pin p, uint32_t af, uint32_t speed)
+static void __attribute__((unused)) pin_af(pin p, uint32_t af, uint32_t speed)
 {
     uint32_t s2 = 2u * p.bit, s4 = 4u * (p.bit & 7u);
     if (!p.port)
@@ -235,6 +235,8 @@ int hw_can_init(int baud, int silent)
     can_ok = 1;
     return 1;
 #else
+    (void)baud;
+    (void)silent;
     return 0;                                      /* no CAN on this board */
 #endif
 }
@@ -362,7 +364,7 @@ static uint8_t spi(uint8_t b)
     return (uint8_t)SPI_DR(SPIB);
 }
 
-static void spi_speed(uint32_t br)
+static void __attribute__((unused)) spi_speed(uint32_t br)
 {
     SPI_CR1(SPIB) = 0;
     SPI_CR1(SPIB) = (1u << 9) | (1u << 8) | (br << 3) | (1u << 2) | (1u << 6);   /* SSM SSI BR MSTR SPE */

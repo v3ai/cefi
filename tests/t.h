@@ -188,5 +188,13 @@ void test_board_atlas(void);
 void test_board_uaefi_h7(void);
 void test_board_hellen81(void);
 void test_h7(void);
+void test_at32(void);
+void test_board_f407(void);
+void test_board_nucleo(void);
+void test_board_f429d(void);
+void test_board_at32(void);
+void test_board_m74(void);
+void test_adc(void);
+void test_hwmisc(void);
 
 #endif

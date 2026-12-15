@@ -42,6 +42,7 @@ const struct ce_err *hw_fault_init(void);       /* at boot: read, clear, count *
 struct ce_err *hw_fault_state(void);
 void     hw_fault_critical(const char *msg);      /* firmwareError: latched, the outputs go safe */
 void     hw_fault_note_reboot(uint32_t reason);   /* CE_REBOOT_*, just before a deliberate reset */
+void     hw_wdg_long(int on);                 /* 8 s watchdog period (1) or the normal 250 ms (0), around flash option-byte programming */
 /* periph.c */
 #include "ce_can.h"
 void     hw_periph_init(void);
@@ -87,5 +88,29 @@ struct ce_store_src;
 struct ce_store2_index;
 int      hw_tune_save(int id, const struct ce_store_src *src);
 void     hw_tune_index(struct ce_store2_index *x);   /* the records, for ce_page3.h; rebuild after a save */
+/* icu.c: crank (input 0) and cam (input 1) on timer input capture, BOARD_TRIG_ICU.
+   hw_icu_enable returns 1 if the input is on a timer channel (then the caller leaves it off
+   EXTI), 0 if it stays on EXTI. hw_icu_edge (hw.c) takes one stamped edge. */
+int      hw_icu_enable(int input, uint32_t port_base, unsigned bit);
+int      hw_icu_active(int input);
+void     hw_icu_irq(unsigned timer);
+void     hw_icu_edge(int input, uint32_t stamp_us);
+/* hwx.c: real-time clock and its backup registers (RTC on LSI), the option bytes, the MCU
+   temperature and Vref from the ADC. */
+struct ce_datetime;
+int      hw_rtc_init(void);                   /* 1 if the RTC runs */
+int      hw_rtc_get(struct ce_datetime *dt);  /* 1 if it holds a valid date (it was set) */
+int      hw_rtc_set(const struct ce_datetime *dt);
+uint32_t hw_bkp_load(int idx);                /* CE_BKP_* */
+void     hw_bkp_save(int idx, uint32_t value);
+uint32_t hw_opt_read(void);                   /* FLASH_OPTCR */
+int      hw_opt_bor_set(unsigned level);      /* CE_BOR_*: programs it if different; 1 = done or already so */
+int      hw_opt_wrp_remove(void);             /* remove_wrp: 1 = done or nothing protected */
+int      hw_opt_apply(void);                  /* BOARD_BOR_LEVEL, once at start-up; 1 = done or not asked for */
+void     hw_adc_mcu(uint16_t *temp, uint16_t *vref);   /* latest raw samples of the MCU sensors */
+/* what this platform has for the shared main.c (src/plat/stm32common) */
+#define HW_HAVE_RTC 1        /* hw_rtc_* */
+#define HW_HAVE_OPT 1        /* hw_opt_* */
+#define HW_HAVE_ADC_MCU BOARD_ADC_MCU   /* hw_adc_mcu: the board scans the MCU's temperature sensor and reference */
 
 #endif

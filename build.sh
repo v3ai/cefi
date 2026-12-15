@@ -6,10 +6,11 @@
 #                        -> build/fw/<board>/cefi.elf .bin .hex. A board for another MCU
 #                        family has a file src/boards/<name>/plat: src/plat/stm32f7 (the
 #                        STM32F76x/F77x, Cortex-M7; a second line "f746" there: the
-#                        STM32F74x/F75x) or src/plat/stm32h7 (the STM32H743, Cortex-M7; a second
-#                        line "h723" there: the STM32H723); the default platform is
-#                        src/plat/stm32f4. QEMU has no F7 or H7 machine: an F7 image is checked
-#                        by its own tables (f7check)
+#                        STM32F74x/F75x), src/plat/stm32h7 (the STM32H743, Cortex-M7; a second
+#                        line "h723" there: the STM32H723) or src/plat/at32f435 (the Artery
+#                        AT32F435/437); the default platform is src/plat/stm32f4. QEMU has no F7
+#                        or H7 machine: an F7 image is checked by its own tables (f7check). The
+#                        vector table and the size of an F4 or AT32 image are checked (tools/vtcheck.c)
 #   ./build.sh boards    firmware for every board
 #   BLT=1 ./build.sh fw  the same firmware linked behind the bootloader (from 0x08008000, H7 0x08020000,
 #                        signed with its size and CRC): build/fw/<board>-blt/cefi.bin
@@ -414,7 +415,7 @@ firmware() {
     fi
     rm -rf "$FW"
     mkdir -p "$FW"
-    # CE_CB_BUSES 2: the F405 has two CAN controllers, the H743 two FDCANs (the bus layer's queue is 32 frames a bus, 896 bytes: a third bus is for boards that have one)
+    # CE_CB_BUSES 2: the F405 has two CAN controllers, the H743 two FDCANs, the AT32F435 two (the bus layer's queue is 32 frames a bus, 896 bytes: a third bus is for boards that have one)
     # The core is universal C; the platform files are the isolated, chip-specific
     # part (UNIVERSAL_C.md section 11) and are built as C99 for the register
     # access idioms, still with every warning an error.
@@ -466,7 +467,7 @@ firmware() {
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
         -T "$LDSCRIPT" $BLTLD -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
-        -Wl,--defsym=ce_lua_heap_min=$LUAMIN \
+        -Wl,--defsym=ce_lua_heap_min=$LUAMIN $LDFLAGS_PLAT \
         "$FW"/*.o $LFW_LIB -o "$FW/cefi.elf" -lm
     # The firmware has a fixed heap and no operating system: nothing may reach newlib's malloc
     # (an unbounded _sbrk heap that grows toward the stack) or its stdio, which float formatting
@@ -520,7 +521,7 @@ firmware() {
 #ifndef CE_PLAT_CFG_RAM_MAX
 #define CE_PLAT_CFG_RAM_MAX CE_CFG_RAM_MAX
 #endif
-/* the one tune (cfg, CE_RAM_CPU: the F405's CCM, the F7's and H7's DTCM) grown to the cap (the worst case a tune may declare) */
+/* the one tune (cfg, CE_RAM_CPU: the F405's CCM, the F7's and H7's DTCM, the AT32's SRAM) grown to the cap (the worst case a tune may declare) */
 unsigned char sa_cfg_growth[CE_PLAT_CFG_RAM_MAX - sizeof(ce_cfg)] CE_RAM_CPU __attribute__((aligned(4)));
 /* the libraries no platform instances yet: their real state objects, so each link measures them as they are now */
 struct { ce_igx igx; ce_bx bx; ce_ix ix; ce_vx vx[4]; ce_vl vl[2]; ce_ignidle_out out; } sa_ignidle;
@@ -561,13 +562,13 @@ EOF
     for sym in $(echo "$KEEP" | tr , ' '); do U="$U -Wl,-u,$sym"; done
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
-        -T "$LDSCRIPT" $BLTLD -Wl,--gc-sections -Wl,--defsym=ce_lua_heap_min=$LUAMIN \
+        -T "$LDSCRIPT" $BLTLD -Wl,--gc-sections -Wl,--defsym=ce_lua_heap_min=$LUAMIN $LDFLAGS_PLAT \
         -Wl,-Map="$FW/budget/budget.map" $U \
         "$FW"/*.o $LFW_LIB "$FW/budget/standin.o" -lm -o "$FW/budget/budget.elf" || {
         echo "build.sh: the merged firmware does not fit the RAM (docs/TUNE_LAYOUT.md, \"RAM\")" >&2
         exit 1
     }
-    # what is left for Lua in the merged firmware (region 0: the F405's SRAM, the F7's SRAM1+2; region 1: the CCM, the DTCM)
+    # what is left for Lua in the merged firmware (region 0: the F405's SRAM, the F7's SRAM1+2, the AT32's SRAM; region 1: the CCM, the DTCM, nothing on the AT32)
     lh=$(${CROSS}nm "$FW/budget/budget.elf" | awk '
         $3 == "__lua_ram_base" { rb = strtonum("0x" $1) } $3 == "__lua_ram_end" { re = strtonum("0x" $1) }
         $3 == "__lua_ccm_base" { cb = strtonum("0x" $1) } $3 == "__lua_ccm_end" { ce = strtonum("0x" $1) }
@@ -604,6 +605,12 @@ EOF
     ${CROSS}objcopy -O ihex "$FW/cefi.elf" "$FW/cefi.hex"
     ${CROSS}size "$FW/cefi.elf"
     ARMFLAGS=$ARMFLAGS_KEEP
+    # the vector table: the stack at the top of the RAM, every handler a Thumb address inside the
+    # image, the image below the tune's flash sectors (the F4 and the AT32)
+    if [ -n "$NVEC" ]; then
+        ISR=$(${CROSS}size -A "$FW/cefi.elf" | awk '$1 == ".isr_vector" { print $2 }')
+        ./build/vtcheck bin "$FW/cefi.bin" $NVEC 0x20000000 $RAMTOP "$LIMIT" "$ISR" || exit 1
+    fi
     echo "firmware: $FW/cefi.bin (board $BOARD, flash at 0x08000000)"
 }
 

@@ -462,7 +462,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   **Output channels: the block is 1536 bytes now (`CE_OCH_SIZE`; signature `och1536`)**: an area may own a second range past 1024
   (`CE_P2_<AREA>_OCH2_OFF` / `_SIZE`): knock 1024 - 1087 (the 16 spectrum words), ign2 1088 - 1103 (burst knock), prot 1104 - 1135
   (misfire), sys 1136 - 1159 (warningCounter, lastErrorCode, recentErrorCode1..8); the knock controller's own channels (`m_knockLevel`,
-  `m_knockCyl1..12`, `m_knockRetard`, ..., rusEFI's names) are in its 128 - 175, `instantRpm` and `instantRpmRange` in misc 496 - 499.
+  `m_knockCyl1..12`, `m_knockRetard`, ..., rusEFI's names) are in its 128 - 175, `instantRpm` and `instantRpmRange` in misc 496 - 499 (`rtcUnixEpochTime` 504, `internalVref` 508 and `internalMcuTemperature` 510 since step 11c; 500 - 503 are for `hp` and `torque`).
   1160 - 1535 are for steps 7 - 11 (ignidle takes part of them). `test_page2` checks the ranges never overlap. The log record has every
   channel, so it is about 1.4 KB: the log tests' cards are bigger. Firmware: the engine carries the diagnostics (`ce_engine` 28360); the
   warning store, its lamp state and the 200 Hz knock controller run in the slow tick (the controller only with `enableSoftwareKnock`);
@@ -1080,6 +1080,13 @@ its script: 55296 bytes for the 8192-byte page, 4.77 bytes more for each byte ab
 On the H7 boards the leftover is AXI 458240 + DTCM 46432 bytes on the Proteus H7 (least allowed 80615, for its bigger script page),
 AXI 464296 / 463568 on Atlas / Hellen81 and AXI 266960 on the H723 uaEFI (SRAM1/2 only), each with DTCM 46432 (least 55296).
 Behind the bootloader the H7's 64 no-init bytes move from the DTCM to the start of the AXI SRAM (`.data` after them).
+
+The AT32F435 (`src/plat/at32f435`, step 11c) has one 384 KB SRAM (rusEFI's `AT32F435ZMxx.ld`) and no cache, so
+`CE_RAM_CPU` and `CE_RAM_DMA` are both plain `.bss` and the Lua heap is one region; `ce_stack_min` 16384, margin 4096,
+`CE_PLAT_CFG_RAM_MAX` 24576. Its tune store is two 128 KB sectors at the end of the flash (rusEFI's MFS bank size).
+Both its boards have rusEFI's default script size, so page 3 is the 8 KB one; it is edited in the big buffer, as on
+the F405, until the shared main has the F7's and H7's resident page 3 (`CE_PAGE3_RESIDENT` in `board_ram.h`). Measured (`at_start_f435`): text 455668, data 24, bss 94928, Lua heap 239720
+with every branch merged.
 
 ## Storage and the protocol, briefly
 

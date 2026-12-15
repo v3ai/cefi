@@ -53,8 +53,8 @@
    instance Hall type CAM" and Digital 3 "for instance VSS". VR sensors go through the
    board's VR conditioners to PE7 / PE8: build the board "proteus-f4-vr" (a header that
    includes this one) to take crank and cam from them. */
-#define PIN_CRANK   { GPIOC, 6 }    /* Digital 1, black23-10, EXTI6 */
-#define PIN_CAM     { GPIOE, 11 }   /* Digital 2, black23-1,  EXTI11 */
+#define PIN_CRANK   { GPIOC, 6 }    /* Digital 1, black23-10, EXTI6 (TIM3_CH1 would do for BOARD_TRIG_ICU 1) */
+#define PIN_CAM     { GPIOE, 11 }   /* Digital 2, black23-1,  EXTI11 (TIM1_CH2) */
 #define PIN_VSS     { GPIOE, 12 }   /* Digital 3, black23-2,  EXTI12 */
 #define PIN_FLEX    { GPIOE, 13 }   /* Digital 5, black23-9,  EXTI13 (cefi's choice) */
 #define PIN_SW_CLU  { GPIOE, 14 }   /* Digital 4, black23-3 (cefi's choice) */
