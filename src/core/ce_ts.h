@@ -65,6 +65,10 @@ extern const unsigned char ce_ts_pg_of_id[CE_TS_NPAGES];
 #define CE_TS_RANGE     0x84
 #define CE_TS_BUSY      0x85
 
+/* the answers to the bootloader query 'L' (rusEFI TS_QUERY_BOOTLOADER_NONE / _OPENBLT) */
+#define CE_TS_BOOTLOADER_NONE    0
+#define CE_TS_BOOTLOADER_OPENBLT 1
+
 typedef struct ce_ts_hooks {
     void *ctx;
     size_t page_size[CE_TS_NPAGES];      /* bytes of each tune page, by wire identifier >> 8; 0: no such page */
@@ -91,7 +95,7 @@ typedef struct ce_ts_hooks {
     size_t (*text)(void *ctx, unsigned char *buf, size_t max);
     /* 'E': run a console line (trimmed, NUL-terminated) */
     void (*exec)(void *ctx, char *line);
-    int (*bootloader)(void *ctx);   /* 'L': 0 none, 1 OpenBLT */
+    int (*bootloader)(void *ctx);   /* 'L': CE_TS_BOOTLOADER_NONE or _OPENBLT */
     /* 'j': a board's own command; payload in, response out (up to max bytes); returns the
        response length, or -1 for "not mine" (answered 0x83) */
     int (*board)(void *ctx, const unsigned char *in, size_t n, unsigned char *out, size_t max);

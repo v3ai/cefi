@@ -2,7 +2,7 @@
 #include "stm32f4.h"
 #include "hw.h"
 
-extern uint32_t _sidata, _sdata, _edata, _sbss, _ebss, _estack;
+extern uint32_t _sidata, _sdata, _edata, _sbss, _ebss, _estack, _isr_vector;
 int main(void);
 
 void Reset_Handler(void);
@@ -28,7 +28,7 @@ void Reset_Handler(void)
         *dst++ = *src++;
     for (dst = &_sbss; dst < &_ebss; dst++)
         *dst = 0;
-    SCB_VTOR = 0x08000000u;
+    SCB_VTOR = (uint32_t)(uintptr_t)&_isr_vector;   /* 0x08000000, or after the bootloader */
     main();
     for (;;)
         ;
@@ -44,8 +44,12 @@ void Default_Handler(void)
         ;
 }
 
-/* the engine firmware defines these (hw.c, periph.c); the stim firmware leaves them default */
+/* the engine firmware defines these (hw.c, periph.c, fault.c); the stim firmware leaves them default */
 void SysTick_Handler(void) __attribute__((weak, alias("Default_Handler")));
+void HardFault_Handler(void) __attribute__((weak, alias("Default_Handler")));
+void MemManage_Handler(void) __attribute__((weak, alias("Default_Handler")));
+void BusFault_Handler(void) __attribute__((weak, alias("Default_Handler")));
+void UsageFault_Handler(void) __attribute__((weak, alias("Default_Handler")));
 void EXTI0_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void EXTI1_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 void EXTI2_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
@@ -64,7 +68,7 @@ void DMA2_Stream0_IRQHandler(void) __attribute__((weak, alias("Default_Handler")
 __attribute__((section(".isr_vector"), used))
 static void (*const vectors[16 + 82])(void) = {
     (void (*)(void))&_estack, Reset_Handler,
-    D, D, D, D, D, 0, 0, 0, 0, D, D, 0, D, SysTick_Handler,
+    D, HardFault_Handler, MemManage_Handler, BusFault_Handler, UsageFault_Handler, 0, 0, 0, 0, D, D, 0, D, SysTick_Handler,
     /* 0..5 */ D, D, D, D, D, D,
     /* 6..10 EXTI0..4 */
     EXTI0_IRQHandler, EXTI1_IRQHandler, EXTI2_IRQHandler, EXTI3_IRQHandler, EXTI4_IRQHandler,

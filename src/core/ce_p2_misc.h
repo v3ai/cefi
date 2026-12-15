@@ -24,6 +24,9 @@ P_BEGIN_DECLS
 #define CE_P2_MISC_OCH2_OFF  0      /* the channel block extension past 1024 (0, 0: none) */
 #define CE_P2_MISC_OCH2_SIZE 0
 
+/* DynoView and the torque table generator (console, tune revision 25): rusEFI's names, types and limits
+   (its dyno* fields are in the same page; referenceVeForGenerator has none there, 0 .. 200 is cefi's VE
+   range). ce_dyno and ce_torque read them in place. */
 /* The engine tests' settings (enginetests, tune revision 6): rusEFI's names, types and limits
    (rusefi_config.txt at 4185dc5). kickStartCranking, useNoiselessTriggerDecoder and overrideTriggerGaps
    are read by the trigger interrupt (copied into the engine when it starts: restart bits, each in a
@@ -43,12 +46,34 @@ P_BEGIN_DECLS
 #define CE_P2_MISC_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \
  X(vinNumber, 2) X(gapTrackingLengthOverride, 6) X(primingDelay, 6) X(triggerGapOverrideFrom, 6) \
  X(triggerGapOverrideTo, 6) \
- X(kLinePeriodUs, 24) X(kLineBaudRate, 24)
+ X(kLinePeriodUs, 24) X(kLineBaudRate, 24) \
+ X(dynoSaeBaro, 25) X(dynoCarGearPrimaryReduction, 25) X(dynoCarGearRatio, 25) X(dynoCarGearFinalDrive, 25) \
+ X(dynoCarCoeffOfDrag, 25) X(dynoCarFrontalAreaM2, 25) X(referenceTorqueForGenerator, 25) \
+ X(referenceMapForGenerator, 25) X(referenceVeForGenerator, 25) X(dynoCarWheelTireWidthMm, 25) \
+ X(dynoCarCarMassKg, 25) X(dynoCarCargoMassKg, 25) X(dynoRpmStep, 25) X(dynoSaeTemperatureC, 25) \
+ X(dynoSaeRelativeHumidity, 25) X(dynoCarWheelDiaInch, 25) X(dynoCarWheelAspectRatio, 25)
 #define CE_P2_MISC_SCALARS(X) \
  X(gapTrackingLengthOverride, S08, 7829, "count", "1", "0", "18", 0, "") \
  X(primingDelay, U08, 7830, "sec", "0.01", "0", "1", 2, "") \
  X(kLinePeriodUs, S16, 7976, "us", "1", "0", "30000", 0, "") \
- X(kLineBaudRate, U16, 7980, "", "1", "0", "32000", 0, "")
+ X(kLineBaudRate, U16, 7980, "", "1", "0", "32000", 0, "") \
+ X(dynoSaeBaro, F32, 7984, "KPa", "1", "30", "110", 3, "") \
+ X(dynoCarGearPrimaryReduction, F32, 7988, "Units", "1", "0", "10", 3, "") \
+ X(dynoCarGearRatio, F32, 7992, "Units", "1", "0", "10", 3, "") \
+ X(dynoCarGearFinalDrive, F32, 7996, "Units", "1", "0", "10", 3, "") \
+ X(dynoCarCoeffOfDrag, F32, 8000, "Coeff", "1", "0", "1", 3, "") \
+ X(dynoCarFrontalAreaM2, F32, 8004, "m2", "1", "0", "100", 2, "") \
+ X(referenceTorqueForGenerator, F32, 8008, "Nm", "1", "0", "1000", 0, "") \
+ X(referenceMapForGenerator, F32, 8012, "kPa", "1", "0", "650", 0, "") \
+ X(referenceVeForGenerator, F32, 8016, "%", "1", "0", "200", 0, "") \
+ X(dynoCarWheelTireWidthMm, S16, 8020, "mm", "1", "0", "400", 0, "") \
+ X(dynoCarCarMassKg, S16, 8022, "Kg", "1", "0", "5000", 0, "") \
+ X(dynoCarCargoMassKg, S16, 8024, "Kg", "1", "0", "1000", 0, "") \
+ X(dynoRpmStep, U08, 8026, "Rpm", "1", "1", "250", 0, "") \
+ X(dynoSaeTemperatureC, S08, 8027, "C", "1", "-80", "80", 0, "") \
+ X(dynoSaeRelativeHumidity, U08, 8028, "%", "1", "0", "100", 0, "") \
+ X(dynoCarWheelDiaInch, S08, 8029, "Inch", "1", "0", "24", 0, "") \
+ X(dynoCarWheelAspectRatio, S08, 8030, "%", "1", "0", "100", 0, "")
 #define CE_P2_MISC_RESTART(X)   /* X(name): fields that change the engine layout or hardware, applied with the engine stopped */ \
  X(gapTrackingLengthOverride) X(triggerGapOverrideFrom) X(triggerGapOverrideTo) \
  X(kLineBaudRate)
@@ -60,10 +85,13 @@ P_BEGIN_DECLS
  X(vinNumber, U08, 7808, 1, 17, "ASCII", "1", "0", "255", 0) \
  X(triggerGapOverrideFrom, F32, 7832, 18, 1, "ratio", "1", "0", "20", 3) \
  X(triggerGapOverrideTo, F32, 7904, 18, 1, "ratio", "1", "0", "20", 3)
-/* the instant rpm (rusEFI's instantRpm and instantRpmRange, U16): ce_irpm, run by the trigger decoder */
+/* the instant rpm (rusEFI's instantRpm and instantRpmRange, U16): ce_irpm, run by the trigger decoder;
+   DynoView's power and torque (hp, torque: ce_dyno, 0 without it) */
 #define CE_P2_MISC_OCH(X) \
  X(instantRpm, U16, 496, "rpm", "1", 0) \
- X(instantRpmRange, U16, 498, "rpm", "1", 0)
+ X(instantRpmRange, U16, 498, "rpm", "1", 0) \
+ X(hp, S16, 500, "hp", "1", 0) \
+ X(torque, S16, 502, "Nm", "1", 0)
 
 struct ce_cfg;
 struct ce_engine;

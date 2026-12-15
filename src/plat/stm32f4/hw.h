@@ -29,6 +29,12 @@ void     hw_wdg_start(void);
 void     hw_systick_start(void (*cb)(void));   /* cb every ms (nominal, 168 MHz), lowest priority, from the interrupt */
 void     hw_alarm(uint32_t at_us);        /* pend the SysTick callback when hw_us() reaches at_us; replaces the last */
 void     hw_wdg_feed(void);
+/* fault.c: the fault record in backup SRAM (src/core/ce_err.c) */
+struct ce_err;
+const struct ce_err *hw_fault_init(void);       /* at boot: read, clear, count */
+struct ce_err *hw_fault_state(void);
+void     hw_fault_critical(const char *msg);      /* firmwareError: latched, the outputs go safe */
+void     hw_fault_note_reboot(uint32_t reason);   /* CE_REBOOT_*, just before a deliberate reset */
 /* periph.c */
 #include "ce_can.h"
 void     hw_periph_init(void);
@@ -57,7 +63,10 @@ void     hw_wbo_uart(int on);
 int      hw_wbo_getc(void);
 void     hw_wbo_putc(int c);
 void     hw_wbo_pins(int boot0, int nrst);
-void     hw_reboot(int dfu);
+#define HW_REBOOT_NORMAL 0
+#define HW_REBOOT_DFU    1             /* the ST ROM bootloader (USB DFU) */
+#define HW_REBOOT_BLT    2             /* the OpenBLT bootloader (firmware built with BLT=1) */
+void     hw_reboot(int mode);
 void     hw_dfu_check(void);
 void     hw_mpu_guard(void);     /* a no-access MPU region under the stack reserve (hw.c) */
 /* The stored tune pages (0: page 1, 1: page 2, 2: page 3), in flash sectors 10 and 11 (ce_store.h,

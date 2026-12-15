@@ -27,6 +27,9 @@ typedef struct ce_can {
     p_u32 next_status, next_bcast;   /* ms */
     p_u32 rx, tx;                    /* frame counters */
     int started;
+    int serial_slow;                 /* a serial-over-CAN host is talking: the broadcast runs at a fifth of its
+                                        rate (rusEFI can_tx.cpp: pauseCANdueToSerialUntil slows the verbose
+                                        broadcast 5x); the platform sets it every loop */
 } ce_can;
 
 #define CE_CAN_WBO_DATA   0x190u

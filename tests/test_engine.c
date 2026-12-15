@@ -8,6 +8,7 @@
 #include "ce_stim.h"
 #include "ce_trigtab.h"
 #include "ce_p2_sens.h"
+#include "ce_err.h"
 
 /* the patterns are the shared ones in ce_stim.c, which the bench firmware plays too */
 typedef ce_stim_edge pat_edge;
@@ -1304,6 +1305,130 @@ static void test_mapavg_engine(void)
     ce_p2_sens_mapw(&s->e, 0, 1, s->now);
 }
 
+/* A critical error (ce_err) stops everything until a reset: fuel, spark, the queue, the bench test
+   and every auxiliary output but the main relay (it follows the key) and the check-engine lamp.
+   The outputs are checked by themselves, without the drivers' enable, which not every board has. */
+static void crit_aux(sim *s)
+{
+    int i;
+
+    for (i = 0; i < CE_NAUX; i++)
+        EQ(s->e.aux_duty[i], i == CE_AUX_MAINRLY || i == CE_AUX_CEL ? 1000 : 0);
+    EQ(s->e.pump, 0);
+    EQ(s->e.drivers, 0);
+    EQ(s->e.status & (CE_ST_PUMP | CE_ST_DRIVERS | CE_ST_FAN | CE_ST_FAN2 | CE_ST_AC), 0);
+    EQ(s->e.next.fuel_cut, 1);
+    EQ(s->e.next.spark_cut, 1);
+}
+
+static void crit_setup(sim *s, ce_err *er)
+{
+    int i;
+
+    sim_init(s, 0);
+    s->adc[CE_AN_CLT] = counts(250, 1560);      /* hot: the fans are wanted */
+    s->c.out_iacv = CE_FN_IDLE;
+    s->c.out_vvt = CE_FN_GP1;
+    s->c.out_boost = CE_FN_RUN;
+    s->c.out_alt = CE_FN_ALT;
+    s->c.alt_on = 1;
+    s->c.out_fp = CE_FN_PUMP;
+    s->c.out_mainrly = CE_FN_MAIN;
+    s->c.out_ac = CE_FN_FAN2;
+    s->c.out_fan = CE_FN_FAN1;
+    s->c.out_cel = CE_FN_CEL;
+    s->c.out_ls7 = CE_FN_O2H;
+    for (i = 0; i < 64; i++)
+        s->c.gp1[i] = 500;
+    pat_na(s);
+    sim_start(s);
+    ce_err_clear(er, NULL);
+    s->e.err = er;
+}
+
+static void crit_no_pulses(const sim *s, int from)
+{
+    int i, n = 0;
+
+    for (i = from; i < s->n; i++)
+        if (s->lon[i] && s->lo[i] < CE_NPIN)
+            n++;
+    EQ(n, 0);
+    for (i = 0; i < CE_NPIN; i++)
+        EQ(s->on[i], 0);
+}
+
+static void test_critical(void)
+{
+    static ce_err er;
+    sim *s = &S;
+    unsigned char b[CE_OCH_SIZE];
+    int i, mark;
+
+    /* latched while running */
+    crit_setup(s, &er);
+    run(s, 250, 4);
+    ramp(s, 250, 2000);
+    mark = s->n;
+    run(s, 2000, 6);
+    CHECK(count_out(s, mark, CE_OUT_INJ1, 1) > 0);
+    CHECK(count_out(s, mark, CE_OUT_IGN1, 1) > 0);
+    for (i = 0; i < CE_NAUX; i++)               /* every function set up above is on before it */
+        if (i != CE_AUX_CEL)
+            CHECK(s->e.aux_duty[i] > 0);
+    EQ(s->e.aux_duty[CE_AUX_CEL], 0);
+    EQ(s->e.pump, 1);
+    ce_engine_och(&s->e, b);
+    EQ(b[1156] & CE_ERRF_CRITICAL, 0);
+    ce_err_critical(&er, NULL, 0, 0, "stop");
+    run_until(s, s->now + 2000u, 0);            /* the next pass of the slow loop */
+    crit_aux(s);
+    mark = s->n;
+    run(s, 2000, 10);
+    EQ(s->e.rpm, 2000);
+    crit_aux(s);
+    crit_no_pulses(s, mark);
+    ce_engine_och(&s->e, b);
+    EQ(b[1156] & CE_ERRF_CRITICAL, CE_ERRF_CRITICAL);
+    run_until(s, s->now + 600000UL, 0);         /* the engine has stopped: still off, no bench test */
+    EQ(s->e.rpm, 0);
+    EQ(ce_engine_bench(&s->e, CE_OUT_INJ1, 5, 5u, 100u), 0);
+    EQ(ce_engine_bench(&s->e, 100 + CE_AUX_FP, 3, 1000u, 1000u), 0);
+    crit_aux(s);
+    crit_no_pulses(s, mark);
+
+    /* latched at the start (rethrowHardFault): the pump does not prime, no priming pulse, nothing while cranking */
+    crit_setup(s, &er);
+    ce_err_critical(&er, NULL, 0, 0, "HardFault");
+    for (i = 0; i < 30; i++) {
+        run_until(s, s->now + 100000UL, 0);
+        crit_aux(s);
+    }
+    run(s, 300, 8);
+    CHECK(s->e.rpm > 250u);
+    crit_aux(s);
+    crit_no_pulses(s, 0);
+
+    /* latched during a bench test: an open injector closes at once, an auxiliary output too */
+    for (i = 0; i < 2; i++) {
+        crit_setup(s, &er);
+        run_until(s, s->now + 3000000UL, 0);
+        EQ(s->e.drivers, 1);
+        CHECK(ce_engine_bench(&s->e, i ? 100 + CE_AUX_FP : CE_OUT_INJ1, 3, 2000u, 1000u));
+        run_until(s, s->now + 100000UL, 0);
+        EQ(i ? s->e.aux_duty[CE_AUX_FP] == 1000 : s->on[CE_OUT_INJ1], 1);
+        ce_err_critical(&er, NULL, 0, 0, "stop");
+        mark = s->n;
+        run_until(s, s->now + 2000u, 0);
+        crit_aux(s);
+        crit_no_pulses(s, mark);
+        run_until(s, s->now + 7000000UL, 0);
+        EQ(s->e.bench_status, 0);
+        crit_aux(s);
+        crit_no_pulses(s, mark);
+    }
+}
+
 void test_engine(void)
 {
     sim *s = &S;
@@ -1416,6 +1541,7 @@ void test_engine(void)
     CHECK(s->max_coil_on <= (p_u32)s->c.max_dwell);
     EQ(s->e.q.dropped, 0);
 
+    test_critical();
     test_layouts();
     test_wheels();
     test_shapes();

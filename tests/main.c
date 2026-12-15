@@ -108,6 +108,8 @@ int main(void)
     test_mc33810();
     test_l9779();
     test_tcu();
+    test_blt();
+    test_bltmcu();
     test_board_miata();
     test_board_proteus();
     test_sens();
@@ -140,6 +142,8 @@ int main(void)
     test_stepper();
     test_extdev();
     test_drvmisc();
+    test_con();
+    test_condiag();
     printf("digest %08lx\n", (unsigned long)t_digest);
     printf("%d passed, %d failed\n", t_pass, t_fail);
     return t_fail ? 1 : 0;

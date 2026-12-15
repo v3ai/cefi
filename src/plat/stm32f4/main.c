@@ -11,6 +11,7 @@
 #include "ce_engine.h"
 #include "ce_can.h"
 #include "ce_canio.h"
+#include "ce_err.h"
 #include "ce_mlg.h"
 #include "ce_ts.h"
 #include "ce_store.h"
@@ -19,14 +20,30 @@
 #include "ce_tune.h"
 #include "ce_pagetab.h"
 #include "ce_con.h"
+#include "ce_dyno.h"
+#include "ce_torque.h"
 #include "ce_tlog.h"
 #include "ce_wbf.h"
 #include "ce_lua_eng.h"
+#include "ce_wbc.h"
+#include "ce_tscan.h"
+#include "ce_blt.h"
 #include "ce_version.h"
+#ifdef CE_BLT_APP
+#include "shared.h"
+#endif
+#ifdef CE_BLT_APP
+#define CE_BLT_CAN_UP 1
+#else
+#define CE_BLT_CAN_UP 0
+#endif
 
 /* the wideband controller's firmware, built in when WBO_IMAGE is given to build.sh */
 extern const unsigned char wbo_image[];
 extern const unsigned long wbo_image_len;
+/* the wideband controller's CAN-bootloader image (WBO_CAN_IMAGE), 0 bytes if none */
+extern const unsigned char wbo_can_image[];
+extern const unsigned long wbo_can_image_len;
 
 ce_engine eng CE_RAM_CPU;           /* shared with the interrupt handlers in hw.c (they run on the CPU:
                                        the CCM is fine; rusEFI keeps its Engine there too) */
@@ -50,18 +67,28 @@ static ce_ts ts;
 static ce_canio canio;                         /* SRAM (the CCM is full with the tune, the Lua runtime and the sensor layer):  the CAN stack: the bus layer, OBD-II, CAN VSS and OBD sensors, the wideband and the broadcast (ce_canio.h) */
 static ce_log logger;
 ce_tlog tlog;                       /* tooth / composite logger; fed from the interrupts in hw.c */
-static ce_con con;                  /* the text console behind TunerStudio's G and E commands */
+static ce_logc conlog;               /* the text log (rusEFI's logging central): what TunerStudio's G command reads */
+static ce_con con;                  /* the text console behind TunerStudio's E command; it answers into the log */
+static ce_dyno dyno;                /* the virtual dyno (dyno* fields) */
 static ce_logopt logopt;            /* SD logging options (rate, mode, conditional logging) */
 static ce_logtrig logtrig;
 static ce_wbf wbf;
 static int sd_card, log_tried, wbf_on, can_up, can_tried, canio_ready;
 static p_u32 live_seen, ok_seen;   /* tune.live_ver / ok_ver as last acted on */
+static ce_wbc wbc;                  /* the wideband update over CAN (CE_SYS_WBC) */
+static ce_wbc_cfg wbcc;
+static int wbc_on;
+#if BOARD_TS_CAN
+static ce_ts ts_can;                /* TunerStudio over CAN: its own parser, same tune */
+static ce_tscan tscan;
+#endif
 static unsigned char wbf_status;    /* shown as benchStatus: 2 flashing, 3 done, 4 failed */
 static unsigned sys_cmd;            /* reboot / DFU, done once the reply has gone */
 static uint32_t sys_at;
 static uint32_t ms_now, us_last;
 static unsigned comm_blink;
 static int usb_on;
+static int fault_seen;              /* the last run ended in a fault / watchdog reset: warning LED */
 
 /* Lua scripting (src/lua). The runtime is in the CCM (rusEFI keeps its Lua state there too); the heap is what
    the linker script leaves: region 0 in the SRAM above the data, region 1 in the CCM above .ccm
@@ -115,16 +142,30 @@ static p_u32 ts_uptime(void *ctx)
     return ms_now / 1000u;
 }
 
+/* the log's next lines (the long listings print on as it empties), whole lines up to the packet's size */
 static size_t ts_text(void *ctx, unsigned char *buf, size_t max)
 {
     (void)ctx;
-    return ce_con_read(&con, buf, max);
+    ce_con_poll(&con);
+    return ce_logc_drain(&conlog, buf, max, max);
 }
 
 static void ts_exec(void *ctx, char *line)
 {
     (void)ctx;
-    ce_con_exec(&con, line);
+    con.ms = ms_now;
+    (void)ce_con_line(&con, line);
+}
+
+/* 'e' and 't' (rusEFI handleGetConfigErorr): the critical error, else the configuration error, else nothing. rusEFI
+   then shows its last warning's text; the warning store's (eng.dtc) is not fed yet. Code: the last warning's */
+static const char *ts_error(void *ctx, int *code)
+{
+    const ce_err *e = hw_fault_state();
+
+    (void)ctx;
+    *code = (int)eng.dtc_last;
+    return e->has_critical ? e->critical_msg : e->has_config_error ? e->config_msg : "";
 }
 
 /* The big buffer's stop function (ce_bigbuf_steal): the trigger check, run with the engine
@@ -154,60 +195,42 @@ static void tl_resume_service(void)
     }
 }
 
-/* console commands: "tooth_logger 0|1|2" (off, composite, primary tooth),
-   "engineSnifferRpmThreshold N", "sd_rate N" (sdCardLogFrequency), "uptime" */
-static int cmd_tooth(ce_con *c, int argc, char **argv)
+/* the firmware's own console commands (the standard ones are ce_con_add_standard's; a tune field is
+   "set NAME VALUE"): "tooth_logger 0|1|2" (off, composite, primary tooth), "sd_rate N"
+   (sdCardLogFrequency), "uptime", "luareset", "slcan" */
+static void cmd_tooth(ce_con *c, p_s32 v)
 {
-    int ok;
-    long v = ce_con_atoi(argv[1], &ok);
-
-    (void)argc;
-    if (!ok || v < 0 || v > 2)
-        return -1;
+    if (v < 0 || v > 2) {
+        ce_con_printf(c, "tooth_logger: 0 off, 1 composite, 2 primary tooth");
+        return;
+    }
     tl_resume = 0;                      /* an explicit command wins over a pending restart of the log */
     if (v == 0)
         ce_tlog_disable(&tlog, tlog.mode);
     else
         ce_tlog_enable(&tlog, v == 1 ? CE_TLM_FULL : CE_TLM_PRIMARY);
-    ce_con_put_int(c, "tooth logger", ce_tlog_is_enabled(&tlog) ? tlog.mode + 1 : 0);
-    return 0;
+    ce_con_printf(c, "tooth logger %d", ce_tlog_is_enabled(&tlog) ? tlog.mode + 1 : 0);
 }
 
-/* a console "set": the tune's field of that name, through the tune (range checked, held if it is a restart field) */
-static int set_field(ce_con *c, const char *name, long v, long lo, long hi)
+static void cmd_sdrate(ce_con *c, p_s32 v)
 {
-    if (v < lo || v > hi)
-        return -1;
-    if (ce_tune_set(&tune, ce_tune_find(name), 0, (float)v, ms_now) == CE_TUNE_REFUSED)
-        return -1;
-    ce_con_put_int(c, name, v);
-    return 0;
+    if (v < 1 || v > 250) {
+        ce_con_printf(c, "sd_rate: 1 to 250 Hz");
+        return;
+    }
+    (void)ce_con_set_value(c, "sdCardLogFrequency", (float)v);
+    ce_con_printf(c, "sdCardLogFrequency %ld", (long)v);
 }
 
-static int cmd_sniffer(ce_con *c, int argc, char **argv)
+static void cmd_uptime(ce_con *c)
 {
-    int ok;
-    long v = ce_con_atoi(argv[1], &ok);
-
-    (void)argc;
-    return ok ? set_field(c, "engineSnifferRpmThreshold", v, 0, 30000) : -1;
+    ce_con_printf(c, "uptime %lu", (unsigned long)(ms_now / 1000u));
 }
 
-static int cmd_sdrate(ce_con *c, int argc, char **argv)
+static void cmd_luareset(ce_con *c)
 {
-    int ok;
-    long v = ce_con_atoi(argv[1], &ok);
-
-    (void)argc;
-    return ok ? set_field(c, "sdCardLogFrequency", v, 1, 250) : -1;
-}
-
-static int cmd_uptime(ce_con *c, int argc, char **argv)
-{
-    (void)argc;
-    (void)argv;
-    ce_con_put_int(c, "uptime", (long)(ms_now / 1000u));
-    return 0;
+    (void)c;
+    ce_lua_reset(&lua.rt);               /* at the next pass, at rpm 0 (rusEFI's "luareset") */
 }
 
 /* "slcan": the USB byte stream becomes an SLCAN session (ce_slcan.h) once the answer to this command is out: TunerStudio's binary protocol
@@ -215,26 +238,15 @@ static int cmd_uptime(ce_con *c, int argc, char **argv)
    has the one, so the console starts it. The trace ring is the big buffer (CE_BB_SNIFFER). */
 static int slcan_req, slcan_on, slcan_closing, sl_sent;
 
-static int cmd_slcan(ce_con *c, int argc, char **argv)
+static void cmd_slcan(ce_con *c)
 {
-    (void)argc;
-    (void)argv;
     if (!can_up) {
-        ce_con_puts(c, "no CAN bus");
-        return -1;
+        ce_con_printf(c, "no CAN bus");
+        return;
     }
     slcan_req = 1;
-    ce_con_puts(c, "SLCAN starts: close the terminal with C to come back");
-    return 0;
+    ce_con_printf(c, "SLCAN starts: close the terminal with C to come back");
 }
-
-static const ce_con_cmd con_cmds[] = {
-    { "slcan", 0, cmd_slcan },
-    { "tooth_logger", 1, cmd_tooth },
-    { "engineSnifferRpmThreshold", 1, cmd_sniffer },
-    { "sd_rate", 1, cmd_sdrate },
-    { "uptime", 0, cmd_uptime }
-};
 
 /* the tuner's pages, by internal index (CE_PG_*; the wire identifiers are ce_ts.h's): settings 1, settings 2
    and the second tables are the decoded tune, encoded and applied on the way (ce_tune.h);
@@ -339,6 +351,9 @@ static void restart_engine(void)
     eng.canio = &canio;
     ce_cyl_view(&cyl_view, &cfg);
     eng.cyl = &cyl_view;
+    ce_dyno_clear(&dyno);                  /* the wheel size and the SAE factors are computed again */
+    eng.dyno = &dyno;
+    eng.err = hw_fault_state();            /* a critical error: no fuel, no spark, the outputs off until a reset (ce_aux.c) */
     eng.lua = &lua.stat;                   /* the platform pointers: ce_engine_init cleared them */
     eng.ext_status = ext;
     ce_trig_level(&eng.trig, 0, hw_in(0));
@@ -446,6 +461,15 @@ static void tune_service(uint32_t ms)
         eng.ext_status |= CE_ST_TUNE_BAD;
 }
 
+#ifdef CE_BLT_APP
+/* the 'L' query: this build is linked behind the OpenBLT bootloader and can reboot into it */
+static int ts_bootloader(void *ctx)
+{
+    (void)ctx;
+    return CE_TS_BOOTLOADER_OPENBLT;
+}
+#endif
+
 /* 'Z' sub idx from TunerStudio's buttons */
 static int ts_command(void *ctx, unsigned sub, unsigned idx)
 {
@@ -481,6 +505,24 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
             sys_cmd = idx;
             sys_at = ms_now + 100u;       /* after the reply is out */
             return CE_TS_OK;
+        case CE_SYS_BLT:
+#ifdef CE_BLT_APP
+            if (!engine_stopped())
+                return CE_TS_BUSY;
+            sys_cmd = idx;
+            sys_at = ms_now + 100u;       /* after the reply is out */
+            return CE_TS_OK;
+#else
+            return CE_TS_RANGE;           /* no bootloader behind this build */
+#endif
+        case CE_SYS_WBC:
+            if (!engine_stopped() || wbf_on || wbc_on)
+                return CE_TS_BUSY;
+            if (wbo_can_image_len == 0u || !can_up)
+                return CE_TS_RANGE;       /* no wideband image, or no CAN */
+            ce_wbc_start(&wbc, wbo_can_image, (p_u32)wbo_can_image_len, CE_WBC_ANY, ms_now);
+            wbc_on = 1;
+            return CE_TS_OK;
         case CE_SYS_WBO:
             if (!engine_stopped() || wbf_on)
                 return CE_TS_BUSY;
@@ -497,12 +539,67 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
         case CE_SYS_LUA_RESET:
             ce_lua_reset(&lua.rt);        /* rusEFI "luareset": reload at the next pass (at rpm 0) */
             return CE_TS_OK;
+        case CE_SYS_TORQUE:               /* rusEFI TS_ESTIMATE_TORQUE_TABLE */
+            ce_logc_printf(&conlog, "estimateTorqueTable %d", (int)ce_torque_estimate(&tune, ms_now));
+            return CE_TS_OK;
         default:
             return CE_TS_RANGE;
         }
     }
     r = ce_engine_cmd(&eng, sub, idx);
     return r > 0 ? CE_TS_OK : (r == 0 ? CE_TS_BUSY : CE_TS_RANGE);
+}
+
+/* what the console's standard commands do here. A reboot or a provoked fault needs the engine
+   stopped, as TunerStudio's buttons do (rusEFI: any time). */
+static void con_sys(unsigned sys)
+{
+    if (ts_command(0, CE_CMD_SYS, sys) != CE_TS_OK)
+        ce_logc_printf(&conlog, "stop the engine first");
+}
+
+static void con_reset(void *ctx)
+{
+    (void)ctx;
+    con_sys(CE_SYS_REBOOT);
+}
+
+static void con_dfu(void *ctx)
+{
+    (void)ctx;
+    con_sys(CE_SYS_DFU);
+}
+
+static int con_burn(void *ctx)
+{
+    /* both tune pages and the second tables, as TunerStudio's burns */
+    return ts_burn(ctx, CE_PG_SET1) == CE_TS_BURN_OK ? 0 : -1;
+}
+
+static void con_hard_fault(void *ctx)
+{
+    (void)ctx;
+    if (engine_stopped())
+        __asm__ volatile ("udf #0");       /* causeHardFault: the record of fault.c, then a reset */
+    ce_logc_printf(&conlog, "stop the engine first");
+}
+
+static void con_soft_fault(void *ctx)
+{
+    (void)ctx;
+    if (engine_stopped())
+        hw_fault_critical("firmwareError: cefi " CE_VERSION);
+    else
+        ce_logc_printf(&conlog, "stop the engine first");
+}
+
+/* the report of the last run and the reset cause (rusEFI errorHandlerShowBootReasonAndErrors): lines for
+   the first reader of the log; the end of a long stack listing is dropped, some room stays for others */
+static void boot_line(void *ctx, const char *line)
+{
+    (void)ctx;
+    if (conlog.free_n > 8u)
+        ce_logc_printf(&conlog, "%s", line);
 }
 
 static int ts_sent;                    /* ts.tx is being sent by the USB driver */
@@ -639,14 +736,69 @@ static void can_service(void)
     int i, n;
 
     while (hw_can_rx(&f)) {
+#ifdef CE_BLT_APP
+        /* OpenBLT's host starts a CAN update with a CONNECT: reboot into the bootloader
+           (rusEFI can_rx.cpp isOpenBltCanFrame -> jump_to_openblt). cefi does it only with
+           the engine stopped, as the tuner's command does. */
+        if (ce_blt_can_is_connect(&f) && engine_stopped() && !sys_cmd) {
+            sys_cmd = CE_SYS_BLT;
+            sys_at = ms_now;
+        }
+#endif
+        if (wbc_on)
+            ce_wbc_rx(&wbc, &f, ms_now);
+#if BOARD_TS_CAN
+        if (ce_tscan_is_ours(&tscan, &f))
+            ce_tscan_rx(&tscan, &f, ms_now);
+#endif
+        if (!cfg.can_on)
+            continue;                         /* up only for the bootloader or TunerStudio */
         ce_lua_eng_can_rx(&lua, 0, &f);
         (void)ce_canio_rx(&canio, &eng, 0, &f, ms_now);
     }
     /* frames the script queued (txCan); allowCanTx is the script's enableCanTx() */
-    n = ce_lua_eng_can_tx(&lua, out, 16);
+    n = cfg.can_on ? ce_lua_eng_can_tx(&lua, out, 16) : 0;
     for (i = 0; i < n; i++)
         (void)ce_canio_tx(&canio, 0, CE_CB_CAT_LUA, &out[i]);
-    ce_canio_service(&canio, &eng, ms_now, can_send, 0);
+    if (wbc_on) {
+        ce_can_frame r;
+
+        if (ce_wbc_poll(&wbc, ms_now, &r))
+            (void)ce_canio_tx(&canio, CE_B(&cfg, widebandOnSecondBus) ? 1 : 0, CE_CB_CAT_WBO, &r);   /* getWidebandBus() */
+        eng.sd_wb_status = (unsigned char)wbc.status;          /* canReWidebandCmdStatus: CE_WBC_* = can_wbo_re_status_e */
+        if (wbc.status != CE_WBC_BUSY)
+            wbc_on = 0;
+    }
+#if BOARD_TS_CAN
+    {
+        static unsigned char tcb[64];
+        static size_t tcn;
+        size_t used;
+        ce_can_frame r;
+
+        if (tcn == 0 && ts_can.txn == 0)
+            tcn = ce_tscan_read(&tscan, tcb, sizeof(tcb));
+        if (tcn) {
+            used = ce_ts_rx(&ts_can, tcb, tcn, ms_now);
+            memmove(tcb, tcb + used, tcn - used);   /* what a pending response held back */
+            tcn -= used;
+        }
+        ce_ts_tick(&ts_can, ms_now);
+        if (ts_can.txn && ce_tscan_write(&tscan, ts_can.tx, ts_can.txn))
+            ts_can.txn = 0;
+        /* only pop a frame when the bus queue can take it: a lost consecutive frame breaks the
+           TS session */
+        for (i = 0; i < 6 && canio.cb.qn[0] < CE_CB_TXQ && ce_tscan_poll(&tscan, ms_now, &r); i++)
+            (void)ce_canio_tx(&canio, 0, CE_CB_CAT_SERIAL, &r);
+        /* rusEFI slows the verbose broadcast fivefold while a serial-over-CAN host is talking
+           (can_tx.cpp, pauseCANdueToSerialUntil) */
+        canio.can.serial_slow = ce_tscan_quiet(&tscan, ms_now);
+    }
+#endif
+    if (cfg.can_on)
+        ce_canio_service(&canio, &eng, ms_now, can_send, 0);
+    else
+        ce_canio_flush(&canio, &eng, ms_now, can_send, 0);
     hw_can_poll();
 }
 
@@ -695,6 +847,7 @@ static void log_service(void)
     /* sd_log_trigger: with conditional logging the file stays open and records pause */
     ce_log_pause(&logger, !ce_logtrig_update(&logtrig, &logopt, ms_now, eng.rpm, eng.tps10,
                                             eng.map10, eng.speed10, -1));
+    eng.sd_logging_state = (unsigned char)logtrig.state;       /* sdLoggingState */
     ce_log_poll(&logger, &eng, ms_now, hw_us());
 }
 
@@ -750,7 +903,7 @@ static void tick_1ms(void)
     tune_service(ms_now);
     tl_resume_service();
     ce_ts_tick(&ts, ms_now);
-    if (can_up && cfg.can_on)
+    if (can_up)
         can_service();
     if (wbf_on)
         wbf_service();
@@ -760,14 +913,23 @@ static void tick_1ms(void)
     st = eng.status;
     hw_leds(eng.rpm ? 1 : (int)((ms_now / 500u) & 1u),
             comm_blink > 0u,
-            (st & (CE_ST_MAP_FAIL | CE_ST_CLT_FAIL | CE_ST_IAT_FAIL | CE_ST_TPS_FAIL |
+            fault_seen || (st & (CE_ST_MAP_FAIL | CE_ST_CLT_FAIL | CE_ST_IAT_FAIL | CE_ST_TPS_FAIL |
                    CE_ST_DEFAULTS | CE_ST_KNOCK)) != 0u,
-            (st & (CE_ST_HSE_FAIL | CE_ST_TUNE_BAD | CE_ST_LAM_CUT | CE_ST_OVERBOOST)) != 0u);
+            eng.halted || (st & (CE_ST_HSE_FAIL | CE_ST_TUNE_BAD | CE_ST_LAM_CUT | CE_ST_OVERBOOST)) != 0u);
     if (comm_blink)
         comm_blink--;
+#ifdef CE_BLT_APP
+    /* the application has run for 3 s: the watchdog and software resets that sent it here
+       were not a loop (rusEFI errorHandlerResetCounters) */
+    if (ms_now == 3000u)
+        ce_blt_reset_counters(blt_shared);
+#endif
     if (sys_cmd && !ce_time_before(ms_now, sys_at)) {
         log_close();
-        hw_reboot(sys_cmd == CE_SYS_DFU);
+        hw_fault_note_reboot(sys_cmd == CE_SYS_DFU ? CE_REBOOT_DFU :
+                             (sys_cmd == CE_SYS_BLT ? CE_REBOOT_OPENBLT : CE_REBOOT_COMMAND));
+        hw_reboot(sys_cmd == CE_SYS_DFU ? HW_REBOOT_DFU :
+                  (sys_cmd == CE_SYS_BLT ? HW_REBOOT_BLT : HW_REBOOT_NORMAL));
     }
     hw_wdg_feed();
 }
@@ -782,6 +944,7 @@ int main(void)
     ce_ts_hooks h;
     uint32_t ext = 0;
     int hse, load;
+    const ce_err *fe;
     ce_rec rec[CE_STORE_NPAGES];
     int sp;
 
@@ -794,6 +957,12 @@ int main(void)
     ce_bigbuf_set_stop(bb_stop);
     memset(&eng, 0, sizeof(eng));       /* in the CCM (above): the start-up code does not clear it */
     hse = hw_clock_init();
+    /* The record of the last fault stays in hw_fault_state()->last (the backup copy is cleared
+       here, so the next boot reports only a new one): the warning LED shows it for this whole run
+       and the report goes to the text log below. After a watchdog reset the engine may run again:
+       ce_err_raise_watchdog() is not called (rusEFI latches a critical error then). */
+    fe = hw_fault_init();
+    fault_seen = ce_err_last_was_crash(fe) ? 1 : 0;    /* not a deliberate reboot / DFU jump */
     hw_init();
     hw_mpu_guard();
     hw_periph_init();
@@ -819,6 +988,10 @@ int main(void)
     if (!hse)
         ext |= CE_ST_HSE_FAIL;
     eng.ext_status = ext;
+    ce_logc_init(&conlog);
+    ce_err_report(fe, boot_line, 0);
+    if (CE_B(&cfg, rethrowHardFault))
+        ce_err_rethrow(hw_fault_state());  /* a hard fault of the last run: a critical error now */
     restart_engine();
     ce_canio_init(&canio, &eng, 1, "cefi " CE_VERSION);
     ce_canio_ecu_ops(&canio, can_user_control, 0, 0);        /* one controller; the version string is OBD mode 09's calibration id */
@@ -839,7 +1012,9 @@ int main(void)
     lua.rt.host.alarm = lua_alarm;         /* the slice ends at its limit: a one-shot TIM2 compare */
     hw_systick_start(lua_tick_isr);
     ce_wbf_init(&wbf);
-    if (cfg.can_on)
+    /* CAN comes up for the tune, and in the builds that listen on it for the bootloader's
+       CONNECT or carry TunerStudio (the engine data goes out only with the tune's switch) */
+    if (cfg.can_on || BOARD_TS_CAN || CE_BLT_CAN_UP)
         (void)can_start();            /* no transceiver or bus: CAN stays off */
 
     memset(&h, 0, sizeof(h));
@@ -855,16 +1030,50 @@ int main(void)
     h.version = "cefi v" CE_VERSION;
     h.build = __DATE__;
     h.uptime = ts_uptime;
+    h.error = ts_error;
     h.text = ts_text;
     h.exec = ts_exec;
     h.tlog = &tlog;                         /* TunerStudio's tooth and composite loggers */
     h.scatter = 1;                        /* scattered output read: the scatter offsets page */
-    ce_con_init(&con, con_cmds, sizeof(con_cmds) / sizeof(con_cmds[0]), 0);
+    ce_con_init(&con, &conlog, 0, 0);
+    ce_con_set_tune(&con, &tune);
+    {
+        ce_con_hooks ch;
+
+        memset(&ch, 0, sizeof(ch));
+        ch.reset = con_reset;
+        ch.bootloader = con_dfu;
+        ch.burn = con_burn;
+        ch.hard_fault = con_hard_fault;
+        ch.soft_fault = con_soft_fault;
+        ce_con_set_hooks(&con, &ch);
+    }
+    ce_con_add_standard(&con);
+    (void)ce_con_add(&con, "slcan", cmd_slcan);
+    (void)ce_con_add_i(&con, "tooth_logger", cmd_tooth);
+    (void)ce_con_add_i(&con, "sd_rate", cmd_sdrate);
+    (void)ce_con_add(&con, "uptime", cmd_uptime);
+    (void)ce_con_add(&con, "luareset", cmd_luareset);
     ce_logopt_configure(&logopt, &cfg);     /* the log fields of the tune (rusEFI's names) */
     ce_log_options(&logger, &logopt);
     ce_log_tooth(&logger, &tlog);
     ce_logtrig_init(&logtrig);
+#ifdef CE_BLT_APP
+    h.bootloader = ts_bootloader;           /* the 'L' query: this build can reboot into OpenBLT */
+    ce_blt_sp_init(blt_shared);
+#endif
     ce_ts_init(&ts, &h);
+#if BOARD_TS_CAN
+    ce_ts_init(&ts_can, &h);
+    {
+        ce_tscan_cfg tc;
+
+        ce_tscan_cfg_defaults(&tc);
+        ce_tscan_init(&tscan, &tc);
+    }
+#endif
+    ce_wbc_cfg_defaults(&wbcc);
+    ce_wbc_init(&wbc, &wbcc);
     usb_on = hse;                         /* USB needs the crystal's accurate 48 MHz */
     if (usb_on)
         usb_init();

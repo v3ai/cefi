@@ -236,6 +236,8 @@ struct ce_thr;
 struct ce_gdi_out;
 struct ce_fuelout;
 struct ce_canio;
+struct ce_dyno;
+struct ce_err;
 struct ce_chips;
 struct ce_extdev;
 
@@ -339,7 +341,12 @@ typedef struct ce_engine {
     const struct cea_rt *act;          /* the actuator libraries' state for the channels (0: none); set by the platform */
     const struct ce_etbs *etb;         /* what the electronic throttle controllers publish for the channels (0: none); set by the platform */
     const struct ce_sdm_out *sd;   /* what the SD manager publishes for the channels (0: no manager); set by the platform */
-    unsigned char sd_wb_status;    /* canReWidebandCmdStatus (ce_wbsd): CE_WBO_RE_* */
+    unsigned char sd_logging_state;    /* sdLoggingState: the log trigger's state (CE_SDL_*); set by the platform */
+    struct ce_dyno *dyno;              /* the virtual dyno (0: none); set by the platform */
+    const struct ce_err *err;          /* the error state (0: none): a critical error cuts fuel and spark and switches the drivers
+                                          and the auxiliary outputs off; set by the platform */
+    int halted;                        /* a critical error is latched: 1 seen by the slow loop, 2 the output queue is emptied too */
+    unsigned char sd_wb_status;    /* canReWidebandCmdStatus (ce_wbc, ce_wbsd): CE_WBC_* */
     p_u16 dtc_recent[8];       /* ce_dtc_channels, every slow tick */
     p_u16 dtc_last;
     int dtc_count;
@@ -416,6 +423,13 @@ int   ce_engine_bench(ce_engine *e, int out, int count, p_u32 on_ms, p_u32 off_m
 #define CE_SYS_WBO      3   /* flash the wideband controller */
 #define CE_SYS_LOG_NEW  4   /* close the SD log and start a new file */
 #define CE_SYS_LUA_RESET 5  /* reload the Lua script (the console "luareset") */
+/* 6: the SD card as a USB drive (conn); 16 and 17 kept from the bootloader branch, 18: remove
+   the flash write protection (hwmisc) */
+#define CE_SYS_BLT      16  /* reboot into the OpenBLT bootloader (rusEFI console "reboot_openblt";
+                               only in a firmware linked behind it, BLT=1) */
+#define CE_SYS_WBC      17  /* update the wideband controllers over CAN (rusEFI's "update wideband
+                               firmware" bench command; ce_wbc) */
+#define CE_SYS_TORQUE   19  /* fill the torque table from the VE table (rusEFI's TS_ESTIMATE_TORQUE_TABLE, ce_torque) */
 int   ce_engine_cmd(ce_engine *e, unsigned sub, unsigned idx);
 
 /* Knock: a sampling window has ended. samples: ADC counts (12-bit, biased to mid-

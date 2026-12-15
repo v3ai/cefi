@@ -247,11 +247,26 @@ int ce_canio_tx(ce_canio *io, int bus, int cat, const ce_can_frame *f)
     return ce_cb_tx(&io->cb, bus, cat, f);
 }
 
+void ce_canio_flush(ce_canio *io, ce_engine *e, p_u32 now_ms, ce_canio_send_fn send, void *ctx)
+{
+    ce_cb_frame q;
+    int bus;
+
+    for (bus = 0; bus < (int)io->cb.nbuses; bus++) {
+        while (ce_cb_pop(&io->cb, bus, &q)) {
+            int ok = send(ctx, bus, &q.f);
+
+            ce_cb_tx_result(&io->cb, bus, ok);
+            if (ok && io->sl_buf != 0 && ce_slcan_wants(&io->slcan, e->cfg, bus, 1))
+                sl_frame(io, bus, &q.f, now_ms);       /* msg == MSG_OK && listenOurs */
+        }
+    }
+}
+
 void ce_canio_service(ce_canio *io, ce_engine *e, p_u32 now_ms, ce_canio_send_fn send, void *ctx)
 {
     ce_can_frame out[16];
-    ce_cb_frame q;
-    int n, i, bus;
+    int n, i;
     unsigned fl;
 
     io->now_ms = now_ms;
@@ -292,13 +307,5 @@ void ce_canio_service(ce_canio *io, ce_engine *e, p_u32 now_ms, ce_canio_send_fn
                 (void)ce_cb_tx(&io->cb, dout[i].bus, dout[i].cat, &dout[i].f);
         }
     }
-    for (bus = 0; bus < (int)io->cb.nbuses; bus++) {
-        while (ce_cb_pop(&io->cb, bus, &q)) {
-            int ok = send(ctx, bus, &q.f);
-
-            ce_cb_tx_result(&io->cb, bus, ok);
-            if (ok && io->sl_buf != 0 && ce_slcan_wants(&io->slcan, e->cfg, bus, 1))
-                sl_frame(io, bus, &q.f, now_ms);       /* msg == MSG_OK && listenOurs */
-        }
-    }
+    ce_canio_flush(io, e, now_ms, send, ctx);
 }

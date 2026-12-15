@@ -781,6 +781,21 @@ curves about 2 KB, the Lua script 8000 bytes.
   SRAM 55088 + CCM 6576 = 61664 (+6368), proteus-f4 53072 + 6360 = 59432 (+4136). `ce_xd_start` called again does not stop what it started: the
   platform stops the I2C units, the stepper and the DAC first (`ce_extdev.h`).
 
+- **Step 10b (blt)**: no tune fields and no new revision. rusEFI's CAN ids of TunerStudio over CAN and of the bootloader are compile-time
+  (`BOARD_TS_CAN*`, `BOARD_BLT_*`), `widebandOnSecondBus` was declared in step 9b. **The store stays where step 4d put it**: the bootloader's application ends
+  at 0x080C0000 (`TUNE_ADDR_A`), both sectors are refused for erase and write (tests/test_blt.c). System command ids: 16 bootloader, 17 wideband update over CAN.
+
+- **Step 10b (blt2)**: no tune fields, no RAM in the F4 firmware (`ce_bltgeom` and `ce_bltflash` are linked by no build yet). The
+  bootloader geometry holds the store of each MCU: F4 0x080C0000 (256 KB, also on 2 MB parts), F7 and H7 the last two sectors, AT32 the
+  last 128 KB; `ce_bltgeom.c` and the platform's `TUNE_ADDR` have to agree.
+- **Step 10b (console)**: tune revision 25 (`tests/tune_fields_rev25.txt`), 18 fields. The misc area has rusEFI's 14 `dyno*` settings and the
+  torque table generator's three references (7984 - 8030, 47 bytes), the sys area the BIT
+  `rethrowHardFault` (8107 bit 0); 7976 - 7983 and 8104 - 8106 are left for step 10a's fields. `dynoRpmStep`, the gears, the masses and the drag are read in place, the rest at the start. Channels: `hp` 500, `torque`
+  502, `sdLoggingState` 485, `errorFlags` 1156, `resetCause` 1157, `bootCount` 1158. RAM: the text log pool (`CE_LOGC_LINES` 32) and the command
+  table (`CE_CON_MAX_ACTIONS` 48) are SRAM statics, with the dyno and the fault state 7064 bytes (`conlog` 4928, `con` 808, `dyno` 280, `g_err` 1048;
+  planned 6664). Measured: the firmware's Lua heap is 79216 + 3560 bytes, with the stand-ins for the branches still to come 55496 + 2272 (least 55296); the sizes are compile-time defines that the core and the platform must share
+  (`CONDEF` in build.sh).
+
 ## Adding a field
 
 **Page 2** (use this): pick your area (the table below), open `src/core/ce_p2_<area>.h`, and add

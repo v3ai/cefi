@@ -653,7 +653,10 @@
    cmd_nb2     = "Z\x00\x04\x00\x06"
    cmd_reboot  = "Z\x00\x05\x00\x01"
    cmd_dfu     = "Z\x00\x05\x00\x02"
+   cmd_blt     = "Z\x00\x05\x00\x10"
+   cmd_wbc     = "Z\x00\x05\x00\x11"
    cmd_wbo     = "Z\x00\x05\x00\x03"
+   cmd_generate_torque_table = "Z\x00\x05\x00\x13"
    cmd_newlog  = "Z\x00\x05\x00\x04"
    cmd_luareset = "Z\x00\x05\x00\x05"
 
@@ -1028,6 +1031,12 @@
       yBins = gppwm4_loadBins, gppwmYAxis4
       zBins = gppwm4_table
       gridHeight = 2.0
+
+   ; rusEFI's torque table (page 4): over MAP and rpm, filled by hand or by the generator
+   table = torqueTableTbl, torqueTableMap, "Engine Torque", 1
+      xBins = torqueRpmBins, rpm
+      yBins = torqueLoadBins, map
+      zBins = torqueTable
 
 [CurveEditor]
    curve = wueCurve, "Warm-up enrichment"
@@ -1659,6 +1668,9 @@
       subMenu = klineDialog,  "K-line and DAC outputs"
       subMenu = trigioPins,   "Trigger emulator, comparator and logic analyzer"
       subMenu = triggerDecoderOptions, "Trigger decoder options, kick-start, priming"
+      subMenu = dynoChars,    "Virtual dyno"
+      subMenu = torqueTableTbl, "Torque table"
+      subMenu = torqueTableGenerator, "Torque table generator"
 
 [UserDefined]
 @SETTINGS@
@@ -2291,9 +2303,43 @@
       panel = mapValidIndicators
       panel = fuelPumpStatusFlags
       panel = fuelClosedLoopIndicatorsPanel
+   ; rusEFI's virtual dyno and torque table generator. The power and torque are the hp and torque channels, from 30 % throttle
+   dialog = dynoCharsBase, "Base Settings"
+      field = "Car mass", dynoCarCarMassKg
+      field = "Cargo mass", dynoCarCargoMassKg
+      field = "Drag coefficient", dynoCarCoeffOfDrag
+      field = "Frontal car area", dynoCarFrontalAreaM2
+   dialog = dynoCharsSaeCorrections, "Sae Corrections"
+      field = "Air temperature", dynoSaeTemperatureC
+      field = "Relative air humidity", dynoSaeRelativeHumidity
+      field = "Atmospheric pressure", dynoSaeBaro
+   dialog = dynoCharsWheels, "Wheels"
+      field = "Disc diameter", dynoCarWheelDiaInch
+      field = "Tyre height", dynoCarWheelAspectRatio
+      field = "Tire width", dynoCarWheelTireWidthMm
+   dialog = dynoCharsGears, "Gears"
+      field = "Primary reduction", dynoCarGearPrimaryReduction
+      field = "Gear ratio", dynoCarGearRatio
+      field = "Final drive", dynoCarGearFinalDrive
+   dialog = dynoChars, "Virtual Dyno Settings"
+      field = "#The wheel and air settings act after a restart"
+      field = "Rpm trim window", dynoRpmStep
+      panel = dynoCharsBase
+      panel = dynoCharsSaeCorrections
+      panel = dynoCharsWheels
+      panel = dynoCharsGears
+   dialog = torqueTableGenerator, "Torque table generator"
+      field = "Reference Torque", referenceTorqueForGenerator
+      field = "Reference MAP", referenceMapForGenerator
+      field = "Reference VE", referenceVeForGenerator
+      field = "!This fills the torque table from the VE table. Read the tune again afterwards (reopen the project)."
+      commandButton = "Generate Base Torque Table", cmd_generate_torque_table
    dialog = system, "Controller"
+      field = "Stop the engine after a hard fault of the last run", rethrowHardFault
       commandButton = "Reboot",                       cmd_reboot
       commandButton = "Reboot into the USB bootloader (DFU)", cmd_dfu
+      commandButton = "Reboot into the OpenBLT bootloader (firmware built with BLT=1)", cmd_blt
+      commandButton = "Update the wideband controllers over CAN", cmd_wbc
       commandButton = "Flash the wideband controller", cmd_wbo
       commandButton = "Start a new SD log file",      cmd_newlog
       commandButton = "Restart the Lua script",       cmd_luareset
@@ -2889,6 +2935,8 @@
    instantRpmGauge = instantRpm, "Instant RPM", "RPM", 0, 8000, 0, 0, 8000, 8000, 0, 0
    instantRpmRangeGauge = instantRpmRange, "Instant RPM range", "RPM", 0, 2000, 0, 0, 500, 1000, 0, 0
    misfireCountGauge = misfireTotalCount, "Misfire count", "events", 0, 100, 0, 0, 100, 100, 0, 0
+   dynoHpGauge = hp, "Virtual dyno: power", "hp", 0, 1000, 0, 0, 1000, 1000, 0, 0
+   dynoTorqueGauge = torque, "Virtual dyno: torque", "Nm", 0, 1000, 0, 0, 1000, 1000, 0, 0
    warningCounterGauge = warningCounter, "Warning: counter", "", 0, 100, 0, 0, 100, 100, 0, 0
    lastErrorCodeGauge = lastErrorCode, "Warning: last", "", 0, 18000, 0, 0, 18000, 18000, 0, 0
    sdErrorGauge = sd_error, "SD card error", "", 0, 255, 0, 0, 255, 255, 0, 0
@@ -3016,6 +3064,8 @@
    indicator = { hseFail },   "Clock", "NO CRYSTAL", white, black, red,   black
    indicator = { logging },   "SD log", "SD LOG",   white, black, green,  black
    indicator = { canOn },     "CAN", "CAN",         white, black, green,  black
+   indicator = { errorFlags & 1 }, "No critical error", "CRITICAL ERROR", white, black, red, black
+   indicator = { errorFlags & 2 }, "Last run ok", "Last run crashed", white, black, yellow, black
    indicator = { benchOn },   "Bench", "BENCH TEST", white, black, yellow, black
    indicator = { acSwitch },  "A/C sw", "A/C sw",   white, black, green,  black
    indicator = { clutchSwitch }, "Clutch", "Clutch", white, black, green, black

@@ -86,6 +86,8 @@ void test_tle6240(void);
 void test_mc33810(void);
 void test_l9779(void);
 void test_tcu(void);
+void test_blt(void);
+void test_bltmcu(void);
 void test_board_miata(void);
 void test_board_proteus(void);
 void test_sens(void);
@@ -134,5 +136,7 @@ void test_i2c(void);
 void test_stepper(void);
 void test_extdev(void);
 void test_drvmisc(void);
+void test_con(void);
+void test_condiag(void);
 
 #endif

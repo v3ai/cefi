@@ -45,6 +45,10 @@
 #include "ce_p2_act.h"
 #include "ce_tcu.h"
 #include "ce_p2_tcu.h"
+#include "ce_dyno.h"
+#include "ce_torque.h"
+#include "ce_con.h"
+#include "ce_str.h"
 #include "ce_p2_can.h"
 #include "ce_p2_candash.h"
 #ifdef CE_LUA
@@ -1389,6 +1393,67 @@ static p_u32 fz_xd_run(const ce_cfg *c, p_u32 seed)
     return fz_xd_acc;
 }
 
+/* the virtual dyno and the torque table generator on the tune (console), and the console's set and get of any field
+   through the tune; the tune's bytes are back as they were at the end (the generator's table is restored) */
+static ce_dyno fz_dyno;
+static ce_tune fz_con_tune;
+static ce_con fz_con;
+
+static p_u32 fz_console_run(ce_cfg *c, p_u32 seed)
+{
+    ce_engine *e = &fz_tcu_eng;
+    p_u8 table[CE_TORQUE_SIZE * CE_TORQUE_RPM_SIZE];
+    p_u32 acc = 0, s = seed;
+    float acc_f = 0.0f, v;
+    int i;
+
+    memset(e, 0, sizeof(*e));
+    ce_engine_init(e, c);
+    ce_dyno_clear(&fz_dyno);
+    e->dyno = &fz_dyno;
+    for (i = 0; i < 120; i++) {
+        s = (p_u32)(s * 1664525UL + 1013904223UL);
+        ce_dyno_slow(&fz_dyno, c, (p_u32)(i * 60), (float)(1500 + 50 * i) + (float)((s >> 9) & 63u),
+                     ((s >> 16) & 7u) == 0u ? 20.0f : 90.0f);
+        acc += (p_u32)ce_dyno_hp(&fz_dyno) + (p_u32)ce_dyno_torque(&fz_dyno);
+    }
+    memset(fz_tcub, 0, sizeof(fz_tcub));
+    ce_p2_misc_och(e, fz_tcub);
+    for (i = 500; i < 504; i++)
+        acc += fz_tcub[i];
+
+    memcpy(table, c->torqueTable, sizeof(table));
+    ce_tune_init(&fz_con_tune, c);
+    acc_f += ce_torque_estimate(&fz_con_tune, 5u);
+    CHECK(fz_con_tune.hold.nr == 0);                      /* every estimate is stored, none out of range */
+    for (i = 0; i < 20; i++) {
+        s = (p_u32)(s * 1664525UL + 1013904223UL);
+        acc_f += ce_torque_indicated(c, (float)((s >> 8) & 511u), (float)((s >> 17) & 8191u));
+    }
+    memcpy(c->torqueTable, table, sizeof(table));
+
+    ce_con_init(&fz_con, 0, 0, 0);
+    ce_con_set_tune(&fz_con, &fz_con_tune);
+    for (i = 0; i < 8; i++) {
+        const ce_field *f;
+        char name[64];
+        int r;
+
+        s = (p_u32)(s * 1664525UL + 1013904223UL);
+        f = &ce_cfg_fields[(s >> 8) % (p_u32)ce_cfg_nfields];
+        if (f->rows > 0)
+            (void)ce_snprintf(name, sizeof(name), "%s[%d]", f->name, (int)((s >> 3) % (p_u32)ce_field_count(f)));
+        else
+            (void)ce_snprintf(name, sizeof(name), "%s", f->name);
+        if (!ce_con_get_value(&fz_con, name, &v))
+            continue;
+        r = ce_con_set_value(&fz_con, name, v);           /* its own value: nothing to change, never out of range */
+        CHECK(r != CE_TUNE_HELD || ce_field_restart((int)(f - ce_cfg_fields)));
+        acc += (p_u32)r;
+    }
+    return acc + (p_u32)(acc_f > 0.0f ? 1 : 0);
+}
+
 /* the smart driver chips on the tune (chips): every chip added on a random tune, the SPI answering random words, the 1 kHz step
    for 150 ms with writes, the MC33810's settings (dwell timer, currents, gate driver modes) read at its init, and the channels */
 static ce_chips fz_chips;
@@ -1572,6 +1637,8 @@ void test_tune_fuzz(void)
         }
         {
             p_u32 dr = fz_diag_run(&fz_cfg, seed) + fz_ignidle_run(&fz_cfg, seed) + fz_prot_run(&fz_cfg, seed) + fz_f2_run(&fz_cfg, seed) + fz_accel_run(&fz_cfg, seed) + fz_cyl_run(&fz_cfg, seed) + fz_etb_run(&fz_cfg, seed) + fz_gdi_run(&fz_cfg, seed) + fz_can_run(&fz_cfg, seed) + fz_chips_run(&fz_cfg, seed) + fz_act_run(&fz_cfg, seed) + fz_tcu_run(&fz_cfg, seed) + fz_xd_run(&fz_cfg, seed);
+
+            dr += fz_console_run(&fz_cfg, seed);          /* on its own: it writes the tune (its own values back) */
 
             if (t < FUZZ_DIGEST_TUNES)
                 t_mix_u32(dr);

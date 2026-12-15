@@ -114,6 +114,43 @@ Nothing changes on a tune without these devices (every pin defaults to 0). What 
   `extDevState` have no counterpart in rusEFI's TunerStudio project; `egt7`, `egt8` (S16, deg C, 0.25, as in `rusefi_mre_f4.ini`), `value0`, `value1`,
   `errorRate` and `idleStepperTargetPosition` are rusEFI's. `idleStepperTargetPosition` is U16 here and U08 in rusEFI.
 
+## Integration step 10b (port-integ): blt, blt2, console
+
+What changed in cefi's behaviour or status when these three ports were merged (details in docs/TUNE_LAYOUT.md, "Step 10b"):
+
+- **Bootloader** (blt): an ordinary firmware build is unchanged (it starts at 0x08000000, no bootloader); `BLT=1 ./build.sh fw <board>` makes
+  the application for the bootloader at 0x08008000. The application may not reach into the tune store, which is sectors 10 and 11 since
+  step 4d (0x080C0000; the port assumed sector 11 only, its bootloader would have erased half the store).
+  **Behaviour changes**: the CAN peripheral runs while `can_on` is off in a firmware that has the bootloader or TunerStudio over CAN (only
+  those frames are then sent, nothing of the engine's, the dashes' or Lua's); cefi's broadcast frames are sent five times slower while a TunerStudio session over CAN is
+  open (rusEFI can_tx.cpp; the port stopped them altogether).
+- **Bootloaders of the F7, H7 and AT32F435** (blt2): host-tested geometry and flash code, and the files a platform needs to add its
+  bootloader (docs/BOOTLOADER.md, "The other MCUs"). The tune regions they protect follow the two-sector store: the last two sectors on
+  the F7 and H7 (the port protected only the last one), the last 128 KB on the AT32. No firmware changes.
+- **Wideband update over CAN**: one implementation, `ce_wbc`. The SD card updater (`ce_wbsd`) is a file reader for it; the last block of
+  an image is padded with 0xFF (it was 0x00). The bus is `widebandOnSecondBus`, the result is the channel `canReWidebandCmdStatus`.
+- **Console** (console, tune revision 25): TunerStudio's 'E' and 'G' reach rusEFI's command registry (`ce_con`) and text log (`ce_logc`).
+  The text is framed as rusEFI's is (``msg`text` ``; step 6 sent plain lines). `set NAME VALUE` / `get NAME` work on every tune field by its
+  ini name, in any case, through `ce_tune`: the value is clamped to the field's limits and a restart field is held until the engine stops.
+  rusEFI's own setter names (`set cranking_rpm`...) are not aliased; `set engineSnifferRpmThreshold N` replaces step 6's command of that name.
+  `showconfig` comes out in parts as the host reads it. `reset`, `hard_fault` and the burn are refused with the engine running.
+- **Fault report** (console): a hard fault, a critical error and the boot count are kept in the backup SRAM and reported in the text log at
+  the next start, with the registers and the stack words. **Behaviour change**: a critical error stops the engine until a reset:
+  fuel and spark cut, the output queue emptied (a bench pulse or a dwell under way ends at once), bench tests and priming refused, the
+  drivers' enable released where the board has one, and every auxiliary output off whatever its function (fuel pump, fans, idle, VVT,
+  boost, alternator, A/C, nitrous, generic PWM, sensor heater). Two outputs stay, as in rusEFI: the main relay keeps following the key
+  (rusEFI drops it and its main relay controller takes it up again within 50 ms) and the check-engine lamp goes on. On a board with a
+  drivers' enable (miata-ecus) these two go off with the rest. rusEFI switches off only injectors, coils and fuel pump on boards other than
+  Hellen's; cefi's fans, idle and the rest go off everywhere. The message is TunerStudio's 'e' answer and the error LED is on. `rethrowHardFault` (off, as in rusEFI) makes the fault of the last run such an error. **Deviation kept**: rusEFI
+  also latches a critical error after a watchdog reset; cefi reports it (`errorFlags`, `resetCause`) and lets the engine run again.
+- **Virtual dyno and torque table** (console): DynoView runs every 50 ms on the tune's `dyno*` settings and gives the `hp` and `torque`
+  channels; the tire and air constants are taken at the start, as in rusEFI. The generator fills `torqueTable` from the VE table on a
+  TunerStudio button, stored in 10 Nm steps as rusEFI does. **Deviations**: an estimate over the field's limit is stored as the limit, and a
+  zero reference counts as rusEFI's default instead of dividing by zero.
+- **Library only** (console): BEAN, the histograms, the performance trace and the configuration wizard have rusEFI's tests and no caller.
+- **SD logger triggers** (console): the port's copy of the conditional logging and file extension code was dropped for step 6's and 7's
+  (`ce_logtrig`, `ce_sdw_ext`), which pass the same rusEFI cases; the channel `sdLoggingState` is new.
+
 ## Triggers (trigger_type_e, every TT_ value)
 
 Source of the list: `enum class trigger_type_e` in firmware/controllers/algo/engine_types.h. It has **105 enumerators** (TT_TOOTHED_WHEEL = 0 .. TT_UNUSED = 104). The decoder function is the one `TriggerWaveform::initializeTriggerWaveform()` (controllers/trigger/decoders/trigger_structure.cpp) calls for that value, following case fall-through. The line count is the whole decoder file. "yaml" = the shape is also exported as data in firmware/config/triggers.yaml (97 entries, generated by bin/triggers_to_yaml.py from the unit-test trigger dump; it predates TT_GM_LT1_OPTISPARK_8, TT_SUZUKI_36_2_2, TT_NISSAN_VK56DE(_CAM), TT_BMW_VANOS_RELUCTOR and still names 96 "TT_UNUSED_96").
@@ -595,7 +632,7 @@ One row per `engine_type_e` value (controllers/algo/engine_type_e.h, 106 values)
 | 2 | rusEFI "verbose" broadcast (rusEFI_CAN_verbose.dbc) | `controllers/can/can_verbose.cpp` (280)<br>`controllers/can/rusEFI_CAN_verbose.dbc` (186) | Done | 12 frames from can_base at 20 Hz |
 | 3 | OBD-II mode 01 PIDs (17 PIDs incl. MAF, fuel rate, fuel/air ratio, oil temp, STFT bank 2, monitor status) | `controllers/can/obd2.cpp` (227)<br>`controllers/can/obd2.h` (61) | Done | step 9b: `ce_obd2` answers the 17 mode 01 PIDs of rusEFI (and modes 03, 04, 07, 09) on the bus layer; the supported-PID bitmaps also carry the next-range bits and PID 0x10; no DTC source yet (`ndtc` 0), mode 04 has no owner |
 | 4 | UDS / ISO-TP (identity 0x22 F1A4, multi-frame transport) | `controllers/can/uds.cpp` (28)<br>`controllers/can/uds.h` (8)<br>`controllers/can/isotp` (954) | Partial | step 9b: `ce_isotp` (rusEFI isotp.cpp, with its tests) is used by OBD-II mode 09 and UDS F1A4 (`ce_uds`, answered on the bus layer); TunerStudio over CAN is not built |
-| 5 | TunerStudio over CAN | `console/binary/serial_can.cpp` (125)<br>`console/binary/serial_can.h` (70)<br>`console/binary/ts_can_channel.cpp` (125) | Missing |  |
+| 5 | TunerStudio over CAN | `console/binary/serial_can.cpp` (125)<br>`console/binary/serial_can.h` (70)<br>`console/binary/ts_can_channel.cpp` (125) | Done | step 10b (blt): `ce_tscan` on ce_isotp, a second TunerStudio session (`BOARD_TS_CAN` in the board header, off on the boards so far: it costs a second set of transmit buffers); the bus and the two ids are compile-time as in rusEFI; its `verboseIsoTp` log is not ported |
 | 6 | CAN sniffer and SLCAN frame format | `controllers/can/can_sniffer.cpp` (406)<br>`controllers/can/can_sniffer.h` (85)<br>`controllers/can/can_sniffer.txt` (9)<br>`controllers/can/slcan_frame.h` (47) | Done | step 9b: `ce_slcan` over the USB stream (console command `slcan`; rusEFI has a second USB serial port), the trace ring is the big buffer, `canSniffer*` fields are page-2 (tune revision 18) |
 | 7 | Dash: BMW E46 | `controllers/can/can_dash.cpp` (684)<br>`controllers/can/can_bmw.h` (70) | Done | step 9b: `ce_cdash` at the 200 Hz cycle through the bus layer (`canNbcType`, tune revision 19); the golden frames are rusEFI's own code run on the host harness |
 | 8 | Dash: BMW E90 | `controllers/can/can_dash.cpp` (684) | Done | step 9b: `ce_cdash` at the 200 Hz cycle through the bus layer (`canNbcType`, tune revision 19); the golden frames are rusEFI's own code run on the host harness |
@@ -609,7 +646,7 @@ One row per `engine_type_e` value (controllers/algo/engine_type_e.h, 106 values)
 | 16 | Dash: Honda K | `controllers/can/can_dash_honda.cpp` (188)<br>`controllers/can/can_dash_honda.h` (10) | Done | step 9b: `ce_cdash` at the 200 Hz cycle through the bus layer (`canNbcType`, tune revision 19); the golden frames are rusEFI's own code run on the host harness |
 | 17 | Dash: AiM (0x5F0-0x5F7) | `controllers/can/can_dash.cpp` (684) | Done | step 9b: `ce_cdash` at the 200 Hz cycle through the bus layer (`canNbcType`, tune revision 19); the golden frames are rusEFI's own code run on the host harness |
 | 18 | Dash: MegaSquirt simple broadcast (0x5EC-style ms1512..1516) | `controllers/can/can_dash_ms.cpp` (133)<br>`controllers/can/can_dash_ms.h` (6) | Done | step 9b: `ce_cdash` at the 200 Hz cycle through the bus layer (`canNbcType`, tune revision 19); the golden frames are rusEFI's own code run on the host harness |
-| 19 | rusEFI wideband protocol incl. set index/sensitivity, ping, restart, firmware update over CAN | `controllers/can/rusefi_wideband.cpp` (448) | Partial | cefi: data + ECU status; update via UART ROM bootloader instead |
+| 19 | rusEFI wideband protocol incl. set index/sensitivity, ping, restart, firmware update over CAN | `controllers/can/rusefi_wideband.cpp` (448) | Partial | data + ECU status; step 10b: restart into the bootloader and the firmware update over CAN (`ce_wbc`); not the ping (version and build date channels), set index and set sensor type commands |
 | 20 | CAN GPIO expander: MS IO box (DRT/MS protocols) | `hw_layer/drivers/gpio/can_gpio_msiobox.cpp` (624)<br>`hw_layer/drivers/gpio/can_gpio_msiobox.h` (15) | Partial | step 9b: `ce_iobox` (ping, config, PWM, ADC and tach decode) runs on the bus (`msIoBox0_id`); the GPIO chip layer (pins 0..15 for the outputs and inputs of the rest of the firmware) is not hooked up |
 | 21 | CAN bench test / QC protocol and dynamic outputs (Hellen QC fixtures) | `controllers/can/can_bench_test.cpp` (402)<br>`controllers/can/can_bench_test.h` (14)<br>`controllers/can/qc_dynamic_outputs.cpp` (113)<br>`controllers/can/qc_dynamic_outputs.h` (23) | Partial | step 9b: `ce_cbench` (frame decode and builders), `ce_qc` (dynamic output list) and `ce_cecu` (user control, calibration request, image info) are translated; `ce_cecu_dispatch` runs on the receive path (user control runs the TunerStudio command handler), the QC fixture frames and `ce_qc` are not run by a platform (no output fixture) |
 | 22 | Lua CAN RX/TX, filters | `controllers/lua/lua_can_rx.cpp` (209)<br>`controllers/lua/can_filter.cpp` (44)<br>`controllers/lua/can_filter.h` (26) | Partial | src/lua: txCan on bus 1, canRxAdd(Mask) with 48 filters and a 32-frame ring, enableCanRxWorkaround, getCanRxDropped; bus 2 frames are dropped and counted |
@@ -629,16 +666,16 @@ One row per `engine_type_e` value (controllers/algo/engine_type_e.h, 106 values)
 | 8 | Bluetooth module setup (HC-05/06 etc.) | `console/binary/bluetooth.cpp` (366)<br>`console/binary/bluetooth.h` (52) | Missing |  |
 | 9 | WiFi console (ATWINC1500) and WiFi firmware updater | `console/wifi_console.cpp` (234)<br>`console/wifi_firmware_updater.cpp` (191)<br>`hw_layer/atwinc1500` (188) | Missing |  |
 | 10 | Ethernet console (lwIP) | `controllers/modules/ethernet_console` (183)<br>`console/lwipopts.h` (89) | Missing |  |
-| 11 | Text console: command registry, set/get, status loop, settings commands | `console/eficonsole.cpp` (287)<br>`console/eficonsole.h` (22)<br>`console/console_io.cpp` (51)<br>`util/cli_registry.cpp` (406)<br>`util/cli_registry.h` (125)<br>`console/status_loop.cpp` (810)<br>`controllers/settings.cpp` (780)<br>`controllers/settings.h` (27) | Missing |  |
+| 11 | Text console: command registry, set/get, status loop, settings commands | `console/eficonsole.cpp` (287)<br>`console/eficonsole.h` (22)<br>`console/console_io.cpp` (51)<br>`util/cli_registry.cpp` (406)<br>`util/cli_registry.h` (125)<br>`console/status_loop.cpp` (810)<br>`controllers/settings.cpp` (780)<br>`controllers/settings.h` (27) | Partial | step 10b (console): `ce_con` (registry, quoting, argument checks, echo, help, set / get / set_table, showconfig, writeconfig, reset, bootloader, soft_fault, hard_fault), `ce_logc`; F4 commands slcan, tooth_logger, sd_rate, uptime, luareset; not ported: the status loop's text, the bench, sensorinfo, caninfo and per-setting commands |
 | 12 | Calibration channel (ETB/TPS autocal results to TS) | `console/binary/tunerstudio_calibration_channel.cpp` (45)<br>`console/binary/tunerstudio_calibration_channel.h` (10) | Missing |  |
 | 13 | Signature / version | `console/binary/signature.cpp` (31)<br>`console/binary/signature.h` (12) | Done |  |
 | 14 | Engine sniffer (wave chart) | `development/engine_sniffer.cpp` (280)<br>`development/engine_sniffer.h` (104) | Missing |  |
 | 15 | Logic analyzer inputs | `development/logic_analyzer.cpp` (234)<br>`development/logic_analyzer.h` (25) | Missing |  |
-| 16 | Performance trace | `development/perf_trace.cpp` (157)<br>`development/perf_trace.h` (129) | Missing | cefi measures with ./build.sh bench on QEMU instead |
+| 16 | Performance trace | `development/perf_trace.cpp` (157)<br>`development/perf_trace.h` (129) | Library (not wired) | step 10b (console): `ce_perf` (rusEFI's trace format); the buffer does not fit the F405 and the TS commands '_' and 'b' are not answered; `./build.sh bench` measures on QEMU |
 | 17 | K-line (Honda SEFMJ protocol) | `hw_layer/kline.cpp` (225)<br>`hw_layer/kline.h` (24) | Library (fields on the tune) | step 10a: `ce_kline`: the Honda frames, the A/C request, the coolant gauge answer (`enableKline`, `kLineBaudRate`, `kLinePeriodUs`, `kLineDoHondaSend`, `verboseKLine`, `hondaKcltGaugeAdder`) |
-| 18 | BEAN (Toyota body bus) encoder/decoder | `controllers/algo/bean` (265) | Missing |  |
-| 19 | VIN / configuration wizard | `controllers/modules/configuration_wizard` (84) | Missing |  |
-| 20 | Dynoview (virtual dyno), torque estimator | `controllers/algo/dynoview.cpp` (179)<br>`controllers/algo/dynoview.h` (96)<br>`controllers/math/torque_estimator.cpp` (49)<br>`controllers/math/torque_estimator.h` (10)<br>`controllers/math/torque_model.h` (24) | Missing |  |
+| 18 | BEAN (Toyota body bus) encoder/decoder | `controllers/algo/bean` (265) | Library (not wired) | step 10b (console): `ce_bean`, rusEFI's encoder / decoder tests |
+| 19 | VIN / configuration wizard | `controllers/modules/configuration_wizard` (84) | Library (not wired) | step 10b (console): `ce_wiz`; no board needs it yet, `wizardPanelToShow` is not a channel |
+| 20 | Dynoview (virtual dyno), torque estimator | `controllers/algo/dynoview.cpp` (179)<br>`controllers/algo/dynoview.h` (96)<br>`controllers/math/torque_estimator.cpp` (49)<br>`controllers/math/torque_estimator.h` (10)<br>`controllers/math/torque_model.h` (24) | Done | step 10b (console): `ce_dyno` in the engine's slow pass (channels `hp`, `torque`), `ce_torque` (the generator button fills `torqueTable`); rusEFI's road-pull test data within 0.001 Nm |
 
 ## Logging (SD, MLG, tooth logger, composite)
 
@@ -649,15 +686,15 @@ One row per `engine_type_e` value (controllers/algo/engine_type_e.h, 106 values)
 | 3 | SD card: SPI/SDIO, FatFS, file naming, mount/unmount/format from TS | `hw_layer/mmc_card.cpp` (1568)<br>`hw_layer/mmc_card.h` (63)<br>`hw_layer/mmc_card_util.cpp` (74)<br>`hw_layer/mmc_card_util.h` (8)<br>`hw_layer/sd_card_access.h` (18)<br>`hw_layer/sd_log_file_extension.h` (27) | Partial | cefi SPI + own FAT32 writer (ce_fat.c), new file per power-up; no SDIO, no format/delete | Step 7: the manager (ce_sdm: mount, the PC / ECU switch, format, report files, past codes, storage files) and the split-phase file system are libraries with their tune bits (`isSdCardEnabled`, `alwaysWriteSdCard`); the platform driver is not written.
 | 4 | FatFS (vendored ChaN FatFs, with ffunicode tables) | `ext/FatFS` (24376) | Done (library) | step 7: ce_fs (FAT16 and FAT32, long names, delete, format, label); no exFAT, FAT12 or non-ASCII names; not linked yet |
 | 5 | SD logger modes: tooth bin, tooth CSV, DTC freeze frame | `controllers/algo/rusefi_enums.h` (999) | Partial | step 6: tooth bin and tooth CSV (`sdLoggerMode`, ce_mlg.c tooth writer on the tooth logger); not the DTC freeze frame mode | Step 7: the writers (ce_sdw: `re_<n>.mlg`, `.teeth`, `.teethbin`, `index.txt`, DTC freeze frames) are libraries, not wired.
-| 6 | SD log start/stop button | `controllers/modules/sd_log_trigger` (128) | Partial | step 6: conditional logging (`sdCardConditionalLogging`, start / stop rpm, delay, TPS, MAP, speed: ce_logtrig_update) is done; the button (`sdLogTriggerPin`) is a tune field but not wired to a pin |
+| 6 | SD log start/stop button | `controllers/modules/sd_log_trigger` (128) | Partial | step 6: conditional logging (`sdCardConditionalLogging`, start / stop rpm, delay, TPS, MAP, speed: ce_logtrig_update) is done, its state is the channel `sdLoggingState` (step 10b); the button (`sdLogTriggerPin`) is a tune field but not wired to a pin |
 | 7 | Tooth logger (TS tooth log) and composite logger | `console/binary/tooth_logger.cpp` (617)<br>`console/binary/tooth_logger.h` (190)<br>`console/binary/tooth_logger_buffer.cpp` (263)<br>`console/binary/tooth_logger_buffer.h` (144) | Partial | step 6: the tooth and composite logger (TS 'l' and '8', the SD modes) in the big buffer, 2 x 4024 bytes; sync changes and stall drops are logged, the 64-bit time survives a long idle; not checked against a real TunerStudio; the TDC mark is up to one tooth late |
 | 8 | Trigger scope (analog trigger capture to TS) | `console/binary/trigger_scope.cpp` (127)<br>`console/binary/trigger_scope.h` (7) | Partial | step 6: the library (ce_tscope.c, samples in the big buffer, rusEFI's own tests) and the `triggerScopeReady` channel; the platform's ADC capture and the TS command are not wired |
 | 9 | USB mass storage (SD over USB, compressed ramdisk with .ini) | `hw_layer/mass_storage` (17785) | Missing | ramdisk_image_compressed.h is 16516 lines of data |
-| 10 | Text logging buffer, datalogging | `util/loggingcentral.cpp` (252)<br>`util/loggingcentral.h` (84)<br>`util/datalogging.cpp` (141)<br>`util/datalogging.h` (79) | Missing |  |
+| 10 | Text logging buffer, datalogging | `util/loggingcentral.cpp` (252)<br>`util/loggingcentral.h` (84)<br>`util/datalogging.cpp` (141)<br>`util/datalogging.h` (79) | Done | step 10b (console): `ce_logc`, whole lines in a pool (32 on the F405, rusEFI 64), a full pool drops and counts; datalogging.cpp's text columns are not needed |
 | 11 | RTC time for log names | `hw_layer/rtc_helper.cpp` (168)<br>`hw_layer/rtc_helper.h` (26) | N/A | cefi docs: no RTC on the boards so far; log files carry a fixed date |
 | 12 | DTC manager, OBD error codes, past codes, malfunction central | `controllers/modules/dtc_manager` (527)<br>`controllers/algo/obd_error_codes.h` (2203)<br>`controllers/gauges/past_codes.cpp` (131)<br>`controllers/gauges/past_codes.h` (35)<br>`controllers/gauges/malfunction_central.cpp` (222)<br>`controllers/gauges/malfunction_central.h` (110)<br>`hw_layer/past_codes_storage.cpp` (75) | Partial | step 7: ce_dtc (warning store, past codes, MIL blink codes, DTC manager state machine, the whole ObdCode enum in ce_obd.h) in the engine; `warningPeriod` on the tune, channels `warningCounter`, `lastErrorCode`, `recentErrorCode1..8`; no producer calls `ce_dtc_warning` yet except misfire (library), the lamp pin and the SD writer are not wired |
-| 13 | Error handling: fatal/critical errors, hard-fault capture, backup RAM report | `controllers/core/error_handling.cpp` (890)<br>`controllers/core/error_handling.h` (239)<br>`hw_layer/main_hardfault.c` (154)<br>`hw_layer/backup_ram.h` (68) | Partial | cefi safe outputs + watchdog; no fault report |
-| 14 | Histograms | `util/histogram.cpp` (168)<br>`util/histogram.h` (42) | Missing |  |
+| 13 | Error handling: fatal/critical errors, hard-fault capture, backup RAM report | `controllers/core/error_handling.cpp` (890)<br>`controllers/core/error_handling.h` (239)<br>`hw_layer/main_hardfault.c` (154)<br>`hw_layer/backup_ram.h` (68) | Partial | step 10b (console): `ce_err` and the F4's fault.c: hard fault and critical error records in backup SRAM, boot count, the report in the text log, `rethrowHardFault`, channels `errorFlags`, `resetCause`, `bootCount`; not done: the crash report file on the SD card; a fault from a stack overflow still ends in the watchdog without a record |
+| 14 | Histograms | `util/histogram.cpp` (168)<br>`util/histogram.h` (42) | Library (not wired) | step 10b (console): `ce_hist`, 11 KB, off on the F405 |
 
 ## Lua (runtime and the bindings surface)
 
@@ -685,12 +722,12 @@ cefi status per row below. Lua is built into every firmware (src/lua: the interp
 
 | # | Feature | rusEFI source (lines) | cefi | Note |
 |---|---|---|---|---|
-| 1 | OpenBLT bootloader on ChibiOS (USB and CAN transports, flash, NVM) | `bootloader` (1257) | Missing | cefi flashes with ST DFU (dfu-util) and replaces OpenBLT on Proteus (README) |
-| 2 | OpenBLT glue in the firmware (hooks, shared params, USB bulk, netdev, LEDs) | `hw_layer/openblt` (3510) | Missing |  |
+| 1 | OpenBLT bootloader on ChibiOS (USB and CAN transports, flash, NVM) | `bootloader` (1257) | Partial | step 10b (blt): cefi's own bootloader with OpenBLT's protocol (BootCommander and rusEFI's console speak to it): `ce_blt` (XCP over USB and CAN, sector erase, vector table checksum, the shared RAM parameters), `src/plat/blt` for the STM32F405/407, 32 KB, `./build.sh blt`; the same image checksum as hex2dfu -c; docs/BOOTLOADER.md. cefi still flashes with ST DFU too. Step 10b (blt2): the F7, H7 and AT32F435 bootloaders, as flash geometry and flash operations tested on the host (`ce_bltgeom`, `ce_bltflash`) and platform files (`src/plat/blt/{f7,h7,at32}`) that no build uses before those platforms are in. F405 parts with 512 KB are not supported. Not run on a board yet |
+| 2 | OpenBLT glue in the firmware (hooks, shared params, USB bulk, netdev, LEDs) | `hw_layer/openblt` (3510) | Partial | step 10b (blt): the hooks, the shared RAM parameters, the LED, the watchdog and reset loop counters and the USB bulk transport are there; not the netdev (Ethernet) transport |
 | 3 | Reboot to DFU from TS / console | `controllers/engine_controller_misc.cpp` (92) | Done | CE_SYS_DFU |
-| 4 | Reboot to OpenBLT, TS bootloader query | `integration/ts_protocol.txt` (197) | Missing |  |
-| 5 | OpenBLT CAN frame detection in normal firmware | `controllers/can/can_rx.cpp` (316) | Missing |  |
-| 6 | Wideband controller firmware update | `controllers/can/rusefi_wideband.cpp` (448) | Partial | cefi ce_wbf.c: UART to the F103 ROM bootloader on miata-ecus; rusEFI: over CAN to the wideband bootloader, also from file |
+| 4 | Reboot to OpenBLT, TS bootloader query | `integration/ts_protocol.txt` (197) | Done | step 10b (blt): system command CE_SYS_BLT (16) and the TunerStudio 'L' query; the button does nothing in a firmware built without `BLT=1` |
+| 5 | OpenBLT CAN frame detection in normal firmware | `controllers/can/can_rx.cpp` (316) | Done | step 10b (blt): an XCP CONNECT on the bootloader's CAN id reboots into it, only with the engine stopped (rusEFI: any time); firmware built with `BLT=1` |
+| 6 | Wideband controller firmware update | `controllers/can/rusefi_wideband.cpp` (448) | Done | step 10b (blt): `ce_wbc` (rusefi_wideband.cpp) sends an image to a rusEFI wideband's bootloader over CAN, from the firmware (`WBO_CAN_IMAGE`) or from a file on the SD card (`ce_wbsd`, a library: not wired); cefi's UART flasher of the miata-ecus's own controller (ce_wbf.c) stays |
 | 7 | WiFi firmware updater | `console/wifi_firmware_updater.cpp` (191) | Missing |  |
 | 8 | Flash helper scripts (DFU, OpenOCD, CAN, UART, net) | `flash_can.sh` (29)<br>`flash_dfu.sh` (17)<br>`flash_uart.sh` (13)<br>`flash_usb.sh` (15)<br>`flash_net.sh` (17) | N/A | cefi: any tool that writes the .bin |
 
