@@ -771,21 +771,9 @@ static void can_service(void)
     }
 #if BOARD_TS_CAN
     {
-        static unsigned char tcb[64];
-        static size_t tcn;
-        size_t used;
         ce_can_frame r;
 
-        if (tcn == 0 && ts_can.txn == 0)
-            tcn = ce_tscan_read(&tscan, tcb, sizeof(tcb));
-        if (tcn) {
-            used = ce_ts_rx(&ts_can, tcb, tcn, ms_now);
-            memmove(tcb, tcb + used, tcn - used);   /* what a pending response held back */
-            tcn -= used;
-        }
-        ce_ts_tick(&ts_can, ms_now);
-        if (ts_can.txn && ce_tscan_write(&tscan, ts_can.tx, ts_can.txn))
-            ts_can.txn = 0;
+        ce_tscan_serve(&tscan, &ts_can, ms_now);    /* commands in, the response out (ce_tscan.h) */
         /* only pop a frame when the bus queue can take it: a lost consecutive frame breaks the
            TS session */
         for (i = 0; i < 6 && canio.cb.qn[0] < CE_CB_TXQ && ce_tscan_poll(&tscan, ms_now, &r); i++)

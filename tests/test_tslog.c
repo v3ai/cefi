@@ -1770,6 +1770,70 @@ static void test_sdlog_mode_change(void)
     }
 }
 
+/* A tooth log's writer keeps no buffer while it writes none of it: a Trigger CSV log with a buffer half
+   written (32 rows a pass) gives it back when sdLoggerMode becomes MLG (the file goes on with MLG
+   records) and when the conditional logging pauses it (the file goes on after the pause). Either way
+   the trigger check gets the big buffer while the file stays open. */
+static void test_sdlog_tooth_idle(void)
+{
+    static ce_log l;
+    ce_logopt o;
+    p_u32 ms, us;
+    unsigned k, recs;
+    int way;
+
+    for (way = 0; way < 2; way++) {
+        ce_cfg_defaults(&cfg);
+        ce_engine_init(&eng, &cfg);
+        ce_logopt_defaults(&o);
+        o.mode = CE_SDM_TOOTH_CSV;
+        ce_tlog_init(&tl);
+        mkfs();
+        memset(&l, 0, sizeof(l));
+        ce_log_options(&l, &o);
+        ce_log_tooth(&l, &tl);
+        CHECK(ce_log_start(&l, &eng, d_rd, d_wr, 0));
+        for (ms = 1; ms <= 20u; ms++)
+            ce_log_poll(&l, &eng, ms, ms * 1000u);
+        EQ(l.state, CE_LOG_ON);
+        us = 100000u;
+        for (k = 0; k < CE_TL_ENTRIES; k++)
+            ce_tlog_primary(&tl, us += 100u, (int)(k & 1u));
+        ce_log_poll(&l, &eng, ++ms, us);
+        EQ(tl.held, 1);                                 /* some rows are written, the buffer is still out */
+        if (way == 0) {
+            o.mode = CE_SDM_MLG;                        /* sdLoggerMode changed while logging */
+            ce_log_options(&l, &o);
+        } else {
+            ce_log_pause(&l, 1);                        /* the conditional logging says no */
+        }
+        ce_log_poll(&l, &eng, ++ms, us);
+        EQ(tl.held, 0);
+        ce_bigbuf_set_stop(long_stop);
+        CHECK(ce_bigbuf_steal(CE_BB_TRIGCHECK) != 0);   /* the trigger check gets the memory */
+        ce_bigbuf_give(CE_BB_TRIGCHECK);
+        ce_bigbuf_set_stop(0);
+        EQ(l.state, CE_LOG_ON);                         /* and the file is still open */
+        if (way == 0) {
+            recs = l.counter;
+            for (k = 0; k < 10u; k++)
+                ce_log_poll(&l, &eng, ms += 50u, us += 50000u);
+            CHECK(l.counter >= recs + 9u);              /* MLG records follow */
+        } else {
+            ce_log_pause(&l, 0);
+            EQ(ce_tlog_enable(&tl, CE_TLM_FULL), 1);    /* the firmware starts the tooth logger again (tl_resume) */
+            for (k = 0; k < CE_TL_ENTRIES; k++)
+                ce_tlog_primary(&tl, us += 100u, (int)(k & 1u));
+            ce_log_poll(&l, &eng, ++ms, us);
+            EQ(tl.held, 1);                             /* the writer goes on with the next buffer */
+        }
+        ce_log_stop(&l, &eng);
+        CHECK(ce_log_idle(&l));
+        EQ(tl.held, 0);
+        t_mix_u32(l.counter);
+    }
+}
+
 /* rusEFI test_binary_log.cpp BinaryLogField.FieldHeader: the layout of a field's 89 bytes,
    for a 16-bit field with scale 0.1 and 1 digit (rusEFI's test uses an int8 with 2 digits;
    the layout is the same). Only the category differs: rusEFI writes one per field, cefi
@@ -2120,6 +2184,7 @@ void test_tslog(void)
     test_sdlog_rate();
     test_sdlog_tooth();
     test_sdlog_mode_change();
+    test_sdlog_tooth_idle();
     test_tlog_edge();
     test_tlog_syncloss();
     test_tlog_idle();

@@ -6,8 +6,8 @@
  * and controllers/can/isotp/isotp.{h,cpp} at 4185dc5 (CanStreamerState, the TX side of
  * IsoTpBase), (C) rusEFI contributors, GPL v3. Differences: no threads or blocking
  * waits (a state machine the platform polls once a millisecond, one frame at a time),
- * the TunerStudio response is handed over whole (ce_tscan_write) instead of piecewise
- * through a TX FIFO (the cut into 76-byte ISO-TP messages is the same), the frame-id
+ * the TunerStudio response is handed over a piece at a time (ce_tscan_write; ce_tscan_serve
+ * does it for a ce_ts) instead of byte by byte through a TX FIFO (the cut into 76-byte ISO-TP messages is the same), the frame-id
  * extension byte (isoHeaderByteIndex, for vendor addressing) and the
  * TS_CAN_DEVICE_SHORT_PACKETS_IN_ONE_FRAME shortcut (a commented-out option in rusEFI)
  * are not supported.
@@ -26,6 +26,7 @@
 
 #include "ce_can.h"
 #include "ce_isotp.h"       /* the frame types and flow statuses, the 76-byte message, the 10 s pause */
+#include "ce_ts.h"
 
 P_BEGIN_DECLS
 
@@ -68,6 +69,7 @@ typedef struct ce_tscan {
     p_u32 next_announce, quiet_until;
     int quiet_set;
     p_u32 rx_frames, tx_frames, rx_errors, tx_aborts;
+    p_u32 seen_tx, seen_aborts;         /* ce_tscan_serve: tx_frames and tx_aborts as it last saw them */
 } ce_tscan;
 
 void ce_tscan_init(ce_tscan *s, const ce_tscan_cfg *c);
@@ -85,6 +87,14 @@ int  ce_tscan_write(ce_tscan *s, const unsigned char *data, size_t n);
 /* the next frame to send, if one is due: call until it returns 0 (or the CAN queue is
    full) every millisecond. Covers flow control replies, ISO-TP frames and the announcement. */
 int  ce_tscan_poll(ce_tscan *s, p_u32 ms, ce_can_frame *out);
+/* One main-loop pass of the TunerStudio session over CAN (rusEFI's CAN TS channel thread, as
+   steps), before ce_tscan_poll: the bytes of complete messages go to the protocol ts (in place, what
+   it does not take yet stays), and its response is offered to the sender. A response the host gave
+   up (a flow control abort, or none within timeout_ms) is dropped whole, so neither its rest nor a
+   half-received command survives into the next request; every frame sent restarts the protocol's
+   stall limit (ce_ts_alive), so a host that asks for up to 127 ms between frames gets all of a
+   long response. */
+void ce_tscan_serve(ce_tscan *s, ce_ts *ts, p_u32 ms);
 /* a response is still being sent */
 int  ce_tscan_busy(const ce_tscan *s);
 /* 1 while a host is talking (rusEFI pauses its periodic CAN output for 10 s after the

@@ -195,22 +195,21 @@ curves about 2 KB, the Lua script 8000 bytes.
 
   | Item | Bytes | |
   |---|---:|---|
-  | `cfg`, the one tune, 18256 today (18128 before step 10a), grown to the cap `CE_CFG_RAM_MAX` (`sa_cfg_growth` 1200) | 19456 | cap |
+  | `cfg`, the one tune, 18300 today (18256 before step 10b, 18128 before step 10a), grown to the cap `CE_CFG_RAM_MAX` (`sa_cfg_growth` 1156) | 19456 | cap |
   | `tune` (`ce_tune`: the 768-byte hold, 96 ranges since step 10a, counters) | 1572 | real |
-  | `eng` (`ce_engine`; 18720 of it the rusEFI trigger `ce_trigrf`; 28984 before lever 1) | 24504 | real |
+  | `eng` (`ce_engine`; 18720 of it the rusEFI trigger `ce_trigrf`; 28984 before lever 1, 24504 before step 10b) | 24520 | real |
   | `sens_rt` (the sensor layer; 8576 before step 10a) | 8628 | real |
   | `lua` (the Lua runtime, `ce_lua_eng`) | 4672 | real |
   | `cyl_view` (the per-cylinder view) 120, alignment | 128 | real |
-  | step 10b: 8 in `eng` (`sa_console_ccm`) | 8 | branch |
-  | Lua heap, region 1 (what is left) | 6576 | measured |
-  | proteus-f4: the Bluetooth setup of step 10c (`sa_uart_ccm` 212, 4 of alignment), which leaves region 1 6360 | 216 | branch |
+  | Lua heap, region 1 (what is left) | 6560 | measured |
+  | proteus-f4: the Bluetooth setup of step 10c (`sa_uart_ccm` 212, less 4 of alignment), which leaves region 1 6352 | 208 | branch |
 
   **SRAM, 131072**
 
   | Item | Bytes | |
   |---|---:|---|
   | big buffer `bb` (`ce_bigbuf.c`: tooth log 2 x 4024, trigger scope, Lua edit buffer, trigger-check scratch) | 8192 | real |
-  | `canio` 4124, `kn_buf` (the software knock's samples) 4096, `con` 2080, `ltft_st` 2056, `logger` 1996 (3492 before lever 2), `ts` 1088 (2804 before lever 3), all other statics 3800 | 19240 | real |
+  | `canio` 4128, `kn_buf` (the software knock's samples) 4096, `ltft_st` 2056, `logger` 1996 (3492 before lever 2), `ts` 1088 (2804 before lever 3); since step 10b the console: `conlog` (the text log, 32 lines; rusEFI has 64) 4928, `g_err` (the fault state) 1048, `con` 808 (2080 before), `dyno` 280, the wideband update over CAN (`wbc`, `wbcc`) 88; all other statics 3808 | 24324 | real |
   | ignidle 2632 (`ce_igx` 176, `ce_bx` 316, `ce_ix` 704, four `ce_vx` 276, two `ce_vl` 32, `ce_ignidle_out` 264) | 2632 | object |
   | fuel2 and protfuel (`ce_limp` 164, `ce_launch` 40, `ce_trq` 40, `ce_nos` 36, `ce_als` 60, `ce_dfco` 32, `ce_stft` 72, `ce_lmon` 24, `ce_roll` 60, `ce_stage` 8, two `ce_inj_model` 24, twelve `ce_injev` 12) | 728 | object |
   | transient (`ce_accel` 636, `ce_fuelout` 228, `ce_pmap` 60, the views 276) | 1200 | object |
@@ -220,17 +219,16 @@ curves about 2 KB, the Lua script 8000 bytes.
   | trigio (`ce_logan` 220, `ce_tadc` 156, `ce_temu` 152, `ce_tcomp` 64, `ce_tscope` 40) | 632 | object |
   | the engine sniffer (`ce_wchart`, rusEFI `WAVE_LOGGING_SIZE` 5000; a buffer of its own, as on rusEFI's F4) | 5076 | object |
   | smart chips (`ce_chips`: the board's, or for a board that declares none a TLE8888, an MC33810 and a TLE6240, at least as big as any single real F4 board's set) | 856 | object |
-  | the SD card (`sa_sd`), what it adds to the `logger` it replaces: `ce_sdm` 2876 (the file system 1712 of it), `ce_dtc_past` 76, the largest of the three writers 1000 (DTC freeze frame: `ce_sdw_dtc` 920 and `ce_dtcm` 80; tooth log 820; MLG 820), `ce_wbsd` 616, less 1996 | 2572 | object |
+  | the SD card (`sa_sd`), what it adds to the `logger` it replaces: `ce_sdm` 2876 (the file system 1712 of it), `ce_dtc_past` 76, the largest of the three writers 1000 (DTC freeze frame: `ce_sdw_dtc` 920 and `ce_dtcm` 80; tooth log 820; MLG 820), `ce_wbsd` 672 (616 before step 10b: it reads for `ce_wbc`), less 1996 | 2628 | object |
   | step 10a, the external devices (`ce_extdev`, merged: pin repository 1856, I2C manager 440, GPIO hub 296, SENT 212 and the chips; the plan's drv-io 3492 + drv-sens 1208). The real object, linked as `sa_xd` because no firmware instances it yet; its platform side (`ce_xd_io`, a const call table) is not written and **not counted** | 4276 | object |
-  | step 10b, blt 96 (the wideband update over CAN) and console 4988 (32 log lines 4928, rusEFI has 64; errors 1048; dyno 280; its `ce_con` is 1272 smaller than today's); the plan had 1232 + 6664 and counted today's `con` twice | 5084 | branch |
-  | step 10b, TunerStudio over CAN (`BOARD_TS_CAN`; rusEFI's F4 `efifeatures.h` sets `EFI_CAN_SERIAL` wherever there is CAN): a `ce_ts` 1088, `ce_tscan` 756, the buffer between them 68 (3628 before lever 3) | 1912 | object |
+  | step 10b, TunerStudio over CAN (`BOARD_TS_CAN`; rusEFI's F4 `efifeatures.h` sets `EFI_CAN_SERIAL` wherever there is CAN; off on these boards so far): its real objects as a board links them, `sa_tscan`: a `ce_ts` 1088 and a `ce_tscan` 764 (`ce_tscan_serve` feeds the protocol from the receive queue in place: the 68 of a buffer between them are gone; 3628 before lever 3) | 1852 | object |
   | step 10c, the USB drives (`sa_conn`; the plan 2064) | 1244 | branch |
   | derived caches of all the libraries (computed values only, rule R4; their run-time state has its own rows) | 3000 | estimate |
-  | alignment | 8 | measured |
+  | alignment | 4 | measured |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
   | `ce_ram_margin`, never allocated (4096 in the plan; 3840 since step 4d, L7 in part) | 3840 | design |
-  | Lua heap, region 0 (what is left) | 55088 | measured |
-  | proteus-f4: the TunerStudio UART of step 10c (`sa_uart`: the channel 1504, the DMA ring 512, 4, less 4 of alignment; 3736 before lever 3), which leaves region 0 53072 | 2016 | branch |
+  | Lua heap, region 0 (what is left) | 55096 | measured |
+  | proteus-f4: the TunerStudio UART of step 10c (`sa_uart`: the channel 1504, the DMA ring 512, 4, and 4 of alignment; 3736 before lever 3), which leaves region 0 53072 | 2024 | branch |
 
   | Lua heap, every branch merged | SRAM | CCM | Total | over `CE_LUA_HEAP_MIN` 55296 |
   |---|---:|---:|---:|---:|
@@ -239,8 +237,10 @@ curves about 2 KB, the Lua script 8000 bytes.
   | the same, proteus-f4 | 52480 | 4112 | 56592 | +1296 |
   | the SD card and TunerStudio over CAN counted too, miata-ecus | 55088 | 6568 | 61656 | +6360 |
   | the same, proteus-f4 (proteus-f4-vr, not linked yet, takes the same stand-ins) | 53072 | 6352 | 59424 | +4128 |
-  | now, step 10a merged (`ce_extdev` real in the link, its CCM stand-in gone), miata-ecus | 55088 | 6576 | 61664 | +6368 |
-  | now, proteus-f4 | 53072 | 6360 | 59432 | +4136 |
+  | step 10a merged (`ce_extdev` real in the link, its CCM stand-in gone), miata-ecus | 55088 | 6576 | 61664 | +6368 |
+  | step 10a merged (`ce_extdev` real in the link, its CCM stand-in gone), proteus-f4 | 53072 | 6360 | 59432 | +4136 |
+  | now, step 10b merged (its stand-ins gone: the console, the text log, the fault state and the wideband update over CAN are linked; TunerStudio over CAN its real objects), miata-ecus | 55096 | 6560 | 61656 | +6360 |
+  | now, proteus-f4 | 53072 | 6352 | 59424 | +4128 |
 
   55296 is the measured need of an 8270-byte dense script (an 8000-byte one needs about 54.1 KB). Off on the F405, as in rusEFI: the
   knock spectrogram, the perf trace, the histograms (11176 + 3616) and `ce_net`. Step 10d takes the conservative chip set (856) away on the boards
@@ -272,9 +272,10 @@ curves about 2 KB, the Lua script 8000 bytes.
     answer ends there and the host times out; it never goes on from memory that has a new owner.
   - *A host that stops reading*: after 1000 ms (`CE_TS_STALL_MS`, rusEFI's `BINARY_IO_TIMEOUT`) with the same piece in `tx` the rest is given up. A piece is at most
     263 bytes, which takes 23 ms at 115200 baud and 0.55 s at 4800, so a serial or Bluetooth link would have to be under about 2700 baud to trip it.
-    Over CAN a piece is about 40 frames, and the limit counts them all: a host that asks for 40 ms or more between frames loses the rest (30 ms still
-    works; ISO-TP allows up to 127 ms). That is to be handled when step 10b lands. Time in which the main loop stood
-    still (a flash erase) does not count.
+    Over CAN a piece is about 40 frames and waits whole behind the one on the bus: every frame sent starts the wait again (`ce_ts_alive`, called by
+    `ce_tscan_serve`), so a host that asks for 127 ms between frames, the most ISO-TP allows, gets all of it (tests/test_blt.c, 19 s for 1 KB of
+    channels). A host that stops sending flow control is given up by ISO-TP after 1 s, and the protocol then drops the rest of the answer
+    (`ce_ts_drop`): the next request gets its own answer, not the old tail. Time in which the main loop stood still (a flash erase) does not count.
 
   Not taken: 16 console lines (+2464, but rusEFI has 64 and cefi is at 32 already) and the sniffer on the big buffer (+5076, but rusEFI's F4 has both at
   once).
@@ -795,6 +796,15 @@ curves about 2 KB, the Lua script 8000 bytes.
   table (`CE_CON_MAX_ACTIONS` 48) are SRAM statics, with the dyno and the fault state 7064 bytes (`conlog` 4928, `con` 808, `dyno` 280, `g_err` 1048;
   planned 6664). Measured: the firmware's Lua heap is 79216 + 3560 bytes, with the stand-ins for the branches still to come 55496 + 2272 (least 55296); the sizes are compile-time defines that the core and the platform must share
   (`CONDEF` in build.sh).
+  **Landed on port-integ** (after step 10a): the console's revision 23 is 25 (`tests/tune_fields_rev25.txt`), after 10a's 23 and 24; the
+  misc area holds 10a's K-line (7976 - 7981) and the dyno fields (7984 - 8030) side by side, the sys area 10a's key input and
+  `rethrowHardFault` (8104 - 8107). The budget link
+  has no 10b stand-in left: `conlog`, `con`, `dyno`, `g_err`, `wbc` are linked, `eng` is 24520 (+16), and TunerStudio over CAN, which no board
+  turns on yet, is its real objects (`sa_tscan` 1852). Lua heap with every branch merged: miata-ecus SRAM 55096 + CCM 6560 = 61656 (+6360),
+  proteus-f4 53072 + 6352 = 59424 (+4128); the firmware itself, without stand-ins, has 82424 + 7720. Two fixes the review of 10b asked for:
+  `ce_tscan_serve` runs the session (an answer ISO-TP gave up is dropped with `ce_ts_drop`, every frame sent restarts the stall limit
+  with `ce_ts_alive`), and the SD writer of a tooth log gives its buffer back when sdLoggerMode becomes MLG and when conditional
+  logging pauses it (tests/test_blt.c `test_tscan_session`, tests/test_tslog.c `test_sdlog_tooth_idle`).
 
 ## Adding a field
 

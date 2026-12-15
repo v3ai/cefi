@@ -149,6 +149,12 @@ void ce_tscan_rx(ce_tscan *s, const ce_can_frame *f, p_u32 ms)
     }
 }
 
+static void rx_take(ce_tscan *s, size_t n)
+{
+    memmove(s->rxq, s->rxq + n, s->rq_n - n);
+    s->rq_n -= n;
+}
+
 size_t ce_tscan_read(ce_tscan *s, unsigned char *buf, size_t n)
 {
     /* only bytes of complete messages: the ones of a message still arriving (at the
@@ -158,9 +164,27 @@ size_t ce_tscan_read(ce_tscan *s, unsigned char *buf, size_t n)
     if (n > avail)
         n = avail;
     memcpy(buf, s->rxq, n);
-    memmove(s->rxq, s->rxq + n, s->rq_n - n);
-    s->rq_n -= n;
+    rx_take(s, n);
     return n;
+}
+
+void ce_tscan_serve(ce_tscan *s, ce_ts *ts, p_u32 ms)
+{
+    size_t n = s->rq_n - s->rq_msg;
+
+    if (s->tx_aborts != s->seen_aborts) {
+        s->seen_aborts = s->tx_aborts;
+        ce_ts_drop(ts);
+    }
+    if (s->tx_frames != s->seen_tx) {
+        s->seen_tx = s->tx_frames;
+        ce_ts_alive(ts);
+    }
+    if (n != 0 && ts->txn == 0)
+        rx_take(s, ce_ts_rx(ts, s->rxq, n, ms));
+    ce_ts_tick(ts, ms);
+    if (ts->txn != 0 && ce_tscan_write(s, ts->tx, ts->txn))
+        ts->txn = 0;
 }
 
 /* ---- transmit: CanStreamerState::sendDataTimeout ---- */

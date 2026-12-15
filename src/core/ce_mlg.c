@@ -391,8 +391,13 @@ static void tooth_on(ce_log *l, ce_engine *e, p_u32 ms)
 
     for (;;) {
         if (!l->pend) {
-            if (l->paused)
+            if (l->paused) {
+                /* nothing is written while paused: a buffer in hand goes back (the rest of its rows with
+                   it), so the trigger check and the script editor can have the big buffer meanwhile.
+                   rusEFI writes a whole buffer a call and closes the file on a pause. */
+                tooth_release(l);
                 return;
+            }
             if (l->csv_hdr) {
                 r = ce_tlog_csv_header((char *)l->buf, sizeof(l->buf));
                 l->n = r < 0 ? 0 : r;
@@ -526,6 +531,10 @@ static void log_step(ce_log *l, ce_engine *e, p_u32 ms, p_u32 now_us, int start_
                 tooth_on(l, e, ms);
                 return;
             }
+            /* sdLoggerMode is live: a tooth log that became an MLG log gives its buffer back once no write
+               of the buffer's own entries is pending (a CSV row is a copy in buf) */
+            if (l->tb && !(l->pend == 1 && l->wp != l->buf))
+                tooth_release(l);
             if (!l->pend) {
                 if (l->paused || ce_time_before(ms, l->next_ms))
                     return;

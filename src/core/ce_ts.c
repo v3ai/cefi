@@ -221,6 +221,11 @@ void ce_ts_drop(ce_ts *s)
     s->in_sync = 0;
 }
 
+void ce_ts_alive(ce_ts *s)
+{
+    s->m_stall = 0;
+}
+
 /* a response is pending or being worked on: no command is looked at */
 static p_bool busy(const ce_ts *s)
 {

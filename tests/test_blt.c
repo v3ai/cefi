@@ -1425,6 +1425,160 @@ static void test_ts_over_can(void)
     t_mix(got, total);
 }
 
+/* A TunerStudio host on the CAN bus, for ce_tscan_serve: it sends a framed command in a single
+   frame, answers the ECU's first frames with flow control (or never, fc 0) and puts the messages
+   back together. */
+typedef struct tshost {
+    int fc;                     /* answer a first frame: continue, no block limit, stmin ms apart */
+    unsigned stmin;
+    unsigned char got[1200];
+    size_t n;
+    int left;                   /* bytes of the message still to come */
+    int first, cons;
+} tshost;
+
+static void tsh_send(ce_tscan *c, int cmd, p_u32 ms)
+{
+    ce_can_frame a;
+    unsigned char b[1], fr[16];
+    size_t n;
+
+    b[0] = (unsigned char)cmd;
+    n = ts_frame(fr, b, 1);
+    memset(&a, 0, sizeof(a));
+    a.id = CE_TSCAN_RX_ID;
+    a.len = 8;
+    a.d[0] = (unsigned char)n;
+    memcpy(a.d + 1, fr, n);
+    ce_tscan_rx(c, &a, ms);
+}
+
+/* one main-loop pass of the firmware (can_service) and what the host does with the frames */
+static void tsh_pass(ce_tscan *c, ce_ts *ts, tshost *h, p_u32 ms)
+{
+    ce_can_frame f, a;
+    int k;
+
+    ce_tscan_serve(c, ts, ms);
+    while (ce_tscan_poll(c, ms, &f)) {
+        if (f.id == CE_TSCAN_ANNOUNCE)
+            continue;
+        if ((f.d[0] >> 4) == 1) {
+            h->first++;
+            h->left = (((f.d[0] & 0xF) << 8) | f.d[1]) - 6;
+            k = 6;
+            if (h->n + 6u <= sizeof(h->got))
+                memcpy(h->got + h->n, f.d + 2, 6);
+            h->n += 6;
+            if (h->fc) {
+                memset(&a, 0, sizeof(a));
+                a.id = CE_TSCAN_RX_ID;
+                a.len = 3;
+                a.d[0] = 0x30;
+                a.d[2] = (unsigned char)h->stmin;
+                ce_tscan_rx(c, &a, ms);
+            }
+        } else if ((f.d[0] >> 4) == 2 && h->left > 0) {
+            h->cons++;
+            k = h->left < 7 ? h->left : 7;
+            if (h->n + (size_t)k <= sizeof(h->got))
+                memcpy(h->got + h->n, f.d + 1, (size_t)k);
+            h->n += (size_t)k;
+            h->left -= k;
+        } else if ((f.d[0] >> 4) == 0) {
+            k = f.d[0] & 0xF;
+            memcpy(h->got + h->n, f.d + 1, (size_t)k);
+            h->n += (size_t)k;
+        }
+    }
+}
+
+static void tsh_och(void *ctx, unsigned char *buf, size_t off, size_t n)
+{
+    size_t i;
+
+    (void)ctx;
+    for (i = 0; i < n; i++)
+        buf[i] = (unsigned char)((off + i) * 7u + 3u);
+}
+
+/* The session as the firmware runs it (ce_tscan_serve). A host that asks for the output channels and
+   stops after the first frame (no flow control): one abort after 1 s, the protocol drops the rest of
+   the answer and the channel is free; when the host comes back its next request gets exactly its own
+   answer, not the tail of the old one (2 first frames, 1 abort in all). A slow host that asks for
+   127 ms between frames (the most ISO-TP allows) gets all of a long answer: every frame restarts the
+   protocol's 1 s stall limit, which would otherwise end the answer while a piece of about 40 frames
+   waits behind the one on the bus. */
+static void test_tscan_session(void)
+{
+    static ce_ts ts, ref;
+    static ce_tscan c;
+    static tshost h;
+    ce_ts_hooks hk;
+    ce_tscan_cfg cc;
+    unsigned char fr[16], b[1];
+    size_t n, i;
+    p_u32 ms = 5000u, errs;
+
+    memset(&hk, 0, sizeof(hk));
+    hk.signature = "rusEFI cefi.can.session";
+    hk.och = tsh_och;
+    hk.och_size = 1024;
+    ce_ts_init(&ts, &hk);
+    ce_tscan_cfg_defaults(&cc);
+    ce_tscan_init(&c, &cc);
+    memset(&h, 0, sizeof(h));
+
+    tsh_send(&c, 'A', ms);
+    for (i = 0; i < 3000u; i++)
+        tsh_pass(&c, &ts, &h, ms++);
+    EQ(h.first, 1);
+    EQ(h.cons, 0);
+    EQ(c.tx_aborts, 1);
+    EQ(ts.txn, 0);
+    EQ(ce_ts_more(&ts), 0);
+    EQ(ce_tscan_busy(&c), 0);
+
+    h.fc = 1;
+    h.n = 0;
+    tsh_send(&c, 'S', ms);
+    for (i = 0; i < 200u; i++)
+        tsh_pass(&c, &ts, &h, ms++);
+    EQ(h.first, 2);
+    EQ(c.tx_aborts, 1);
+    ce_ts_init(&ref, &hk);
+    b[0] = 'S';
+    n = ts_frame(fr, b, 1);
+    EQ(ce_ts_rx(&ref, fr, n, 1), n);
+    EQ(h.n, ref.txn);
+    CHECK(h.n == ref.txn && memcmp(h.got, ref.tx, ref.txn) == 0);
+    t_mix(h.got, h.n);
+
+    /* the slow host: 1024 bytes of channels, about 150 frames, 19 s */
+    ce_ts_init(&ts, &hk);
+    ce_tscan_init(&c, &cc);
+    memset(&h, 0, sizeof(h));
+    h.fc = 1;
+    h.stmin = 127;
+    errs = ts.st.err_other;
+    tsh_send(&c, 'A', ms);
+    for (i = 0; i < 30000u && (h.n < 1031u || h.left > 0); i++)
+        tsh_pass(&c, &ts, &h, ms++);
+    EQ(h.n, 2u + 1u + 1024u + 4u);
+    EQ(c.tx_aborts, 0);
+    EQ(ts.st.err_other, errs);
+    CHECK(h.first >= 14);                                /* a message of at most 76 bytes, each piece cut on its own */
+    CHECK(i > 15000u);                                   /* it did take that long */
+    EQ(ce_rd16be(h.got), 1025);
+    EQ(h.got[2], CE_TS_OK);
+    for (i = 0; i < 1024u; i++)
+        if (h.got[3 + i] != (unsigned char)(i * 7u + 3u))
+            break;
+    EQ(i, 1024);
+    EQ(p_load_u32be(h.got + 3 + 1024), ce_crc32(0, h.got + 2, 1025));
+    t_mix(h.got, h.n);
+}
+
 /* ================================================================ wideband update */
 
 typedef struct wbsim {
@@ -1670,6 +1824,7 @@ void test_blt(void)
     test_tscan_frames();
     test_tscan_flow();
     test_ts_over_can();
+    test_tscan_session();
     test_wbc();
     test_wbc_file();
 }

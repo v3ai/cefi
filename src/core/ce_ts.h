@@ -153,6 +153,11 @@ size_t ce_ts_rx(ce_ts *s, const unsigned char *data, size_t n, p_u32 ms);
 int    ce_ts_more(const ce_ts *s);
 /* the link went away: forget the response, what is left of it and the buffered input */
 void   ce_ts_drop(ce_ts *s);
+/* The link is still taking the response: it sent a frame of a piece taken before. The piece waiting in tx
+   has not stalled, and its CE_TS_STALL_MS wait starts again. For a channel that takes a whole piece at
+   once and sends it slowly: over CAN a piece is about 40 frames, and ISO-TP lets the host ask for up to
+   127 ms between them (ce_tscan_serve calls it for every frame). */
+void   ce_ts_alive(ce_ts *s);
 /* Call it every main-loop pass, also while a piece is in tx. Drops a partial frame after 200 ms
    of silence; makes the next piece of a long response, or gives up what is left of one whose
    piece in tx was not taken for CE_TS_STALL_MS (tx itself stays the caller's); works on a pending
