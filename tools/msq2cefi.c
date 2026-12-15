@@ -2052,22 +2052,7 @@ static void map_limits_idle(void)
     }
 
     /* fans and A/C */
-    if (get_num("fanOnTemperature", &v)) {
-        store("fan_on", 0, v);
-        mapped("fanOnTemperature", "fan_on", "deg C");
-    }
-    if (get_num("fanOffTemperature", &v)) {
-        store("fan_off", 0, v);
-        mapped("fanOffTemperature", "fan_off", "deg C");
-    }
-    if (get_num("fan2OnTemperature", &v)) {
-        store("fan2_on", 0, v);
-        mapped("fan2OnTemperature", "fan2_on", "deg C");
-    }
-    if (get_num("fan2OffTemperature", &v)) {
-        store("fan2_off", 0, v);
-        mapped("fan2OffTemperature", "fan2_off", "deg C");
-    }
+    /* the fan thresholds are page-2 constants of rusEFI's names, carried by map_page2 */
     if (get_num("maxAcTps", &v)) {
         store("ac_max_tps", 0, v);
         mapped("maxAcTps", "ac_max_tps", "%");
@@ -2304,6 +2289,37 @@ static void map_lua_script(void)
    tune prepared by hand), with the field's limits applied. */
 static int p4_carried;                  /* page-4 constants taken from the file */
 
+/* A page-2 constant is stored in the field's own unit (C, km/h, kPa). rusEFI's ini shows the file's unit
+   (useMetricOnInterface off gives F, mph, psi), so the values of a constant, scalar or array, are converted
+   from the unit the .msq names to the field's: F to C, mph to km/h, psi and bar to kPa. Plain scale factors
+   apply to the pressure and speed hysteresis. Nothing is changed when the units agree or are not these. */
+static void page2_convert(const ce_field *f, double *v, int n, const char *src)
+{
+    char dst[40], low[40];
+    size_t k;
+    int i;
+
+    if (src == NULL || !*src)
+        return;
+    for (k = 0; f->units[k] && k < sizeof(dst) - 1; k++)
+        dst[k] = (char)tolower((unsigned char)f->units[k]);
+    dst[k] = 0;
+    for (k = 0; src[k] && k < sizeof(low) - 1; k++)
+        low[k] = (char)tolower((unsigned char)src[k]);
+    low[k] = 0;
+    if (!strcmp(dst, "c") || !strcmp(dst, "deg c")) {
+        if (units_end_f(src))
+            for (i = 0; i < n; i++)
+                v[i] = (v[i] - 32.0) / 1.8;
+    } else if (!strcmp(dst, "km/h")) {
+        if (strstr(low, "mph") || strstr(low, "mi/h"))
+            for (i = 0; i < n; i++)
+                v[i] *= 1.609344;
+    } else if (!strcmp(dst, "kpa")) {
+        axis_convert(v, n, src, AX_PRESS);
+    }
+}
+
 static void map_page2(void)
 {
     int i, j;
@@ -2362,10 +2378,12 @@ static void map_page2(void)
         if (f->page == CE_PG_SECOND)
             p4_carried++;
         if (f->rows) {
-            if (!get_vec(f->name, &x, &n, &r, &c, NULL))
+            const char *vu = "";
+            if (!get_vec(f->name, &x, &n, &r, &c, &vu))
                 continue;
             if (n > f->rows * f->cols)
                 n = f->rows * f->cols;
+            page2_convert(f, x, n, vu);
             for (j = 0; j < n; j++)
                 store(f->name, j, x[j]);
             free(x);
@@ -2391,17 +2409,12 @@ static void map_page2(void)
                 }
         } else if (get_num(f->name, &v)) {
             const kv *k = find(f->name);
-            /* a rusEFI thermistor point in the file's temperature unit (tempC_1..3 shown in F) */
-            if (strstr(f->name, "_tempC_") != NULL && k != NULL && units_end_f(k->units))
-                v = (v - 32.0) / 1.8;
+            /* the file's unit to the field's (F, mph, psi, bar) */
+            if (k != NULL)
+                page2_convert(f, &v, 1, k->units);
             /* rusEFI shows the pedal smoothing alpha in percent */
             if (!strcmp(f->name, "ppsExpAverageAlpha"))
                 v /= 100.0;
-            /* the sensor pressure ends in psi when the file's unit is psi */
-            if (k != NULL && (!strcmp(f->name, "map_sensor_lowValue") || !strcmp(f->name, "map_sensor_highValue") ||
-                              !strcmp(f->name, "mapErrorDetectionTooLow") || !strcmp(f->name, "mapErrorDetectionTooHigh") ||
-                              !strcmp(f->name, "baroSensor_lowValue") || !strcmp(f->name, "baroSensor_highValue")))
-                axis_convert(&v, 1, k->units, AX_PRESS);
             store(f->name, 0, v);
             mapped(f->name, f->name, f->page == CE_PG_SECOND ? "page 4" : "page 2");
         }
@@ -2411,6 +2424,18 @@ static void map_page2(void)
     if (!has("canWbo1_reId") && get_num("wbo_idx", &x1) && x1 != 0.0) {
         store("canWbo1_reId", 0, x1);
         mapped("wbo_idx", "canWbo1_reId", "page 2");
+    }
+    /* a cefi .msq written before rev 21 names the fan thresholds fan_on, fan_off, fan2_on, fan2_off (retired, 0.1 C):
+       whole degrees in the page-2 constants, unless the file has those (the firmware's load migration does the same) */
+    {
+        static const char *const old[4] = { "fan_on", "fan_off", "fan2_on", "fan2_off" };
+        static const char *const now[4] = { "fanOnTemperature", "fanOffTemperature", "fan2OnTemperature",
+                                            "fan2OffTemperature" };
+        for (j = 0; j < 4; j++)
+            if (!has(now[j]) && get_num(old[j], &x1)) {
+                store(now[j], 0, floor(x1 + 0.5));
+                mapped(old[j], now[j], "deg C, whole degrees");
+            }
     }
     /* rusEFI's per-gear constants gearRatio1..10 are one array here (ratios, 0.01 steps) */
     for (j = 1; j <= 10; j++) {

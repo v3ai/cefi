@@ -684,6 +684,14 @@ static int factory(ce_cfg *c, void (*board)(ce_cfg *), int year)
     return ce_cfg_preset_board(c, year, board);    /* 0, and nothing changed, for a year that is none */
 }
 
+/* 0.1 C to whole degrees C, rounded half away from zero, clamped */
+static p_s16 fan_whole(int tenths, int lo, int hi)
+{
+    int v = tenths >= 0 ? (tenths + 5) / 10 : -((-tenths + 5) / 10);
+
+    return (p_s16)(v < lo ? lo : v > hi ? hi : v);
+}
+
 int ce_tune_load(ce_cfg *c, const ce_rec rec[CE_STORE_NPAGES], void (*board)(ce_cfg *))
 {
     int flags = CE_LOAD_DEFAULTS, year = 0, p2 = 0;
@@ -733,6 +741,17 @@ int ce_tune_load(ce_cfg *c, const ce_rec rec[CE_STORE_NPAGES], void (*board)(ce_
         c->canWbo1_reId = c->wbo_idx;
     else
         c->wbo_idx = 0;
+    /* retired page-1 fan thresholds fan_on, fan_off, fan2_on, fan2_off (0.1 C) became the page-2 whole-degree
+       fanOnTemperature, fanOffTemperature, fan2OnTemperature, fan2OffTemperature (rev 21). Same rule as wbo_idx:
+       gated on the stored settings page alone, so a page 2 of rev < 21 (or none) takes the stored page 1's values
+       (rounded to whole degrees, kept in the field's limits) and the page-1 fields stay in RAM, which keeps them
+       through a burn of page 1 alone until a rev-21 page 2 is stored. */
+    if (!(p2 && rec_rev(r2, n2, CE_TUNE2_REV_OFF) >= 21) && !(flags & CE_LOAD_DEFAULTS)) {
+        c->fanOnTemperature = fan_whole(c->fan_on, -40, 250);
+        c->fanOffTemperature = fan_whole(c->fan_off, -40, 250);
+        c->fan2OnTemperature = fan_whole(c->fan2_on, -40, 250);
+        c->fan2OffTemperature = fan_whole(c->fan2_off, -40, 250);
+    }
     /* page 4 last: its defaults copy the page 1 that is in c now (rusEFI's loadExtraPages runs after
        loadConfiguration, so a valid second-table record survives a refused page 1 and a refused
        settings page) */

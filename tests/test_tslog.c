@@ -12,8 +12,10 @@
 #include "ce_con.h"
 #include "ce_tlog.h"
 #include "ce_mlg.h"
+#include "ce_bigbuf.h"
 #include "ce_engine.h"
 #include "p_util.h"
+#include "ts_take.h"
 
 /* ---------------------------------------------------------------- tooth logger */
 
@@ -100,6 +102,7 @@ static void test_buffers(void)
     for (k = 0; k + 1u < CE_TL_BUFS; k++) {
         b = ce_tlog_get(&tl);
         CHECK(b != 0 && b != &tl.buf[tl.cur]);
+        ce_tlog_return(&tl, b);
     }
     CHECK(ce_tlog_get(&tl) == 0);
     ce_tlog_disable(&tl, CE_TLM_BACKGROUND);
@@ -146,7 +149,9 @@ static void test_buffers(void)
     CHECK(ce_tlog_get(&tl) == 0);
     EQ(tl.free_n, CE_TL_BUFS);
     feed(&tl, base + 5000000u, 1u, CE_TL_ENTRIES);
-    CHECK(ce_tlog_get(&tl) != 0);
+    b = ce_tlog_get(&tl);
+    CHECK(b != 0);
+    ce_tlog_return(&tl, b);
     ce_tlog_disable(&tl, CE_TLM_FULL);
 
     /* EntriesDroppedWhenAllBuffersFull */
@@ -535,6 +540,7 @@ static size_t frame(unsigned char *buf, const unsigned char *cmd, size_t n)
 static int xfer(ce_ts *s, const unsigned char *cmd, size_t n, unsigned char *out, size_t *outn)
 {
     unsigned char buf[CE_TS_RXMAX];
+    static unsigned char rx[CE_OCH_SIZE + 2100];        /* longer than any response */
     size_t len, m = frame(buf, cmd, n);
     int st;
 
@@ -544,22 +550,20 @@ static int xfer(ce_ts *s, const unsigned char *cmd, size_t n, unsigned char *out
         ce_ts_tick(s, 1000u);
     if (s->txn == 0)
         return -1;
-    len = (size_t)ce_rd16be(s->tx);
-    if (len + 6 != s->txn || p_load_u32be(s->tx + 2 + len) != ce_crc32(0, s->tx + 2, len)) {
-        s->txn = 0;
+    m = ts_take(s, rx, sizeof(rx));
+    len = (size_t)ce_rd16be(rx);
+    if (len + 6 != m || p_load_u32be(rx + 2 + len) != ce_crc32(0, rx + 2, len))
         return -2;
-    }
-    st = s->tx[2];
+    st = rx[2];
     if (out) {
-        memcpy(out, s->tx + 3, len - 1);
+        memcpy(out, rx + 3, len - 1);
         *outn = len - 1;
     }
-    t_mix(s->tx, s->txn);
-    s->txn = 0;
+    t_mix(rx, m);
     return st;
 }
 
-static unsigned char rsp[CE_TS_TXMAX];
+static unsigned char rsp[CE_OCH_SIZE + 2100];
 
 static int cmd1(ce_ts *s, int c, size_t *n)
 {
@@ -1000,6 +1004,366 @@ static void test_ts_logger(void)
     EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_OK);
 }
 
+/* 1 if an output channel lies across byte `at` of the block */
+static int splits(size_t at)
+{
+    int i;
+    size_t f, n;
+
+    for (i = 0; i < ce_och_nfields; i++) {
+        f = (size_t)ce_och_fields[i].offset;
+        n = ce_och_fields[i].type[1] == '0' ? 1u : ce_och_fields[i].type[1] == '1' ? 2u : 4u;
+        if (f < at && at < f + n)
+            return 1;
+    }
+    return 0;
+}
+
+/* Long responses go out in pieces (writeCrcPacketLarge): a piece fits tx, output channel values are
+   not cut in two, input waits, a tooth buffer is held until its last piece is in tx, and two
+   channels at work on the same logger and channels do not disturb each other. */
+static void test_ts_long(void)
+{
+    static ce_ts s, v;
+    static unsigned char a[CE_OCH_SIZE + 2100], b[CE_OCH_SIZE + 2100];
+    ce_ts_hooks h;
+    unsigned char cmd[300], f[300];
+    size_t n, m, an = 0, bn = 0, pieces = 0, at = 0, i;
+    unsigned k;
+
+    memset(&h, 0, sizeof(h));
+    h.page_read = h_prd;
+    h.page_write = h_pwr;
+    h.page_size[0] = sizeof(tp);
+    h.signature = "long";
+    h.och = h_och;
+    h.och_size = CE_OCH_SIZE;
+    h.tlog = &tl;
+    h.scatter = 1;
+    ce_tlog_init(&tl);
+    ce_ts_init(&s, &h);
+    ce_ts_init(&v, &h);
+
+    /* the whole block from an odd offset, with the next command behind it */
+    cmd[0] = 'O';
+    ce_wr16le(cmd + 1, 3);
+    ce_wr16le(cmd + 3, CE_OCH_SIZE - 3);
+    n = frame(f, cmd, 5);
+    cmd[0] = 'S';
+    m = frame(f + n, cmd, 1);
+    EQ(ce_ts_rx(&s, f, n + m, 10u), n + m);
+    EQ(ce_rd16be(s.tx), CE_OCH_SIZE - 3 + 1);
+    while (s.txn != 0) {
+        size_t data = s.txn - (pieces == 0 ? 3u : 0u) - (ce_ts_more(&s) ? 0u : 4u);
+
+        CHECK(s.txn <= CE_TS_TXMAX);
+        memcpy(a + an, s.tx, s.txn);
+        an += s.txn;
+        at += data;
+        if (ce_ts_more(&s)) {
+            EQ(splits(3u + at), 0);                     /* cut between two values */
+            EQ(ce_ts_rx(&s, f, 4, 500u), 0);            /* no input while the piece is in tx */
+        }
+        pieces++;
+        s.txn = 0;
+        if (!ce_ts_more(&s))
+            break;
+        if (pieces % 2u)                                /* either call makes the next piece */
+            ce_ts_tick(&s, 1000u + (p_u32)pieces * 400u);   /* a slow link: the waiting command is kept */
+        else
+            EQ(ce_ts_rx(&s, f, 4, 1000u + (p_u32)pieces * 400u), 0);
+    }
+    EQ(at, CE_OCH_SIZE - 3);
+    EQ(an, CE_OCH_SIZE - 3 + 7);
+    CHECK(pieces >= (CE_OCH_SIZE - 3) / CE_TS_BLOCK);
+    EQ(p_load_u32be(a + an - 4), ce_crc32(0, a + 2, an - 6));
+    for (i = 0; i < CE_OCH_SIZE - 3 && a[3 + i] == ((i + 3) & 0xFF); i++)
+        ;
+    EQ(i, CE_OCH_SIZE - 3);
+    ce_ts_rx(&s, 0, 0, 5000u);                          /* now the command that waited */
+    EQ(s.txn, 2 + 1 + 4 + 4);
+    CHECK(memcmp(s.tx + 3, "long", 4) == 0);
+    s.txn = 0;
+
+    /* all 128 scatter entries, 8 bytes each: 1024 bytes of data */
+    cmd[0] = 'C';
+    ce_wr16le(cmd + 1, CE_TS_SCATTER_PAGE);
+    ce_wr16le(cmd + 3, 0);
+    ce_wr16le(cmd + 5, 256);
+    for (k = 0; k < CE_TS_SCATTER_COUNT; k++)
+        ce_wr16le(cmd + 7 + 2 * k, (p_u32)((4u << 13) | (8u * k + (k & 1u))));
+    EQ(xfer(&s, cmd, 263, rsp, &n), CE_TS_OK);
+    EQ(cmd1(&s, '9', &n), CE_TS_OK);
+    EQ(n, 8 * CE_TS_SCATTER_COUNT);
+    for (k = 0; k < CE_TS_SCATTER_COUNT && rsp[8 * k] == ((8 * k + (k & 1)) & 0xFF); k++)
+        ;
+    EQ(k, CE_TS_SCATTER_COUNT);
+
+    /* two channels: one sends a tooth buffer while the other reads the channels */
+    cmd[0] = 'l';
+    cmd[1] = CE_TL_ENABLE;
+    EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_OK);
+    for (k = 0; k < CE_TL_ENTRIES; k++)
+        ce_tlog_primary(&tl, 10000u + k * 50u, (int)(k & 1u));
+    cmd[1] = CE_TL_READ;
+    n = frame(f, cmd, 2);
+    ce_ts_rx(&s, f, n, 6000u);
+    CHECK(ce_ts_more(&s));
+    EQ(tl.free_n, CE_TL_BUFS - 1);                      /* the buffer stays out until it is read */
+    EQ(tl.held, 0);                                     /* but nothing waits for it */
+    n = frame(f, (const unsigned char *)"A", 1);
+    ce_ts_rx(&v, f, n, 6000u);
+    an = bn = 0;
+    while (s.txn != 0 || v.txn != 0) {
+        memcpy(a + an, s.tx, s.txn);
+        an += s.txn;
+        s.txn = 0;
+        ce_ts_tick(&s, 6001u);
+        memcpy(b + bn, v.tx, v.txn);
+        bn += v.txn;
+        v.txn = 0;
+        ce_ts_tick(&v, 6001u);
+        EQ(tl.free_n, CE_TL_BUFS - (ce_ts_more(&s) ? 1 : 0));    /* given back with the last piece */
+    }
+    EQ(an, CE_TL_ENTRIES * CE_TL_PACKET + 7);
+    EQ(p_load_u32be(a + an - 4), ce_crc32(0, a + 2, an - 6));
+    EQ(p_load_u32be(a + 3 + 4 + 249 * CE_TL_PACKET), 249 * 50);
+    EQ(bn, CE_OCH_SIZE + 7);
+    EQ(p_load_u32be(b + bn - 4), ce_crc32(0, b + 2, bn - 6));
+
+    /* the link goes away in the middle: the buffer is given back, the next host starts clean */
+    for (k = 0; k < CE_TL_ENTRIES; k++)
+        ce_tlog_primary(&tl, 90000u + k * 50u, (int)(k & 1u));
+    n = frame(f, cmd, 2);
+    ce_ts_rx(&s, f, n, 7000u);
+    CHECK(ce_ts_more(&s));
+    EQ(tl.free_n, CE_TL_BUFS - 1);
+    ce_ts_drop(&s);
+    EQ(tl.free_n, CE_TL_BUFS);
+    CHECK(!ce_ts_more(&s));
+    EQ(s.txn, 0);
+    ce_ts_tick(&s, 7001u);
+    EQ(s.txn, 0);
+    EQ(cmd1(&s, 'S', &n), CE_TS_OK);
+    EQ(n, 4);
+    cmd[1] = CE_TL_DISABLE;
+    EQ(xfer(&s, cmd, 2, rsp, &n), CE_TS_OK);
+}
+
+static void long_stop(int owner)
+{
+    (void)owner;
+    ce_tlog_disable(&tl, tl.mode);
+}
+
+static unsigned char live;                              /* what the live page and channels hold */
+static void live_prd(void *ctx, int pg, size_t off, unsigned char *out, size_t n)
+{
+    (void)ctx;
+    (void)pg;
+    (void)off;
+    memset(out, live, n);
+}
+
+/* a tooth read begun: the first of its pieces is in s->tx */
+static void tooth_begin(ce_ts *s, p_u32 us, p_u32 ms)
+{
+    static const unsigned char rd[2] = { 'l', CE_TL_READ };
+    unsigned char f[16];
+    unsigned k;
+
+    for (k = 0; k < CE_TL_ENTRIES; k++)
+        ce_tlog_primary(&tl, us + k * 50u, (int)(k & 1u));
+    (void)ce_ts_rx(s, f, frame(f, rd, 2), ms);
+    CHECK(ce_ts_more(s));
+}
+
+/* Long responses that cannot go on: the host stops reading, the log is stopped under them, the
+   tune changes; and the links that are only slow. */
+static void test_ts_stall(void)
+{
+    static ce_ts s;
+    static unsigned char a[CE_OCH_SIZE + 2100];
+    static ce_bigbuf was;
+    ce_ts_hooks h;
+    ce_bigbuf *bb;
+    ce_tl_buf *sd, *b;
+    unsigned char cmd[16], f[32];
+    size_t n, an, i, at, left;
+    p_u32 ms, errs;
+    int bad, k;
+
+    memset(&h, 0, sizeof(h));
+    h.page_read = live_prd;
+    h.page_write = h_pwr;
+    h.page_size[0] = 4000;
+    h.signature = "stall";
+    h.och = h_och;
+    h.och_size = CE_OCH_SIZE;
+    h.tlog = &tl;
+    ce_tlog_init(&tl);
+    ce_ts_init(&s, &h);
+    ce_bigbuf_set_stop(long_stop);
+
+    /* the host stops reading a tooth buffer: the trigger check gets the memory all the same */
+    EQ(ce_tlog_enable(&tl, CE_TLM_FULL), 1);
+    tooth_begin(&s, 10000u, 0u);
+    bb = ce_bigbuf_steal(CE_BB_TRIGCHECK);
+    CHECK(bb != 0);
+    if (!bb)
+        return;
+    memset(bb, 0x5A, sizeof(*bb));
+    errs = s.st.err_other;
+    s.txn = 0;                                          /* it reads on: nothing of the new owner's goes out */
+    ce_ts_tick(&s, 1u);
+    EQ(s.txn, 0);
+    CHECK(!ce_ts_more(&s));
+    EQ(s.st.err_other, errs + 1);
+    for (i = 0; i < sizeof(*bb) && bb->raw[i] == 0x5A; i++)
+        ;
+    EQ(i, sizeof(*bb));                                 /* and nothing was written there */
+    EQ(ce_bigbuf_owner(), CE_BB_TRIGCHECK);
+    ce_bigbuf_give(CE_BB_TRIGCHECK);
+    EQ(cmd1(&s, 'S', &n), CE_TS_OK);                    /* the channel goes on with the next command */
+
+    /* stopped and started again in between (a second channel, the SD logger), then given to the
+       script editor: the same */
+    for (k = 0; k < 2; k++) {
+        EQ(ce_tlog_enable(&tl, CE_TLM_FULL), 1);
+        tooth_begin(&s, 10000u, 0u);
+        EQ(ce_tlog_disable(&tl, CE_TLM_FULL), 1);
+        EQ(ce_tlog_enable(&tl, k ? CE_TLM_PRIMARY : CE_TLM_FULL), 1);
+        if (k) {
+            s.txn = 0;                                  /* it reads on while the new log runs */
+            (void)ce_ts_rx(&s, f, 0, 1u);
+            EQ(s.txn, 0);
+            CHECK(!ce_ts_more(&s));
+            EQ(tl.free_n, CE_TL_BUFS);                  /* the new log's buffers were not touched */
+            EQ(ce_tlog_disable(&tl, CE_TLM_PRIMARY), 1);
+            continue;
+        }
+        EQ(ce_tlog_disable(&tl, CE_TLM_FULL), 1);
+        bb = ce_bigbuf_take(CE_BB_LUA_EDIT);
+        CHECK(bb != 0);
+        if (!bb)
+            return;
+        memset(bb, 3, sizeof(*bb));
+        for (i = 0; i < CE_TL_BUFS; i++)
+            bb->tl[i].state = 3 + (int)i;               /* what could pass for a buffer that is out */
+        was = *bb;
+        ce_ts_drop(&s);                                 /* the host goes away: the editor keeps its text */
+        CHECK(memcmp(&was, bb, sizeof(was)) == 0);
+        EQ(ce_bigbuf_owner(), CE_BB_LUA_EDIT);
+        ce_bigbuf_give(CE_BB_LUA_EDIT);
+    }
+
+    /* a buffer the SD writer holds stays its own over a stop and a start, and joins the new log's
+       pool when it comes back */
+    EQ(ce_tlog_enable(&tl, CE_TLM_FULL), 1);
+    for (i = 0; i < CE_TL_ENTRIES; i++)
+        ce_tlog_primary(&tl, 10000u + (p_u32)i * 50u, (int)(i & 1u));
+    sd = ce_tlog_fetch(&tl);
+    CHECK(sd != 0);
+    if (!sd)
+        return;
+    memcpy(a, sd->ent, sizeof(sd->ent));
+    EQ(ce_tlog_disable(&tl, CE_TLM_FULL), 1);
+    CHECK(ce_bigbuf_steal(CE_BB_TRIGCHECK) == 0);
+    EQ(ce_tlog_enable(&tl, CE_TLM_PRIMARY), 1);
+    EQ(tl.free_n, CE_TL_BUFS - 1);
+    for (i = 0; i < 4 * CE_TL_ENTRIES; i++)
+        ce_tlog_primary(&tl, 90000u + (p_u32)i * 70u, 1);
+    CHECK(memcmp(a, sd->ent, sizeof(sd->ent)) == 0);
+    while ((b = ce_tlog_fetch(&tl)) != 0) {
+        CHECK(b != sd);
+        ce_tlog_return(&tl, b);
+    }
+    ce_tlog_return(&tl, sd);
+    EQ(tl.held, 0);
+    EQ(tl.free_n, CE_TL_BUFS);
+    EQ(ce_tlog_disable(&tl, CE_TLM_PRIMARY), 1);
+    EQ(ce_bigbuf_owner(), CE_BB_NONE);
+
+    /* a piece nobody takes for a second: the rest is given up, the buffer is back in the log; the
+       piece in tx stays, as a driver may be reading it */
+    EQ(ce_tlog_enable(&tl, CE_TLM_FULL), 1);
+    tooth_begin(&s, 10000u, 5000u);
+    n = s.txn;
+    ce_ts_tick(&s, 5000u);
+    ce_ts_tick(&s, 9000u);                              /* a flash erase between two passes is not the host */
+    CHECK(ce_ts_more(&s));
+    for (ms = 9001u; ms < 9950u; ms++)
+        ce_ts_tick(&s, ms);
+    CHECK(ce_ts_more(&s));
+    for (; ms < 10050u; ms++)
+        ce_ts_tick(&s, ms);
+    CHECK(!ce_ts_more(&s));
+    EQ(s.txn, n);
+    EQ(tl.free_n, CE_TL_BUFS);
+    s.txn = 0;
+    EQ(cmd1(&s, 'S', &n), CE_TS_OK);
+    EQ(ce_tlog_disable(&tl, CE_TLM_FULL), 1);
+    ce_bigbuf_set_stop(0);
+
+    /* a slow link is not a stall: 4800 baud, a byte in 2.1 ms */
+    cmd[0] = 'A';
+    (void)ce_ts_rx(&s, f, frame(f, cmd, 1), 20000u);
+    an = at = 0;
+    for (ms = 20000u; ms < 60000u && s.txn != 0; ms++) {
+        if (ms * 12u / 25u != (ms + 1u) * 12u / 25u && an < sizeof(a)) {
+            a[an++] = s.tx[at++];
+            if (at == s.txn)
+                s.txn = at = 0;
+        }
+        ce_ts_tick(&s, ms);
+    }
+    EQ(an, CE_OCH_SIZE + 7);
+    EQ(p_load_u32be(a + an - 4), ce_crc32(0, a + 2, an - 6));
+
+    /* a tune read that changes while it goes out: the host sees a bad CRC and asks again */
+    for (k = 0; k < 3; k++) {
+        size_t cnt = k == 2 ? (size_t)CE_TS_BLOCK : 1000u;
+
+        live = 1;
+        cmd[0] = 'R';
+        ce_wr16le(cmd + 1, 0);
+        ce_wr16le(cmd + 3, 100);
+        ce_wr16le(cmd + 5, (p_u32)cnt);
+        (void)ce_ts_rx(&s, f, frame(f, cmd, 7), 70000u);
+        memcpy(a, s.tx, s.txn);
+        an = s.txn;
+        s.txn = 0;
+        EQ(ce_ts_more(&s), k != 2);                     /* what TunerStudio asks for is one piece */
+        if (k)
+            live = 2;
+        ce_ts_tick(&s, 70001u);
+        an += ts_take(&s, a + an, sizeof(a) - an);
+        EQ(an, cnt + 7u);
+        EQ(p_load_u32be(a + an - 4) == ce_crc32(0, a + 2, an - 6), k != 1);
+    }
+
+    /* no output channel is cut in two, from any offset */
+    bad = 0;
+    for (at = 0; at < CE_OCH_SIZE; at++) {
+        cmd[0] = 'O';
+        ce_wr16le(cmd + 1, (p_u32)at);
+        ce_wr16le(cmd + 3, (p_u32)(CE_OCH_SIZE - at));
+        (void)ce_ts_rx(&s, f, frame(f, cmd, 5), 80000u);
+        left = at;
+        for (i = 0; s.txn != 0; i++) {
+            left += s.txn - (i == 0 ? 3u : 0u) - (ce_ts_more(&s) ? 0u : 4u);
+            s.txn = 0;
+            if (ce_ts_more(&s)) {
+                bad += splits(left);
+                ce_ts_tick(&s, 80000u);
+            }
+        }
+        if (left != CE_OCH_SIZE)
+            bad++;
+    }
+    EQ(bad, 0);
+}
+
 /* ---------------------------------------------------------------- console */
 
 static void test_console(void)
@@ -1064,6 +1428,7 @@ static void test_console(void)
 #define NSEC 1200u            /* the log record has every output channel (about 1.4 KB): 250 of them need room */
 #define PART 8u
 static unsigned char disk[NSEC][512];
+static int d_fail;                                      /* the card refuses writes */
 
 static int d_rd(void *ctx, p_u32 lba, unsigned char *b)
 {
@@ -1077,7 +1442,7 @@ static int d_rd(void *ctx, p_u32 lba, unsigned char *b)
 static int d_wr(void *ctx, p_u32 lba, const unsigned char *b)
 {
     (void)ctx;
-    if (lba >= NSEC)
+    if (lba >= NSEC || d_fail)
         return -1;
     memcpy(disk[lba], b, 512);
     return 0;
@@ -1352,6 +1717,65 @@ static void test_sdlog_tooth(void)
     t_mix(out, size);
     CHECK(strstr((const char *)out + n, "6.000000, ") == (const char *)out + n);
     CHECK(strstr((const char *)out + n, "6.000200, ") != 0);
+}
+
+/* sdLoggerMode is live: an MLG log runs with TunerStudio's tooth logger on, and the mode becomes
+   Trigger CSV, so the writer takes a buffer in a file that was not begun in a tooth mode. Both ends
+   of that file, a new log and a card that fails, give the buffer back. */
+static void test_sdlog_mode_change(void)
+{
+    static ce_log l;
+    ce_logopt o;
+    p_u32 ms, us;
+    unsigned k;
+    int way;
+
+    for (way = 0; way < 2; way++) {
+        ce_cfg_defaults(&cfg);
+        ce_engine_init(&eng, &cfg);
+        ce_logopt_defaults(&o);
+        o.mode = CE_SDM_MLG;
+        ce_tlog_init(&tl);
+        mkfs();
+        memset(&l, 0, sizeof(l));
+        ce_log_options(&l, &o);
+        ce_log_tooth(&l, &tl);
+        CHECK(ce_log_start(&l, &eng, d_rd, d_wr, 0));
+        for (ms = 1; ms <= 20u; ms++)
+            ce_log_poll(&l, &eng, ms, ms * 1000u);
+        EQ(ce_tlog_enable(&tl, CE_TLM_FULL), 1);        /* TunerStudio's */
+        o.mode = CE_SDM_TOOTH_CSV;
+        ce_log_options(&l, &o);
+        us = 100000u;
+        for (k = 0; k < CE_TL_ENTRIES; k++)
+            ce_tlog_primary(&tl, us += 100u, (int)(k & 1u));
+        ce_log_poll(&l, &eng, ms, us);
+        EQ(tl.held, 1);                                 /* some rows are written, the buffer is still out */
+        if (way == 0) {
+            ce_log_stop(&l, &eng);                      /* "new log" */
+        } else {
+            d_fail = 1;
+            for (k = 0; k < 100u && !ce_log_idle(&l); k++)
+                ce_log_poll(&l, &eng, ++ms, us);
+            d_fail = 0;
+        }
+        CHECK(ce_log_idle(&l));
+        EQ(tl.held, 0);
+        o.mode = CE_SDM_MLG;
+        ce_log_options(&l, &o);
+        mkfs();
+        CHECK(ce_log_start(&l, &eng, d_rd, d_wr, 0));
+        EQ(ce_tlog_is_enabled(&tl), 1);                 /* TunerStudio's log goes on */
+        EQ(tl.free_n, CE_TL_BUFS);
+        EQ(ce_tlog_disable(&tl, CE_TLM_FULL), 1);
+        EQ(ce_tlog_enable(&tl, CE_TLM_FULL), 1);
+        EQ(tl.free_n, CE_TL_BUFS);                      /* the pool is whole */
+        ce_bigbuf_set_stop(long_stop);
+        CHECK(ce_bigbuf_steal(CE_BB_TRIGCHECK) != 0);   /* and the trigger check gets the memory */
+        ce_bigbuf_give(CE_BB_TRIGCHECK);
+        ce_bigbuf_set_stop(0);
+        ce_log_stop(&l, &eng);
+    }
 }
 
 /* rusEFI test_binary_log.cpp BinaryLogField.FieldHeader: the layout of a field's 89 bytes,
@@ -1697,10 +2121,13 @@ void test_tslog(void)
     test_csv();
     test_ts_commands();
     test_ts_logger();
+    test_ts_long();
+    test_ts_stall();
     test_console();
     test_sdlog_trigger();
     test_sdlog_rate();
     test_sdlog_tooth();
+    test_sdlog_mode_change();
     test_tlog_edge();
     test_tlog_syncloss();
     test_tlog_idle();

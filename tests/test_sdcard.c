@@ -1246,6 +1246,16 @@ static void test_writers(void)
     memcpy(hdr, big2, 8);
     CHECK(memcmp(hdr, "MLVLG\0\0\2", 8) == 0);
     EQ(p_load_u32be(big2 + 16), 24 + 89 * ce_och_nfields);  /* the data starts after the field list */
+    {
+        /* the record, written in pieces, is the one ce_mlg_record makes of the engine */
+        static unsigned char och[CE_OCH_SIZE], rec[CE_OCH_SIZE + 8];
+        const unsigned char *got_rec = big2 + 24 + 89 * ce_och_nfields;
+
+        ce_engine_och(&e, och);
+        r = ce_mlg_record(rec, och, 0u, (p_u32)ce_rd16be(got_rec + 2) * 10u);
+        EQ(got, 24 + 89 * ce_och_nfields + r);
+        CHECK(memcmp(got_rec, rec, (size_t)r) == 0);
+    }
     t_mix(big2, 24 + 89 * 3);
     /* the ring filled: trigger.csv */
     src_has = 1;
@@ -1264,14 +1274,32 @@ static void test_writers(void)
     EQ(got, 114 + 3 * 40);
     /* a timeout: the ring never fills, the event is over */
     EQ(ce_dtcm_event(&dm, "later", 0x8001, P_U64_C(20000000), 64u), 0);
-    for (i = 0; i < 4000; i++)
+    busy_every = 2;                                         /* a slow card, and an engine that goes on */
+    for (i = 0; i < 4000; i++) {
+        e.rpm = (p_u32)(i % 8000);
+        e.ms = (p_u32)i;
         r = ce_sdw_dtc_poll(&s, &dw, &e, &src, P_U64_C(20000000) + (p_u64)i * 1000u);
+    }
+    busy_every = 0;
     EQ(dm.pending, 0);
     EQ(dm.state, CE_DTCM_IDLE);
     ce_sdm_take(&s, CE_SDO_USER, &f);
     list(f, "/DTC/0003", names, sizeof(names));
     ce_sdm_give(&s, CE_SDO_USER);
     CHECK(strstr(names, "00012_P0300/") != 0);
+    ce_sdm_take(&s, CE_SDO_USER, &f);
+    EQ(read_file(f, strstr(names, "00020_C0001/") != 0 ? "/DTC/0003/00020_C0001/freeze.mlg"
+                                                       : "/DTC/0003/00020_C32769/freeze.mlg",
+                 big2, sizeof(big2), &got), 0);
+    ce_sdm_give(&s, CE_SDO_USER);
+    EQ(got, 24 + 89 * ce_och_nfields + ce_mlg_rec_len() + 5);
+    {
+        unsigned sum = 0;
+
+        for (k = 0; k < ce_mlg_rec_len(); k++)              /* whole, and its sum is of what was written */
+            sum += big2[24 + 89 * ce_och_nfields + 4 + k];
+        EQ(big2[got - 1u], sum & 0xFFu);
+    }
     CHECK(strstr(names, "00020_C0001/") != 0 || strstr(names, "00020_C32769/") != 0);
     EQ(bad_contract, 0);
     t_mix_u32(image_digest());

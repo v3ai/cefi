@@ -249,104 +249,130 @@ static void wr_S16(unsigned char *p, ce_t_S16 v)
 static void wr_U32(unsigned char *p, ce_t_U32 v) { p_store_u32le(p, v); }
 static void wr_F32(unsigned char *p, ce_t_F32 v) { p_store_u32le(p, ce_f32_to_bits(v)); }
 
-#define CE_SIZE_U08 1
-#define CE_SIZE_S08 1
-#define CE_SIZE_U16 2
-#define CE_SIZE_S16 2
-#define CE_SIZE_U32 4
-#define CE_SIZE_F32 4
-
-#define CE_X_SDEC(name, type, off, u, sc, lo, hi, dg, opts) \
-    c->name = rd_##type(page + (off));
-#define CE_X_ADEC(name, type, off, rows, cols, u, sc, lo, hi, dg) \
-    for (i = 0; i < (rows) * (cols); i++) \
-        c->name[i] = rd_##type(page + (off) + i * CE_SIZE_##type);
-
-void ce_cfg_decode(ce_cfg *c, const unsigned char *page)
+/* ---- the page codecs ----
+   Loops over a run of ce_cfg_fields (a page's scalars, arrays, then bits), not one statement per
+   field: expanded, the field lists make functions of thousands of statements, which take the
+   compiler minutes. */
+static void run_decode(ce_cfg *c, const unsigned char *page, int first, int end)
 {
-    int i;
-    CE_CFG_SCALARS(CE_X_SDEC)
-    CE_CFG_ARRAYS(CE_X_ADEC)
-}
+    int i, k;
 
-#define CE_X_BDEC(name, byte, bit, off, on, since) \
-    ce_cfg_bit_set(c, CE_BI_##name, (int)((page[(byte)] >> (bit)) & 1u));
+    for (i = first; i < end; i++) {
+        const ce_field *f = &ce_cfg_fields[i];
+        int n = ce_field_count(f), size = ce_ty_size(f->ty);
 
-void ce_cfg2_decode(ce_cfg *c, const unsigned char *page)
-{
-    int i;
-    CE_CFG2_SCALARS(CE_X_SDEC)
-    CE_CFG2_ARRAYS(CE_X_ADEC)
-    CE_CFG2_BITS(CE_X_BDEC)
-}
-
-#define CE_X_SENC(name, type, off, u, sc, lo, hi, dg, opts) \
-    wr_##type(page + (off), c->name);
-#define CE_X_AENC(name, type, off, rows, cols, u, sc, lo, hi, dg) \
-    for (i = 0; i < (rows) * (cols); i++) \
-        wr_##type(page + (off) + i * CE_SIZE_##type, c->name[i]);
-
-void ce_cfg_encode(const ce_cfg *c, unsigned char *page)
-{
-    int i;
-    CE_CFG_SCALARS(CE_X_SENC)
-    CE_CFG_ARRAYS(CE_X_AENC)
-}
-
-#define CE_X_SZERO(name, type, off, u, sc, lo, hi, dg, opts) \
-    c->name = 0;
-#define CE_X_AZERO(name, type, off, rows, cols, u, sc, lo, hi, dg) \
-    for (i = 0; i < (rows) * (cols); i++) \
-        c->name[i] = 0;
-
-#define CE_X_BZERO(name, byte, bit, off, on, since) \
-    ce_cfg_bit_set(c, CE_BI_##name, 0);
-
-void ce_cfg2_zero(ce_cfg *c)
-{
-    int i;
-    CE_CFG2_SCALARS(CE_X_SZERO)
-    CE_CFG2_ARRAYS(CE_X_AZERO)
-    CE_CFG2_BITS(CE_X_BZERO)
-}
-
-#define CE_X_SCOPY(name, type, off, u, sc, lo, hi, dg, opts) \
-    dst->name = src->name;
-#define CE_X_ACOPY(name, type, off, rows, cols, u, sc, lo, hi, dg) \
-    for (i = 0; i < (rows) * (cols); i++) \
-        dst->name[i] = src->name[i];
-
-#define CE_X_BCOPY(name, byte, bit, off, on, since) \
-    ce_cfg_bit_set(dst, CE_BI_##name, CE_B(src, name));
-
-void ce_cfg2_copy(ce_cfg *dst, const ce_cfg *src)
-{
-    int i;
-    CE_CFG2_SCALARS(CE_X_SCOPY)
-    CE_CFG2_ARRAYS(CE_X_ACOPY)
-    CE_CFG2_BITS(CE_X_BCOPY)
+        for (k = 0; k < n; k++)
+            ce_field_dec(c, f, k, page + f->offset + k * size);
+    }
 }
 
 /* the bit of a byte of the page is set to the field's value, its neighbours are kept */
-#define CE_X_BENC(name, byte, bit, off, on, since) \
-    page[(byte)] = (unsigned char)((page[(byte)] & ~(1u << (bit))) | ((unsigned)CE_B(c, name) << (bit)));
+static void run_encode(const ce_cfg *c, unsigned char *page, int first, int end)
+{
+    int i, k;
+
+    for (i = first; i < end; i++) {
+        const ce_field *f = &ce_cfg_fields[i];
+        unsigned char *p = page + f->offset;
+        int n = ce_field_count(f), size = ce_ty_size(f->ty);
+
+        if (f->ty == CE_T_BIT) {
+            p[0] = (unsigned char)((p[0] & ~(1u << f->bit)) | ((unsigned)ce_field_get(c, f, 0) << f->bit));
+            continue;
+        }
+        for (k = 0; k < n; k++)
+            ce_field_enc(c, f, k, p + k * size);
+    }
+}
+
+/* the members of a run in dst: src's, or 0 if src is NULL */
+static void run_copy(ce_cfg *dst, const ce_cfg *src, int first, int end)
+{
+    int i;
+
+    for (i = first; i < end; i++) {
+        const ce_field *f = &ce_cfg_fields[i];
+        size_t n = (size_t)ce_field_count(f) * (size_t)ce_ty_size(f->ty);
+
+        if (f->ty == CE_T_BIT)
+            ce_cfg_bit_set(dst, f->member, src != 0 ? (int)ce_field_get(src, f, 0) : 0);
+        else if (src != 0)
+            memmove((unsigned char *)dst + f->member, (const unsigned char *)src + f->member, n);    /* dst may be src */
+        else
+            memset((unsigned char *)dst + f->member, 0, n);      /* an F32 too: 0.0f is all zero bits in IEEE binary32 */
+    }
+}
+
+void ce_cfg_decode(ce_cfg *c, const unsigned char *page)
+{
+    run_decode(c, page, 0, ce_cfg_nfields1);
+}
+
+void ce_cfg_encode(const ce_cfg *c, unsigned char *page)
+{
+    run_encode(c, page, 0, ce_cfg_nfields1);
+}
+
+void ce_cfg2_decode(ce_cfg *c, const unsigned char *page)
+{
+    run_decode(c, page, ce_cfg_nfields1, ce_cfg_nfields2);
+}
 
 void ce_cfg2_encode(const ce_cfg *c, unsigned char *page)
 {
-    int i;
-    CE_CFG2_SCALARS(CE_X_SENC)
-    CE_CFG2_ARRAYS(CE_X_AENC)
-    CE_CFG2_BITS(CE_X_BENC)
+    run_encode(c, page, ce_cfg_nfields1, ce_cfg_nfields2);
+}
+
+void ce_cfg2_zero(ce_cfg *c)
+{
+    run_copy(c, 0, ce_cfg_nfields1, ce_cfg_nfields2);
+}
+
+void ce_cfg2_copy(ce_cfg *dst, const ce_cfg *src)
+{
+    run_copy(dst, src, ce_cfg_nfields1, ce_cfg_nfields2);
+}
+
+void ce_cfg4_decode(ce_cfg *c, const unsigned char *page)
+{
+    run_decode(c, page, ce_cfg_nfields2, ce_cfg_nfields);
+}
+
+void ce_cfg4_encode(const ce_cfg *c, unsigned char *page)
+{
+    run_encode(c, page, ce_cfg_nfields2, ce_cfg_nfields);
+}
+
+void ce_cfg4_zero(ce_cfg *c)
+{
+    run_copy(c, 0, ce_cfg_nfields2, ce_cfg_nfields);
 }
 
 /* ---- the tune revision of each field ---- */
-#define CE_X_SINCE(name, rev) { #name, rev },
+/* an enumerator per field, in the order of ce_cfg_fields: it gives each name its index at compile time */
+#define CE_FI_S(name, type, off, u, sc, lo, hi, dg, opts) CE_FI_##name,
+#define CE_FI_A(name, type, off, rows, cols, u, sc, lo, hi, dg) CE_FI_##name,
+#define CE_FI_B(name, byte, bit, off, on, since) CE_FI_##name,
+enum {
+    CE_CFG_SCALARS(CE_FI_S)
+    CE_CFG_ARRAYS(CE_FI_A)
+    CE_CFG2_SCALARS(CE_FI_S)
+    CE_CFG2_ARRAYS(CE_FI_A)
+    CE_CFG2_BITS(CE_FI_B)
+    CE_P4_SCALARS(CE_FI_S)
+    CE_P4_ARRAYS(CE_FI_A)
+    CE_P4_BITS(CE_FI_B)
+    CE_FI_COUNT
+};
+P_STATIC_ASSERT(CE_FI_COUNT <= CE_SINCE_MAXF, since_maxf);
+
+#define CE_X_SINCE(name, rev) { CE_FI_##name, rev },
 const ce_since_row ce_since_tab[] = {
     CE_CFG_SINCE(CE_X_SINCE)
     CE_CFG2_SINCE(CE_X_SINCE)
     CE_P4_SINCE(CE_X_SINCE)
-    { 0, 0 }
 };
+const int ce_since_n = (int)(sizeof(ce_since_tab) / sizeof(ce_since_tab[0]));
 
 const ce_translate_row ce_translate_tab[] = {
     { "cylinderBankSelect1", 1 }, { "cylinderBankSelect2", 1 }, { "cylinderBankSelect3", 1 },
@@ -376,42 +402,22 @@ int ce_field_since(int field)
     f = &ce_cfg_fields[field];
     if (f->ty == CE_T_BIT)
         return f->since;
-    for (i = 0; ce_since_tab[i].name != 0; i++)
-        if (strcmp(ce_since_tab[i].name, f->name) == 0)
+    for (i = 0; i < ce_since_n; i++)
+        if (ce_since_tab[i].field == field)
             return ce_since_tab[i].rev;
     return 0;
 }
 
-/* The revision of every field in one pass, without searching: an enumerator per field, in the
-   order of ce_cfg_fields, gives each name its index at compile time, and one store per row of
-   ce_since_tab puts the row's revision there. Used when a record of an older revision is decoded. */
-#define CE_FI_S(name, type, off, u, sc, lo, hi, dg, opts) CE_FI_##name,
-#define CE_FI_A(name, type, off, rows, cols, u, sc, lo, hi, dg) CE_FI_##name,
-#define CE_FI_B(name, byte, bit, off, on, since) CE_FI_##name,
-enum {
-    CE_CFG_SCALARS(CE_FI_S)
-    CE_CFG_ARRAYS(CE_FI_A)
-    CE_CFG2_SCALARS(CE_FI_S)
-    CE_CFG2_ARRAYS(CE_FI_A)
-    CE_CFG2_BITS(CE_FI_B)
-    CE_P4_SCALARS(CE_FI_S)
-    CE_P4_ARRAYS(CE_FI_A)
-    CE_P4_BITS(CE_FI_B)
-    CE_FI_COUNT
-};
-P_STATIC_ASSERT(CE_FI_COUNT <= CE_SINCE_MAXF, since_maxf);
-
-#define CE_X_SET(name, rev) out[CE_FI_##name] = (p_u8)(rev);
-/* out[i] = ce_field_since(i) for every field i; returns the number of fields */
+/* out[i] = ce_field_since(i) for every field i, in one pass over the fields and one over ce_since_tab;
+   returns the number of fields. Used when a record of an older revision is decoded. */
 int ce_since_fill(p_u8 *out)
 {
     int i;
 
     for (i = 0; i < CE_FI_COUNT; i++)
         out[i] = ce_cfg_fields[i].ty == CE_T_BIT ? ce_cfg_fields[i].since : 0;
-    CE_CFG_SINCE(CE_X_SET)
-    CE_CFG2_SINCE(CE_X_SET)
-    CE_P4_SINCE(CE_X_SET)
+    for (i = 0; i < ce_since_n; i++)
+        out[ce_since_tab[i].field] = ce_since_tab[i].rev;
     return CE_FI_COUNT;
 }
 
@@ -437,43 +443,6 @@ int ce_field_readonly(int field)
         if (readonly_members[i] == m)
             return 1;
     return 0;
-}
-
-void ce_cfg4_decode(ce_cfg *c, const unsigned char *page)
-{
-    int i;
-    CE_P4_SCALARS(CE_X_SDEC)
-    CE_P4_ARRAYS(CE_X_ADEC)
-    CE_P4_BITS(CE_X_BDEC)
-}
-
-void ce_cfg4_encode(const ce_cfg *c, unsigned char *page)
-{
-    int i;
-    CE_P4_SCALARS(CE_X_SENC)
-    CE_P4_ARRAYS(CE_X_AENC)
-    CE_P4_BITS(CE_X_BENC)
-}
-
-void ce_cfg4_zero(ce_cfg *c)
-{
-    int i;
-    CE_P4_SCALARS(CE_X_SZERO)
-    CE_P4_ARRAYS(CE_X_AZERO)
-    CE_P4_BITS(CE_X_BZERO)
-}
-
-/* every reader/writer is used by some field; keep the unused ones quiet */
-static void ce_cfg_unused(void)
-{
-    P_UNUSED(rd_U08);
-    P_UNUSED(rd_S08);
-    P_UNUSED(rd_U32);
-    P_UNUSED(rd_F32);
-    P_UNUSED(wr_F32);
-    P_UNUSED(wr_U08);
-    P_UNUSED(wr_S08);
-    P_UNUSED(wr_U32);
 }
 
 static p_bool ascending(const p_s16 *v, int n)
@@ -847,7 +816,6 @@ const char *ce_cfg_check_tsk(const ce_cfg *c, const ce_tsk_cfg *tsk)
 {
     const char *why;
 
-    ce_cfg_unused();
     why = check_ranges(c);
     if (why != 0)
         return why;

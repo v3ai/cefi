@@ -12,6 +12,7 @@
 #include "ce_tune.h"
 #include "ce_pagetab.h"
 #include "p_util.h"
+#include "ts_take.h"
 
 /* The tests of a page-2 scalar, a list and a table used the demo_* fields (deleted at tune revision 1);
    they use the first ignition blend now (a rusEFI blend_table_s at page-2 byte 20480): DG is a scaled
@@ -129,8 +130,7 @@ static void test_layout(void)
         EQ(CE_TS_NPAGES, CE_NPAGES);
         EQ(CE_P4_SIZE, 1268);                           /* rusEFI sizeof(page4_s) */
         EQ(CE_P4_RECORD_SIZE, 1272);
-        CHECK(CE_TS_TXMAX >= CE_OCH_SIZE + 6);
-        CHECK(CE_TS_TXMAX >= CE_OCH_SIZE + 7);
+        CHECK(CE_TS_TXMAX >= CE_TS_BLOCK + 7);          /* a longer response goes out in pieces */
     }
     EQ(ce_cfg_page_size(0), CE_PAGE_SIZE);
     EQ(ce_cfg_page_size(1), CE_PAGE2_SIZE);
@@ -892,20 +892,21 @@ static size_t frame(unsigned char *buf, const unsigned char *cmd, size_t n)
 
 static int reply(ce_ts *s, unsigned char *out, size_t *outn)
 {
-    size_t len;
+    static unsigned char rx[CE_OCH_SIZE + 2100];        /* longer than any response */
+    size_t len, n;
     if (s->txn < 7)
         return -1;
-    len = (size_t)ce_rd16be(s->tx);
-    if (len + 6 != s->txn)
+    n = ts_take(s, rx, sizeof(rx));
+    len = (size_t)ce_rd16be(rx);
+    if (len + 6 != n)
         return -2;
-    if (p_load_u32be(s->tx + 2 + len) != ce_crc32(0, s->tx + 2, len))
+    if (p_load_u32be(rx + 2 + len) != ce_crc32(0, rx + 2, len))
         return -3;
     if (out) {
-        memcpy(out, s->tx + 3, len - 1);
+        memcpy(out, rx + 3, len - 1);
         *outn = len - 1;
     }
-    s->txn = 0;
-    return s->tx[2];
+    return rx[2];
 }
 
 /* send one command, return its status */

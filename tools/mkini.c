@@ -307,6 +307,14 @@ static int read_only(const char *name)
            strcmp(name, "tune2_layout") == 0;
 }
 
+/* page-1 fields a page-2 field replaced (rev 21 fan thresholds): kept in the layout and migrated by the loader,
+   not shown */
+static int retired_ui(const char *name)
+{
+    return strcmp(name, "fan_on") == 0 || strcmp(name, "fan_off") == 0 || strcmp(name, "fan2_on") == 0 ||
+           strcmp(name, "fan2_off") == 0;
+}
+
 /* the page-2 area a field's offset is in, -1 if none */
 static int area_of(const ce_field *f)
 {
@@ -332,7 +340,8 @@ static void settings(FILE *o)
     for (g = 0; g < NGROUPS; g++) {
         fprintf(o, "   dialog = %s, \"%s\"\n", groups[g].id, groups[g].title);
         for (i = 0; i < ce_cfg_nfields1; i++)
-            if (!ce_cfg_fields[i].rows && !ce_field_readonly(i) && group_of(ce_cfg_fields[i].name) == g)
+            if (!ce_cfg_fields[i].rows && !ce_field_readonly(i) && !retired_ui(ce_cfg_fields[i].name) &&
+                group_of(ce_cfg_fields[i].name) == g)
                 fprintf(o, "      field = \"%s\", %s%s\n", ce_cfg_fields[i].name,
                         ce_cfg_fields[i].name, read_only(ce_cfg_fields[i].name) ? ", { 0 }" : "");
     }

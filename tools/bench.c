@@ -121,7 +121,7 @@ static void lib_cam(int type, p_s32 off, p_s32 after)
 {
     static ce_trig cam;
     static ce_stim_edge ce[MAXEDGE];
-    p_s32 at = ce_wrap(scratch.rf.ph[0] + off + after, CE_CYCLE);
+    p_s32 at = ce_wrap(ce_trigrf_phase(&scratch.rf, 0) + off + after, CE_CYCLE);
     int i, n;
 
     if (type < 0) {
@@ -131,7 +131,7 @@ static void lib_cam(int type, p_s32 off, p_s32 after)
     }
     ce_trig_init(&cam, CE_TRIG_RUSEFI, 0, 0, 0, 0);
     ce_trig_rusefi(&cam, type, 1, 0, 0);
-    n = ce_trigrf_edges(&cam, at - cam.rf.ph[0], ce, MAXEDGE);
+    n = ce_trigrf_edges(&cam, at - ce_trigrf_phase(&cam.rf, 0), ce, MAXEDGE);
     for (i = 0; i < n; i++)
         add_edge(ce[i].ang, 1, ce[i].lvl);
 }

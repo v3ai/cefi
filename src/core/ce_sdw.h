@@ -34,6 +34,8 @@ P_BEGIN_DECLS
 #define CE_SDW_INDEX_FILE "index.txt"     /* LOG_INDEX_FILENAME */
 #define CE_SDW_MIN_INDEX  10              /* MIN_FILE_INDEX */
 #define CE_SDW_MAX_FILE   (32UL * 1024UL * 1024UL)    /* LOGGER_MAX_FILE_SIZE */
+#define CE_SDW_PIECE      CE_LOG_PIECE    /* a writer's buffer: an MLG field descriptor, a piece of a record, the CSV
+                                             header (113 bytes), a CSV row or the CSV comment lines */
 #define CE_SDW_SYNC_EVERY 10              /* F_SYNC_FREQUENCY: log lines between syncs */
 
 /* getSdLogFileExtension: ".mlg", ".teeth" (CSV), ".teethbin" */
@@ -72,7 +74,9 @@ typedef struct ce_sdw_src {
     /* The next piece of the file: >0 bytes put in buf (at most cap), 0 when there is no
        more for now (rusEFI: no tooth event for 3 s, the file is closed and the next burst
        starts another), <0 an error. first is 1 for the first piece of a file: the CSV
-       writer puts its header line in it. */
+       writer puts its header line in it. Nothing tells the source that a file ended early (the
+       card failed, the mode changed), so it must not keep a buffer of the tooth logger from one
+       call to the next with ce_tlog_fetch: that would keep the big buffer. ce_tlog_lend does not. */
     int (*next)(void *ctx, unsigned char *buf, unsigned cap, int first);
 } ce_sdw_src;
 
@@ -80,7 +84,7 @@ typedef struct ce_sdw_tooth {
     ce_sdw_log log;
     int st, first, failed;
     int n;
-    unsigned char buf[96];
+    unsigned char buf[CE_SDW_PIECE];    /* the CSV header line must fit (ce_tlog_csv_header) */
 } ce_sdw_tooth;
 
 /* One short step; call every pass while the logger mode is a tooth mode. Returns 1 while a
@@ -99,16 +103,15 @@ typedef struct ce_sdw_dtc {
     p_u32 counter;
     char path[CE_DTCM_PATH_SIZE + 16];
     char dir[CE_DTCM_PATH_SIZE + 16];
-    char cmt[160];
     int i;
     int n;
-    unsigned char buf[CE_OCH_SIZE + 8 > CE_MLG_FIELD ? CE_OCH_SIZE + 8 : CE_MLG_FIELD];
-    unsigned char och[CE_OCH_SIZE];
+    ce_mlg_rec rec;               /* the freeze frame's record */
+    unsigned char buf[CE_SDW_PIECE];
 } ce_sdw_dtc;
 
 /* Zero *w, then set w->m. Each pass: when ce_dtcm_step asks for the freeze frame it makes
    the directories and writes freeze.mlg (the header and one record of the engine's
-   output channels); when it asks for the tooth log it writes trigger.csv: the comment
+   output channels, read when they are written, as rusEFI does: ce_mlg_piece); when it asks for the tooth log it writes trigger.csv: the comment
    lines, then what src->next gives (the CSV header first, then the rows of the ring).
    Returns 1 while busy, 0 idle. */
 int ce_sdw_dtc_poll(ce_sdm *s, ce_sdw_dtc *w, const ce_engine *e, const ce_sdw_src *src,
