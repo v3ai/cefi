@@ -170,5 +170,18 @@ void test_board_alphax_silver(void);
 void test_board_alphax_silver_reva(void);
 void test_board_uaefi121(void);
 void test_board_uaefi(void);
+void test_f7(void);
+void test_hbid(void);
+void test_board_alphax_4kgdi(void);
+void test_board_alphax_gold(void);
+void test_board_alphax_4chan_f7(void);
+void test_board_alphax_8chan_f7(void);
+void test_board_super_uaefi(void);
+void test_board_uaefi_pro(void);
+void test_board_hellen154hyundai_f7(void);
+void test_board_microrusefi_f7(void);
+void test_board_subaru_eg33(void);
+void test_board_nucleo_f767(void);
+void test_board_proteus_f7_tcu(void);
 
 #endif

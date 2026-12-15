@@ -3,7 +3,11 @@
 #
 #   ./build.sh fw        firmware for one board (arm-none-eabi-gcc), BOARD=name,
 #                        default miata-ecus; boards are src/boards/<name>/board.h
-#                        -> build/fw/<board>/cefi.elf .bin .hex
+#                        -> build/fw/<board>/cefi.elf .bin .hex. A board for another MCU
+#                        family has a file src/boards/<name>/plat (src/plat/stm32f7: the
+#                        STM32F76x/F77x, Cortex-M7; a second line "f746" there: the
+#                        STM32F74x/F75x); the default platform is src/plat/stm32f4. QEMU has
+#                        no F7 machine: an F7 image is checked by its own tables (f7check)
 #   ./build.sh boards    firmware for every board
 #   BLT=1 ./build.sh fw  the same firmware linked behind the bootloader (from 0x08008000,
 #                        signed with its size and CRC): build/fw/<board>-blt/cefi.bin
@@ -26,6 +30,9 @@
 #   ./build.sh armtest   the same tests built for the Cortex-M4 and run in QEMU
 #                        (qemu-system-arm, semihosting); the output digest must
 #                        match the host run
+#   ./build.sh armtest7  the same tests for the Cortex-M7 (the STM32F7 core, double-precision-
+#                        capable FPv5 as on the F76x) on QEMU mps2-an500: QEMU has no STM32F7
+#                        machine; the digest must match the host run
 #   ./build.sh bench     instructions per trigger tooth (12 cyl COP/seq, 60-2, 8000 rpm;
 #                        cefi's decoders against rusEFI's shapes) on the Cortex-M4 in
 #                        QEMU (tools/bench.c)
@@ -39,7 +46,8 @@
 #   ./build.sh all       test, tools and their tests, strict, every board's fw, the checks of the
 #                        links no board uses yet (ethcheck, uart2check, wificheck), the stim
 #                        fw and its QEMU boot, the bootloader with the application behind it and
-#                        their QEMU boot, armtest
+#                        their QEMU boot (an F4 board's; an F7 board's bootloader and application
+#                        are linked and checked by their tables), armtest, armtest7
 #   ./build.sh clean
 #
 # Env: STIMBOOT_WAIT, BLTBOOT_WAIT (seconds the QEMU boot checks wait: raise on a loaded machine)
@@ -62,8 +70,10 @@ CWARN="$WARN -Wfloat-equal -Wdouble-promotion"
 FPFLAGS="-ffp-contract=off"
 BOARD=${BOARD:-miata-ecus}
 # the F4's console (ce_con.h, ce_logc.h): a pool of 32 text lines (rusEFI 64) and 48 commands. Every file that
-# sees the structures gets them: the core and the platform
+# sees the structures gets them: the core and the platform. The F7 has the RAM for the core's own sizes: 64 lines
+# (rusEFI's EFI_LOG_LINE_BUFFER_COUNT) and 128 commands
 CONDEF="-DCE_LOGC_LINES=32 -DCE_CON_MAX_ACTIONS=48"
+CONDEF_F7=
 # cam inputs the board wires (CE_BOARD_CAM_INPUTS): 1 (the cam channel) plus one per PIN_CAM2..4
 cam_inputs() {
     n=1
@@ -113,6 +123,11 @@ chips_defs() {
             d["CE_CHIPS_HAVE_L9779"] = 1; d["CE_CHIPS_HAVE_TLE6240"] = 1 }
     $1 == "#define" && ($2 in d) && $3 ~ /^[0-9]$/ { v[$2] = $3; any = 1 }
     END { if (any) for (n in d) printf " -D%s=%s", n, val(n) }' "src/boards/$1/board.h"
+}
+# the size of the Lua script page: a board with the RAM has rusEFI's LUA_SCRIPT_SIZE for it (board.h: #define
+# BOARD_LUA_SIZE 48000), the others the default of ce_cfg.h. Prints nothing for the default.
+lua_page() {
+    awk '$1 == "#define" && $2 == "BOARD_LUA_SIZE" && $3 ~ /^[0-9]+$/ { print $3 }' "src/boards/$1/board.h"
 }
 CORE=$(ls src/core/*.c)
 # the host tests run with all four cam inputs wired (a board with PIN_CAM2..4); the one-input rule
@@ -245,6 +260,14 @@ strict() {
 
 ARMFLAGS="-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard $FPFLAGS \
 -ffunction-sections -fdata-sections"
+# the Cortex-M7 boards (src/boards/<name>/plat): the F76x/F77x have the double-precision-capable
+# FPv5 (fpv5-d16, as rusEFI's stm32f7 hw_ports.mk builds them), the F74x/F75x only the single-
+# precision one (fpv5-sp-d16). The core is single precision either way (UNIVERSAL_C.md); f7check
+# refuses any double-precision instruction in an F7 image.
+ARMFLAGS_M7="-mcpu=cortex-m7 -mthumb -mfpu=fpv5-sp-d16 -mfloat-abi=hard $FPFLAGS \
+-ffunction-sections -fdata-sections"
+ARMFLAGS_M7D="-mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard $FPFLAGS \
+-ffunction-sections -fdata-sections"
 
 # The on-board wideband controller's firmware (a binary for its STM32F103, e.g. the
 # rusEFI wideband project built for this board), linked in for the "flash wideband"
@@ -300,14 +323,14 @@ wbo_image() {
     } > "$out"
 }
 
-# The TunerStudio .ini (ini/cefi.ini), packed sector by sector, as a C array built in for the USB
+# The TunerStudio .ini (ini/cefi.ini, or the board's own: $1), packed sector by sector, as a C array built in for the USB
 # drive (ce_rdisk serves it as a read-only FAT volume and unpacks with ce_secz). Packing needs
 # the host compiler, as the .ini generator does: tools/mksecz.c.
 ini_image() {
     mkdir -p build/host
     $CC -std=c99 -O1 -Isrc/core tools/mksecz.c src/core/ce_secz.c src/core/ce_math.c \
         src/core/p_util.c -o build/host/mksecz
-    ./build/host/mksecz -c ini_image ini/cefi.ini "$FW/ini_image.c"
+    ./build/host/mksecz -c ini_image "${1:-ini/cefi.ini}" "$FW/ini_image.c"
 }
 
 firmware() {
@@ -317,17 +340,58 @@ firmware() {
         exit 1
     }
     NCAM=$(cam_inputs "$BOARD") || exit 1
-    CHIPSDEF="$(chips_defs "$BOARD") $CONDEF"
     FW=build/fw/$BOARD
-    PLAT=src/plat/stm32f4
-    PLATSRC=$(ls $PLAT/*.c | grep -v /shared.c$)
+    # the platform of the board: STM32F4 unless the board directory says otherwise
+    # (a file "plat" holding the src/plat directory name, and on a second line the variant)
+    PLATNAME=stm32f4
+    [ -f "src/boards/$BOARD/plat" ] && PLATNAME=$(sed -n '1p' "src/boards/$BOARD/plat")
+    PLAT=src/plat/$PLATNAME
+    [ -d "$PLAT" ] || { echo "fw: board $BOARD wants platform '$PLATNAME', no $PLAT" >&2; exit 1; }
+    ARMFLAGS_KEEP=$ARMFLAGS
+    MCUDEF=
+    LDSCRIPT=$PLAT/stm32f405vg.ld
+    BLTMCU=f4
+    IRQS="EXTI0 EXTI1 EXTI2 EXTI3 EXTI4 EXTI9_5 EXTI15_10 TIM2 CAN1_RX0 CAN2_RX0"
+    # the Lua heap the two linker regions must add up to (ce_lua_heap_min; docs/TUNE_LAYOUT.md, "RAM"):
+    # 55296 for an 8270-byte script, the measured need of a full 8192-byte page 3
+    LUAMIN=55296
+    HEAPNAMES="SRAM CCM"
+    PLATCON=$CONDEF
+    if [ "$PLATNAME" = stm32f7 ]; then
+        ARMFLAGS=$ARMFLAGS_M7D
+        LDSCRIPT=$PLAT/stm32f767.ld
+        BLTMCU=f7
+        # the STM32F74x/F75x (single-precision FPU, 320 KB RAM): the second line of plat
+        if [ -f "src/boards/$BOARD/plat" ] && [ "$(sed -n '2p' "src/boards/$BOARD/plat")" = f746 ]; then
+            ARMFLAGS=$ARMFLAGS_M7
+            MCUDEF=-DSTM32F746xx
+            LDSCRIPT=$PLAT/stm32f746.ld
+        fi
+        HEAPNAMES="SRAM DTCM"
+        PLATCON=$CONDEF_F7
+    fi
+    CHIPSDEF="$(chips_defs "$BOARD") $PLATCON"
+    # the board's script page, for every unit of the firmware (and the .ini below); it needs more heap, about 4.77
+    # bytes for each script byte beyond the 8 KB page (the measured 55296 for 8270 bytes is 15.5 KB + 4.77 a byte)
+    LUAPAGE=$(lua_page "$BOARD")
+    if [ -n "$LUAPAGE" ]; then
+        ARMFLAGS="$ARMFLAGS -DCE_PAGE3_SIZE=$LUAPAGE"
+        LUAMIN=$((LUAMIN + (LUAPAGE - 8192) * 477 / 100))
+    fi
+    # the platform's files and the shared main loop; the F4's shared.c only behind the bootloader
+    PLATSRC="$(ls $PLAT/*.c | grep -v /shared.c$) src/plat/stm32common/main.c"
     BLTDEF=
     BLTLD=
     if [ "${BLT:-}" = 1 ]; then
-        # behind the bootloader: linked at its end, with the RAM it shares (shared.c)
+        # behind the bootloader: linked at its end, with the RAM it shares (the F4's shared.c, the other MCUs'
+        # src/plat/blt/blt_shared.c)
         FW=build/fw/$BOARD-blt
-        PLATSRC=$(ls $PLAT/*.c)
-        BLTDEF=-DCE_BLT_APP=1
+        if [ "$BLTMCU" = f4 ]; then
+            PLATSRC="$PLATSRC $PLAT/shared.c"
+        else
+            PLATSRC="$PLATSRC src/plat/blt/blt_shared.c"
+        fi
+        BLTDEF="-DCE_BLT_APP=1 -Isrc/plat/blt"
         BLTLD=-Wl,--defsym=HAS_BOOTLOADER=1
     fi
     rm -rf "$FW"
@@ -350,15 +414,15 @@ firmware() {
     LFW_LIB=$(ls "$FW"/lua/*.o)
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
-        $BLTDEF -Isrc/core -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS $CHIPSDEF ${FW_DEFS:-} -c $PLATSRC
+        $MCUDEF $BLTDEF -Isrc/core -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS $CHIPSDEF ${FW_DEFS:-} -c $PLATSRC
     mv ./*.o "$FW"/
     # TunerStudio over CAN: no board sets BOARD_TS_CAN yet, so compile that path of main.c once
     # (with and without the bootloader) to keep it building; the objects are not linked
     for d in "" -DCE_BLT_APP=1; do
         # shellcheck disable=SC2086
         ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
-            $d -DBOARD_TS_CAN=1 -Isrc/core -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS $CHIPSDEF \
-            -c $PLAT/main.c -o "$FW/tscan_check.chk"
+            $MCUDEF $d -DBOARD_TS_CAN=1 -Isrc/core -Isrc/plat/blt -I"src/boards/$BOARD" -I$PLAT $LUA_FWFLAGS $CHIPSDEF \
+            -c src/plat/stm32common/main.c -o "$FW/tscan_check.chk"
     done
     rm -f "$FW/tscan_check.chk"
     # No libm in the core, the Lua runtime or the platform (docs/UNIVERSAL_C.md): only the interpreter's
@@ -371,12 +435,20 @@ firmware() {
     wbo_image
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/wbo_image.c" -o "$FW/wbo_image.o"
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/wbo_can_image.c" -o "$FW/wbo_can_image.o"
-    ini_image
+    # TunerStudio's file for a board whose script page has another size (ini/cefi.ini is every other board's):
+    # the signature names the page sizes, so TunerStudio refuses the wrong one. It is the one on the USB drive.
+    INI=ini/cefi.ini
+    if [ -n "$LUAPAGE" ]; then
+        mkini_tool
+        ./build/host/mkini -l "$LUAPAGE" tools/cefi.ini.in > "$FW/cefi.ini"
+        INI=$FW/cefi.ini
+    fi
+    ini_image "$INI"
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -c "$FW/ini_image.c" -o "$FW/ini_image.o"
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
-        -T $PLAT/stm32f405vg.ld $BLTLD -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
-        -Wl,--defsym=ce_lua_heap_min=55296 \
+        -T "$LDSCRIPT" $BLTLD -Wl,--gc-sections -Wl,-Map="$FW/cefi.map" \
+        -Wl,--defsym=ce_lua_heap_min=$LUAMIN \
         "$FW"/*.o $LFW_LIB -o "$FW/cefi.elf" -lm
     # The firmware has a fixed heap and no operating system: nothing may reach newlib's malloc
     # (an unbounded _sbrk heap that grows toward the stack) or its stdio, which float formatting
@@ -389,11 +461,11 @@ firmware() {
     # The merged firmware must still link: link this one once more with the measured RAM of every
     # unmerged branch, and of every library no platform instances yet, as a stand-in (docs/TUNE_LAYOUT.md,
     # "RAM", has the table; the sizes are measured on the ARM build). It checks that, with everything merged, the
-    # stack reserve and the margin still fit and the two Lua heap regions add up to the 55296 bytes
-    # that an 8270-byte script needs (ce_lua_heap_min, stm32f405vg.ld). When a branch merges, its
+    # stack reserve and the margin still fit and the two Lua heap regions add up to ce_lua_heap_min: the 55296 bytes
+    # that an 8270-byte script needs, more for a board with a bigger script page (LUAMIN above). When a branch merges, its
     # real objects replace its stand-in: delete that branch's line, and not before. Lua is merged:
     # its runtime and heap regions are real in every link, and so are the smart chips on the boards
-    # that have them (src/plat/stm32f4/chips.c). The tune itself is real; sa_cfg_growth grows it to
+    # that have them (the platform's chips.c). The tune itself is real; sa_cfg_growth grows it to
     # CE_CFG_RAM_MAX, the most a tune may declare.
     mkdir -p "$FW/budget"
     cat > "$FW/budget/standin.c" <<'EOF'
@@ -424,9 +496,14 @@ firmware() {
 #include "ce_sdw.h"
 #include "ce_wbsd.h"
 #include "ce_extdev.h"
+#include "board_ram.h"
 #define CCM __attribute__((section(".ccm"), aligned(8)))
-/* the one tune (cfg, in the CCM) grown to CE_CFG_RAM_MAX (the worst case a tune may declare) */
-unsigned char sa_cfg_growth[CE_CFG_RAM_MAX - sizeof(ce_cfg)] __attribute__((section(".ccm"), aligned(4)));
+/* the platform's cap on the tune (board_ram.h; the F405's is CE_CFG_RAM_MAX, the plan gives the F7/H7/AT32 24576) */
+#ifndef CE_PLAT_CFG_RAM_MAX
+#define CE_PLAT_CFG_RAM_MAX CE_CFG_RAM_MAX
+#endif
+/* the one tune (cfg, CE_RAM_CPU: the F405's CCM, the F7's and H7's DTCM) grown to the cap (the worst case a tune may declare) */
+unsigned char sa_cfg_growth[CE_PLAT_CFG_RAM_MAX - sizeof(ce_cfg)] CE_RAM_CPU __attribute__((aligned(4)));
 /* the libraries no platform instances yet: their real state objects, so each link measures them as they are now */
 struct { ce_igx igx; ce_bx bx; ce_ix ix; ce_vx vx[4]; ce_vl vl[2]; ce_ignidle_out out; } sa_ignidle;
 struct { ce_limp limp; ce_launch launch; ce_trq trq; ce_nos nos; ce_als als; ce_dfco dfco; ce_stft stft; ce_lmon lmon; ce_roll roll;
@@ -461,28 +538,27 @@ EOF
     KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb
     KEEP=$KEEP,sa_act,sa_xd,sa_gdi,sa_trigio,sa_sniffer,sa_sd,sa_tscan,sa_caches
     # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core $CHIPSDEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
+    ${CROSS}gcc -std=c99 $ARMFLAGS -Os $MCUDEF -Isrc/core -I$PLAT $CHIPSDEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
     U=
     for sym in $(echo "$KEEP" | tr , ' '); do U="$U -Wl,-u,$sym"; done
     # shellcheck disable=SC2086
     ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
-        -T $PLAT/stm32f405vg.ld $BLTLD -Wl,--gc-sections -Wl,--defsym=ce_lua_heap_min=55296 \
+        -T "$LDSCRIPT" $BLTLD -Wl,--gc-sections -Wl,--defsym=ce_lua_heap_min=$LUAMIN \
         -Wl,-Map="$FW/budget/budget.map" $U \
         "$FW"/*.o $LFW_LIB "$FW/budget/standin.o" -lm -o "$FW/budget/budget.elf" || {
         echo "build.sh: the merged firmware does not fit the RAM (docs/TUNE_LAYOUT.md, \"RAM\")" >&2
         exit 1
     }
-    # what is left for Lua in the merged firmware (region 0 SRAM + region 1 CCM)
+    # what is left for Lua in the merged firmware (region 0: the F405's SRAM, the F7's SRAM1+2; region 1: the CCM, the DTCM)
     lh=$(${CROSS}nm "$FW/budget/budget.elf" | awk '
         $3 == "__lua_ram_base" { rb = strtonum("0x" $1) } $3 == "__lua_ram_end" { re = strtonum("0x" $1) }
         $3 == "__lua_ccm_base" { cb = strtonum("0x" $1) } $3 == "__lua_ccm_end" { ce = strtonum("0x" $1) }
         END { printf "%d %d", re - rb, ce - cb }' 2>/dev/null) || lh=
-    [ -z "$lh" ] || echo "budget: Lua heap with every branch merged: SRAM ${lh% *} + CCM ${lh#* } bytes (the least allowed: 55296)"
+    [ -z "$lh" ] || echo "budget: Lua heap with every branch merged: ${HEAPNAMES% *} ${lh% *} + ${HEAPNAMES#* } ${lh#* } bytes (the least allowed: $LUAMIN)"
     # startup.c gives these handlers weak defaults (the stim firmware needs none of
     # them); the engine firmware must define each, or an edge would hang it there
     dh=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "Default_Handler" { print $1 }')
-    for h in EXTI0_IRQ EXTI1_IRQ EXTI2_IRQ EXTI3_IRQ EXTI4_IRQ EXTI9_5_IRQ EXTI15_10_IRQ TIM2_IRQ CAN1_RX0_IRQ \
-             CAN2_RX0_IRQ HardFault_; do
+    for h in $(for i in $IRQS; do echo "${i}_IRQ"; done) HardFault_; do
         a=$(${CROSS}nm "$FW/cefi.elf" | awk -v n="${h}Handler" '$3 == n { print $1 }')
         if [ -z "$a" ] || [ "$a" = "$dh" ]; then
             echo "build.sh: ${h}Handler is not defined in the engine firmware" >&2
@@ -490,6 +566,9 @@ EOF
         fi
     done
     ${CROSS}objcopy -O binary "$FW/cefi.elf" "$FW/cefi.bin"
+    # QEMU has no STM32F7 machine, so for an F7 board check the image by its own tables (before the signature goes
+    # into the reserved vectors)
+    if [ "$PLATNAME" = stm32f7 ]; then f7check; fi
     if [ "${BLT:-}" = 1 ]; then
         # the bootloader runs an image only if its size and CRC-32 are in the vector table
         bltsum_tool
@@ -499,10 +578,12 @@ EOF
         build/bltsum -c "$FW/cefi.bin"
         ${CROSS}size "$FW/cefi.elf"
         echo "firmware: $FW/cefi.bin (board $BOARD, behind the bootloader: flash at 0x08008000)"
+        ARMFLAGS=$ARMFLAGS_KEEP
         return 0
     fi
     ${CROSS}objcopy -O ihex "$FW/cefi.elf" "$FW/cefi.hex"
     ${CROSS}size "$FW/cefi.elf"
+    ARMFLAGS=$ARMFLAGS_KEEP
     echo "firmware: $FW/cefi.bin (board $BOARD, flash at 0x08000000)"
 }
 
@@ -525,24 +606,58 @@ blt() {
         exit 1
     }
     FW=build/fw/blt-$BOARD
-    PLAT=src/plat/stm32f4
+    PLATNAME=stm32f4
+    [ -f "src/boards/$BOARD/plat" ] && PLATNAME=$(sed -n '1p' "src/boards/$BOARD/plat")
+    PLAT=src/plat/$PLATNAME
+    BARM=$ARMFLAGS
+    BMCU=
+    BLD=
     rm -rf "$FW"
     mkdir -p "$FW"
     # the protocol code is the universal core's; the chip-specific parts are platform code. The
     # bootloader's USB device is the plain serial port (no drives: USB_NO_MSC, as the stimulator's)
-    # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c89 $ARMFLAGS -Os -g $CWARN -Isrc/core -c \
-        src/core/ce_blt.c src/core/ce_math.c src/core/p_util.c
-    # shellcheck disable=SC2086
-    ${CROSS}gcc -std=c99 $ARMFLAGS -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
-        -Isrc/core -I"src/boards/$BOARD" -I$PLAT -Isrc/plat/blt \
-        -DUSB_PRODUCT='"cefi bootloader"' -DUSB_NO_MSC \
-        -c $PLAT/startup.c $PLAT/clock.c $PLAT/usb.c $PLAT/shared.c \
-        src/plat/blt/main.c src/plat/blt/flash.c
+    case $PLATNAME in
+    stm32f4)
+        # shellcheck disable=SC2086
+        ${CROSS}gcc -std=c89 $BARM -Os -g $CWARN -Isrc/core -c \
+            src/core/ce_blt.c src/core/ce_math.c src/core/p_util.c
+        # shellcheck disable=SC2086
+        ${CROSS}gcc -std=c99 $BARM -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
+            -Isrc/core -I"src/boards/$BOARD" -I$PLAT -Isrc/plat/blt \
+            -DUSB_PRODUCT='"cefi bootloader"' -DUSB_NO_MSC \
+            -c $PLAT/startup.c $PLAT/clock.c $PLAT/usb.c $PLAT/shared.c \
+            src/plat/blt/main.c src/plat/blt/flash.c
+        BLD=src/plat/blt/blt.ld
+        ;;
+    stm32f7)
+        # the generic loop (blt_loop.c) with the F7's flash, reset and jump glue (src/plat/blt/f7); the start-up,
+        # clock and USB code are the application's platform files, as on the F4
+        BARM=$ARMFLAGS_M7D
+        BLD=src/plat/blt/f7/blt.ld
+        if [ "$(sed -n '2p' "src/boards/$BOARD/plat")" = f746 ]; then
+            BARM=$ARMFLAGS_M7
+            BMCU=-DSTM32F746xx
+            BLD="$BLD -Wl,--defsym=STM32F746=1"
+        fi
+        # shellcheck disable=SC2086
+        ${CROSS}gcc -std=c89 $BARM -Os -g $CWARN -Isrc/core -c \
+            src/core/ce_blt.c src/core/ce_math.c src/core/p_util.c src/core/ce_bltgeom.c src/core/ce_bltflash.c
+        # shellcheck disable=SC2086
+        ${CROSS}gcc -std=c99 $BARM -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
+            $BMCU -Isrc/core -I"src/boards/$BOARD" -I$PLAT -Isrc/plat/blt -Isrc/plat/blt/f7 \
+            -DUSB_PRODUCT='"cefi bootloader"' -DUSB_NO_MSC \
+            -c $PLAT/startup.c $PLAT/clock.c $PLAT/usb.c src/plat/blt/blt_loop.c src/plat/blt/blt_shared.c \
+            src/plat/blt/f7/blt_mcu.c src/plat/blt/f7/flash.c src/plat/blt/blt_bxcan.c
+        ;;
+    *)
+        echo "blt: no bootloader for platform $PLATNAME" >&2
+        exit 1
+        ;;
+    esac
     mv ./*.o "$FW"/
     # shellcheck disable=SC2086
-    ${CROSS}gcc $ARMFLAGS -nostartfiles --specs=nano.specs --specs=nosys.specs \
-        -T src/plat/blt/blt.ld -Wl,--gc-sections -Wl,-Map="$FW/blt.map" \
+    ${CROSS}gcc $BARM -nostartfiles --specs=nano.specs --specs=nosys.specs \
+        -T $BLD -Wl,--gc-sections -Wl,-Map="$FW/blt.map" \
         "$FW"/*.o -o "$FW/blt.elf"
     ${CROSS}objcopy -O binary "$FW/blt.elf" "$FW/blt.bin"
     ${CROSS}objcopy -O ihex "$FW/blt.elf" "$FW/blt.hex"
@@ -561,6 +676,46 @@ blt() {
     cat "$APP/cefi.bin" >> "$APP/cefi_full.bin"
     ${CROSS}objcopy -I binary -O ihex "$APP/cefi_full.bin" "$APP/cefi_full.hex"
     echo "blt: $FW/blt.bin ($sz bytes of 32768), $APP/cefi_full.bin (bootloader + application at 0x08000000)"
+}
+
+# The image of an STM32F7 board, read back from the .bin: the first words are the
+# initial stack pointer (top of the linker script's RAM) and 125 vectors, each either
+# 0 (reserved) or an odd (Thumb) address inside the 768 KB code area at 0x08000000, the
+# Reset vector is Reset_Handler, and the binary fits that area (the tune sectors lie above
+# it, flash_geom.h). The core, the Lua runtime and the platform are single precision: no
+# double-precision FPU instruction (any .f64 mnemonic) and no call of the compiler's double
+# helpers may be in their objects. Only the interpreter's own files ($FW/lua) and the C library's
+# math behind them may use double, as on the F4 (docs/UNIVERSAL_C.md).
+f7check() {
+    est=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "_estack" { print $1 }')
+    rst=$(${CROSS}nm "$FW/cefi.elf" | awk '$3 == "Reset_Handler" { print $1 }')
+    n=0
+    bad=0
+    for w in $(od -An -v -tx4 -w4 -N504 "$FW/cefi.bin"); do
+        v=$((0x$w))
+        if [ $n -eq 0 ]; then
+            [ "$v" -eq $((0x$est)) ] || { echo "f7check: initial SP $w is not _estack $est" >&2; bad=1; }
+        elif [ $n -eq 1 ]; then
+            [ "$v" -eq $((0x$rst | 1)) ] || { echo "f7check: reset vector $w is not Reset_Handler" >&2; bad=1; }
+        elif [ "$v" -ne 0 ]; then
+            if [ $((v & 1)) -eq 0 ] || [ $((v & ~1)) -lt $((0x08000000)) ] ||
+               [ $((v & ~1)) -ge $((0x08000000 + 768 * 1024)) ]; then
+                echo "f7check: vector $n is $w" >&2
+                bad=1
+            fi
+        fi
+        n=$((n + 1))
+    done
+    [ $n -eq 126 ] || { echo "f7check: only $n vector words" >&2; bad=1; }
+    [ "$(wc -c < "$FW/cefi.bin")" -le $((768 * 1024)) ] || { echo "f7check: image over 768 KB" >&2; bad=1; }
+    if ${CROSS}objdump -d "$FW"/*.o | grep -qE '^[[:space:]]*[0-9a-f]+:.*[[:space:]]v[a-z0-9]*(\.[a-z0-9]+)*\.f64'; then
+        echo "f7check: double-precision instructions in the core, the runtime or the platform" >&2
+        bad=1
+    fi
+    dbl=$(${CROSS}nm "$FW"/*.o | awk '$1 == "U" && $2 ~ /^(__aeabi_[a-z]+2d|__aeabi_c?d[a-z0-9]+|__[a-z]+df[0-9]|__[a-z]+df)$/ { print $2 }' | sort -u | tr '\n' ' ')
+    [ -z "$dbl" ] || { echo "f7check: double-precision helpers called by the core, the runtime or the platform: $dbl" >&2; bad=1; }
+    [ $bad -eq 0 ] || exit 1
+    echo "f7check: $n vectors, SP $est, reset $rst, image fits, no double precision in the core, the runtime and the platform"
 }
 
 # The trigger stimulator: portable pattern code from the core, plus the F4 start-up,
@@ -651,21 +806,23 @@ ethcheck() {
     find_cross
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
         -DCE_BOARD_RAM -DCE_CB_BUSES=2 -Isrc/core -I"src/boards/$BOARD" -Isrc/plat/stm32f4 -Isrc/lua -DBOARD_ETH -fsyntax-only \
-        src/plat/stm32f4/main.c src/plat/stm32f4/eth.c
+        src/plat/stm32common/main.c src/plat/stm32f4/eth.c
     echo "ethcheck: ok"
 }
 
 # The secondary TunerStudio UART (BOARD_TS_UART2: tsuart.c, the tune's pins, Bluetooth on it) is
 # defined by no board yet; this compiles it on every board, so it cannot rot (a board without
-# BOARD_TS_UART1 has only the secondary, proteus-f4 both channels).
+# BOARD_TS_UART1 has only the secondary, proteus-f4 both channels). The STM32F4 boards only: the
+# F7 platform has no TunerStudio UART (src/plat/stm32f7/tsuart.h, as rusEFI's F7 builds).
 uart2check() {
     find_cross
     for b in $(ls src/boards); do
         [ -f "src/boards/$b/board.h" ] || continue    # src/boards/shared: pin-name headers, not a board
+        [ ! -f "src/boards/$b/plat" ] || [ "$(sed -n 1p "src/boards/$b/plat")" = stm32f4 ] || continue
         ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
             -DCE_BOARD_RAM -DCE_CB_BUSES=2 -Isrc/core -I"src/boards/$b" -Isrc/plat/stm32f4 -Isrc/lua \
             -DBOARD_TS_UART2=3u -fsyntax-only \
-            src/plat/stm32f4/tsuart.c src/plat/stm32f4/main.c
+            src/plat/stm32f4/tsuart.c src/plat/stm32common/main.c
     done
     echo "uart2check: ok"
 }
@@ -685,13 +842,18 @@ wificheck() {
     echo "wificheck: ok"
 }
 
+
+# every board, each in its own run of this script: one that fails does not hide the others; boards_ok fails at the end
+BOARDS_BAD=
 all_boards() {
     for b in $(ls src/boards); do
         # shared pin-name headers (src/boards/hellen, shared) are not boards
         [ -f "src/boards/$b/board.h" ] || continue
-        BOARD=$b
-        firmware
+        BOARD=$b sh "$0" fw || BOARDS_BAD="$BOARDS_BAD $b"
     done
+}
+boards_ok() {
+    [ -z "$BOARDS_BAD" ] || { echo "build.sh: boards that failed:$BOARDS_BAD" >&2; exit 1; }
 }
 
 armtest() {
@@ -723,6 +885,42 @@ armtest() {
         echo "armtest: Cortex-M4 output identical to the host ($a)"
     else
         echo "armtest: host '$h' differs from Cortex-M4 '$a'" >&2
+        exit 1
+    fi
+}
+
+# The same tests built for the Cortex-M7 of the STM32F7 (the double-precision-capable FPv5 of the
+# F76x, as those boards are built) and run in QEMU's mps2-an500 (Cortex-M7). QEMU has no STM32F7
+# machine, so this checks the core on the M7 instruction set and FPU, not the F7 peripherals:
+# the digest must equal the host's, so the single-precision results are the same on that CPU.
+armtest7() {
+    find_cross
+    command -v qemu-system-arm >/dev/null 2>&1 || { echo "armtest7: qemu-system-arm not found" >&2; exit 1; }
+    mkdir -p build/armtest7
+    LUAOBJ=
+    if [ "$LUA" = 1 ]; then
+        lua_objs "${CROSS}gcc" build/armtest7/lua "$ARMFLAGS_M7D -O2 -g"
+        LUAOBJ=$(ls build/armtest7/lua/*.o)
+    fi
+    # shellcheck disable=SC2086
+    ${CROSS}gcc -std=c89 $ARMFLAGS_M7D -O2 -g -Isrc/core $TESTDEF -Itests $LUAFLAGS \
+        -nostartfiles --specs=rdimon.specs -T src/plat/qemu/mps2.ld -Wl,--defsym=ce_psram=0x60000000 \
+        -DFUZZ_TUNES=20 src/plat/qemu/start.c $CORE $TESTS $LUA_CE $LUAOBJ -o build/armtest7/cefi_test.elf -lm -lrdimon
+    qemu-system-arm -M mps2-an500 -nographic -monitor none -serial none \
+        -semihosting-config enable=on,target=native \
+        -kernel build/armtest7/cefi_test.elf | tee build/armtest7/test.out
+    [ -f build/host/test.out ] || host_test >/dev/null
+    h=$(grep '^digest' build/host/test.out)
+    a=$(grep '^digest' build/armtest7/test.out)
+    # a CHECK that fails only on the M7 does not change the digest: require 0 failed too
+    if ! grep -q ' 0 failed' build/armtest7/test.out; then
+        echo "armtest7: the Cortex-M7 run has failed checks" >&2
+        exit 1
+    fi
+    if [ "$h" = "$a" ]; then
+        echo "armtest7: Cortex-M7 output identical to the host ($a)"
+    else
+        echo "armtest7: host '$h' differs from Cortex-M7 '$a'" >&2
         exit 1
     fi
 }
@@ -781,11 +979,19 @@ stimboot() {
     fi
 }
 
-ini() {
-    mkdir -p build/host ini
+# tools/mkini.c, compiled once a run
+mkini_tool() {
+    [ -n "${MKINI_DONE:-}" ] && return 0
+    mkdir -p build/host
     # shellcheck disable=SC2086
     $CC -std=c89 -O1 $WARN -Isrc/core tools/mkini.c $CORE \
         -o build/host/mkini
+    MKINI_DONE=1
+}
+
+ini() {
+    mkdir -p build/host ini
+    mkini_tool
     ./build/host/mkini tools/cefi.ini.in > ini/cefi.ini
     ./build/host/mkini -h > src/core/ce_cfg_gen.h
     echo "ini: ini/cefi.ini src/core/ce_cfg_gen.h"
@@ -793,10 +999,11 @@ ini() {
 
 tools() {
     NCAM=$(cam_inputs "$BOARD") || exit 1
+    LUAPAGE=$(lua_page "$BOARD")
     mkdir -p build
     # C99 host tool: standard library only, plus the tune layout from the core
     # shellcheck disable=SC2086
-    $CC -std=c99 -O2 -g $WARN -Isrc/core -DCE_BOARD_CAM_INPUTS="$NCAM" tools/msq2cefi.c $CORE -o build/msq2cefi -lm
+    $CC -std=c99 -O2 -g $WARN -Isrc/core ${LUAPAGE:+-DCE_PAGE3_SIZE=$LUAPAGE} -DCE_BOARD_CAM_INPUTS="$NCAM" tools/msq2cefi.c $CORE -o build/msq2cefi -lm
     # the same for a board with all four cam inputs (the test of the importer's cam 2-4 path)
     # shellcheck disable=SC2086
     $CC -std=c99 -O2 -g $WARN -Isrc/core -DCE_BOARD_CAM_INPUTS=4 tools/msq2cefi.c $CORE -o build/msq2cefi_4cam -lm
@@ -825,7 +1032,7 @@ tools_test() {
 
 case ${1:-fw} in
     fw)      firmware ;;
-    boards)  all_boards ;;
+    boards)  all_boards; boards_ok ;;
     blt)     blt ;;
     bltboot) bltboot ;;
     ethcheck) ethcheck ;;
@@ -836,10 +1043,12 @@ case ${1:-fw} in
     test)    host_test; tools_test ;;
     strict)  strict ;;
     armtest) armtest ;;
+    armtest7) armtest7 ;;
     bench)   bench ;;
     ini)     ini ;;
     tools)   tools ;;
-    all)     host_test; tools_test; strict; all_boards; ethcheck; uart2check; wificheck; stim; stimboot; blt; bltboot; armtest ;;
+    all)     host_test; tools_test; strict; all_boards; ethcheck; uart2check; wificheck; stim; stimboot; blt; bltboot
+             ( BOARD=proteus-f7; blt ); armtest; armtest7; boards_ok ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,51p' "$0"; exit 1 ;;
+    *)       sed -n '2,59p' "$0"; exit 1 ;;
 esac

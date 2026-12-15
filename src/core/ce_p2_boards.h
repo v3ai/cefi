@@ -36,9 +36,31 @@ P_BEGIN_DECLS
  X(boardEnHall2PullUp, 14636, 3, "Disable", "Enable", 27) \
  X(boardEnHall34PullUp, 14636, 4, "Disable", "Enable", 27) \
  X(boardEnHall3PullUp, 14636, 5, "Disable", "Enable", 27) \
- X(boardEnHall4PullUp, 14636, 6, "Disable", "Enable", 27)
-/* the seven bits of byte 14636 (tune revision 27): the board switches of the alphaX Silver (Hall 3+4 together) and rev A (Hall 3 and 4 apart), rusEFI's
-   board_engine_configuration.txt, live (BOARD_CONTROLS in their board.h); other boards ignore them */
+ X(boardEnHall4PullUp, 14636, 6, "Disable", "Enable", 27) \
+ X(boardUseTachPullUp, 14637, 0, "5v", "12v", 28) \
+ X(boardUseCrankPullUp, 14637, 1, "VR", "Hall", 28) \
+ X(boardUse2stepPullDown, 14637, 2, "With Pull Up", "With Pull Down", 28) \
+ X(boardUseCamPullDown, 14637, 3, "With Pull Up", "With Pull Down", 28) \
+ X(boardUseCamVrPullUp, 14637, 4, "VR", "Hall", 28) \
+ X(boardUseD2PullDown, 14637, 5, "With Pull Up", "With Pull Down", 28) \
+ X(boardUseD3PullDown, 14637, 6, "With Pull Up", "With Pull Down", 28) \
+ X(boardUseD4PullDown, 14637, 7, "With Pull Up", "With Pull Down", 28) \
+ X(boardUseD5PullDown, 14638, 0, "With Pull Up", "With Pull Down", 28) \
+ X(boardUseH1PullDown, 14638, 1, "With Pull Up", "With Pull Down", 28) \
+ X(boardUseH2PullDown, 14638, 2, "With Pull Up", "With Pull Down", 28) \
+ X(boardUseH3PullDown, 14638, 3, "With Pull Up", "With Pull Down", 28) \
+ X(boardUseH4PullDown, 14638, 4, "With Pull Up", "With Pull Down", 28) \
+ X(boardUseH5PullDown, 14638, 5, "With Pull Up", "With Pull Down", 28) \
+ X(boardUseFlexPullDown, 14638, 6, "With Pull Up", "With Pull Down", 28) \
+ X(boardEnTempPullUp, 14638, 7, "Piggyback Mode", "With Pull Ups", 28) \
+ X(boardEnKnock1PullUp, 14639, 0, "Disable", "Enable", 28) \
+ X(boardEnKnock2PullUp, 14639, 1, "Disable", "Enable", 28) \
+ X(boardEnHall5PullUp, 14639, 2, "Disable", "Enable", 28) \
+ X(boardEnHall6PullUp, 14639, 3, "Disable", "Enable", 28)
+/* the bits above from byte 14636: the board switches (pull-ups, pull-downs, the tachometer's supply) of the boards that have
+   them, rusEFI's board_engine_configuration.txt and board_config.txt, live (BOARD_CONTROLS in their board.h); other boards
+   ignore them. Byte 14636 (tune revision 27): the alphaX Silver (Hall 3+4 together) and rev A, and shared names. Bytes
+   14637 - 14639 (revision 28): the alphaX 4chan, 8chan and Gold */
 #define CE_P2_BOARDS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
  X(i2c1_enabled) X(i2c2_enabled) X(i2c3_enabled) X(i2c4_enabled)
 #define CE_P2_BOARDS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \

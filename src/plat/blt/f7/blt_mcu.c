@@ -82,6 +82,12 @@ uint32_t blt_mcu_us(void)
     return TIM2_CNT;
 }
 
+/* usb.c waits with the application's microsecond clock (hw.c); the bootloader's TIM2 is it */
+uint32_t hw_us(void)
+{
+    return TIM2_CNT;
+}
+
 /* rusEFI's CopServiceHook() (wdgResetI): a running IWDG is set to its longest period (PR=6: /256,
    RLR=0xFFF: about 26 s). Writing the registers does nothing if the IWDG is not running. */
 void blt_mcu_wdg_longest(void)

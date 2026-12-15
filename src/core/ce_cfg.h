@@ -24,7 +24,9 @@
 P_BEGIN_DECLS
 
 #define CE_PAGE_SIZE 4096     /* page 1, this file; page 2 (CE_PAGE2_SIZE) is ce_cfg2.h */
+#ifndef CE_PAGE3_SIZE         /* a board with more RAM has rusEFI's size for it: its BOARD_LUA_SIZE, as -D from build.sh */
 #define CE_PAGE3_SIZE 8192    /* page 3: the Lua script text (not in ce_cfg; docs/TUNE_LAYOUT.md) */
+#endif
 /* The pages TunerStudio knows, by internal index (ce_tune, the flash records, the hold): the wire page
    identifiers are rusEFI's (ce_ts.h, ce_ts_pg_of_id) and are not these. Only 0, 1 and 3 are fields of
    ce_cfg; 2 is the Lua script text; 4 (the LTFT trims) and 5 (the tooth log offsets) are added by
@@ -720,7 +722,7 @@ const char *ce_cfg_check_tsk(const ce_cfg *c, const struct ce_tsk_cfg *tsk);
    area never loads as zero. Every page record carries the revision it was written with in a
    read-only field (tune1_rev, tune2_rev, tune4_rev): TunerStudio cannot write them, the .ini does not
    list them, and every burn stamps CE_TUNE_REV. */
-#define CE_TUNE_REV 27
+#define CE_TUNE_REV 28
 #define CE_TUNE1_REV_OFF 4088     /* tune1_rev in page 1 */
 #define CE_TUNE2_REV_OFF 8188     /* tune2_rev in page 2 */
 
@@ -767,9 +769,12 @@ void ce_cfg_aux_pins(const ce_cfg *c, p_u8 *pins);
 /* The preset applied to c in place (the engine stopped, and restarted after it, see
    ce_tune_replaced). Returns 0 if `preset` is unknown (the tune is left unchanged). */
 int  ce_cfg_preset(ce_cfg *c, int preset);
-/* The same, with the board's hook (its part of the tune without a car, main.c board_only): the chips area and the
-   board switch bits go back to the values the hook gives, as rusEFI's reset re-applies the board's defaults.
-   ce_cfg_preset (no hook) keeps them as they are. The board's pins and calibration are kept either way. */
+/* The same on a board with its own defaults (`board`, its part of the tune without a car, main.c board_only; or
+   NULL): the factory tune, the board's defaults, then the car, in the order of rusEFI's resetConfigurationExt. The
+   board's settings (the chips area, the switch bits, its sensors) go back to the values the hook gives, as rusEFI's
+   reset re-applies the board's defaults; the car's cylinders, firing order and modes win; the outputs, the analog
+   scaling, the thermistor tables and pull-ups and the MAP and TPS calibration c had are kept. With no hook the chips
+   area and the switch bits are kept as they are. The loader and the TunerStudio command both use it. */
 int  ce_cfg_preset_board(ce_cfg *c, int preset, void (*board)(ce_cfg *));
 
 P_END_DECLS

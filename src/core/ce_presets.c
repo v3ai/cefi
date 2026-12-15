@@ -65,9 +65,23 @@ static void nb(ce_cfg *c)
         c->clt_rev[i] = (p_s16)c->rev_limit;
 }
 
+/* what every preset is, whatever engine the board's own defaults name (an alphaX Gold's are for eight
+   cylinders): rusEFI's setMiata* set the same fields */
+static void miata(ce_cfg *c)
+{
+    static const p_u8 order[4] = { 1, 3, 4, 2 };
+
+    c->cylinders = 4;
+    memset(c->firing_order, 0, sizeof(c->firing_order));
+    memcpy(c->firing_order, order, sizeof(order));
+    c->displacement_cc = 1597;
+    c->inj_mode = CE_INJ_BATCH;
+    c->ign_mode = CE_IGN_WASTED;
+}
+
 /* the board's smart chip settings (the chips area: chip selects, SPI devices, modes, currents) and its switches (the
    boards area's pull-up bits): board data, which rusEFI's setBoardDefaultConfiguration applies again under every engine
-   preset. Saved as their bytes and bits: 18 bytes and 15 bits today. */
+   preset. Saved as their bytes and bits (kb_hw: every scalar of the chips area, every bit of both areas). */
 #define KB_SAVE_(name, ty, off, u, s, lo, hi, d, o) memcpy(hw->b + n, &c->name, sizeof(c->name)); n += sizeof(c->name);
 #define KB_LOAD_(name, ty, off, u, s, lo, hi, d, o) memcpy(&c->name, hw->b + n, sizeof(c->name)); n += sizeof(c->name);
 #define KB_SIZE_(name, ty, off, u, s, lo, hi, d, o) + sizeof(((ce_cfg *)0)->name)
@@ -101,10 +115,11 @@ static void kb_load(ce_cfg *c, const kb_hw *hw)
         ce_cfg_bit_set(c, kb_bits[i], hw->bit[i]);
 }
 
-/* the year preset button's reset: the factory tune with the board's pins and calibration kept. The chips area and the
-   board switch bits go back to the board's own values (board: its hook, run over the defaults as rusEFI's
-   setBoardDefaultConfiguration runs before every preset), so a user's edit of them is undone as in rusEFI; with no
-   hook they are kept as they are. */
+/* the year preset's reset, in the order of rusEFI's resetConfigurationExt: the factory tune, then the board (board: its
+   hook, as rusEFI's setBoardDefaultConfiguration runs before every engine preset), then the car. The board's pins and
+   calibration are kept as the tune has them. Everything else the hook sets (the chips area, the board switch bits, its
+   sensors) goes back to the board's own values, so a user's edit of them is undone as in rusEFI; with no hook the
+   chips area and the switch bits are kept as they are. */
 static void keep_board(ce_cfg *c, void (*board)(ce_cfg *))
 {
     /* what the board, not the engine, decides: the output assignment, the analog front
@@ -129,12 +144,10 @@ static void keep_board(ce_cfg *c, void (*board)(ce_cfg *))
     aux[CE_NAUX_PINS] = c->pin_tach;
     kb_save(c, &hw);
     ce_cfg_defaults(c);
-    if (board) {
-        board(c);
-        kb_save(c, &hw);
-        ce_cfg_defaults(c);
-    }
-    kb_load(c, &hw);
+    if (board)
+        board(c);                     /* its sensors and switches; the car comes after it */
+    else
+        kb_load(c, &hw);
     c->vref = vref;
     c->an_div = an_div;
     c->vbat_div = vbat_div;
@@ -177,6 +190,7 @@ int ce_cfg_preset_board(ce_cfg *c, int preset, void (*board)(ce_cfg *))
     if (preset < 1 || preset > CE_NPRESETS)
         return 0;
     keep_board(c, board);
+    miata(c);
     switch (preset) {
     case CE_PRESET_NA6:
         break;

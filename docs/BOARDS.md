@@ -1,9 +1,12 @@
 # Boards
 
 A board is one header, `src/boards/<name>/board.h`. Build it with
-`BOARD=<name> ./build.sh fw`. The output goes to `build/fw/<name>/`. All boards share the
-STM32F4 platform code in `src/plat/stm32f4/`. `board_cfg.h` lists what a header must
-define and what it may leave out.
+`BOARD=<name> ./build.sh fw`. The output goes to `build/fw/<name>/`. The main program in
+`src/plat/stm32common/` is the same for every board. The chip code is the STM32F4's in
+`src/plat/stm32f4/`, unless the board has a `plat` file: one line names the platform directory, and an
+optional second line the chip variant (`f746`). `proteus-f7` builds that way on the STM32F767 platform in
+`src/plat/stm32f7/`. Each platform's `board_cfg.h` lists what a header must define and what it may leave
+out.
 
 As in rusEFI, outputs are assigned in the tune, not in the firmware. The board lists its
 switchable outputs, which the tune numbers 1..n. Each job gets one of those numbers:
@@ -141,7 +144,7 @@ the remappable IN9..IN12 (PE10..PE7), which the driver numbers 8..11 after the i
 the chip maps them to OUT5, OUT6, OUT21 and OUT22 (`InConfig` 0, 1, 16, 17).
 
 Not done: the VR threshold pins of the Hellen boards (`vrThreshold`), their LPS25 barometer and
-accelerometer, the ETB bridges (`BOARD_ETBS` names the microRusEFI's), and every F7/H7 board.
+accelerometer, the ETB bridges (`BOARD_ETBS` names the microRusEFI's), and the H7 boards.
 
 ## Engine types (rusEFI `engine_type`)
 
@@ -221,6 +224,31 @@ Cam inputs: `PIN_CAM2` .. `PIN_CAM4` are rusEFI's `camInputs[1..3]` (hellen154hy
 uaefi and uaefi121 2, hellen-honda-k 2, hellen-alphax-8chan 4). A preset's second cam (`vvtMode[1]`,
 `vvtOffsets[1]`) is always set, and its input connected when the board has one.
 
+## STM32F7 boards
+
+| `BOARD=` | rusEFI board | Notes |
+|---|---|---|
+| `proteus-f7`, `proteus-f7-tcu` | Proteus | the F4 Proteus's outputs; the TCU build is the same wiring under rusEFI's second name |
+| `uaefi-pro`, `super-uaefi` | uaEFI PRO, super-uaEFI | |
+| `alphax-4chan-f7`, `alphax-8chan-f7` | alphaX 4chan, 8chan | the F4 builds' output numbers; board switches |
+| `alphax-gold` | alphaX Gold | outputs 1 - 16 on four TLE9104; board switches |
+| `alphax-4k-gdi` | alphaX 4K-GDI | outputs 11 - 24 on four TLE9104; the MC33816 direct injection driver is not supported |
+| `hellen154hyundai-f7` | Hellen 154 Hyundai, rev. D and later | injectors and coils through an MC33810 |
+| `microrusefi-f7` | microRusEFI | every output but 14 is a TLE8888 channel or needs its enables |
+| `subaru-eg33` | Subaru EG33 | pin map only: its driver chips are not supported, so no output works |
+| `nucleo-f767` | Nucleo-F767ZI | a development board |
+
+**None has been run on its board.** Each header has the pin table and says where it comes from. A board's `plat`
+file (one line, `stm32f7`; a second line `f746` selects the F74x/F75x linker script) chooses the platform.
+
+The smart driver chips (TLE9104, TLE8888, MC33810) are set up over SPI by `chips.c`; until a chip answers, and after a
+fault, its outputs are off. The *board switches* (pull-ups, pull-downs, the tachometer's supply) are settings of the tune,
+Chips > Board control, as in rusEFI. They apply at once, the engine running or not. On the alphaX 4chan the Digital
+Input 2 pull-down shares its pin with output 21, and an output with a job keeps the pin.
+
+These boards have rusEFI's script size (`BOARD_LUA_SIZE` in `board.h`), up to 49000 bytes. The tune's signature carries the
+size, so such a board has its own TunerStudio file: `build/fw/<board>/cefi.ini`, not `ini/cefi.ini`.
+
 ## Adding a board
 
 1. Copy a header to `src/boards/<name>/board.h` and fill it in from the board's own
@@ -231,5 +259,5 @@ uaefi and uaefi121 2, hellen-honda-k 2, hellen-alphax-8chan 4). A preset's secon
    listed twice.
 3. Run `./build.sh test` and `./build.sh boards`.
 
-Boards on other MCU families (STM32F7, H7) need their own `src/plat/` directory. See
+Boards on other MCU families (STM32H7) need their own `src/plat/` directory. See
 docs/ROADMAP.md.

@@ -681,14 +681,7 @@ static int factory(ce_cfg *c, void (*board)(ce_cfg *), int year)
     ce_cfg_defaults(c);
     if (board)
         board(c);
-    if (year >= 1 && year <= CE_NPRESETS && ce_cfg_preset(c, year)) {
-        /* the preset keeps page 1's board settings but restarts page 2 from its defaults:
-           the board's hook (pins, scaling: nothing about the car) goes on again */
-        if (board)
-            board(c);
-        return 1;
-    }
-    return 0;
+    return ce_cfg_preset_board(c, year, board);    /* 0, and nothing changed, for a year that is none */
 }
 
 /* 0.1 C to whole degrees C, rounded half away from zero, clamped */

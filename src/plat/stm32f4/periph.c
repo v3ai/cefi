@@ -10,6 +10,7 @@
 #include "shared.h"           /* the RAM shared with the bootloader */
 #endif
 #include "ce_msc.h"
+#include "ce_cbus.h"
 
 extern ce_engine eng;      /* main.c */
 
@@ -196,7 +197,7 @@ static volatile uint32_t crx_h, crx_t;
 static uint32_t ctx_h, ctx_t;
 static int can_ok;
 
-int hw_can_init(uint32_t btr, int silent)
+int hw_can_init(int baud, int silent)
 {
 #if BOARD_CAN
     static const pin rx = PIN_CAN_RX, tx = PIN_CAN_TX;
@@ -213,7 +214,7 @@ int hw_can_init(uint32_t btr, int silent)
             return 0;
     /* the bit timing of the tune's rate (ce_cb_btr_f4, rusEFI's table for the 42 MHz APB1: 500 kbit/s is 42 MHz / 6 = 7 MHz,
        14 quanta (1 + 11 + 2), sample point 86 %); listen-only mode (can1ListenMode) is the silent bit */
-    CAN_BTR(CANX) = btr | (silent ? (1u << 31) : 0u);
+    CAN_BTR(CANX) = ce_cb_btr_f4(baud) | (silent ? (1u << 31) : 0u);
     CAN_MCR(CANX) = 1u | (1u << 6) | (1u << 2);   /* + ABOM, TXFP */
     /* one filter (bank 0 for CAN1, 14 for CAN2): accept everything into FIFO 0 */
     CAN_FMR = (CAN_FMR & ~(0x3Fu << 8)) | (14u << 8) | 1u;

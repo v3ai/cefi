@@ -129,6 +129,7 @@ p_u32 ce_cb_bps(int baud);
    calculated for): SJW | BRP | TS1 | TS2 as CAN_BTR_* build them. An unknown baud gives the
    500 kbps value, as findCanConfig() does. */
 p_u32 ce_cb_btr_f4(int baud);
+p_u32 ce_cb_btr_f7(int baud);
 /* the baud for a number of bits per second, as setCanBaud(index, int) maps it (33000,
    50000, 83000/83333, 100000, 125000, 250000, 500000, 666000/666666, 1000000); -1 if none */
 int ce_cb_baud_from_bps(p_u32 bps);

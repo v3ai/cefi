@@ -367,7 +367,7 @@ static void t_zeroed(void)
     CHECK(ce_cfg_check(&d) != 0);
 }
 
-/* The platform's tune service (stm32f4/main.c tune_service) for the sensors: the tune's tick, the
+/* The platform's tune service (stm32common/main.c tune_service) for the sensors: the tune's tick, the
    configure after a restart, and after an ok_ver change. */
 static ce_tune T;
 static p_u32 ok_seen;

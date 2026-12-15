@@ -27,6 +27,16 @@ if cmp -s "$T/cefi.ini" ini/cefi.ini; then :; else
     fail=$((fail + 1))
 fi
 
+# 1b. the .ini of a board with another script page (mkini -l N: BOARD_LUA_SIZE) is the one a firmware built
+#     with that size has: the same signature, page size and string length
+if ${CC:-cc} -std=c89 -O0 -DCE_PAGE3_SIZE=48000 -Isrc/core tools/mkini.c $CORE -o "$T/mkini48" &&
+   "$T/mkini48" tools/cefi.ini.in > "$T/a48.ini" && "$T/mkini" -l 48000 tools/cefi.ini.in > "$T/b48.ini" &&
+   cmp -s "$T/a48.ini" "$T/b48.ini" && grep -q 'string, *ASCII, *0, *47999' "$T/b48.ini" &&
+   [ "$(diff "$T/cefi.ini" "$T/b48.ini" | grep -c '^>')" -le 4 ]; then :; else
+    echo "FAIL ini: mkini -l 48000 is not the .ini of a firmware with that script page"
+    fail=$((fail + 1))
+fi
+
 # 5. requiresPowerCycle is exactly the set of restart fields of the tune (CE_RESTART_x (1) in
 #    src/core/ce_cfg_gen.h: ce_tune applies an edit with the engine stopped) plus the boot-only
 #    can_on and sd_log. The out_* function selectors are read live and must not be listed.

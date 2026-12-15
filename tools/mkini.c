@@ -27,6 +27,8 @@
  * instead (CE_N_ / CE_ROWS_ / CE_COLS_ / CE_LO_ / CE_HI_ / CE_RESTART_ per field: element
  * counts, limits as raw counts, 1 for a restart field), so the core can check its bounds at
  * compile time. It is committed; ./build.sh test regenerates it and compares.
+ * With -l N before the template, the .ini is for a firmware whose Lua script page has N bytes (a board
+ * with BOARD_LUA_SIZE: @SIGNATURE@, @LUASIZE@ and pageSize follow); without it, CE_PAGE3_SIZE.
  * The page layout and the channel block therefore exist in one place only:
  * CE_CFG_SCALARS / CE_CFG_ARRAYS and CE_OCH_FIELDS. Universal C (C89). */
 #include <stdio.h>
@@ -38,6 +40,8 @@
 #include "ce_tt.h"
 #include "ce_pagetab.h"
 #include "ce_tlog.h"
+
+static long lua_size = CE_PAGE3_SIZE;             /* -l: the script page of the board the .ini is for */
 
 /* ---------------------------------------------------------------- constants */
 
@@ -157,7 +161,7 @@ static void pagetable(FILE *o)
     fputs("   pageSize              = ", o);
     for (w = 0, first = 1; w < CE_TS_NPAGES; w++)
         if (ce_page_table[w].size != 0u) {
-            fprintf(o, "%s%lu", first ? "" : ", ", (unsigned long)ce_page_table[w].size);
+            fprintf(o, "%s%lu", first ? "" : ", ", ce_page_table[w].pg == CE_PG_LUA ? (unsigned long)lua_size : (unsigned long)ce_page_table[w].size);
             first = 0;
         }
     fputs("\n   pageIdentifier        = ", o);
@@ -443,7 +447,7 @@ static int line_out(FILE *o, const char *s, long lineno)
         fwrite(s, 1, (size_t)(at - s), o);
         n = (size_t)(end - at - 1);
         if (n == 9 && memcmp(at + 1, "SIGNATURE", n) == 0)
-            fputs(CE_SIGNATURE, o);
+            fprintf(o, "%s%ld%s", CE_SIGNATURE_A, lua_size, CE_SIGNATURE_B);
         else if (n == 6 && memcmp(at + 1, "PAGE:", 5) == 0 && at[6] >= '0' && at[6] <= '9') {
             int ord = ce_page_ordinal(at[6] - '0');
             if (ord < 0) {
@@ -453,7 +457,7 @@ static int line_out(FILE *o, const char *s, long lineno)
             fprintf(o, "page = %d", ord + 1);
         }
         else if (n == 7 && memcmp(at + 1, "LUASIZE", n) == 0)
-            fprintf(o, "%d", CE_PAGE3_SIZE - 1);
+            fprintf(o, "%ld", lua_size - 1);
         else if (n == 21 && memcmp(at + 1, "COMPOSITE_PACKET_SIZE", n) == 0)
             fprintf(o, "%d", CE_TL_PACKET);
         else if (n == 7 && memcmp(at + 1, "OCHSIZE", n) == 0)
@@ -501,8 +505,17 @@ int main(int argc, char **argv)
         gen_header(stdout);
         return fflush(stdout) != 0 || ferror(stdout) ? 1 : 0;
     }
+    if (argc == 4 && strcmp(argv[1], "-l") == 0) {
+        lua_size = atol(argv[2]);
+        if (lua_size < (long)CE_PAGE3_SIZE || lua_size > 65532L || lua_size % 4 != 0) {
+            fputs("mkini: -l: the script page is CE_PAGE3_SIZE to 65532 bytes, a multiple of 4\n", stderr);
+            return 2;
+        }
+        argv += 2;
+        argc -= 2;
+    }
     if (argc != 2) {
-        fputs("usage: mkini template.ini.in > out.ini\n       mkini -h > src/core/ce_cfg_gen.h\n       mkini -s   (field names and tune revisions)\n", stderr);
+        fputs("usage: mkini [-l script_page_bytes] template.ini.in > out.ini\n       mkini -h > src/core/ce_cfg_gen.h\n       mkini -s   (field names and tune revisions)\n", stderr);
         return 2;
     }
     in = fopen(argv[1], "r");

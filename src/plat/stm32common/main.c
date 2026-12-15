@@ -1,6 +1,8 @@
-/* main.c - cefi on an STM32F4 board: start-up, the 1 kHz loop, the tuner link,
- * CAN, the SD log, controller commands and the wideband flasher. Platform code
- * (C99). The engine logic itself is the universal-C core. */
+/* main.c - cefi on an STM32 board (the F4 and F7 platforms share it): start-up, the 1 kHz loop,
+ * the tuner link, CAN, the SD log, controller commands and the wideband flasher. Platform code
+ * (C99). The engine logic itself is the universal-C core. It touches no register, only the
+ * platform's hw.h, usb.h, board_cfg.h and board_ram.h, which build.sh puts on the include path
+ * (-I src/plat/<platform>); that is why it lives here and not in a platform directory. */
 #include <string.h>
 #include "board_cfg.h"
 #include "board_ram.h"
@@ -68,6 +70,12 @@ ce_engine eng CE_RAM_CPU;           /* shared with the interrupt handlers in hw.
 static ce_cfg cfg CE_RAM_CPU;                    /* the tune the engine runs on */
 static ce_tune tune CE_RAM_CPU;                  /* its edit state: versions, the hold overlay */
 static ce_p3 p3;                                 /* page 3: its record index and the edit in the big buffer (ce_page3.h) */
+#ifdef CE_PAGE3_RESIDENT                         /* board_ram.h: a platform with the RAM keeps the script page resident, as rusEFI's
+                                                    luaConfigPageContainer, at the board's size (BOARD_LUA_SIZE) */
+static char page3[CE_PAGE3_SIZE];
+#elif CE_PAGE3_SIZE > CE_BIGBUF_SIZE
+#error "the script page is edited in the big buffer: a bigger one needs CE_PAGE3_RESIDENT (board_ram.h)"
+#endif
 static ce_ltft_state ltft_st;                    /* the long-term trims: TunerStudio's page 0x0200, the record CEF5 (ce_ltft.h) */
 static ce_ltft ltft_rt;                          /* the long-term trim library's state (not run by the engine yet) */
 static unsigned char ltft_dirty;                 /* the trims changed since they were stored */
@@ -367,7 +375,7 @@ static int ts_burn(void *ctx, int pg)
     /* the script being edited is stored first, for page 1 and 2 as well (TunerStudio burns them
        before page 3): the buffer is then free for the check below, which a restart edit needs.
        Page 3 itself: nothing edited, nothing to store; the tune's checks are not its business. */
-    had = p3.edit != 0 || p3.cleared;
+    had = ce_p3_pending(&p3);
     if (!ce_p3_burn(&p3, &tune, tune_save, 0))
         return CE_TS_BUSY;
     if (had)
@@ -909,7 +917,7 @@ static int can_send(void *ctx, int bus, const ce_can_frame *f)
 static int can_start(void)
 {
     can_tried = 1;
-    can_up = hw_can_init(ce_cb_btr_f4((int)canio.cb.baud[0]), ce_canio_listen_only(&eng, 0));
+    can_up = hw_can_init((int)canio.cb.baud[0], ce_canio_listen_only(&eng, 0));
     return can_up;
 }
 
@@ -1194,12 +1202,18 @@ int main(void)
     hw_init();
     hw_mpu_guard();
     hw_periph_init();
+#ifdef HW_BOARD_ID
+    hw_board_id_detect();               /* rusEFI getBoardId(): a Hellen board's ID resistors (about 0.4 s) or the fixed ID */
+#endif
     /* .ccm is not cleared by the start-up code: what main() does not initialise itself is zeroed */
     memset(&sens_rt, 0, sizeof(sens_rt));
     ce_tcu_rt_init(&tcu_rt);
     /* the stored tune, or the factory tune for this board (and the refused tune's car) */
     ce_p3_init(&p3);
     hw_tune_index(&p3.idx);
+#ifdef CE_PAGE3_RESIDENT
+    ce_p3_resident(&p3, page3);         /* loaded from its record; TunerStudio, Lua and the burn use it (ce_page3.h) */
+#endif
     for (sp = 0; sp < CE_STORE_NPAGES; sp++) {
         rec[sp].n = 0;
         rec[sp].p = hw_tune_map(sp, &rec[sp].n);

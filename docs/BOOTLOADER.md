@@ -12,7 +12,7 @@ ST-Link.
 |---|---|---|
 | OpenBLT target protocol (XCP slave), flash write buffering, image check, shared RAM parameters, boot decision, CAN and serial framing | `src/core/ce_blt.c` | `hw_layer/openblt/*`, `bootloader/*`, OpenBLT `xcp.c` |
 | The bootloader for the STM32F405/407: start-up, USB, CAN, flash, jump | `src/plat/blt/` | `bootloader/bootloader_main.cpp`, `openblt_chibios/*` |
-| Reboot into it (TunerStudio button, CAN CONNECT, query) | `src/plat/stm32f4/main.c`, `ce_ts.c` | `can_rx.cpp`, `tunerstudio.cpp`, `stm32_common.cpp` |
+| Reboot into it (TunerStudio button, CAN CONNECT, query) | `src/plat/stm32common/main.c`, `ce_ts.c` | `can_rx.cpp`, `tunerstudio.cpp`, `stm32_common.cpp` |
 | Image signing | `tools/bltsum.c` | `hex2dfu -c` |
 | TunerStudio over CAN (ISO-TP) | `src/core/ce_tscan.c` | `console/binary/serial_can.cpp`, `isotp.cpp`, `ts_can_channel.cpp` |
 | Wideband controller update over CAN | `src/core/ce_wbc.c` | `controllers/can/rusefi_wideband.cpp` |
@@ -96,8 +96,11 @@ bootloaders are in `src/plat/blt/{f7,h7,at32}` (next section); the F4 one is `sr
 ## The other MCUs (STM32F7, STM32H7, AT32F435)
 
 The bootloader files of these MCUs are written against the platform directories
-`src/plat/stm32f7`, `src/plat/stm32h7` and `src/plat/at32f435`; no build command uses them until a
-platform adds its own (the list below). What is shared and tested on the host:
+`src/plat/stm32f7`, `src/plat/stm32h7` and `src/plat/at32f435`. The STM32F7 platform has taken
+them (the list below, done): `BOARD=<an F7 board> ./build.sh blt` builds the bootloader
+(`build/fw/blt-<board>/blt.bin`, about 12 KB of its 32), the application behind it (flash at
+`0x08008000`) and the full image, and `./build.sh all` builds it for the Proteus F7. The H7 and
+AT32 use them once their platforms do. What is shared and tested on the host:
 
 | Part | Where |
 |---|---|
@@ -156,6 +159,14 @@ What the integrator changes in each platform directory when it takes these files
    stays set for good: every later reset counts as a watchdog reset and after ten of them the
    bootloader stays. On the H7 the platform's `hw_dfu_check()` already clears them; it has to hand the
    value on to the fault report.
+
+On the STM32F7 (`src/plat/stm32f7`): 1. `startup.c` sets VTOR from `_isr_vector`; 2. `stm32f767.ld` and
+`stm32f746.ld` have the glue (with `BLT_SIZE` to override the 32 KB, as rusEFI's `STM32F7.ld`) and assert that
+`.noinit` stays 16 KB above the start of SRAM1 and 4 KB below the bootloader's stack top; 3. `periph.c`'s
+`hw_reboot()` calls `blt_app_request()`, the shared `src/plat/stm32common/main.c` does the rest, and
+`shared.h` is `blt_shared.h`; 4. `build.sh blt` takes `src/plat/blt/f7` for a board whose `plat` file names
+`stm32f7` (`f746` on its second line: `-DSTM32F746xx` and the F746 layout); 6. `fault.c` reads and clears
+`RCC_CSR` as the F4's does. `f7/blt_mcu.c` gives `usb.c` its microsecond clock (`hw_us`, TIM2) as the H7's does.
 
 Differences between the MCUs the host tests cannot show, and that were not run on hardware:
 the H7 programs a flash word of 256 bits exactly once (the protocol layer buffers the host's
