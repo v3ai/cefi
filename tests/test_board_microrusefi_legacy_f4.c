@@ -4,6 +4,8 @@
  * meta-info-mre-legacy_f4.env (BOARD_HAS_EXT_FLASH). */
 #include "board_check.h"
 #include "../src/boards/microrusefi-legacy-f4/board.h"
+/* the engine presets refused on this board (board_check_post.h): Sachs: the board injects simultaneously, a two-stroke needs sequential injection */
+#define BOARD_ETYPE_REFUSED { 1, 7, 8, 29, 77, 90, 98 }
 #include "board_check_post.h"
 #include "board_check_smart.h"
 
@@ -31,6 +33,18 @@ void test_board_microrusefi_legacy_f4(void)
     EQ(c.vbat_div, 8232);
     EQ(BOARD_CAN, 2);
     EQ(BOARD_STATIC_ID, 0xF000u + 28u);
+    /* the board data through the platform's wire builder (CHIP_WIRE_FILL) to the driver, as rusEFI's smart_gpio.cpp
+       tle8888_cfg: IN1..IN4 drive OUT1..OUT4 and the remappable IN9..IN12 (PE10..PE7, the board's io[4..7], the driver's
+       inputs 8..11) are mapped to OUT5, OUT6, OUT21, OUT22; IN5..IN8 (ignition) are not wired (BOARD_CHECK_WIRING ran it) */
+    EQ(CHIP_IO_INPUT(CHIP_TLE8888, 4), 8u);
+    EQ(CHIP_INPUT_IO(CHIP_TLE8888, 11), 7);
+    EQ(CHIP_INPUT_IO(CHIP_TLE8888, 5), -1);
+    EQ(bw_chips.tle8888.drv, CE_TLE8888_READY);
+    EQ(bw_chips.tle8888.o_direct_mask, 0x30003Fu);
+    EQ(bw_chips.tle8888.InConfig[0], 0);
+    EQ(bw_chips.tle8888.InConfig[1], 1);
+    EQ(bw_chips.tle8888.InConfig[2], 16);
+    EQ(bw_chips.tle8888.InConfig[3], 17);
     /* no SD card: SPI2 carries the flash, CS PE15 held high with the TLE8888 CS PD5 from reset;
        boardInitMfs drives WP (PB10) and HOLD (PB11) high */
 #if defined(BOARD_SD_SPI) && BOARD_SD_SPI

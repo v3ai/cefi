@@ -81,6 +81,7 @@
         (c)->pin_cel = 0; (c)->pin_tach = 16; (c)->pin_ls7 = 0; \
         (c)->map_v0 = 200; (c)->map_p0 = 200; (c)->map_v1 = 4800; (c)->map_p1 = 4000; \
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
+        CE_SETB(c, boardUseTempPullUp, 1);   /* the board default: boardUseTempPullUp = true */ \
         HELLEN_TUNE(c, 4700); \
         (c)->ign_mode = CE_IGN_COP;   /* ignitionMode = IM_INDIVIDUAL_COILS */ \
         (c)->inj_mode = CE_INJ_SEQ;   /* rusEFI's base: IM_SEQUENTIAL */ \
@@ -113,6 +114,15 @@
 /* ADC1 channels in the core's CE_AN_* order: VBAT, VIGN, TPS, MAP, CLT, IAT, AFR, AUX1..3
    (Hellen standard analog inputs; MAP sensor MT_MPXH6400) */
 #define BOARD_ADC_CH { 5, 5, 4, 2, 12, 13, 1, 8, 14, 7 }
+
+/* board switches (alphax-4chan/board_configuration.cpp): the CLT / IAT pull-ups are switched in by H144_OUT_IO4 (PG5,
+   alphaTempPullUp), high = in circuit, the board default (boardUseTempPullUp = true) the 4700 ohm NTC tables assume. Driven
+   high from reset, then by the tune's bit (Board control dialog). Not driven yet: rusEFI's tach, crank, cam and 2-step
+   pull-up / pull-down switches of this board (their bits come with the F7 alphaX boards). */
+#define BOARD_INIT_HIGH { { GPIOG, 5 } }
+#define BOARD_CONTROLS(c, W) do { \
+        W(GPIOG, 5, CE_B(c, boardUseTempPullUp)); \
+    } while (0)
 
 /* power-management enable: only the mega-module revisions are supported. rusEFI setHellenMegaEnPin() (rev G and newer; up to rev F rusEFI uses H144_OUT_IO3 = G14) drives H144_GP8 = MM100_GP8 (E10, PWR_EN)
    high at start-up (enableBoardOnStartUp); cefi drives it high in hw_init; on the older revisions

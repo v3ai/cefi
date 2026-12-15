@@ -102,7 +102,7 @@ battery 33k/6.8k, 3.3 V reference, CLT/IAT thermistors on the board's pull-up (4
 some boards; one NTC curve for both sensors, see the header), LEDs that light when the pin is low
 (`BOARD_LEDS_INVERTED`, rusEFI's `LED_PIN_MODE OM_INVERTED`), software knock on ADC3 (PF7, or PA2
 on the 100-pin modules). The trigger pins differ by board: crank PB1 and cam PA6 on the 176-pin
-Hellen modules (121vag, 121nissan, 81, 88bmw, 128, NB1/NB2, alphax-2chan; NA6 and NA96 swap
+Hellen modules (121vag, 121nissan, 88bmw, 128, NB1/NB2, alphax-2chan; NA6 and NA96 swap
 them: crank PA6, cam PB1), PE1 on uaEFI and uaEFI121, PF9/PF8 on Honda K, PF4/PF5 on the Hyundai
 (revisions C and D), PF4/PF6 on GM E67, PA10 on the alphax 8chan boards; each header names the
 rusEFI pin it was taken from.
@@ -127,7 +127,16 @@ injector enables stay low until its driver has set it up. The header's `CE_CHIPS
 
 The alphaX Silver's board switches (temperature pull-ups, tach pull-up voltage, Hall pull-ups) are rusEFI's
 `boardUseTempPullUp`, `boardSelTachPullUp` and `boardEnHall*PullUp` (Chips menu), driven by
-`BOARD_CONTROLS` in the board header when a checked tune is taken over.
+`BOARD_CONTROLS` in the board header when a checked tune is taken over. The alphaX 2chan, 4chan and 8chan rev A
+switch their CLT / IAT pull-ups the same way (`boardUseTempPullUp` on H144_OUT_IO4, PG5, high from reset as
+rusEFI's default); their other switches (tach, crank, cam and 2-step pull-ups / pull-downs) are not driven yet.
+A year preset keeps the board's switches and its smart chip settings (the chips area), as it keeps the
+board's pins and calibration.
+
+The microRusEFI's TLE8888 direct inputs: the board's `io[0..3]` are IN1..IN4 (the injectors) and `io[4..7]`
+the remappable IN9..IN12 (PE10..PE7), which the driver numbers 8..11 after the ignition inputs IN5..IN8 (rusEFI's
+`direct_gpio[]`); `CHIP_WIRE_FILL` (`shared/smart.h`) makes that mapping for `chips.c` and the host check, so
+the chip maps them to OUT5, OUT6, OUT21 and OUT22 (`InConfig` 0, 1, 16, 17).
 
 Not done: the VR threshold pins of the Hellen boards (`vrThreshold`), their LPS25 barometer and
 accelerometer, the ETB bridges (`BOARD_ETBS` names the microRusEFI's), and every F7/H7 board.
@@ -174,12 +183,26 @@ inversion.
 TunerStudio: Settings, rusEFI engine type. `ce_etype.c` lists, per preset, the rusEFI settings
 cefi's tune has no field for (`ce_etype_unmapped`), and, for every rusEFI engine type without
 a preset (test and bench types, body-control nodes, types for which rusEFI applies nothing), the
-reason (`ce_etype_norow_why`). Five presets keep rusEFI's trigger although cefi's decoder refuses
-it (`ce_cfg_check` says why; the command then answers out of range and leaves the page as it was;
-the TunerStudio menu does not list them): Ford inline 6 (6 teeth, none missing), GM SBC (8 teeth
-on the cam), the Miata TCU test (10 teeth, a transmission controller with no engine), GY6 (one
-cylinder on a crank wheel, which needs a cam signal), and Honda K on a board without a second cam
-input (it syncs on the exhaust cam).
+reason (`ce_etype_norow_why`). Some presets give a tune cefi's check refuses (`ce_cfg_check` says why).
+The command has then already replaced the tune in RAM with the preset's: it answers out of range and
+shows the tune as bad, which cannot be burned (the stored tune stays; pick another preset or fix the
+setting). On every board: Ford inline 6 (6 teeth, none missing), GM SBC (8 teeth on the cam) and the
+Miata TCU test (10 teeth, a transmission controller with no engine) have no single sync tooth. On a
+board whose tune connects no cam input: GY6 (one cylinder) and the VAG 5 cylinder (77) on a crank wheel
+need a cam signal. On a board with one cam input: Honda K (it syncs on the exhaust cam, the second
+input). The microRusEFI's simultaneous injection refuses Sachs (a two-stroke needs sequential
+injection), and the Proteus's fuel pump, fan and main relay outputs refuse the BMW M73 presets (40, 63:
+twelve injectors on outputs 1-12; rusEFI's M73 presets move those pins, cefi's presets set no pins).
+`BOARD_CHECK` runs every preset on every board and asserts exactly these lists.
+
+The cam inputs follow the preset (`ce_etype_fit_cams`, the last step): cefi's cam input 1 is the board's
+cam channel, which is also the second wheel of a two-wheel trigger (`ce_etype_tt_second`: Miata NA,
+Ford Aspire, Dodge Ram, Subaru SVX ...), so a preset with such a trigger disconnects it. A two-stroke
+disconnects every cam input, an input whose cam has no VVT mode is disconnected (rusEFI ignores its
+edges), the MAP cam (Harley) takes input 1's place, input 3 needs input 1, and when the engine sync
+cam lost its input this way the others go too. rusEFI keeps the board's `camInputs[]` and skips them;
+the tune check would refuse them. A preset that assigns the cylinder count and not the firing order
+(the Neon 2003) takes its own 1-3-4-2 where the board's order does not fit (the GM E67's V8).
 
 The Hellen boards' factory tunes carry the settings of rusEFI's `*_boardDefaultConfiguration` that
 cefi has fields for: software knock (uaefi, uaefi121, hellen-112-17, hellen-gm-e67, hellen-honda-k,

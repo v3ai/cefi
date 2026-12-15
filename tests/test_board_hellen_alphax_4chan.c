@@ -27,6 +27,11 @@ void test_board_hellen_alphax_4chan(void)
         int i, j, n = 0;
         ce_cfg_defaults(&c);
         BOARD_TUNE_DEFAULTS(&c);
+        /* the CLT / IAT pull-up switch (alphaTempPullUp on H144_OUT_IO4 = PG5) is on: from reset, in the factory tune and
+           after every year preset (board_check_post.h) */
+        EQ(CE_B(&c, boardUseTempPullUp), 1);
+        BOARD_CHECK_CONTROLS(&c);
+        BOARD_CHECK_CONTROLS_PRESETS(&c);
         EQ(c.ign_mode, CE_IGN_COP);
         EQ(c.inj_mode, CE_INJ_SEQ);
         (void)outs;

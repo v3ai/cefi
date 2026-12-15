@@ -63,6 +63,28 @@ typedef struct board_etb {
     pin pwm, dir, dis;
 } board_etb;
 
+/* the driver's direct input (ce_chips' CE_CHIPS_PIN_IO(i)) behind board_chip.io[k], and back. The TLE8888 driver numbers
+   rusEFI's direct_gpio[] (smart_gpio.cpp tle8888_cfg): 0..3 IN1..IN4 (OUT1..OUT4), 4..7 IN5..IN8 (IGN1..IGN4), 8..11 the
+   remappable IN9..IN12; a board's io[4..7] are IN9..IN12 (no board wires IN5..IN8). The other chips' inputs are io[] in
+   order. CHIP_INPUT_IO is -1 for an input no io[] entry can name. */
+#define CHIP_IO_INPUT(kind, k) ((unsigned)(k) + ((kind) == CHIP_TLE8888 && (unsigned)(k) >= 4u ? 4u : 0u))
+#define CHIP_INPUT_IO(kind, i) ((kind) == CHIP_TLE8888 ? \
+    ((unsigned)(i) < 4u ? (int)(i) : (unsigned)(i) >= 8u && (unsigned)(i) < 12u ? (int)(i) - 4 : -1) : \
+    ((unsigned)(i) < 8u ? (int)(i) : -1))
+/* ce_chip_wire.io of a board_chip: bit CHIP_IO_INPUT(kind, k) for each fitted io[k] */
+#define CHIP_IO_BIT_(bc, k) ((bc).io[k].port != 0u ? 1u << CHIP_IO_INPUT((bc).kind, k) : 0u)
+#define CHIP_WIRE_IO(bc) (CHIP_IO_BIT_(bc, 0) | CHIP_IO_BIT_(bc, 1) | CHIP_IO_BIT_(bc, 2) | CHIP_IO_BIT_(bc, 3) | \
+    CHIP_IO_BIT_(bc, 4) | CHIP_IO_BIT_(bc, 5) | CHIP_IO_BIT_(bc, 6) | CHIP_IO_BIT_(bc, 7))
+/* the ce_chip_wire (ce_chips.h) of a board_chip, as the platform's chips.c and the host board checks build it */
+#define CHIP_WIRE_FILL(w, bc) do { \
+        (w).kind = (bc).kind; \
+        (w).inst = (bc).inst; \
+        (w).en = (p_u8)((bc).en.port != 0u); \
+        (w).rst = (p_u8)((bc).rst.port != 0u); \
+        (w).aux = (p_u8)((bc).aux1.port != 0u); \
+        (w).io = (p_u16)CHIP_WIRE_IO(bc); \
+    } while (0)
+
 /* io[] filler: IO4(a,b,c,d), IO8(a..h); NO8 for a chip without direct inputs */
 #define IO2(a, b) { a, b, PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE }
 #define IO4(a, b, c, d) { a, b, c, d, PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE }

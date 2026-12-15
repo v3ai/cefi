@@ -65,7 +65,7 @@ static int wire_of(unsigned kind, unsigned inst)
 static pin which_pin(unsigned kind, unsigned inst, unsigned which)
 {
     static const pin none = PIN_NONE;
-    int w = wire_of(kind, inst);
+    int w = wire_of(kind, inst), k;
 
     if (w < 0)
         return none;
@@ -75,7 +75,10 @@ static pin which_pin(unsigned kind, unsigned inst, unsigned which)
         return wires[w].rst;
     if (which == CE_CHIPS_PIN_AUX)
         return wires[w].aux1;
-    return which >= CE_CHIPS_PIN_IO(0) && which < CE_CHIPS_PIN_IO(8) ? wires[w].io[which - CE_CHIPS_PIN_IO(0)] : none;
+    if (which < CE_CHIPS_PIN_IO(0))
+        return none;
+    k = CHIP_INPUT_IO(wires[w].kind, which - CE_CHIPS_PIN_IO(0));     /* the TLE8888's inputs 8..11 are io[4..7] */
+    return k >= 0 ? wires[w].io[k] : none;
 }
 
 /* one polled frame; the chip's bit order is set with its chip select still high */
@@ -157,7 +160,7 @@ static const ce_chips_io io = {
    resets and enables go out from hw_chips_step. */
 const struct ce_chips *hw_chips_init(const struct ce_cfg *c)
 {
-    unsigned i, k;
+    unsigned i;
 
     if (BOARD_CHIPS_SPI == 1) {
         RCC_APB2ENR |= 1u << 12;
@@ -175,14 +178,7 @@ const struct ce_chips *hw_chips_init(const struct ce_cfg *c)
     for (i = 0; i < N_WIRES; i++) {
         ce_chip_wire w = { 0 };
 
-        w.kind = wires[i].kind;
-        w.inst = wires[i].inst;
-        w.en = wires[i].en.port != 0u;
-        w.rst = wires[i].rst.port != 0u;
-        w.aux = wires[i].aux1.port != 0u;
-        for (k = 0; k < 8u; k++)
-            if (wires[i].io[k].port)
-                w.io = (p_u16)(w.io | (1u << k));
+        CHIP_WIRE_FILL(w, wires[i]);           /* the TLE8888's io[4..7] are its inputs 8..11 (IN9..IN12) */
         (void)ce_chips_add(&chips, &w, hw_us());
     }
     return &chips;

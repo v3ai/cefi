@@ -10,6 +10,16 @@
 #ifndef BOARD_CHECK_SMART_H
 #define BOARD_CHECK_SMART_H
 
+#include <string.h>
+/* the board's CE_CHIPS_* counts size the firmware's ce_chips (build.sh); the host core is built with every chip, and so is
+   the ce_chips these checks run */
+#undef CE_CHIPS_N_TLE9104
+#undef CE_CHIPS_HAVE_TLE8888
+#undef CE_CHIPS_HAVE_MC33810
+#undef CE_CHIPS_HAVE_L9779
+#undef CE_CHIPS_HAVE_TLE6240
+#include "ce_chips.h"
+
 #ifdef BOARD_SAFE_LOW
 #define BW_SAFE_LOW BOARD_SAFE_LOW
 #else
@@ -242,40 +252,65 @@ static void board_check_wiring(const char *name, const pin *outs, int nout, cons
         }
 }
 
-#ifdef BOARD_CONTROLS
-/* the board switches the tune sets (BOARD_CONTROLS): with the factory tune each has the level hw_outputs_safe gives it
-   from reset (BOARD_INIT_HIGH, BOARD_SAFE_LOW), and turning its bit changes that pin only */
-typedef struct bw_ctl {
-    pin p[16];
-    int on[16];
-    int n;
-} bw_ctl;
+/* the platform's step from the board data to the drivers (chips.c: CHIP_WIRE_FILL, ce_chips_add), run on a host bus whose
+   chips answer 0xFFFF, for 30 ms (the drivers set up their direct inputs at init). Every direct smart slot must then be
+   driven by its pin: a TLE8888 channel is in the chip's direct drive mask, a TLE9104 channel is a direct input. */
+static ce_chips bw_chips;
 
-static void bw_ctl_add(bw_ctl *t, p_u32 port, unsigned bit, int on)
+static int bw_io_xfer(void *ctx, unsigned kind, unsigned inst, p_u16 tx)
 {
-    CHECK(t->n < 16);
-    if (t->n < 16) {
-        t->p[t->n].port = port;
-        t->p[t->n].bit = bit;
-        t->on[t->n++] = on != 0;
+    P_UNUSED(ctx);
+    P_UNUSED(kind);
+    P_UNUSED(inst);
+    P_UNUSED(tx);
+    return 0;
+}
+
+static int bw_io_done(void *ctx, unsigned kind, unsigned inst, p_u16 *rx)
+{
+    P_UNUSED(ctx);
+    P_UNUSED(kind);
+    P_UNUSED(inst);
+    *rx = 0xFFFFu;
+    return 1;
+}
+
+static void bw_io_pin(void *ctx, unsigned kind, unsigned inst, unsigned which, int level)
+{
+    P_UNUSED(ctx);
+    P_UNUSED(kind);
+    P_UNUSED(inst);
+    P_UNUSED(which);
+    P_UNUSED(level);
+}
+
+static const ce_chips_io bw_io = { 0, bw_io_xfer, bw_io_done, bw_io_pin, 0, 0, 0, 0, 0, 0, 0, 0 };
+
+static void bw_chips_run(const ce_cfg *c, const board_chip *chips, int nchips, const board_smart_out *sm, int nsm)
+{
+    int i;
+    p_u32 t;
+
+    ce_chips_init(&bw_chips, c, &bw_io);
+    for (i = 0; i < nchips; i++) {
+        ce_chip_wire w;
+
+        memset(&w, 0, sizeof(w));
+        CHIP_WIRE_FILL(w, chips[i]);
+        EQ(ce_chips_add(&bw_chips, &w, 0), 0);
+    }
+    for (t = 0; t < 30000u; t += 1000u)
+        ce_chips_step(&bw_chips, t, 1, 0);
+    for (i = 0; i < nsm; i++) {
+        if (sm[i].kind == CHIP_TLE8888) {
+            p_u32 bit = (p_u32)1 << CHIP_PIN(CHIP_TLE8888, sm[i].ch);
+            EQ((bw_chips.tle8888.o_direct_mask & bit) != 0, sm[i].direct != 0);
+        } else if (sm[i].kind == CHIP_TLE9104 && sm[i].inst < CE_CHIPS_N_TLE9104) {
+            EQ(bw_chips.tle9104_cfg[sm[i].inst].direct_used[sm[i].ch], sm[i].direct != 0);
+        }
     }
 }
 
-#define BW_CTL(port_, bit_, on_) bw_ctl_add(&ctl_, (port_), (bit_), (on_))
-#define BOARD_CHECK_CONTROLS(c) do { \
-        static const pin slow_[] = BW_SAFE_LOW; \
-        static const pin ihigh_[] = BW_INIT_HIGH; \
-        bw_ctl ctl_; \
-        int i_; \
-        ctl_.n = 0; \
-        BOARD_CONTROLS(c, BW_CTL); \
-        for (i_ = 0; i_ < ctl_.n; i_++) { \
-            EQ(bw_in(ihigh_, N_OF(ihigh_), ctl_.p[i_]), ctl_.on[i_]); \
-            EQ(bw_in(slow_, N_OF(slow_), ctl_.p[i_]), !ctl_.on[i_]); \
-        } \
-        EQ(ctl_.n, N_OF(slow_) + 1);      /* every safe-low pin and the temperature pull-up */ \
-    } while (0)
-#endif
 
 #define BOARD_CHECK_WIRING() do { \
         static const pin outs_[] = BOARD_OUTS; \
@@ -294,6 +329,12 @@ static void bw_ctl_add(bw_ctl *t, p_u32 port, unsigned bit, int on)
                            extra_, N_OF(extra_), slow_, N_OF(slow_), shigh_, N_OF(shigh_), \
                            ihigh_, N_OF(ihigh_), etbs_, N_OF(etbs_), chips_, N_OF(chips_), \
                            sm_, N_OF(sm_), BOARD_CHIPS_SPI); \
+        { \
+            static ce_cfg wc_; \
+            ce_cfg_defaults(&wc_); \
+            BOARD_TUNE_DEFAULTS(&wc_); \
+            bw_chips_run(&wc_, chips_, N_OF(chips_), sm_, N_OF(sm_)); \
+        } \
     } while (0)
 
 #endif

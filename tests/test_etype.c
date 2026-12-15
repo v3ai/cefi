@@ -35,6 +35,7 @@
 #include "ce_etype.h"
 #include "ce_tt.h"
 #include "ce_tcam.h"
+#include "ce_trigrf.h"
 
 typedef struct {
     int id, cyl, cc, trig, cam, teeth, skip, off, ign, inj, flow, rev, crank, v0, vo0, invp, invc, map;
@@ -626,6 +627,21 @@ static void brd_poison(ce_cfg *b)
     }
 }
 
+/* the order lists 1..n once each */
+static int fo_fits_(const p_u8 *fo, int n)
+{
+    int i, seen = 0;
+
+    for (i = 0; i < n; i++) {
+        if (fo[i] < 1 || fo[i] > n || (seen & (1 << fo[i])) != 0)
+            return 0;
+        seen |= 1 << fo[i];
+    }
+    return 1;
+}
+
+static const p_u8 fo_base_[4] = { 1, 3, 4, 2 };
+
 /* a word of the harness's field list */
 static int has(const char *set, const char *w)
 {
@@ -663,6 +679,10 @@ static void check_set(const xr *x, int which)
             EQ(c.firing_order[k], fo[k]);
         for (k = n; k < 12; k++)
             EQ(c.firing_order[k], 0);
+    } else if (has(s, "cyl") && !fo_fits_(pz_fo[pz], x->cyl)) {
+        /* cefi: the board's order does not fit the row's cylinder count: the row's order (46: 1-3-4-2, ce_etype.c) */
+        for (k = 0; k < 12; k++)
+            EQ(c.firing_order[k], k < x->cyl ? fo_base_[k] : 0);
     } else {
         for (k = 0; k < 12; k++)
             EQ(c.firing_order[k], pz_fo[pz][k]);
@@ -712,10 +732,12 @@ static void check_set(const xr *x, int which)
         EQ(c.load_mode, pz ? CE_LOAD_MAF : CE_LOAD_ALPHAN);
     if (has(s, "v0")) {
         EQ(c.vvt_cam_mode1, x->v0);
-        EQ(c.vvt_cam_in1, x->v0 == 13 ? 0 : 1);
+        /* cefi: input 1 is the cam channel, not connected under a trigger that uses it (ce_etype_fit_cams) */
+        EQ(c.vvt_cam_in1, x->v0 == 13 || ce_etype_tt_second(c.trig_rusefi) ? 0 : 1);
     } else {
         EQ(c.vvt_cam_mode1, pz ? 4 : 3);
-        EQ(c.vvt_cam_in1, pz ? 0 : 1);
+        /* the same, and none on a two-stroke (Sachs) */
+        EQ(c.vvt_cam_in1, pz || ce_etype_tt_second(c.trig_rusefi) || CE_B(&c, twoStroke) ? 0 : 1);
     }
     if (has(s, "vo0"))
         EQ(c.vvt_cam_off1, x->vo0 * 10);
@@ -1062,6 +1084,85 @@ static void test_etype_coverage(void)
     CHECK(ce_etype_norow_count() + ce_etype_count() == 106);
 }
 
+/* the cam inputs a preset's engine can use (ce_etype_fit_cams). The list of trigger types with a second wheel is the shape
+   builder's (needSecondTriggerInput): with cam input 1 connected, the trigger check refuses exactly those. Then the rules
+   on a board whose tune connects all four inputs (hellen-alphax-8chan), on one with one input, and the GM e67's V8 under
+   the Neon 2003 (cylinders without a firing order). Every board's presets are run by BOARD_CHECK (board_check.h). */
+static void brd_four_cams(ce_cfg *b)
+{
+    b->vvt_cam_mode1 = 1;
+    b->vvt_cam_mode2 = 1;
+    b->vvt_cam_in1 = 1;
+    b->vvt_cam_in2 = 1;
+    b->vvt_cam_in3 = 1;
+    b->vvt_cam_in4 = 1;
+}
+
+static void brd_v8(ce_cfg *b)
+{
+    static const p_u8 fo[8] = { 1, 8, 7, 2, 6, 5, 4, 3 };
+
+    b->cylinders = 8;
+    memcpy(b->firing_order, fo, sizeof(fo));
+}
+
+static void test_etype_cams(void)
+{
+    static ce_trigchk_scratch scr;
+    ce_tcam_cfg k;
+    int t;
+
+    for (t = 0; t < CE_TT_COUNT; t++) {
+        const char *e;
+
+        memset(&k, 0, sizeof(k));
+        k.present[0] = 1;
+        k.mode[0] = 1;
+        e = ce_trigrf_check(t, 0, 60, 2, 0, &k, &scr);
+        EQ(e != 0 && strstr(e, "cam channel itself") != 0, ce_etype_tt_second(t));
+    }
+    /* NA6 (TT_MAZDA_MIATA_NA, two wheels): the cam channel is the trigger's, the other cams have no sync cam left */
+    CHECK(ce_etype_apply(&c, 34, brd_four_cams, 0, 0));
+    EQ(c.vvt_cam_in1 + c.vvt_cam_in2 + c.vvt_cam_in3 + c.vvt_cam_in4, 0);
+    CHECK(ce_cfg_check(&c) == 0);
+    /* a one-wheel trigger keeps them (60-2, the base: type 40 BMW M73 sets no cam) */
+    CHECK(ce_etype_apply(&c, 40, brd_four_cams, 0, 0));
+    EQ(c.vvt_cam_in1 + c.vvt_cam_in2 + c.vvt_cam_in3 + c.vvt_cam_in4, 4);
+    /* Harley: the MAP is the first cam, inputs 2-4 cannot run without the sync cam */
+    CHECK(ce_etype_apply(&c, 6, brd_four_cams, 0, 0));
+    EQ(c.vvt_cam_mode1, 13);
+    EQ(c.vvt_cam_in1 + c.vvt_cam_in2 + c.vvt_cam_in3 + c.vvt_cam_in4, 0);
+    CHECK(ce_cfg_check(&c) == 0);
+    /* Sachs: a two-stroke has no cam input */
+    CHECK(ce_etype_apply(&c, 29, brd_four_cams, 0, 0));
+    CHECK(CE_B(&c, twoStroke));
+    EQ(c.vvt_cam_in1 + c.vvt_cam_in2 + c.vvt_cam_in3 + c.vvt_cam_in4, 0);
+    /* the inputs past the board's go; Honda K on one input keeps its intake cam and is refused (exhaust sync) */
+    CHECK(ce_etype_apply(&c, 90, brd_four_cams, 0, 0));
+    ce_etype_fit_cams(&c, 1);
+    EQ(c.vvt_cam_in1, 1);
+    EQ(c.vvt_cam_in2 + c.vvt_cam_in3 + c.vvt_cam_in4, 0);
+    CHECK(ce_cfg_check(&c) != 0);
+    ce_etype_fit_cams(&c, 1);             /* fitting again changes nothing */
+    EQ(c.vvt_cam_in1, 1);
+    EQ(c.vvt_cam_in2, 0);
+    /* on two inputs both cams stay: the preset's tune (the fit of ce_etype_preset with 4) fitted to 2 */
+    CHECK(ce_etype_apply(&c, 90, brd_four_cams, 0, 0));
+    ce_etype_fit_cams(&c, 2);
+    EQ(c.vvt_cam_in1 + c.vvt_cam_in2, 2);
+    EQ(c.vvt_cam_in3 + c.vvt_cam_in4, 0);
+    CHECK(ce_cfg_check(&c) == 0);
+    /* Neon 2003 on a V8 board: 4 cylinders and the row's 1-3-4-2, a firing order that fits */
+    CHECK(ce_etype_apply(&c, 46, brd_v8, 0, 0));
+    EQ(c.cylinders, 4);
+    EQ(c.firing_order[0], 1);
+    EQ(c.firing_order[1], 3);
+    EQ(c.firing_order[2], 4);
+    EQ(c.firing_order[3], 2);
+    EQ(c.firing_order[4], 0);
+    CHECK(ce_cfg_check(&c) == 0);
+}
+
 void test_etype(void)
 {
     int n, i;
@@ -1166,5 +1267,5 @@ void test_etype(void)
     EQ(c.firing_order[5], 4);
 
     test_etype_board();
+    test_etype_cams();
 }
-

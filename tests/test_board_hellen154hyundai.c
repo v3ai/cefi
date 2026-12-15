@@ -4,6 +4,8 @@
 #include <string.h>
 #include "board_check.h"
 #include "../src/boards/hellen154hyundai/board.h"
+/* the engine presets refused on this board (board_check_post.h): both cams are connected: GY6 and the VAG 5 cylinder get their cam */
+#define BOARD_ETYPE_REFUSED { 1, 7, 98 }
 #include "board_check_post.h"
 
 void test_board_hellen154hyundai(void)

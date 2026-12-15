@@ -4,6 +4,8 @@
 #include <string.h>
 #include "board_check.h"
 #include "../src/boards/hellen-gm-e67/board.h"
+/* the engine presets refused on this board (board_check_post.h): the cam is connected: GY6 and the VAG 5 cylinder get it */
+#define BOARD_ETYPE_REFUSED { 1, 7, 90, 98 }
 #include "board_check_post.h"
 #include "ce_etype.h"
 

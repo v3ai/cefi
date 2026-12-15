@@ -64,6 +64,18 @@ int         ce_etype_preset(ce_cfg *c, int engine_type, p_u32 board_pullup,
 int         ce_etype_apply(ce_cfg *c, int engine_type, void (*board)(ce_cfg *),
                            p_u32 board_pullup, p_u32 board_vsup_mv);
 
+/* cefi: disconnect the cam inputs the tune cannot use (ce_etype_preset does it last, with the board's
+   CE_BOARD_CAM_INPUTS): those past the board's inputs, all on a two-stroke, one whose cam position has no VVT mode
+   (rusEFI ignores its edges), input 1 under the MAP cam (Harley) or under a trigger whose shape uses the cam channel
+   (cefi's second trigger channel is the board's cam channel, input 1), input 3 without input 1, and all of them when
+   the engine sync cam (vvt_cam_sync) lost its input to these rules (a sync cam the board has no pin for is left
+   connected-less, and the tune check refuses it: Honda K on a one-input board). rusEFI's camInputs[] are the board's and stay set; its decoder
+   skips them in these cases, cefi's tune check refuses them instead. */
+void        ce_etype_fit_cams(ce_cfg *c, int board_inputs);
+/* 1 if the rusEFI trigger type's shape has a second wheel (needSecondTriggerInput), which runs on the board's cam
+   channel in cefi */
+int         ce_etype_tt_second(int tt);
+
 /* the preset's fields on tune pages 2 and 4 (ce_etype_p2.c; ce_etype_preset calls it): 1, or 0 if the engine
    type has none */
 int         ce_etype_page2(ce_cfg *c, int engine_type);

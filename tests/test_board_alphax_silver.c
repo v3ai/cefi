@@ -38,6 +38,7 @@ void test_board_alphax_silver(void)
     ce_cfg_defaults(&c);
     BOARD_TUNE_DEFAULTS(&c);
     BOARD_CHECK_CONTROLS(&c);
+    BOARD_CHECK_CONTROLS_PRESETS(&c);
     EQ(CE_B(&c, boardUseTempPullUp), 1);
     EQ(CE_B(&c, boardSelTachPullUp), 0);
     /* the TLE9104's inputs turn the output on when low (tle9104.cpp writePad), and its channels count from 0 */

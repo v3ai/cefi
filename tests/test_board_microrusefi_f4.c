@@ -3,6 +3,8 @@
  * mre_meta.h, board.mk, the TLE8888 table of hw_layer/smart_gpio.cpp), resolved by hand. */
 #include "board_check.h"
 #include "../src/boards/microrusefi-f4/board.h"
+/* the engine presets refused on this board (board_check_post.h): Sachs: the board injects simultaneously, a two-stroke needs sequential injection */
+#define BOARD_ETYPE_REFUSED { 1, 7, 8, 29, 77, 90, 98 }
 #include "board_check_post.h"
 #include "board_check_smart.h"
 
@@ -36,6 +38,15 @@ void test_board_microrusefi_f4(void)
     ce_cfg_defaults(&c);
     BOARD_TUNE_DEFAULTS(&c);
     EQ(c.tle8888spiDevice, 1);
+    {
+        /* a year preset keeps the board's chip settings (the chips area) */
+        static ce_cfg py;
+        for (k = 1; k <= CE_NPRESETS; k++) {
+            py = c;
+            EQ(ce_cfg_preset(&py, k), 1);
+            EQ(py.tle8888spiDevice, 1);
+        }
+    }
     /* the TLE8888: inputs active high, frames LSB first, TLE8888_PIN_1 is the driver's channel 0 */
     CHECK(!CHIP_LOW_ON(CHIP_TLE8888) && CHIP_LSB_FIRST(CHIP_TLE8888));
     EQ(CHIP_PIN(CHIP_TLE8888, 24), 23);
@@ -122,6 +133,18 @@ void test_board_microrusefi_f4(void)
     EQ(chips[0].en.bit, 10);
     EQ(chips[0].aux1.port, GPIOD);
     EQ(chips[0].aux1.bit, 11);
+    /* the board data through the platform's wire builder (CHIP_WIRE_FILL) to the driver, as rusEFI's smart_gpio.cpp
+       tle8888_cfg: IN1..IN4 drive OUT1..OUT4 and the remappable IN9..IN12 (PE10..PE7, the board's io[4..7], the driver's
+       inputs 8..11) are mapped to OUT5, OUT6, OUT21, OUT22; IN5..IN8 (ignition) are not wired (BOARD_CHECK_WIRING ran it) */
+    EQ(CHIP_IO_INPUT(CHIP_TLE8888, 4), 8u);
+    EQ(CHIP_INPUT_IO(CHIP_TLE8888, 11), 7);
+    EQ(CHIP_INPUT_IO(CHIP_TLE8888, 5), -1);
+    EQ(bw_chips.tle8888.drv, CE_TLE8888_READY);
+    EQ(bw_chips.tle8888.o_direct_mask, 0x30003Fu);
+    EQ(bw_chips.tle8888.InConfig[0], 0);
+    EQ(bw_chips.tle8888.InConfig[1], 1);
+    EQ(bw_chips.tle8888.InConfig[2], 16);
+    EQ(bw_chips.tle8888.InConfig[3], 17);
     /* setupTLE9201(C7, A8, C8) */
     EQ(N_OF(etbs), 1);
     EQ(etbs[0].pwm.port, GPIOC);

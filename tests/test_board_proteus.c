@@ -3,6 +3,8 @@
  * channels), proteus/board_configuration.cpp and proteus/knock_config.h at 4185dc5. */
 #include "board_check.h"
 #include "../src/boards/proteus-f4/board.h"
+/* the engine presets refused on this board (board_check_post.h): the BMW M73s: twelve injectors on outputs 1-12, where the board has its fuel pump, fan and main relay (rusEFI's M73 presets move those pins, cefi's presets set no pins) */
+#define BOARD_ETYPE_REFUSED { 1, 7, 8, 40, 63, 77, 90, 98 }
 #include "board_check_post.h"
 #include "ce_etype.h"
 

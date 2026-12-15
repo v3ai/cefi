@@ -3,6 +3,8 @@
  * (rusEFI proteus_meta.h, proteus/connectors/black23.yaml). */
 #include "board_check.h"
 #include "../src/boards/proteus-f4-vr/board.h"
+/* the engine presets refused on this board (board_check_post.h): the BMW M73s, as on the Proteus (test_board_proteus.c) */
+#define BOARD_ETYPE_REFUSED { 1, 7, 8, 40, 63, 77, 90, 98 }
 #include "board_check_post.h"
 
 void test_board_proteus_vr(void)

@@ -55,6 +55,13 @@
  *     one cylinder on a crank wheel, which needs a cam signal for 720 degree sync in cefi;
  *     HONDA_K syncs on the exhaust cam (engineSyncCam), so it needs a board with a second cam
  *     input (hellen-honda-k has it);
+ *   - the cam inputs are fitted last (ce_etype_fit_cams): rusEFI keeps the board's camInputs[] under every preset and
+ *     its decoder skips what it cannot use; cefi's check refuses such a tune, so a preset disconnects input 1 under a
+ *     two-wheel trigger (cefi's second trigger channel is the board's cam channel, input 1), all inputs on a two-stroke,
+ *     an input whose cam has no VVT mode, input 1 under the MAP cam (Harley), input 3 without input 1, and all of
+ *     them when the engine sync cam lost its input so; the inputs past the board's (CE_BOARD_CAM_INPUTS) go too;
+ *   - a row that assigns cylindersCount and not firingOrder (46 ET_DODGE_NEON_2003) takes its own 1-3-4-2 where the
+ *     board's order does not fit the count (the GM e67's V8: rusEFI would keep the V8 order on 4 cylinders);
  *   - rusEFI's IM_TWO_COILS (BMW M73) becomes wasted spark;
  *   - DODGE_NEON_1995, FORD_ASPIRE_1996, MRE_SUBARU_EJ18 and SUBARU_2011 (S_CYL rows 2, 3, 37,
  *     56): rusEFI's functions assign only the firing order and leave cylindersCount alone, so
@@ -892,6 +899,75 @@ static void apply_curve(p_s16 *mv, p_s16 *t, int curve, p_u32 pu, p_u32 vth)
     }
 }
 
+/* the firing order lists cylinders 1..cylinders once each */
+static int fo_fits(const ce_cfg *c)
+{
+    unsigned seen = 0;
+    int i;
+
+    if (c->cylinders < 1 || c->cylinders > CE_MAXCYL)
+        return 0;
+    for (i = 0; i < c->cylinders; i++) {
+        unsigned f = c->firing_order[i];
+
+        if (f < 1u || f > (unsigned)c->cylinders || (seen & (1u << f)) != 0u)
+            return 0;
+        seen |= 1u << f;
+    }
+    return 1;
+}
+
+int ce_etype_tt_second(int tt)
+{
+    switch (tt) {
+    case CE_TT_FORD_ASPIRE:
+    case CE_TT_MAZDA_MIATA_NA:
+    case CE_TT_MAZDA_DOHC_1_4:
+    case CE_TT_ONE_PLUS_ONE:
+    case CE_TT_DODGE_RAM:
+    case CE_TT_3_1_CAM:
+    case CE_TT_MAZDA_MIATA_VVT_TEST:
+    case CE_TT_SUBARU_7_6:
+    case CE_TT_JEEP_18_2_2_2:
+    case CE_TT_JEEP_4_CYL:
+    case CE_TT_SUBARU_SVX:
+    case CE_TT_GM_60_2_2_2:
+    case CE_TT_SUBARU_SVX_CRANK_1:
+    case CE_TT_SUBARU_SVX_CAM_VVT:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+void ce_etype_fit_cams(ce_cfg *c, int board_inputs)
+{
+    p_u8 *in[4];
+    int i, any = 0;
+
+    in[0] = &c->vvt_cam_in1;
+    in[1] = &c->vvt_cam_in2;
+    in[2] = &c->vvt_cam_in3;
+    in[3] = &c->vvt_cam_in4;
+    for (i = 0; i < 4; i++) {
+        p_u8 mode = (i & 1) ? c->vvt_cam_mode2 : c->vvt_cam_mode1;
+
+        if (i >= board_inputs || CE_B(c, twoStroke) || mode == 0u || (i == 0 && mode == V_MAPTWIN))
+            *in[i] = 0;                    /* no pin; a two-stroke; no cam shape (rusEFI ignores it); the MAP cam */
+    }
+    if (c->trigger_type == CE_TRIG_RUSEFI && ce_etype_tt_second(c->trig_rusefi))
+        *in[0] = 0;                        /* the cam channel is the trigger's second wheel */
+    if (!*in[0])
+        *in[2] = 0;                        /* bank 2 needs bank 1 (rusEFI validateTriggerInputs) */
+    for (i = 0; i < 4; i++)
+        any = any || *in[i];
+    /* the engine sync cam lost its input above (the trigger or the MAP took it): the other cams cannot run without it.
+       A sync cam the board has no pin for (Honda K's exhaust cam on a one-input board) stays refused. */
+    if (any && c->vvt_cam_sync <= 3u && !*in[c->vvt_cam_sync] && (int)c->vvt_cam_sync < board_inputs)
+        for (i = 0; i < 4; i++)
+            *in[i] = 0;
+}
+
 int ce_etype_preset(ce_cfg *c, int engine_type, p_u32 board_pullup, p_u32 board_vsup_mv)
 {
     const row *r = find(engine_type);
@@ -964,7 +1040,7 @@ int ce_etype_preset(ce_cfg *c, int engine_type, p_u32 board_pullup, p_u32 board_
         c->vvt_cam_mode2 = r->v2;
         /* not where the preset leaves the first cam without a mode (Ford Ecoboost): rusEFI decodes nothing then,
            cefi's check refuses a connected sync cam without a mode */
-        c->vvt_cam_in2 = r->v2 != 0 && c->vvt_cam_mode1 != 0 && CE_BOARD_CAM_INPUTS >= 2;
+        c->vvt_cam_in2 = r->v2 != 0 && c->vvt_cam_mode1 != 0;     /* ce_etype_fit_cams: if the board has it */
     }
     if (s & S_VO2)
         c->vvt_cam_off2 = (p_s16)(r->vo2 * 10);
@@ -1010,7 +1086,13 @@ int ce_etype_preset(ce_cfg *c, int engine_type, p_u32 board_pullup, p_u32 board_
         if ((s & S_IAT) || !(s & S_CLT))
             c->iat_bias_resistor = (float)r->pu;
     }
+    /* cefi: the four rows that assign the cylinder count and not the firing order (46 Neon 2003) keep the board's
+       order, which does not fit on a board with another count (the GM e67's V8): the row's order then */
+    if ((s & S_CYL) && !(s & S_FO) && !fo_fits(c))
+        for (i = 0; i < CE_MAXCYL; i++)
+            c->firing_order[i] = (p_u8)(i < r->cyl ? r->fo[i] : 0);
     (void)ce_etype_page2(c, engine_type);  /* the fields of tune pages 2 and 4 */
+    ce_etype_fit_cams(c, CE_BOARD_CAM_INPUTS);
     c->year_preset = 0;
     return 1;
 }
