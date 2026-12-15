@@ -105,10 +105,14 @@ Nothing changes on a tune without these devices (every pin defaults to 0). What 
 - **SENT**: the throttle needs `sens_en` (and `sens_use_tps` for the engine to follow it), as every sensor of the registry does in cefi. The custom fuel
   pressure type has no code in rusEFI and leaves the sensor out.
 - **Ignition key**: `ignitionKeyDigitalPin` has priority over the VIGN input for `key_on`, the main relay hold and the fuel pump prime.
+  Not rusEFI's yet: rusEFI's `IgnitionController` ignores a key-off shorter than 0.2 s ("low voltage transients ... at the start of cranking"); cefi's
+  `key_on` follows the digital input at once (the VIGN input has a filter of a few ms and no 0.2 s rule either), so a 1 ms drop cuts fuel and
+  spark. To be done with the key's other users (main relay, prime, limp) in one change.
 - **DRV8860**: rusEFI gives its pins the numbers of the MC33972 (it exists on Cypress boards only); with both chips configured cefi puts the DRV8860 on the
   TLE6240's range. Its MISO pin is stored, not used (as in rusEFI outside the Cypress port).
-- **Names**: cefi's channels `pca9685Errors`, `mc33972Inputs`, `idleStepperPosition`, `kLineBytes`, `egtChipStates`, `extPinErrors`, `egt7`, `egt8` and
-  `extDevState` have no counterpart in rusEFI's TunerStudio project; `value0`, `value1`, `errorRate` and `idleStepperTargetPosition` are rusEFI's.
+- **Names**: cefi's channels `pca9685Errors`, `mc33972Inputs`, `idleStepperPosition`, `kLineBytes`, `egtChipStates`, `extPinErrors` and
+  `extDevState` have no counterpart in rusEFI's TunerStudio project; `egt7`, `egt8` (S16, deg C, 0.25, as in `rusefi_mre_f4.ini`), `value0`, `value1`,
+  `errorRate` and `idleStepperTargetPosition` are rusEFI's. `idleStepperTargetPosition` is U16 here and U08 in rusEFI.
 
 ## Triggers (trigger_type_e, every TT_ value)
 

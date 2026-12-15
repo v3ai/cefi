@@ -195,15 +195,15 @@ curves about 2 KB, the Lua script 8000 bytes.
 
   | Item | Bytes | |
   |---|---:|---|
-  | `cfg`, the one tune, 18128 today, grown to the cap `CE_CFG_RAM_MAX` (`sa_cfg_growth` 1328) | 19456 | cap |
-  | `tune` (`ce_tune`: the 768-byte hold, 80 ranges, counters) | 1444 | real |
+  | `cfg`, the one tune, 18256 today (18128 before step 10a), grown to the cap `CE_CFG_RAM_MAX` (`sa_cfg_growth` 1200) | 19456 | cap |
+  | `tune` (`ce_tune`: the 768-byte hold, 96 ranges since step 10a, counters) | 1572 | real |
   | `eng` (`ce_engine`; 18720 of it the rusEFI trigger `ce_trigrf`; 28984 before lever 1) | 24504 | real |
-  | `sens_rt` (the sensor layer) | 8576 | real |
+  | `sens_rt` (the sensor layer; 8576 before step 10a) | 8628 | real |
   | `lua` (the Lua runtime, `ce_lua_eng`) | 4672 | real |
   | `cyl_view` (the per-cylinder view) 120, alignment | 128 | real |
-  | step 10a: the hold with 96 ranges 128, the sensor layer 52 (`sa_xd_ccm`); step 10b: 8 in `eng` (`sa_console_ccm`) | 188 | branch |
-  | Lua heap, region 1 (what is left) | 6568 | measured |
-  | proteus-f4: the Bluetooth setup of step 10c (`sa_uart_ccm` 212, 4 of alignment), which leaves region 1 6352 | 216 | branch |
+  | step 10b: 8 in `eng` (`sa_console_ccm`) | 8 | branch |
+  | Lua heap, region 1 (what is left) | 6576 | measured |
+  | proteus-f4: the Bluetooth setup of step 10c (`sa_uart_ccm` 212, 4 of alignment), which leaves region 1 6360 | 216 | branch |
 
   **SRAM, 131072**
 
@@ -237,8 +237,10 @@ curves about 2 KB, the Lua script 8000 bytes.
   | step 9d, both boards (the link failed) | 52680 | 2280 | 54960 | -336 |
   | lever 1 in part (no `nx`), the stand-ins measured again, miata-ecus | 56216 | 4328 | 60544 | +5248 |
   | the same, proteus-f4 | 52480 | 4112 | 56592 | +1296 |
-  | now, the SD card and TunerStudio over CAN counted too, miata-ecus | 55088 | 6568 | 61656 | +6360 |
-  | now, proteus-f4 (proteus-f4-vr, not linked yet, takes the same stand-ins) | 53072 | 6352 | 59424 | +4128 |
+  | the SD card and TunerStudio over CAN counted too, miata-ecus | 55088 | 6568 | 61656 | +6360 |
+  | the same, proteus-f4 (proteus-f4-vr, not linked yet, takes the same stand-ins) | 53072 | 6352 | 59424 | +4128 |
+  | now, step 10a merged (`ce_extdev` real in the link, its CCM stand-in gone), miata-ecus | 55088 | 6576 | 61664 | +6368 |
+  | now, proteus-f4 | 53072 | 6360 | 59432 | +4136 |
 
   55296 is the measured need of an 8270-byte dense script (an 8000-byte one needs about 54.1 KB). Off on the F405, as in rusEFI: the
   knock spectrogram, the perf trace, the histograms (11176 + 3616) and `ce_net`. Step 10d takes the conservative chip set (856) away on the boards
@@ -773,6 +775,11 @@ curves about 2 KB, the Lua script 8000 bytes.
   `accelerationLat/Lon/Vert` take the on-board devices' values. **Not wired**: no platform fills in `ce_xd_io` and no board declares
   any of these devices, so nothing runs on a car yet; the smart chips of `ce_chips` and the board's outputs are not registered in the GPIO hub; HIP9011, the external
   ADCs, the MCP4728, the serial flash, the GPS, the WS2812 and the H-bridge GPIO driver are libraries without an owner.
+  **Landed on port-integ** (after prep-codec and prep-ram): revisions 23 and 24 follow port-integ's 22 unchanged, `hondaKcltGaugeAdder` has rusEFI's limits
+  0 - 100 (the branch had 255). The budget link has the real `ce_extdev` (4276) in place of the stand-in of the same size, and `sa_xd_ccm` (180) is gone:
+  the hold's 128 and the sensor layer's 52 are in the link (`tune` 1572, `sens_rt` 8628, `cfg` 18256). Lua heap with every branch merged: miata-ecus
+  SRAM 55088 + CCM 6576 = 61664 (+6368), proteus-f4 53072 + 6360 = 59432 (+4136). `ce_xd_start` called again does not stop what it started: the
+  platform stops the I2C units, the stepper and the DAC first (`ce_extdev.h`).
 
 ## Adding a field
 

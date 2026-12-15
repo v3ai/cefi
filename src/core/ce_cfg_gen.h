@@ -6268,7 +6268,7 @@
 #define CE_ROWS_hondaKcltGaugeAdder (1)
 #define CE_COLS_hondaKcltGaugeAdder (1)
 #define CE_LO_hondaKcltGaugeAdder (0)
-#define CE_HI_hondaKcltGaugeAdder (255)
+#define CE_HI_hondaKcltGaugeAdder (100)
 #define CE_RESTART_hondaKcltGaugeAdder (0)
 
 #define CE_N_mc33_t_hold_tot (1)

@@ -12,6 +12,9 @@
  *     a call that is NULL means the platform does not have it, and the devices that need it stay off;
  *   - ce_xd_start, with the engine stopped, reads the tune and brings up what it configures. All the pins, buses and modes
  *     are restart fields, so the platform calls it again after a tune change that restarted the engine;
+ *     a second call does not stop what the first one started (rusEFI's stopI2cModules and the stepper's and DAC's off
+ *     states): the platform releases the I2C units (ce_i2c_stop), turns the stepper's windings and enable pin off and
+ *     writes 0 to the DAC outputs before it calls again;
  *   - ce_xd_poll from the 1 kHz loop runs the drivers at rusEFI's periods (the accelerometer 20 ms, the EGT chips 100 or
  *     250 ms, the barometer 250 ms, the chips 100 and 500 ms, the stepper every pass) and publishes the values;
  *   - ce_xd_sent takes the pulse widths the SENT timer captured, from the main loop too (rusEFI's decoder thread).
