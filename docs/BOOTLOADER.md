@@ -101,8 +101,9 @@ them (the list below, done): `BOARD=<an F7 board> ./build.sh blt` builds the boo
 (`build/fw/blt-<board>/blt.bin`, about 12 KB of its 32), the application behind it (flash at
 `0x08008000`) and the full image, and `./build.sh all` builds it for the Proteus F7. The STM32H7
 platform has taken them as well (about 14 KB of its 128, the application at `0x08020000`; `./build.sh all`
-builds it for the Proteus H7). The AT32 uses them once its platform does. What is shared and tested on
-the host:
+builds it for the Proteus H7). The AT32F435 platform has taken them too (step 11c integration: the
+application at `0x08008000`, `BOARD=at_start_f435 ./build.sh blt`; `./build.sh all` builds it for the
+AT-START-F435). What is shared and tested on the host:
 
 | Part | Where |
 |---|---|

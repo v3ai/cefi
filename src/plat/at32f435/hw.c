@@ -19,7 +19,16 @@ extern ce_tlog tlog;       /* main.c: the tooth / composite logger, fed from the
 static const pin outs[] = BOARD_OUTS;               /* board outputs 1..n */
 #define N_OUTS ((int)(sizeof(outs) / sizeof(outs[0])))
 static const pin safe_low[] = BOARD_SAFE_LOW;
+static const pin safe_high[] = BOARD_SAFE_HIGH;
+static const pin init_high[] = BOARD_INIT_HIGH;
+#ifdef HW_HAVE_CHIPS
+static const board_smart_out smart[] = BOARD_SMART_OUTS;
+static const board_chip chip_wires[] = BOARD_CHIPS;
+typedef char outs_fit_a_mask[N_OUTS <= 32 ? 1 : -1];
+static uint32_t out_inv, out_spi;                   /* bit n-1: output n is on when low, has no MCU pin (a chip channel over SPI) */
+#endif
 static const pin p_drv = PIN_DRV_EN;
+static const pin p_pwr = PIN_PWR_EN;
 static const pin p_led[4] = { PIN_LED_RUN, PIN_LED_COMM, PIN_LED_WARN, PIN_LED_ERR };
 static const pin p_crank = PIN_CRANK, p_cam = PIN_CAM, p_vss = PIN_VSS, p_flex = PIN_FLEX;
 /* cam inputs 2-4 (rusEFI camInputs[1..3]): a board that wires them defines PIN_CAM2..4 */
@@ -64,6 +73,22 @@ static void out_low(pin p)
     pin_mode(p, 1u, 0u, 0u);
 }
 
+/* board output n (1..) on or off, at the level its stage wants */
+static void slot_write(unsigned n, int on)
+{
+#ifdef HW_HAVE_CHIPS
+    uint32_t m = 1u << (n - 1u);
+
+    if (out_spi & m) {
+        hw_chips_out(n, on);
+        return;
+    }
+    if (out_inv & m)
+        on = !on;
+#endif
+    pin_write(outs[n - 1u], on);
+}
+
 /* Called from reset (before RAM is set up) and from the fault handler: only constant
    tables. Output latch low first, then the pin becomes an output. */
 void hw_outputs_safe(void)
@@ -81,6 +106,16 @@ void hw_outputs_safe(void)
         out_low(outs[i]);
     for (i = 0; i < sizeof(safe_low) / sizeof(safe_low[0]); i++)
         out_low(safe_low[i]);
+    /* chip selects stay deselected (board_cfg.h BOARD_SAFE_HIGH) */
+    for (i = 0; i < sizeof(safe_high) / sizeof(safe_high[0]); i++) {
+        pin_write(safe_high[i], 1);
+        pin_mode(safe_high[i], 1u, 0u, 0u);
+    }
+    /* board-switched pull-ups and chip enables rusEFI's default tune turns on (BOARD_INIT_HIGH) */
+    for (i = 0; i < sizeof(init_high) / sizeof(init_high[0]); i++) {
+        pin_write(init_high[i], 1);
+        pin_mode(init_high[i], 1u, 0u, 0u);
+    }
     for (i = 0; i < 4u; i++) {                    /* LEDs off */
         pin_write(p_led[i], BOARD_LEDS_INVERTED);
         pin_mode(p_led[i], 1u, 0u, 0u);
@@ -91,6 +126,11 @@ void hw_init(void)
 {
     unsigned i;
 
+    /* board power-management enable (rusEFI enableBoardOnStartUp): on from start-up */
+    if (p_pwr.port) {
+        pin_write(p_pwr, 1);
+        pin_mode(p_pwr, 1u, 0u, 0u);
+    }
     /* trigger and frequency inputs: plain inputs (the board conditions them) */
     pin_mode(p_crank, 0u, 0u, 0u);
     pin_mode(p_cam, 0u, 0u, 0u);
@@ -208,10 +248,43 @@ void hw_map_outputs(const struct ce_cfg *c)
         aux_out[k] = valid_out(aux[k]);
         used[aux_out[k]] = 1;
     }
-    /* outputs with no job any more go low */
+    /* outputs with no job any more go off */
     for (k = 1; k <= N_OUTS; k++)
         if (!used[k])
-            pin_write(outs[k - 1], 0);
+            slot_write((unsigned)k, 0);
+}
+
+#ifdef BOARD_CONTROLS
+/* a board switch on a pin that is also an output slot with a job is the output's (hellen-alphax-4chan: the D2
+   pull-down, OUT_IO13 = output 21), as on the F7 */
+static void ctl_write(pin p, int on)
+{
+    unsigned i, n = 0;
+
+    for (i = 0; i < (unsigned)N_OUTS; i++)
+        if (outs[i].port == p.port && outs[i].bit == p.bit)
+            n = i + 1u;
+    if (n != 0u) {
+        for (i = 0; i < CE_NPIN; i++)
+            if (chan_out[i] == n)
+                return;
+        for (i = 0; i < CE_NAUX; i++)
+            if (aux_out[i] == n)
+                return;
+    }
+    pin_write(p, on);
+}
+#endif
+
+void hw_board_controls(const struct ce_cfg *c)
+{
+#ifdef BOARD_CONTROLS
+#define HW_CTL(port_, bit_, level_) do { pin p_; p_.port = (port_); p_.bit = (bit_); ctl_write(p_, (level_)); } while (0)
+    BOARD_CONTROLS(c, HW_CTL);
+#undef HW_CTL
+#else
+    (void)c;
+#endif
 }
 
 void hw_aux_write(uint32_t mask)
@@ -220,7 +293,7 @@ void hw_aux_write(uint32_t mask)
     for (i = 0; i < CE_NAUX; i++) {
         unsigned o = aux_out[i];
         if (o != 0u)
-            pin_write(outs[o - 1u], (int)((mask >> i) & 1u));
+            slot_write(o, (int)((mask >> i) & 1u));
     }
 }
 
@@ -256,7 +329,7 @@ void hw_out(int idx, int on)
     if (idx >= 0 && idx < CE_NPIN) {
         unsigned o = chan_out[idx];
         if (o != 0u)
-            pin_write(outs[o - 1u], on);
+            slot_write(o, on);
     } else if (CE_IS_KNOCK(idx)) {
         hw_knock_window(idx - CE_OUT_KNOCK(0), on);   /* not a pin: a sampling window */
     } else if (CE_IS_MAPW(idx)) {
@@ -542,6 +615,7 @@ static int tune_init(void)
     tune_map.sec[0] = (const unsigned char *)(uintptr_t)tune_addr;
     tune_map.sec[1] = (const unsigned char *)(uintptr_t)(tune_addr + TUNE_SIZE);
     tune_map.size = TUNE_SIZE;
+    tune_map.fw = 4;                               /* word-programmable flash, as the F4 */
     return 1;
 }
 
@@ -689,6 +763,7 @@ int hw_tune_save(int id, const ce_store_src *src)
     io.end = tune_end;
     io.erase = tune_erase;
     io.word = tune_word;
+    io.fword = 0;                                  /* the AT32 programs 32-bit words, as the F4 */
     return ce_store2_save(&tune_map, &io, id, src);
 }
 

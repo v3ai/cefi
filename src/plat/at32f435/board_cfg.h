@@ -29,6 +29,15 @@
  *   BOARD_HAS_WBO 1, PIN_WBO_TX/RX/BOOT0/NRST   on-board wideband on USART3
  *   BOARD_NO_USB 1      no USB wired out: the tuner link is not started
  *   BOARD_LEDS_INVERTED 1   the LEDs light when the pin is low
+ *   BOARD_NTC_PULLUP    the thermistor pull-up in ohm that rusEFI's board forces (see below)
+ *   BOARD_TUNE_BOARD(c) the board's part of the tune without a car preset; default BOARD_TUNE_DEFAULTS
+ *   BOARD_SAFE_HIGH     { pin, ... }  pins to drive high from reset (chip selects to keep deselected)
+ *   BOARD_INIT_HIGH     { pin, ... }  control pins rusEFI drives high from its defaults (board-switched
+ *                       pull-ups, chip enables): high from reset
+ *   BOARD_CONTROLS(c, W)  W(port, bit, level) for each board switch the tune sets (pull-up and
+ *                       supply selects): written when a checked tune is taken over
+ *   PIN_PWR_EN          board power-management enable: driven high in hw_init
+ *   BOARD_TS_CAN 1      TunerStudio over CAN too (needs BOARD_CAN), ids 0x710 / 0x720
  *   BOARD_TRIG_ICU 1    crank and cam edges timestamped by a timer's input capture instead of EXTI
  *                       (icu.c; same pin table as the STM32F4: unverified on hardware);
  *                       BOARD_TRIG_ICU_FILTER 0..15 is the capture input filter, default 0
@@ -44,11 +53,45 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 
 #include "board.h"
 
+/* BOARD_TUNE_BOARD(c): the board's part of BOARD_TUNE_DEFAULTS alone, without a car (rusEFI's
+   setBoardDefaultConfiguration; ce_etype_apply runs it before an engine type's preset) */
+#ifndef BOARD_TUNE_BOARD
+#define BOARD_TUNE_BOARD(c) BOARD_TUNE_DEFAULTS(c)
+#endif
+/* BOARD_NTC_PULLUP: the CLT/IAT pull-up (ohm) rusEFI's board forces after every configuration
+   load (Hellen and uaEFI 4700, hellen88bmw/hellen128 and Proteus 2700); 0 = the board forces
+   none (ce_etype_apply then takes the preset's own pull-up) */
+#ifndef BOARD_NTC_PULLUP
+#define BOARD_NTC_PULLUP 0
+#endif
+/* BOARD_NTC_VSUP_MV: the open-circuit voltage (mV) that pull-up is fed from (default 5000):
+   with BOARD_NTC_PULLUP the Thevenin source of a loaded front end (see ce_etype.h) */
+#ifndef BOARD_NTC_VSUP_MV
+#define BOARD_NTC_VSUP_MV 5000
+#endif
+#if BOARD_NTC_VSUP_MV > 5000 || BOARD_NTC_PULLUP > 80000
+#error "BOARD_NTC_VSUP_MV must be <= 5000 and BOARD_NTC_PULLUP <= 80000"
+#endif
+#ifndef BOARD_LEDS_INVERTED
+#define BOARD_LEDS_INVERTED 0
+#endif
 #ifndef BOARD_SAFE_LOW
 #define BOARD_SAFE_LOW { PIN_NONE }
 #endif
+#ifndef BOARD_SAFE_HIGH
+#define BOARD_SAFE_HIGH { PIN_NONE }
+#endif
+#ifdef BOARD_CHIPS
+#error "smart driver chips (BOARD_CHIPS) are not run on the AT32F435 platform yet: it has no chips.c"
+#endif
+#ifndef BOARD_INIT_HIGH
+#define BOARD_INIT_HIGH { PIN_NONE }
+#endif
 #ifndef PIN_DRV_EN
 #define PIN_DRV_EN PIN_NONE
+#endif
+#ifndef PIN_PWR_EN
+#define PIN_PWR_EN PIN_NONE
 #endif
 #ifndef PIN_LED_RUN
 #define PIN_LED_RUN PIN_NONE
@@ -99,11 +142,11 @@ typedef struct pin { uint32_t port; uint8_t bit; } pin;
 #ifndef BOARD_HAS_WBO
 #define BOARD_HAS_WBO 0
 #endif
-#ifndef BOARD_LEDS_INVERTED
-#define BOARD_LEDS_INVERTED 0
-#endif
 #ifndef BOARD_NO_USB
 #define BOARD_NO_USB 0
+#endif
+#ifndef BOARD_TS_CAN
+#define BOARD_TS_CAN 0          /* TunerStudio over CAN (rusEFI EFI_CAN_SERIAL, ISO-TP) */
 #endif
 
 /* the tune lives in the last 2 x 128 KB of the flash, two copies as in rusEFI (ce_store.h, "two

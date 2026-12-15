@@ -9,8 +9,8 @@
  * Changes: plain C89 integer code; the PLL is searched for instead of fixed for an
  * 8 MHz crystal; the CAN timing is computed (87.5 % sample point, SJW 1 tq,
  * 16 quanta, BRP 18) instead of rusEFI's fixed table (18 quanta: BRP 16, TS1 15, TS2 2,
- * 88.9 %; its SJW(18-1) writes 17 << 24, which leaves SJW = 1, i.e. 2 tq, plus a reserved
- * bit, BTR 0x011E000F). The computed value is kept because it also serves other clocks and
+ * 88.9 %; its SJW(18-1) writes 17 << 24, which leaves SJW = 1, i.e. 2 tq, and sets the reserved
+ * bit 28: BTR 0x111E000F; ce_cb_btr_at32 is that table without the reserved bit, 0x011E000F). The computed value is kept because it also serves other clocks and
  * rates, and 87.5 % with 1 tq SJW is the common CiA 301 choice; both give 500 kbit/s; the tune region and the image check are new. */
 #include "ce_at32.h"
 #include "ce_cbus.h"

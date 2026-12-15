@@ -23,6 +23,13 @@ struct ce_cfg;
    outputs that lose their job go low. Call with interrupts off. */
 void     hw_map_outputs(const struct ce_cfg *c);
 void     hw_aux_write(uint32_t mask);  /* aux slot levels, bit per CE_AUX_* */
+struct ce_chips;
+/* the smart driver chips (chips.c, only on a board with BOARD_CHIPS): start them, run them every ms, and the level of an
+   output slot that is an SPI-only channel */
+const struct ce_chips *hw_chips_init(const struct ce_cfg *c);
+void     hw_chips_step(uint32_t now_us, int ign_voltage, int cranking);
+void     hw_chips_out(unsigned slot, int on);
+void     hw_board_controls(const struct ce_cfg *c);   /* the board switches the tune sets (BOARD_CONTROLS) */
 int      hw_n_outputs(void);           /* the board's output count */
 int      hw_in(int ch);               /* 0 crank, 1 cam pin level */
 void     hw_trigger_start(void);      /* enable the crank/cam and timer interrupts */
@@ -33,6 +40,12 @@ void     hw_wdg_start(void);
 void     hw_systick_start(void (*cb)(void));   /* cb every ms, lowest priority, from the interrupt */
 void     hw_alarm(uint32_t at_us);        /* pend the SysTick callback when hw_us() reaches at_us; replaces the last */
 void     hw_wdg_feed(void);
+/* fault.c: the fault record in backup SRAM (src/core/ce_err.c) */
+struct ce_err;
+const struct ce_err *hw_fault_init(void);       /* at boot: read, clear, count */
+struct ce_err *hw_fault_state(void);
+void     hw_fault_critical(const char *msg);      /* firmwareError: latched, the outputs go safe */
+void     hw_fault_note_reboot(uint32_t reason);   /* CE_REBOOT_*, just before a deliberate reset */
 /* periph.c */
 #include "ce_can.h"
 void     hw_periph_init(void);
@@ -55,13 +68,17 @@ void     hw_can_poll(void);
    same arguments, 0 done, -1 failed. */
 void     hw_sd_tick(void);
 int      hw_sd_init_step(void);
+p_u32    hw_sd_blocks(void);        /* the card's size in blocks from its CSD (0 unknown), valid after init */
 int      hw_sd_read(void *ctx, p_u32 lba, unsigned char *buf);
 int      hw_sd_write(void *ctx, p_u32 lba, const unsigned char *buf);
 void     hw_wbo_uart(int on);
 int      hw_wbo_getc(void);
 void     hw_wbo_putc(int c);
 void     hw_wbo_pins(int boot0, int nrst);
-void     hw_reboot(int dfu);
+#define HW_REBOOT_NORMAL 0
+#define HW_REBOOT_DFU    1             /* the ST ROM bootloader (USB DFU) */
+#define HW_REBOOT_BLT    2             /* the OpenBLT bootloader (firmware built with BLT=1) */
+void     hw_reboot(int mode);
 void     hw_dfu_check(void);
 void     hw_mpu_guard(void);     /* a no-access MPU region under the stack reserve (hw.c) */
 /* The stored tune pages (0: page 1, 1: page 2, 2: page 3), in the last 256 KB of the flash (ce_store.h,

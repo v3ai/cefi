@@ -49,8 +49,8 @@
 #   ./build.sh all       test, tools and their tests, strict, every board's fw, the checks of the
 #                        links no board uses yet (ethcheck, uart2check, wificheck), the stim
 #                        fw and its QEMU boot, the bootloader with the application behind it and
-#                        their QEMU boot (an F4 board's; an F7 and an H7 board's bootloader and
-#                        application are linked and checked by their tables), armtest, armtest7
+#                        their QEMU boot (an F4 board's; an F7, an H7 and an AT32 board's bootloader
+#                        and application are linked and checked by their tables), armtest, armtest7
 #   ./build.sh clean
 #
 # Env: STIMBOOT_WAIT, BLTBOOT_WAIT (seconds the QEMU boot checks wait: raise on a loaded machine)
@@ -389,6 +389,34 @@ firmware() {
         HEAPNAMES="AXI DTCM"
         PLATCON=$CONDEF_F7
     fi
+    # the image check (tools/vtcheck.c) on the F4 and the AT32: the vector table's interrupts (startup.c), the top
+    # of the RAM from 0x20000000, and the code area, which ends where the tune's flash sectors start (the F4: 10 and 11)
+    NVEC=
+    RAMTOP=
+    LIMIT=
+    LDFLAGS_PLAT=
+    if [ "$PLATNAME" = stm32f4 ] || [ "$PLATNAME" = at32f435 ]; then
+        mkdir -p build
+        # shellcheck disable=SC2086
+        $CC -std=c89 -O1 $WARN -Isrc/core tools/vtcheck.c src/core/ce_at32.c -o build/vtcheck
+        NVEC=82
+        RAMTOP=131072
+        LIMIT=786432
+    fi
+    if [ "$PLATNAME" = at32f435 ]; then
+        LDSCRIPT=$PLAT/at32f435.ld
+        HEAPNAMES="SRAM gap"             # region 1: the SRAM a build behind the bootloader skips below .noinit (at32f435.ld)
+        IRQS="$IRQS DMA2_Channel1"
+        NVEC=115
+        RAMTOP=393216
+        PLATCON=$CONDEF_F7               # 384 KB of SRAM: the console as on the F7 and H7 (rusEFI's 64 lines)
+        # the tune is the last 2 x 128 KB of the part's flash, BOARD_FLASH_KB in board.h
+        kb=$(printf '#include "board.h"\nBOARD_FLASH_KB\n' | $CC -E -P -I"src/boards/$BOARD" - | tail -1 | tr -dc '0-9')
+        [ -n "$kb" ] || { echo "fw: board $BOARD has no BOARD_FLASH_KB" >&2; exit 1; }
+        LIMIT=$(./build/vtcheck limit "$kb" 262144)
+        LDFLAGS_PLAT="-Wl,--defsym=__code_limit=$LIMIT"
+        BLTMCU=at32
+    fi
     CHIPSDEF="$(chips_defs "$BOARD") $PLATCON"
     # the board's script page, for every unit of the firmware (and the .ini below); it needs more heap, about 4.77
     # bytes for each script byte beyond the 8 KB page (the measured 55296 for 8270 bytes is 15.5 KB + 4.77 a byte)
@@ -568,7 +596,8 @@ EOF
         echo "build.sh: the merged firmware does not fit the RAM (docs/TUNE_LAYOUT.md, \"RAM\")" >&2
         exit 1
     }
-    # what is left for Lua in the merged firmware (region 0: the F405's SRAM, the F7's SRAM1+2, the AT32's SRAM; region 1: the CCM, the DTCM, nothing on the AT32)
+    # what is left for Lua in the merged firmware (region 0: the F405's SRAM, the F7's SRAM1+2, the AT32's SRAM; region 1: the CCM, the DTCM,
+    # on the AT32 the SRAM below .noinit that a build behind the bootloader skips)
     lh=$(${CROSS}nm "$FW/budget/budget.elf" | awk '
         $3 == "__lua_ram_base" { rb = strtonum("0x" $1) } $3 == "__lua_ram_end" { re = strtonum("0x" $1) }
         $3 == "__lua_ccm_base" { cb = strtonum("0x" $1) } $3 == "__lua_ccm_end" { ce = strtonum("0x" $1) }
@@ -698,6 +727,23 @@ blt() {
             -DUSB_PRODUCT='"cefi bootloader"' -DUSB_NO_MSC \
             -c $PLAT/startup.c $PLAT/clock.c $PLAT/usb.c src/plat/blt/blt_loop.c src/plat/blt/blt_shared.c \
             src/plat/blt/h7/blt_mcu.c src/plat/blt/h7/flash.c src/plat/blt/h7/blt_fdcan.c
+        ;;
+    at32f435)
+        # the generic loop with the AT32's flash (4-byte words, 2 or 4 KB sectors, two banks on the larger parts),
+        # reset and jump glue (src/plat/blt/at32) and the bxCAN of blt_bxcan.c; start-up, clock and USB are the
+        # application's platform files, as on the F7. rusEFI has no bootloader for the AT32: the F4/F7 layout
+        BARM=$ARMFLAGS
+        BLD=src/plat/blt/at32/blt.ld
+        # shellcheck disable=SC2086
+        ${CROSS}gcc -std=c89 $BARM -Os -g $CWARN -Isrc/core -c \
+            src/core/ce_blt.c src/core/ce_math.c src/core/p_util.c src/core/ce_bltgeom.c src/core/ce_bltflash.c \
+            src/core/ce_at32.c
+        # shellcheck disable=SC2086
+        ${CROSS}gcc -std=c99 $BARM -Os -g -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
+            -Isrc/core -I"src/boards/$BOARD" -I$PLAT -Isrc/plat/blt -Isrc/plat/blt/at32 \
+            -DUSB_PRODUCT='"cefi bootloader"' -DUSB_NO_MSC \
+            -c $PLAT/startup.c $PLAT/clock.c $PLAT/usb.c src/plat/blt/blt_loop.c src/plat/blt/blt_shared.c \
+            src/plat/blt/at32/blt_mcu.c src/plat/blt/at32/flash.c src/plat/blt/blt_bxcan.c
         ;;
     *)
         echo "blt: no bootloader for platform $PLATNAME" >&2
@@ -1128,7 +1174,7 @@ case ${1:-fw} in
     ini)     ini ;;
     tools)   tools ;;
     all)     host_test; tools_test; strict; all_boards; ethcheck; uart2check; wificheck; stim; stimboot; blt; bltboot
-             ( BOARD=proteus-f7; blt ); ( BOARD=proteus-h7; blt ); armtest; armtest7; boards_ok ;;
+             ( BOARD=proteus-f7; blt ); ( BOARD=proteus-h7; blt ); ( BOARD=at_start_f435; blt ); armtest; armtest7; boards_ok ;;
     clean)   rm -rf build ;;
-    *)       sed -n '2,59p' "$0"; exit 1 ;;
+    *)       sed -n '2,62p' "$0"; exit 1 ;;
 esac

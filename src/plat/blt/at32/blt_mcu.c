@@ -21,7 +21,7 @@
 #define RCC_AHB3ENR  REG(RCC_BASE + 0x38u)
 
 #define BLT_GPIO_CLOCKS_ON() do { RCC_AHB1ENR |= 0xFFu; (void)RCC_AHB1ENR; } while (0)
-#define BLT_LED_OFF BOARD_LED_ACTIVE_LOW
+#define BLT_LED_OFF BOARD_LEDS_INVERTED       /* off: high on a board whose LEDs light when low */
 #include "blt_gpio.h"
 
 const char blt_mcu_name[] = "at32f435";

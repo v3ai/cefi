@@ -250,6 +250,8 @@ curves about 2 KB, the Lua script 8000 bytes.
   | step 10d merged (the chips stand-in gone, the real chips on the four boards that have them), miata-ecus and every Hellen and uaEFI board | 55944 | 6568 | 62512 | +7216 |
   | step 10d merged, proteus-f4 and proteus-f4-vr | 53920 | 6352 | 60272 | +4976 |
   | step 10d merged, the least of the boards with chips: alphax-silver | 55304 | 6568 | 61872 | +6576 |
+  | step 11c merged (the hwmisc channels: `ce_engine` +8; the F7 and H7 steps add nothing to the F4), miata-ecus | 55928 | 6544 | 62472 | +7176 |
+  | step 11c merged, proteus-f4 | 53904 | 6336 | 60240 | +4944 |
 
   55296 is the measured need of an 8270-byte dense script (an 8000-byte one needs about 54.1 KB). Off on the F405, as in rusEFI: the
   knock spectrogram, the perf trace, the histograms (11176 + 3616) and `ce_net`. Step 10d took the conservative chip set (856) away: the boards
@@ -780,6 +782,14 @@ curves about 2 KB, the Lua script 8000 bytes.
   there is one (with no hook the chips area and switch bits are kept as the tune had them), then the car (`miata`) and the year. The F7 boards share
   `src/plat/stm32common/main.c` with the F4, so every console, CAN, USB drive and bootloader path is the same code; F7 RAM: proteus-f7 Lua heap SRAM
   258688 + DTCM 66976 (the least allowed 245180).
+- **Step 11c (at32, hwmisc)**: no tune fields and no new revision. Five output channels in the misc area: `rtcUnixEpochTime` (U32, 504),
+  `internalVref` (S16 mV, 508) and `internalMcuTemperature` (S08, 510), after `hp` and `torque` (500 - 503, step 10b); on the branch
+  `rtcUnixEpochTime` was at sys 1156, which step 10b gives `errorFlags`, `resetCause` and `bootCount` (1156 - 1159), so it moved to misc.
+  `ce_engine` grows by 8 bytes (`rtc_epoch`, `mcu_vref_mv`, `mcu_temp`). **Landed on port-integ** (after step 11b): the AT32F435 platform
+  takes the shared `main.c` (the fault record and reset cause, the bootloader glue, the USB drives, the board switches); the new F4 boards
+  link with integ's levers. Budget link, every branch merged (SRAM + CCM, least 55296): miata-ecus 55928 + 6544 = 62472 (+7176),
+  proteus-f4 53904 + 6336 = 60240 (+4944), f407-discovery 56000 + 6544, nucleo_f429 56008 + 6544, f429-discovery 56664 + 6544;
+  at_start_f435 SRAM 240784, m74_9 241080.
 
 - **Step 10a (drv-io, drv-sens, accel2)**: tune revisions 23 (`tests/tune_fields_rev23.txt`, 57 fields) and 24 (`tests/tune_fields_rev24.txt`, 28 fields), rusEFI's names,
   storage types and limits; the pins are the board's output and input numbers (U16, 0 - 32). **boards**: `i2c1..4_sclPin/sdaPin` 14606 - 14621, `i2c1..4_speed`
@@ -1082,11 +1092,13 @@ AXI 464296 / 463568 on Atlas / Hellen81 and AXI 266960 on the H723 uaEFI (SRAM1/
 Behind the bootloader the H7's 64 no-init bytes move from the DTCM to the start of the AXI SRAM (`.data` after them).
 
 The AT32F435 (`src/plat/at32f435`, step 11c) has one 384 KB SRAM (rusEFI's `AT32F435ZMxx.ld`) and no cache, so
-`CE_RAM_CPU` and `CE_RAM_DMA` are both plain `.bss` and the Lua heap is one region; `ce_stack_min` 16384, margin 4096,
+`CE_RAM_CPU` and `CE_RAM_DMA` are both plain `.bss` and the Lua heap is one region (behind the bootloader a second one: the
+`.noinit` fault record is moved to 0x20020000, above the bootloader's RAM, and the SRAM between `.bss` and it is region 1); `ce_stack_min` 16384, margin 4096,
 `CE_PLAT_CFG_RAM_MAX` 24576. Its tune store is two 128 KB sectors at the end of the flash (rusEFI's MFS bank size).
 Both its boards have rusEFI's default script size, so page 3 is the 8 KB one; it is edited in the big buffer, as on
-the F405, until the shared main has the F7's and H7's resident page 3 (`CE_PAGE3_RESIDENT` in `board_ram.h`). Measured (`at_start_f435`): text 455668, data 24, bss 94928, Lua heap 239720
-with every branch merged.
+the F405, until the shared main has the F7's and H7's resident page 3 (`CE_PAGE3_RESIDENT` in `board_ram.h`). Measured (`at_start_f435`) on the
+branch: text 455668, data 24, bss 94928, Lua heap 239720 with every branch merged; at the landing of step 11c (after the F7 and H7, on the shared
+main): text 654156, data 28, bss 100424, Lua heap with every branch merged 240784 (`m74_9` 241080); behind the bootloader 240752 + region 1 0.
 
 ## Storage and the protocol, briefly
 

@@ -11,6 +11,10 @@
 #include "hw.h"
 #include "ce_engine.h"
 #include "ce_can.h"
+#ifdef CE_BLT_APP
+#include "shared.h"           /* the RAM shared with the bootloader */
+#endif
+#include "ce_msc.h"
 #include "ce_cbus.h"
 #include "ce_at32.h"
 
@@ -39,7 +43,7 @@ static void __attribute__((unused)) pin_af(pin p, uint32_t af, uint32_t speed)
     pin_mode(p, 2u, 0u, 0u);
 }
 
-static void pin_write(pin p, int on)
+static inline void pin_write(pin p, int on)
 {
     if (p.port)
         GPIO_BSRR(p.port) = on ? (1u << p.bit) : (1u << (p.bit + 16u));
@@ -273,6 +277,10 @@ static void can_rx_isr(void)
         uint32_t lo = CAN_RDL0R(CANX), hi = CAN_RDH0R(CANX);
         uint32_t h = crx_h, n = (h + 1u) % CRX;
         CAN_RF0R(CANX) = 1u << 5;             /* RFOM0: release */
+#ifdef CE_BLT_APP
+        if (ri & 2u)
+            continue;                              /* a remote frame is no data (rusEFI isOpenBltCanFrame) */
+#endif
         if (n == crx_t)
             continue;                              /* full: drop */
         ce_can_frame *f = &crx[h];
@@ -350,9 +358,6 @@ void hw_can_poll(void)
 
 #if BOARD_SD_SPI
 static const pin sd_cs = PIN_SD_CS;
-#else
-static const pin sd_cs = PIN_NONE;
-#endif
 static int sd_hc;              /* block addressing (SDHC/SDXC) */
 
 /* The card is never waited for in a loop. Everything below is a state machine that is
@@ -496,12 +501,18 @@ static int sdc_step(void)
 
 /* ---- start-up: pins, clock, reset, voltage check, ACMD41 until ready ---- */
 
-enum { I_PINS, I_CLK, I_CMD0, I_CMD8, I_R7, I_ACMD41, I_CMD58, I_OCR, I_CMD16, I_DONE };
+enum { I_PINS, I_CLK, I_CMD0, I_CMD8, I_R7, I_ACMD41, I_CMD58, I_OCR, I_CMD16, I_CMD9, I_CSDTOK, I_CSD, I_DONE };
 
 static struct {
-    uint8_t st, i, v2, ocr[4];
+    uint8_t st, i, v2, ocr[4], csd[16];
     uint32_t t0;
-} sdi __attribute__((unused));   /* unused on a board without an SD card */
+} sdi;
+static p_u32 sd_nblocks;       /* capacity in 512-byte blocks from the CSD, 0 if unknown */
+
+p_u32 hw_sd_blocks(void)
+{
+    return sd_nblocks;
+}
 
 /* 1: card ready, -1: no card (or not a usable one), 0: not finished; call every tick */
 int hw_sd_init_step(void)
@@ -611,7 +622,8 @@ int hw_sd_init_step(void)
             }
             sd_hc = (sdi.ocr[0] & 0x40u) != 0u;
             if (sd_hc) {
-                sdi.st = I_DONE;
+                sdc_begin(9u, 0);                          /* the card's size */
+                sdi.st = I_CMD9;
             } else {
                 sdc_begin(16u, 512u);
                 sdi.st = I_CMD16;
@@ -620,6 +632,54 @@ int hw_sd_init_step(void)
         case I_CMD16:
             if (!sdc_step())
                 return 0;
+            sdc_begin(9u, 0);
+            sdi.st = I_CMD9;
+            break;
+        case I_CMD9:                                       /* CSD: R1, then a data block of 16 bytes */
+            if (!sdc_step())
+                return 0;
+            sd_nblocks = 0u;                               /* unknown unless the read below works */
+            if (sdc.r != 0u) {
+                sdi.st = I_DONE;
+            } else {
+                sdi.t0 = hw_us();
+                sdi.st = I_CSDTOK;
+            }
+            break;
+        case I_CSDTOK:
+            for (sdi.i = 0; sdi.i < 8u; sdi.i++) {
+                uint8_t tok = spi(0xFF);
+
+                if (tok == 0xFEu) {
+                    sdi.i = 0;
+                    sdi.st = I_CSD;
+                    break;
+                }
+                if (tok != 0xFFu) {
+                    sdi.st = I_DONE;
+                    break;
+                }
+            }
+            if (sdi.st == I_CSDTOK) {
+                if (hw_us() - sdi.t0 > 200000u)
+                    sdi.st = I_DONE;
+                else
+                    return 0;
+            }
+            sdi.i = 0;
+            break;
+        case I_CSD:                                        /* 16 bytes and the CRC */
+            while (sdi.i < 18u) {
+                uint8_t b;
+
+                if (!sd_time_left())
+                    return 0;
+                b = spi(0xFF);
+                if (sdi.i < 16u)
+                    sdi.csd[sdi.i] = b;
+                sdi.i++;
+            }
+            sd_nblocks = ce_msc_csd_blocks(sdi.csd);
             sdi.st = I_DONE;
             break;
         case I_DONE:
@@ -765,6 +825,22 @@ int hw_sd_write(void *ctx, p_u32 lba, const unsigned char *buf)
     return sd_xfer(R_WR, lba, (void *)(uintptr_t)buf);
 }
 
+#else /* no card slot on this board (a board without BOARD_SD_SPI, e.g. the Frankenso) */
+void hw_sd_tick(void) { }
+int hw_sd_init_step(void) { return -1; }
+p_u32 hw_sd_blocks(void) { return 0u; }
+int hw_sd_read(void *ctx, p_u32 lba, unsigned char *buf)
+{
+    (void)ctx; (void)lba; (void)buf;
+    return -1;
+}
+int hw_sd_write(void *ctx, p_u32 lba, const unsigned char *buf)
+{
+    (void)ctx; (void)lba; (void)buf;
+    return -1;
+}
+#endif /* BOARD_SD_SPI */
+
 /* ================================================================ wideband UART + pins */
 
 #if BOARD_HAS_WBO
@@ -827,11 +903,20 @@ void hw_wbo_pins(int boot0, int nrst) { (void)boot0; (void)nrst; }
 __attribute__((section(".noinit"))) static volatile uint32_t dfu_magic;
 #define DFU_MAGIC 0xDF00B007u
 
-void hw_reboot(int dfu)
+/* mode: HW_REBOOT_NORMAL, HW_REBOOT_DFU (the ST ROM bootloader), HW_REBOOT_BLT (the OpenBLT
+   bootloader: needs the build behind it) */
+void hw_reboot(int mode)
 {
     irq_disable();
     hw_outputs_safe();
-    dfu_magic = dfu ? DFU_MAGIC : 0u;
+#ifdef CE_BLT_APP
+    /* the bootloader owns the reset vector: it takes the request from the shared RAM parameters
+       (jump_to_openblt: SharedParamsInit, byte 0 = 1; src/plat/blt/blt_shared.c). The AT32 has no
+       DFU hand-over (HW_NO_DFU), so the DFU byte is never set here. */
+    blt_app_request(mode == HW_REBOOT_BLT, 0u);
+#else
+    dfu_magic = mode == HW_REBOOT_DFU ? DFU_MAGIC : 0u;
+#endif
     SCB_AIRCR = 0x05FA0004u;
     for (;;)
         ;
