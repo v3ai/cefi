@@ -9,6 +9,7 @@
 #include "ce_ltft.h"
 #include "ce_tcu.h"
 #include "ce_engine.h"
+#include "ce_etype.h"
 #include "ce_can.h"
 #include "ce_canio.h"
 #include "ce_err.h"
@@ -114,6 +115,7 @@ static const unsigned char readme_txt[] =
     "project's projectCfg folder). The SD card appears as the second drive while USB is\r\n"
     "connected, unless \"Always write the card\" is set. The \"SD card as a USB drive\"\r\n"
     "button (Controller menu) switches it between the PC and the logger until power off.\r\n";
+static const struct ce_chips *chips;    /* the smart driver chips (chips.c); 0 on a board without them */
 
 /* Lua scripting (src/lua). The runtime is in the CCM (rusEFI keeps its Lua state there too); the heap is what
    the linker script leaves: region 0 in the SRAM above the data, region 1 in the CCM above .ccm
@@ -393,6 +395,7 @@ static void restart_engine(void)
     irq_disable();
     hw_engine_outs_off();
     hw_map_outputs(&cfg);
+    hw_board_controls(&cfg);
     ce_engine_reload(&eng, &cfg);     /* keeps the trigger emulator's self-stimulation across a tune change */
     eng.sr = &sens_rt;
     eng.tcu = &tcu_rt;
@@ -403,6 +406,7 @@ static void restart_engine(void)
     eng.dyno = &dyno;
     eng.err = hw_fault_state();            /* a critical error: no fuel, no spark, the outputs off until a reset (ce_aux.c) */
     eng.sd = &sd_out;
+    eng.chips = chips;
     eng.lua = &lua.stat;                   /* the platform pointers: ce_engine_init cleared them */
     eng.ext_status = ext;
     ce_trig_level(&eng.trig, 0, hw_in(0));
@@ -503,6 +507,7 @@ static void tune_service(uint32_t ms)
         ce_p2_sens_configure(&eng, hw_us(), 0);   /* rebuilt from a checked tune; the library restarts only if what it uses changed
                                                      (and not again after the restart_engine of this pass: same settings) */
         can_configure();
+        hw_board_controls(&cfg);
         if (!tune.bad)
             eng.ext_status &= ~(uint32_t)CE_ST_TUNE_BAD;
     }
@@ -630,6 +635,9 @@ static void sd_publish(void)
     }
 }
 
+static void board_defaults(ce_cfg *c);
+static void board_only(ce_cfg *c);
+
 /* 'Z' sub idx from TunerStudio's buttons */
 static int ts_command(void *ctx, unsigned sub, unsigned idx)
 {
@@ -642,7 +650,7 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
         if (p3.edit != 0)
             return CE_TS_BUSY;            /* the new tune's trigger is checked in the big buffer,
                                              which holds the script being edited: burn it first */
-        if (!ce_cfg_preset(&cfg, (int)idx))
+        if (!ce_cfg_preset_board(&cfg, (int)idx, board_only))
             return CE_TS_RANGE;           /* the tune, in RAM; "burn" keeps it */
         ce_tune_replaced(&tune);
         restart_engine();
@@ -652,6 +660,23 @@ static int ts_command(void *ctx, unsigned sub, unsigned idx)
         (void)ce_p3_defaults(&p3);
         if (ce_cfg_check(&cfg) != 0) {
             eng.ext_status |= CE_ST_TUNE_BAD;   /* the preset does not fit the other settings */
+            return CE_TS_RANGE;
+        }
+        return CE_TS_OK;
+    }
+    if (sub == CE_CMD_ETYPE) {            /* idx: a rusEFI engine_type (ce_etype.h) */
+        if (!engine_stopped())
+            return CE_TS_BUSY;
+        if (p3.edit != 0)
+            return CE_TS_BUSY;            /* as CE_CMD_PRESET: the trigger check needs the big buffer */
+        if (!ce_etype_apply(&cfg, (int)idx, board_only, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV))
+            return CE_TS_RANGE;           /* no preset for the type: the tune is unchanged */
+        ce_tune_replaced(&tune);          /* in RAM; "burn" keeps it */
+        restart_engine();
+        (void)ce_p3_defaults(&p3);        /* rusEFI's resetConfigurationExt resets the extra pages too */
+        if (ce_cfg_check(&cfg) != 0) {    /* a preset cefi's decoder refuses (see ce_etype.c): shown as
+                                             a bad tune, which cannot be burned, as for CE_CMD_PRESET */
+            eng.ext_status |= CE_ST_TUNE_BAD;
             return CE_TS_RANGE;
         }
         return CE_TS_OK;
@@ -1084,6 +1109,10 @@ static void tick_1ms(void)
        slice of poll_limit_us, a longer onTick goes on next time, ce_lua.c), and its results join the next pass */
     ce_lua_eng_poll(&lua, hw_us(), ms_now);
     hw_aux(eng.aux_duty, eng.aux_hz);
+#ifdef HW_HAVE_CHIPS
+    /* rusEFI isIgnVoltage(): the ignition (or, without its own input, battery) voltage above 6 V */
+    hw_chips_step(hw_us(), (cfg.ign_sense ? eng.vign : eng.vbat) > 6000, eng.cur.cranking);
+#endif
     hw_drivers(eng.drivers);
     hw_knock_poll();
     tune_service(ms_now);
@@ -1132,6 +1161,12 @@ static void board_defaults(ce_cfg *c)
     BOARD_TUNE_DEFAULTS(c);
 }
 
+/* the board without a car (rusEFI's board callback before applyEngineType) */
+static void board_only(ce_cfg *c)
+{
+    BOARD_TUNE_BOARD(c);
+}
+
 int main(void)
 {
     ce_ts_hooks h;
@@ -1174,6 +1209,9 @@ int main(void)
     ce_ltft_load_begin(&ltft_rt);
     ce_ltft_loaded(&ltft_rt, &ltft_st, ce_ltft_load_record(&ltft_st, rec[CE_PG_LTFT].p, rec[CE_PG_LTFT].n));   /* none or refused: zero trims */
     ce_tune_init(&tune, &cfg);
+#ifdef HW_HAVE_CHIPS
+    chips = hw_chips_init(&cfg);
+#endif
     if (load & CE_LOAD_DEFAULTS)
         ext |= CE_ST_DEFAULTS;
     if (load & (CE_LOAD_BAD | CE_LOAD_P2_BAD | CE_LOAD_P4_BAD))

@@ -29,7 +29,16 @@ P_BEGIN_DECLS
  X(i2c1_enabled, 14630, 0, "no", "yes", 23) \
  X(i2c2_enabled, 14631, 0, "no", "yes", 23) \
  X(i2c3_enabled, 14632, 0, "no", "yes", 23) \
- X(i2c4_enabled, 14633, 0, "no", "yes", 23)
+ X(i2c4_enabled, 14633, 0, "no", "yes", 23) \
+ X(boardUseTempPullUp, 14636, 0, "Piggyback Mode", "With Pull Ups", 27) \
+ X(boardSelTachPullUp, 14636, 1, "+5V", "+12V", 27) \
+ X(boardEnHall1PullUp, 14636, 2, "Disable", "Enable", 27) \
+ X(boardEnHall2PullUp, 14636, 3, "Disable", "Enable", 27) \
+ X(boardEnHall34PullUp, 14636, 4, "Disable", "Enable", 27) \
+ X(boardEnHall3PullUp, 14636, 5, "Disable", "Enable", 27) \
+ X(boardEnHall4PullUp, 14636, 6, "Disable", "Enable", 27)
+/* the seven bits of byte 14636 (tune revision 27): the board switches of the alphaX Silver (Hall 3+4 together) and rev A (Hall 3 and 4 apart), rusEFI's
+   board_engine_configuration.txt, live (BOARD_CONTROLS in their board.h); other boards ignore them */
 #define CE_P2_BOARDS_RESTART_BITS(X) /* X(name): bits that are restart fields (their byte holds only restart bits) */ \
  X(i2c1_enabled) X(i2c2_enabled) X(i2c3_enabled) X(i2c4_enabled)
 #define CE_P2_BOARDS_SINCE(X)        /* X(name, rev): fields added after tune revision 0 (CE_TUNE_REV) */ \

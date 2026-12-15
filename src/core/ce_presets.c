@@ -20,6 +20,8 @@
  */
 #include <string.h>
 #include "ce_cfg.h"
+#include "ce_p2_chips.h"
+#include "ce_p2_boards.h"
 
 static void na8(ce_cfg *c)
 {
@@ -63,23 +65,93 @@ static void nb(ce_cfg *c)
         c->clt_rev[i] = (p_s16)c->rev_limit;
 }
 
-int ce_cfg_preset(ce_cfg *c, int preset)
+/* the board's smart chip settings (the chips area: chip selects, SPI devices, modes, currents) and its switches (the
+   boards area's pull-up bits): board data, which rusEFI's setBoardDefaultConfiguration applies again under every engine
+   preset. Saved as their bytes and bits: 18 bytes and 15 bits today. */
+#define KB_SAVE_(name, ty, off, u, s, lo, hi, d, o) memcpy(hw->b + n, &c->name, sizeof(c->name)); n += sizeof(c->name);
+#define KB_LOAD_(name, ty, off, u, s, lo, hi, d, o) memcpy(&c->name, hw->b + n, sizeof(c->name)); n += sizeof(c->name);
+#define KB_SIZE_(name, ty, off, u, s, lo, hi, d, o) + sizeof(((ce_cfg *)0)->name)
+#define KB_BIT_(name, byte, bit, off, on, since) CE_BI_##name,
+
+static const unsigned kb_bits[] = { CE_P2_CHIPS_BITS(KB_BIT_) CE_P2_BOARDS_BITS(KB_BIT_) 0 };
+#define KB_NBITS (sizeof(kb_bits) / sizeof(kb_bits[0]) - 1u)
+
+typedef struct kb_hw {
+    unsigned char b[0 CE_P2_CHIPS_SCALARS(KB_SIZE_)];
+    unsigned char bit[KB_NBITS];
+} kb_hw;
+
+static void kb_save(const ce_cfg *c, kb_hw *hw)
 {
-    /* a preset describes the car, not the board: keep the output assignment and the
-       board's analog scaling */
+    size_t n = 0;
+    unsigned i;
+
+    CE_P2_CHIPS_SCALARS(KB_SAVE_)
+    for (i = 0; i < KB_NBITS; i++)
+        hw->bit[i] = (unsigned char)((c->cbits[kb_bits[i] >> 5] >> (kb_bits[i] & 31u)) & 1u);
+}
+
+static void kb_load(ce_cfg *c, const kb_hw *hw)
+{
+    size_t n = 0;
+    unsigned i;
+
+    CE_P2_CHIPS_SCALARS(KB_LOAD_)
+    for (i = 0; i < KB_NBITS; i++)
+        ce_cfg_bit_set(c, kb_bits[i], hw->bit[i]);
+}
+
+/* the year preset button's reset: the factory tune with the board's pins and calibration kept. The chips area and the
+   board switch bits go back to the board's own values (board: its hook, run over the defaults as rusEFI's
+   setBoardDefaultConfiguration runs before every preset), so a user's edit of them is undone as in rusEFI; with no
+   hook they are kept as they are. */
+static void keep_board(ce_cfg *c, void (*board)(ce_cfg *))
+{
+    /* what the board, not the engine, decides: the output assignment, the analog front
+       end (reference, divider, battery divider), the thermistor tables for the board's
+       pull-ups, the MAP and TPS calibration of the board's sensors */
     p_u8 inj[CE_MAXCYL], ign[CE_MAXCYL], aux[CE_NAUX_PINS + 1];
     p_u16 vref = c->vref, an_div = c->an_div, vbat_div = c->vbat_div;
+    p_u16 map_v0 = c->map_v0, map_v1 = c->map_v1, map_p0 = c->map_p0, map_p1 = c->map_p1;
+    p_u16 tps_v0 = c->tps_v0, tps_v1 = c->tps_v1;
+    p_s16 clt_mv[16], clt_t[16], iat_mv[16], iat_t[16];
+    kb_hw hw;
+    float clt_pu = c->clt_bias_resistor, iat_pu = c->iat_bias_resistor;   /* the board's pull-ups, the sensor layer's copy */
+    float at1_pu = c->auxTempSensor1_bias_resistor, at2_pu = c->auxTempSensor2_bias_resistor;
 
-    if (preset < 1 || preset > CE_NPRESETS)
-        return 0;
     memcpy(inj, c->inj_pin, sizeof(inj));
     memcpy(ign, c->ign_pin, sizeof(ign));
+    memcpy(clt_mv, c->clt_mv, sizeof(clt_mv));
+    memcpy(clt_t, c->clt_t, sizeof(clt_t));
+    memcpy(iat_mv, c->iat_mv, sizeof(iat_mv));
+    memcpy(iat_t, c->iat_t, sizeof(iat_t));
     ce_cfg_aux_pins(c, aux);
     aux[CE_NAUX_PINS] = c->pin_tach;
+    kb_save(c, &hw);
     ce_cfg_defaults(c);
+    if (board) {
+        board(c);
+        kb_save(c, &hw);
+        ce_cfg_defaults(c);
+    }
+    kb_load(c, &hw);
     c->vref = vref;
     c->an_div = an_div;
     c->vbat_div = vbat_div;
+    c->map_v0 = map_v0;
+    c->map_v1 = map_v1;
+    c->map_p0 = map_p0;
+    c->map_p1 = map_p1;
+    c->tps_v0 = tps_v0;
+    c->tps_v1 = tps_v1;
+    memcpy(c->clt_mv, clt_mv, sizeof(clt_mv));
+    memcpy(c->clt_t, clt_t, sizeof(clt_t));
+    memcpy(c->iat_mv, iat_mv, sizeof(iat_mv));
+    memcpy(c->iat_t, iat_t, sizeof(iat_t));
+    c->clt_bias_resistor = clt_pu;
+    c->iat_bias_resistor = iat_pu;
+    c->auxTempSensor1_bias_resistor = at1_pu;
+    c->auxTempSensor2_bias_resistor = at2_pu;
     memcpy(c->inj_pin, inj, sizeof(inj));
     memcpy(c->ign_pin, ign, sizeof(ign));
     c->pin_iacv = aux[0];
@@ -93,6 +165,18 @@ int ce_cfg_preset(ce_cfg *c, int preset)
     c->pin_cel = aux[8];
     c->pin_ls7 = aux[9];
     c->pin_tach = aux[CE_NAUX_PINS];
+}
+
+int ce_cfg_preset(ce_cfg *c, int preset)
+{
+    return ce_cfg_preset_board(c, preset, 0);
+}
+
+int ce_cfg_preset_board(ce_cfg *c, int preset, void (*board)(ce_cfg *))
+{
+    if (preset < 1 || preset > CE_NPRESETS)
+        return 0;
+    keep_board(c, board);
     switch (preset) {
     case CE_PRESET_NA6:
         break;

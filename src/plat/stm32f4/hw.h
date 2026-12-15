@@ -19,6 +19,13 @@ struct ce_cfg;
    outputs that lose their job go low. Call with interrupts off. */
 void     hw_map_outputs(const struct ce_cfg *c);
 void     hw_aux_write(uint32_t mask);  /* aux slot levels, bit per CE_AUX_* */
+struct ce_chips;
+/* the smart driver chips (chips.c, only on a board with BOARD_CHIPS): start them, run them every ms, and the level of an
+   output slot that is an SPI-only channel */
+const struct ce_chips *hw_chips_init(const struct ce_cfg *c);
+void     hw_chips_step(uint32_t now_us, int ign_voltage, int cranking);
+void     hw_chips_out(unsigned slot, int on);
+void     hw_board_controls(const struct ce_cfg *c);   /* the board switches the tune sets (BOARD_CONTROLS) */
 int      hw_n_outputs(void);           /* the board's output count */
 int      hw_in(int ch);               /* 0 crank, 1 cam pin level */
 void     hw_trigger_start(void);      /* enable the crank/cam and timer interrupts */

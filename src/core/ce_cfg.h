@@ -720,7 +720,7 @@ const char *ce_cfg_check_tsk(const ce_cfg *c, const struct ce_tsk_cfg *tsk);
    area never loads as zero. Every page record carries the revision it was written with in a
    read-only field (tune1_rev, tune2_rev, tune4_rev): TunerStudio cannot write them, the .ini does not
    list them, and every burn stamps CE_TUNE_REV. */
-#define CE_TUNE_REV 26
+#define CE_TUNE_REV 27
 #define CE_TUNE1_REV_OFF 4088     /* tune1_rev in page 1 */
 #define CE_TUNE2_REV_OFF 8188     /* tune2_rev in page 2 */
 
@@ -767,6 +767,10 @@ void ce_cfg_aux_pins(const ce_cfg *c, p_u8 *pins);
 /* The preset applied to c in place (the engine stopped, and restarted after it, see
    ce_tune_replaced). Returns 0 if `preset` is unknown (the tune is left unchanged). */
 int  ce_cfg_preset(ce_cfg *c, int preset);
+/* The same, with the board's hook (its part of the tune without a car, main.c board_only): the chips area and the
+   board switch bits go back to the values the hook gives, as rusEFI's reset re-applies the board's defaults.
+   ce_cfg_preset (no hook) keeps them as they are. The board's pins and calibration are kept either way. */
+int  ce_cfg_preset_board(ce_cfg *c, int preset, void (*board)(ce_cfg *));
 
 P_END_DECLS
 

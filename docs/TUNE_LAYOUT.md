@@ -693,9 +693,8 @@ curves about 2 KB, the Lua script 8000 bytes.
   Only the platform files see the board's include path, so `build.sh` reads those `#define` lines and passes them as `-D` to the core, the platform files and the budget
   link alike (one source of truth; a board that defines some gets all five, the rest at the defaults); `ce_chips_init` is also renamed by the configuration
   (`ce_chips_init_c<N>_<8888><33810><9779><6240>`), so a translation unit built with another configuration fails to link instead of zeroing a different size.
-  `build.sh` links the real object as `sa_chips`: the board's set, or for a board that declares none (all of them today) a conservative upper bound, TLE8888 + MC33810 +
-  TLE6240, 848 bytes, which is at least as big as any single real F4 board's set (microRusEFI's TLE8888 472, four TLE9104 808, an L9779 832). It is not a real board:
-  rusEFI's Subaru EG33 is an F7 board (TLE8888 count 0, MC33810 count 2, TLE6240 1, MC33972 1). Parity gap for step 10: `ce_chips` holds one MC33810, rusEFI allows two. **Chip enables as data**: a wire's `en`, `rst`, `aux` say which of EN, RESN or reset and INJ_EN are
+  Until step 10d `build.sh` linked the object as the stand-in `sa_chips` (848 bytes, TLE8888 + MC33810 + TLE6240, for a board that declares none). It is not a real board:
+  rusEFI's Subaru EG33 is an F7 board (TLE8888 count 0, MC33810 count 2, TLE6240 1, MC33972 1). Parity gap: `ce_chips` holds one MC33810, rusEFI allows two. **Chip enables as data**: a wire's `en`, `rst`, `aux` say which of EN, RESN or reset and INJ_EN are
   wired. The TLE8888's and MC33810's and TLE6240's are driven by their drivers with each chip's own polarity (the TLE8888 IGN_EN and INJ_EN low while the chip is configured
   and high when it is ready; the MC33810's EN is active low: 1 while off, 0 when ready). The TLE9104's EN and RESN are board pins as in rusEFI (the alphax boards leave the
   chips' own pins Unassigned and the board drives TleEn and TleReset high before the chips start, no reset pulse): the first TLE9104 wire that lists them makes
@@ -830,6 +829,14 @@ curves about 2 KB, the Lua script 8000 bytes.
   response (`ce_ts_drop`), and the protocol is ticked also while a piece waits, so a client that takes nothing for 1 s loses the rest of its answer
   as on the other channels, while every byte a connection takes restarts that wait (`ce_ts_alive`), so a slow client gets all of it (tests/test_net.c
   `net_tslink`). A pending Bluetooth setup waits for the end of a long response on its channel.
+
+- **Step 10d (boards, boards2)**: tune revision 27 (`tests/tune_fields_rev27.txt`; revision 23 on its branch), 7 BITs in the boards area, byte 14636 bits 0 - 6: rusEFI's alphaX Silver switches
+  `boardUseTempPullUp`, `boardSelTachPullUp`, `boardEnHall1PullUp`, `boardEnHall2PullUp`, `boardEnHall34PullUp` (Silver), `boardEnHall3PullUp`, `boardEnHall4PullUp`
+  (rev A); the alphaX 2chan, 4chan and 8chan rev A use `boardUseTempPullUp` too (PG5), the alphaX 8chan (MM176) on PA8; live, not restart fields:
+  the platform drives the pins (`BOARD_CONTROLS`) when a checked tune is taken over, and a year preset gives them (and the chips area) the
+  board's values again (`ce_cfg_preset_board`). Page 1 gets no field. The engine presets
+  (`ce_etype`, rusEFI's engine types) write the fields of pages 2 and 4 too (`ce_etype_p2.c`). **The smart chips are real** on the four boards that have them
+  (`src/plat/stm32f4/chips.c`), so `sa_chips` left the budget link: a board without chips has no object.
 
 ## Adding a field
 

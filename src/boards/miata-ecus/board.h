@@ -9,6 +9,11 @@
 
 #define BOARD_NAME   "miata-ecus"
 #define BOARD_HSE_HZ 8000000u
+/* CLT/IAT front end: 2.7k pull-up to 5 V loaded by the 15.6k input divider, seen from the
+   thermistor as 5000*15600/18300 = 4262 mV behind 2700||15600 = 2302 ohm. Reproduces the
+   factory table (16150 ohm: 3730 mV, table 3726). */
+#define BOARD_NTC_PULLUP  2302
+#define BOARD_NTC_VSUP_MV 4262
 
 /* outputs as the tune numbers them (all active high):
     1 INJ1  2 INJ2  3 INJ3  4 INJ4  5 IGN1  6 IGN2  7 IGN3  8 IGN4

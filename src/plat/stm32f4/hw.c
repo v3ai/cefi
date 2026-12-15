@@ -13,7 +13,16 @@ extern ce_tlog tlog;       /* main.c: the tooth / composite logger, fed from the
 static const pin outs[] = BOARD_OUTS;               /* board outputs 1..n */
 #define N_OUTS ((int)(sizeof(outs) / sizeof(outs[0])))
 static const pin safe_low[] = BOARD_SAFE_LOW;
+static const pin safe_high[] = BOARD_SAFE_HIGH;
+static const pin init_high[] = BOARD_INIT_HIGH;
+#ifdef HW_HAVE_CHIPS
+static const board_smart_out smart[] = BOARD_SMART_OUTS;
+static const board_chip chip_wires[] = BOARD_CHIPS;
+typedef char outs_fit_a_mask[N_OUTS <= 32 ? 1 : -1];
+static uint32_t out_inv, out_spi;                   /* bit n-1: output n is on when low, has no MCU pin (a chip channel over SPI) */
+#endif
 static const pin p_drv = PIN_DRV_EN;
+static const pin p_pwr = PIN_PWR_EN;
 static const pin p_led[4] = { PIN_LED_RUN, PIN_LED_COMM, PIN_LED_WARN, PIN_LED_ERR };
 static const pin p_crank = PIN_CRANK, p_cam = PIN_CAM, p_vss = PIN_VSS, p_flex = PIN_FLEX;
 /* cam inputs 2-4 (rusEFI camInputs[1..3]): a board that wires them defines PIN_CAM2..4 */
@@ -57,6 +66,22 @@ static void out_low(pin p)
     pin_mode(p, 1u, 0u, 0u);
 }
 
+/* board output n (1..) on or off, at the level its stage wants */
+static void slot_write(unsigned n, int on)
+{
+#ifdef HW_HAVE_CHIPS
+    uint32_t m = 1u << (n - 1u);
+
+    if (out_spi & m) {
+        hw_chips_out(n, on);
+        return;
+    }
+    if (out_inv & m)
+        on = !on;
+#endif
+    pin_write(outs[n - 1u], on);
+}
+
 /* Called from reset (before RAM is set up) and from the fault handler: only constant
    tables. Output latch low first, then the pin becomes an output. */
 void hw_outputs_safe(void)
@@ -70,18 +95,64 @@ void hw_outputs_safe(void)
         GPIO_BSRR(p_drv.port) = 1u << p_drv.bit;
         pin_mode(p_drv, 1u, 1u, 0u);
     }
-    for (i = 0; i < sizeof(outs) / sizeof(outs[0]); i++)
+    for (i = 0; i < sizeof(outs) / sizeof(outs[0]); i++) {
+#ifdef HW_HAVE_CHIPS
+        unsigned k;
+
+        for (k = 0; k < sizeof(smart) / sizeof(smart[0]); k++)
+            if (smart[k].slot == i + 1u && CHIP_LOW_ON(smart[k].kind))
+                break;
+        if (k < sizeof(smart) / sizeof(smart[0])) {    /* off is high */
+            pin_write(outs[i], 1);
+            pin_mode(outs[i], 1u, 0u, 0u);
+            continue;
+        }
+#endif
         out_low(outs[i]);
+    }
+#ifdef HW_HAVE_CHIPS
+    /* the TLE8888's ignition and injector enables are low until its driver has set it up, and after a fault */
+    for (i = 0; i < sizeof(chip_wires) / sizeof(chip_wires[0]); i++)
+        if (chip_wires[i].kind == CHIP_TLE8888) {
+            out_low(chip_wires[i].en);
+            out_low(chip_wires[i].aux1);
+        }
+#endif
     for (i = 0; i < sizeof(safe_low) / sizeof(safe_low[0]); i++)
         out_low(safe_low[i]);
-    for (i = 0; i < 4u; i++)
-        out_low(p_led[i]);
+    /* chip selects stay deselected (board_cfg.h BOARD_SAFE_HIGH) */
+    for (i = 0; i < sizeof(safe_high) / sizeof(safe_high[0]); i++) {
+        pin_write(safe_high[i], 1);
+        pin_mode(safe_high[i], 1u, 0u, 0u);
+    }
+    /* board-switched pull-ups and chip enables rusEFI's default tune turns on (BOARD_INIT_HIGH) */
+    for (i = 0; i < sizeof(init_high) / sizeof(init_high[0]); i++) {
+        pin_write(init_high[i], 1);
+        pin_mode(init_high[i], 1u, 0u, 0u);
+    }
+    for (i = 0; i < 4u; i++) {
+        pin_write(p_led[i], BOARD_LEDS_INVERTED);   /* off */
+        pin_mode(p_led[i], 1u, 0u, 0u);
+    }
 }
 
 void hw_init(void)
 {
     unsigned i;
 
+#ifdef HW_HAVE_CHIPS
+    for (i = 0; i < sizeof(smart) / sizeof(smart[0]); i++) {
+        if (!smart[i].direct)
+            out_spi |= 1u << (smart[i].slot - 1u);
+        else if (CHIP_LOW_ON(smart[i].kind))
+            out_inv |= 1u << (smart[i].slot - 1u);
+    }
+#endif
+    /* board power-management enable (rusEFI enableBoardOnStartUp): on from start-up */
+    if (p_pwr.port) {
+        pin_write(p_pwr, 1);
+        pin_mode(p_pwr, 1u, 0u, 0u);
+    }
     /* trigger and frequency inputs: plain inputs (the board conditions them) */
     pin_mode(p_crank, 0u, 0u, 0u);
     pin_mode(p_cam, 0u, 0u, 0u);
@@ -187,10 +258,21 @@ void hw_map_outputs(const struct ce_cfg *c)
         aux_out[k] = valid_out(aux[k]);
         used[aux_out[k]] = 1;
     }
-    /* outputs with no job any more go low */
+    /* outputs with no job any more go off */
     for (k = 1; k <= N_OUTS; k++)
         if (!used[k])
-            pin_write(outs[k - 1], 0);
+            slot_write((unsigned)k, 0);
+}
+
+void hw_board_controls(const struct ce_cfg *c)
+{
+#ifdef BOARD_CONTROLS
+#define HW_CTL(port_, bit_, level_) do { pin p_; p_.port = (port_); p_.bit = (bit_); pin_write(p_, (level_)); } while (0)
+    BOARD_CONTROLS(c, HW_CTL);
+#undef HW_CTL
+#else
+    (void)c;
+#endif
 }
 
 void hw_aux_write(uint32_t mask)
@@ -199,7 +281,7 @@ void hw_aux_write(uint32_t mask)
     for (i = 0; i < CE_NAUX; i++) {
         unsigned o = aux_out[i];
         if (o != 0u)
-            pin_write(outs[o - 1u], (int)((mask >> i) & 1u));
+            slot_write(o, (int)((mask >> i) & 1u));
     }
 }
 
@@ -235,7 +317,7 @@ void hw_out(int idx, int on)
     if (idx >= 0 && idx < CE_NPIN) {
         unsigned o = chan_out[idx];
         if (o != 0u)
-            pin_write(outs[o - 1u], on);
+            slot_write(o, on);
     } else if (CE_IS_KNOCK(idx)) {
         hw_knock_window(idx - CE_OUT_KNOCK(0), on);   /* not a pin: a sampling window */
     } else if (CE_IS_MAPW(idx)) {
@@ -436,10 +518,11 @@ void hw_drivers(int on)
 
 void hw_leds(int run, int comm, int warn, int err)
 {
-    pin_write(p_led[0], run);
-    pin_write(p_led[1], comm);
-    pin_write(p_led[2], warn);
-    pin_write(p_led[3], err);
+    /* rusEFI's Hellen boards drive their LEDs low = on (LED_PIN_MODE OM_INVERTED) */
+    pin_write(p_led[0], BOARD_LEDS_INVERTED ? !run : run);
+    pin_write(p_led[1], BOARD_LEDS_INVERTED ? !comm : comm);
+    pin_write(p_led[2], BOARD_LEDS_INVERTED ? !warn : warn);
+    pin_write(p_led[3], BOARD_LEDS_INVERTED ? !err : err);
 }
 
 /* --- independent watchdog: LSI ~32 kHz --- */

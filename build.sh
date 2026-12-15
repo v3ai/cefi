@@ -392,25 +392,13 @@ firmware() {
     # stack reserve and the margin still fit and the two Lua heap regions add up to the 55296 bytes
     # that an 8270-byte script needs (ce_lua_heap_min, stm32f405vg.ld). When a branch merges, its
     # real objects replace its stand-in: delete that branch's line, and not before. Lua is merged:
-    # its runtime and heap regions are real in every link. The tune itself is real; sa_cfg_growth grows it to
+    # its runtime and heap regions are real in every link, and so are the smart chips on the boards
+    # that have them (src/plat/stm32f4/chips.c). The tune itself is real; sa_cfg_growth grows it to
     # CE_CFG_RAM_MAX, the most a tune may declare.
     mkdir -p "$FW/budget"
     cat > "$FW/budget/standin.c" <<'EOF'
 #include "ce_cfg.h"
 #include "ce_cfg2.h"
-/* the smart chips: the board's (CE_CHIPS_* from its board.h, passed as -D by build.sh like the core and platform get them)
-   or, for a board that declares none, a conservative upper bound: the largest reduced configuration, TLE8888 + MC33810 +
-   TLE6240 (848 bytes), is at least as big as any single real F4 board's set (microRusEFI's TLE8888 472, four TLE9104
-   808, an L9779 832). It is not a real board (rusEFI's Subaru EG33 is an F7 board with two MC33810, a TLE6240 and an
-   MC33972). */
-#ifndef CE_CHIPS_N_TLE9104
-#define CE_CHIPS_N_TLE9104 0
-#define CE_CHIPS_HAVE_TLE8888 1
-#define CE_CHIPS_HAVE_MC33810 1
-#define CE_CHIPS_HAVE_L9779 0
-#define CE_CHIPS_HAVE_TLE6240 1
-#endif
-#include "ce_chips.h"
 #include "ce_act.h"
 #include "ce_igx.h"
 #include "ce_boostx.h"
@@ -446,7 +434,6 @@ struct { ce_limp limp; ce_launch launch; ce_trq trq; ce_nos nos; ce_als als; ce_
 struct { ce_accel accel; ce_fuelout out; ce_pmap pmap; ce_accel_cfg accel_view; ce_crank_cfg crank_view; ce_inj_cfg inj_view; } sa_transient;
 struct { ce_etbs etbs; ce_etb_env env; ce_thr thr; ce_mfi mfi; } sa_etb;             /* its sensors are the sensor layer's since step 9a */
 cea_rt sa_act;                              /* the actuator libraries' state (step 9d): the real object; a stand-in for the platform's cea_rt until the platform instances it and sets ce_engine.act */
-ce_chips sa_chips;                          /* the board's smart chips, or the conservative bound above: the real object sized by the macros above (no firmware board declares chips yet) */
 struct { ce_pt2001 pt; ce_gdi_status status; ce_hpfp hpfp; ce_gdi_out out; ce_gdi_comms comms; ce_gdi_tx tx; ce_gdi_lag lag; } sa_gdi;
 struct { ce_logan logan; ce_tadc tadc; ce_temu temu; ce_tcomp tcomp; ce_tscope scope; } sa_trigio;
 ce_wchart sa_sniffer;                       /* the engine sniffer (WAVE_LOGGING_SIZE 5000), a buffer of its own as on rusEFI's F4 */
@@ -472,7 +459,7 @@ struct { ce_ts ts; ce_tscan can; } sa_tscan;
 unsigned char sa_caches[3000];              /* the libraries' derived caches (computed values only, rule R4; the libraries' run-time state has its own rows) */
 EOF
     KEEP=sa_cfg_growth,sa_ignidle,sa_fuel2,sa_transient,sa_etb
-    KEEP=$KEEP,sa_act,sa_chips,sa_xd,sa_gdi,sa_trigio,sa_sniffer,sa_sd,sa_tscan,sa_caches
+    KEEP=$KEEP,sa_act,sa_xd,sa_gdi,sa_trigio,sa_sniffer,sa_sd,sa_tscan,sa_caches
     # shellcheck disable=SC2086
     ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Isrc/core $CHIPSDEF -c "$FW/budget/standin.c" -o "$FW/budget/standin.o"
     U=
@@ -674,6 +661,7 @@ ethcheck() {
 uart2check() {
     find_cross
     for b in $(ls src/boards); do
+        [ -f "src/boards/$b/board.h" ] || continue    # src/boards/shared: pin-name headers, not a board
         ${CROSS}gcc -std=c99 $ARMFLAGS -Os -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes \
             -DCE_BOARD_RAM -DCE_CB_BUSES=2 -Isrc/core -I"src/boards/$b" -Isrc/plat/stm32f4 -Isrc/lua \
             -DBOARD_TS_UART2=3u -fsyntax-only \
@@ -699,6 +687,8 @@ wificheck() {
 
 all_boards() {
     for b in $(ls src/boards); do
+        # shared pin-name headers (src/boards/hellen, shared) are not boards
+        [ -f "src/boards/$b/board.h" ] || continue
         BOARD=$b
         firmware
     done
