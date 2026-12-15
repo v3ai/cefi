@@ -103,6 +103,7 @@
         (c)->tps_v0 = 0; (c)->tps_v1 = 5000; \
         CE_SETB(c, boardUseTempPullUp, 1);   /* the board default: boardUseTempPullUp = true */ \
         HELLEN_TUNE(c, 4700); \
+        (c)->adcVcc = 3.0f;    /* rusEFI's default: this board's configuration does not call setHellenAnalogDividers */ \
         (c)->ign_mode = CE_IGN_COP;   /* ignitionMode = IM_INDIVIDUAL_COILS */ \
         (c)->inj_mode = CE_INJ_SEQ;   /* rusEFI's base: IM_SEQUENTIAL */ \
         (c)->vvt_cam_mode1 = 1; (c)->vvt_cam_mode2 = 1;   /* vvtMode[0], [1] VVT_SINGLE_TOOTH */ \

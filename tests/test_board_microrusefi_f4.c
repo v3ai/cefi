@@ -122,6 +122,7 @@ void test_board_microrusefi_f4(void)
     EQ(c.an_div, 1680);
     EQ(c.vbat_div, 8232);
     EQ(c.vref, 3300);
+    FLT_EQ(c.adcVcc, 3.3f);           /* microrusefi board configuration */
     EQ(BOARD_NTC_PULLUP, 2700);
     for (k = 0; k < 16; k++) {
         EQ(c.clt_mv[k], ntc[k]);

@@ -799,6 +799,7 @@ int hw_sd_write(void *ctx, p_u32 lba, const unsigned char *buf)
 #else /* no card slot on this board (a board without BOARD_SD_SPI, e.g. the Frankenso) */
 void hw_sd_tick(void) { }
 int hw_sd_init_step(void) { return -1; }
+p_u32 hw_sd_blocks(void) { return 0u; }
 int hw_sd_read(void *ctx, p_u32 lba, unsigned char *buf)
 {
     (void)ctx; (void)lba; (void)buf;

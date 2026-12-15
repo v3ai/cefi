@@ -64,6 +64,7 @@ void test_board_proteus(void)
         /* setupVbatt: vbattDividerCoeff 92 / 10; enableSoftwareKnock */
         EQ(c.vbat_div, 9200);
         EQ(c.knock_on, 1);
+        FLT_EQ(c.adcVcc, 3.3f);       /* proteus board configuration */
         for (i = 0; i < 10; i++)
             EQ(got[i], adc[i]);
         /* PROTEUS_DIGITAL_1 (the default trigger input), 2, 3, 5; knock ADC3_IN14 = PF4 */

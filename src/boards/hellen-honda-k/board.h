@@ -79,12 +79,17 @@
         (c)->pin_cel = 13; (c)->pin_tach = 14; (c)->pin_ls7 = 0; \
         (c)->map_v0 = 500; (c)->map_p0 = 114; (c)->map_v1 = 4800; (c)->map_p1 = 1707; \
         HELLEN_TUNE(c, 4700); \
+        (c)->adcVcc = 3.0f;    /* rusEFI's default: this board's configuration does not call setHellenAnalogDividers */ \
         /* hellen_honda_k_boardDefaultConfiguration() calls setHondaK() (rusEFI engine type 90): the K24, \
            its 12+1 crank wheel and its two cams, synced on the exhaust cam (PIN_CAM2), are this board's \
            factory engine; the board's own settings follow */ \
         (void)ce_etype_preset((c), 90, BOARD_NTC_PULLUP, BOARD_NTC_VSUP_MV); \
         (c)->tps_v0 = 500; (c)->tps_v1 = 3250;       /* setTPS1Calibration(100, 650) */ \
         (c)->knock_on = 1;            /* enableSoftwareKnock = true */ \
+        CE_SETB((c), enableKline, 1); /* the K-line to the body computer: kLineBaudRate 9600, hondaKcltGaugeAdder 50 */ \
+        (c)->kLineBaudRate = 9600; \
+        (c)->hondaKcltGaugeAdder = 50; \
+        CE_SETB((c), verboseKLine, 0); \
     } while (0)
 
 /* inputs (each on its own EXTI line number) */

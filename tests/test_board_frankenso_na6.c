@@ -33,6 +33,7 @@ void test_board_frankenso_na6(void)
     }
     EQ(c.vbat_div, 8600);
     EQ(c.vref, 3000);
+    FLT_EQ(c.adcVcc, 3.0f);           /* rusEFI's default (the Frankenso sets none) */
     memset(page, 0, sizeof(page));
     ce_cfg_encode(&c, page);
     t_mix(page, sizeof(page));

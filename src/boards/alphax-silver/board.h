@@ -119,6 +119,7 @@
         (c)->inj_mode = CE_INJ_SEQ;   /* rusEFI's base (IM_SEQUENTIAL) */ \
         CE_SETB(c, boardUseTempPullUp, 1);   /* setupDefaultSensorInputs() */ \
         HELLEN_TUNE(c, 4700); \
+        (c)->adcVcc = 3.0f;    /* rusEFI's default: this board's configuration does not call setHellenAnalogDividers */ \
     } while (0)
 
 /* Inputs. rusEFI's silver sets no trigger input (the user picks one): cefi takes the

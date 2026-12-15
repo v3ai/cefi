@@ -218,7 +218,7 @@ curves about 2 KB, the Lua script 8000 bytes.
   | gdi (`ce_pt2001` 136, `ce_gdi_status` 68, `ce_hpfp` 68, `ce_gdi_out` 20, `ce_gdi_tx` 12, `ce_gdi_comms` 8, `ce_gdi_lag` 8) | 320 | object |
   | trigio (`ce_logan` 220, `ce_tadc` 156, `ce_temu` 152, `ce_tcomp` 64, `ce_tscope` 40) | 632 | object |
   | the engine sniffer (`ce_wchart`, rusEFI `WAVE_LOGGING_SIZE` 5000; a buffer of its own, as on rusEFI's F4) | 5076 | object |
-  | smart chips (`ce_chips`: the board's, or for a board that declares none a TLE8888, an MC33810 and a TLE6240, at least as big as any single real F4 board's set) | 856 | object |
+  | smart chips (`ce_chips` and the SPI glue of `src/plat/stm32f4/chips.c`, real since step 10d on the boards that have them, the board's set: alphaX Silver 640, Silver rev A 440, microRusEFI 496, the legacy microRusEFI about 500, measured as the board's statics over a board without chips; none on the boards without, these two among them; before step 10d a stand-in of 856 for TLE8888 + MC33810 + TLE6240) | 0 | real |
   | the SD card (`sa_sd`), what it adds to the `logger` it replaces: `ce_sdm` 2876 (the file system 1712 of it), `ce_dtc_past` 76, the largest of the three writers 1000 (DTC freeze frame: `ce_sdw_dtc` 920 and `ce_dtcm` 80; tooth log 820; MLG 820), `ce_wbsd` 672 (616 before step 10b: it reads for `ce_wbc`), less 1996 | 2628 | object |
   | step 10a, the external devices (`ce_extdev`, merged: pin repository 1856, I2C manager 440, GPIO hub 296, SENT 212 and the chips; the plan's drv-io 3492 + drv-sens 1208). The real object, linked as `sa_xd` because no firmware instances it yet; its platform side (`ce_xd_io`, a const call table) is not written and **not counted** | 4276 | object |
   | step 10b, TunerStudio over CAN (`BOARD_TS_CAN`; rusEFI's F4 `efifeatures.h` sets `EFI_CAN_SERIAL` wherever there is CAN; off on these boards so far): its real objects as a board links them, `sa_tscan`: a `ce_ts` 1088 and a `ce_tscan` 768 (`ce_tscan_serve` feeds the protocol from the receive queue in place: the 68 of a buffer between them are gone; 3628 before lever 3; 764 before the review of 10b, which keeps whether the protocol has more of the answer it last sent) | 1856 | object |
@@ -227,8 +227,8 @@ curves about 2 KB, the Lua script 8000 bytes.
   | alignment | 8 | measured |
   | stack reserve `ce_stack_min` | 12288 | measured + design |
   | `ce_ram_margin`, never allocated (4096 in the plan; 3840 since step 4d, L7 in part) | 3840 | design |
-  | Lua heap, region 0 (what is left) | 55088 | measured |
-  | proteus-f4: the TunerStudio UART of step 10c (merged: `c1`, the channel with its `ce_ts`, 1504; `dma1`, the DMA ring, 512; 8 of alignment; 3736 before lever 3), which leaves region 0 53064 | 2024 | real |
+  | Lua heap, region 0 (what is left) | 55944 | measured |
+  | proteus-f4: the TunerStudio UART of step 10c (merged: `c1`, the channel with its `ce_ts`, 1504; `dma1`, the DMA ring, 512; 8 of alignment; 3736 before lever 3), which leaves region 0 53920 | 2024 | real |
 
   | Lua heap, every branch merged | SRAM | CCM | Total | over `CE_LUA_HEAP_MIN` 55296 |
   |---|---:|---:|---:|---:|
@@ -244,10 +244,13 @@ curves about 2 KB, the Lua script 8000 bytes.
   | after the review of 10b, proteus-f4 (the same before and after the review: the 4 fit in its alignment) | 53072 | 6352 | 59424 | +4128 |
   | step 10c merged (no stand-in of it left: the USB drives, and on proteus-f4 the TunerStudio UART and the Bluetooth setup, are linked), miata-ecus | 55088 | 6568 | 61656 | +6360 |
   | step 10c merged, proteus-f4 | 53064 | 6352 | 59416 | +4120 |
+  | step 10d merged (the chips stand-in gone, the real chips on the four boards that have them), miata-ecus and every Hellen and uaEFI board | 55944 | 6568 | 62512 | +7216 |
+  | step 10d merged, proteus-f4 and proteus-f4-vr | 53920 | 6352 | 60272 | +4976 |
+  | step 10d merged, the least of the boards with chips: alphax-silver | 55304 | 6568 | 61872 | +6576 |
 
   55296 is the measured need of an 8270-byte dense script (an 8000-byte one needs about 54.1 KB). Off on the F405, as in rusEFI: the
-  knock spectrogram, the perf trace, the histograms (11176 + 3616) and `ce_net`. Step 10d takes the conservative chip set (856) away on the boards
-  without smart chips, these two among them.
+  knock spectrogram, the perf trace, the histograms (11176 + 3616) and `ce_net`. Step 10d took the conservative chip set (856) away: the boards
+  without smart chips, these two among them, have 856 more; the four with chips link their own set.
 
   Three levers, each the way rusEFI does it:
 
@@ -837,6 +840,52 @@ curves about 2 KB, the Lua script 8000 bytes.
   board's values again (`ce_cfg_preset_board`). Page 1 gets no field. The engine presets
   (`ce_etype`, rusEFI's engine types) write the fields of pages 2 and 4 too (`ce_etype_p2.c`). **The smart chips are real** on the four boards that have them
   (`src/plat/stm32f4/chips.c`), so `sa_chips` left the budget link: a board without chips has no object.
+  **Landed on port-integ** (after step 10c): the switches' revision 23 is 27, after 10a's 23 and 24, 10b's 25 and 10c's 26; byte 14636 sits
+  after 10a's I2C bits (14630 - 14633) and `hondaKcltGaugeAdder` (14634). The engine presets set the fields of steps 10a - 10c where rusEFI's preset
+  functions do (read from rusEFI's source, the harness run of the branch predates them): `dynoCarCarMassKg` (the Miata NA 950, NB 1070, M111 1250),
+  the GM Ecotec 3 SENT throttle (`sentEtbType` GM type 1 on `EtbSentInput` 1: LCV, LTG, small block gen 5), `useStepperIdle` (Dodge Ram, GM small
+  block with `stepper_dc_use_two_wires` off), `idleStepperReactionTime` 10 ms (Subaru EG33), `rethrowHardFault` (Hyundai PB). The boards set
+  rusEFI's `adcVcc` 3.3 V where their configuration does (`setHellenAnalogDividers`, Proteus, microRusEFI; the Honda K, alphaX 8chan and Silver
+  boards and the Frankenso keep rusEFI's 3.0), the uaEFI the secondary TunerStudio UART on D5 / D6 (`setHellenUart2`), the Honda K its K-line
+  (on, 9600 baud). Pins of the drivers (`lps25BaroSensor*`, the accelerometer and MAX3185x chip selects, the stepper's pins) stay unset: they are the
+  board's output and input numbers in cefi and no board has those devices on its list yet. Two build fixes the two steps needed together: a
+  board without an SD card slot (the Frankenso, the legacy microRusEFI) links the USB drive's `hw_sd_blocks` (step 10c) as 0, and `uart2check`
+  skips `src/boards/shared` as `all_boards` does.
+  Every F4 board at the landing of step 10d (`./build.sh boards`; SRAM and CCM in bytes; the firmware's own Lua heap, and the budget link's with
+  every stand-in, against `CE_LUA_HEAP_MIN` 55296):
+
+  | Board | text | bss | SRAM statics | CCM used | Lua heap SRAM + CCM | budget link SRAM + CCM | over 55296 |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | alphax-silver | 653208 | 92212 | 34404 | 57824 | 80536 + 7712 = 88248 | 55304 + 6568 = 61872 | +6576 |
+  | alphax-silver-reva | 652576 | 92012 | 34204 | 57824 | 80736 + 7712 = 88448 | 55504 + 6568 = 62072 | +6776 |
+  | frankenso-na6 | 647680 | 91488 | 33680 | 57824 | 81264 + 7712 = 88976 | 56024 + 6568 = 62592 | +7296 |
+  | hellen-112-17 | 649544 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | hellen-alphax-2chan | 649552 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | hellen-alphax-4chan | 649576 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | hellen-alphax-8chan | 649696 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | hellen-alphax-8chan-reva | 649640 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | hellen-gm-e67 | 649696 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | hellen-honda-k | 649648 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | hellen-miata-na6 | 649776 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | hellen-miata-na96 | 649768 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | hellen-miata-nb1 | 649792 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | hellen-miata-nb2 | 649920 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | hellen-small-can-board | 648960 | 91564 | 33756 | 57824 | 81184 + 7712 = 88896 | 55952 + 6568 = 62520 | +7224 |
+  | hellen121nissan | 649536 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | hellen121vag | 649624 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | hellen128 | 649568 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | hellen154hyundai | 649592 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | hellen88bmw | 649528 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | miata-ecus | 676464 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | microrusefi-f4 | 653856 | 92068 | 34260 | 57824 | 80680 + 7712 = 88392 | 55448 + 6568 = 62016 | +6720 |
+  | microrusefi-legacy-f4 | 652192 | 91992 | 34184 | 57824 | 80760 + 7712 = 88472 | 55520 + 6568 = 62088 | +6792 |
+  | proteus-f4 | 653688 | 93808 | 35784 | 58040 | 79160 + 7496 = 86656 | 53920 + 6352 = 60272 | +4976 |
+  | proteus-f4-vr | 653688 | 93808 | 35784 | 58040 | 79160 + 7496 = 86656 | 53920 + 6352 = 60272 | +4976 |
+  | uaefi | 649520 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+  | uaefi121 | 649472 | 91572 | 33764 | 57824 | 81176 + 7712 = 88888 | 55944 + 6568 = 62512 | +7216 |
+
+  The boards with smart chips pay for them in SRAM (alphaX Silver 640, rev A 440, microRusEFI 496); the legacy microRusEFI and the Frankenso
+  have no SD card slot (80 bytes less). proteus-f4-vr is proteus-f4 with the VR inputs (the same header, the TunerStudio UART included).
 
 ## Adding a field
 

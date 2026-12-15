@@ -40,6 +40,7 @@
         (c)->vref = 3300; \
         (c)->an_div = 2000; \
         (c)->vbat_div = 5853; \
+        (c)->adcVcc = 3.3f;    /* rusEFI setHellenAnalogDividers (and the microRusEFI's board configuration) */ \
         for (j_ = 0; j_ < 16; j_++) { \
             (c)->clt_mv[j_] = ntc_mv_[j_]; \
             (c)->clt_t[j_] = ntc_t_[j_]; \

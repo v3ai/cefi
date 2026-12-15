@@ -64,6 +64,13 @@ void test_board_hellen_honda_k(void)
         EQ(c.vref, 3300);
         EQ(c.an_div, 2000);
         EQ(c.vbat_div, 5853);
+        /* adcVcc stays rusEFI's 3.0 (this board does not call setHellenAnalogDividers); the K-line of
+           hellen_honda_k_boardDefaultConfiguration() */
+        FLT_EQ(c.adcVcc, 3.0f);
+        EQ(CE_B(&c, enableKline), 1);
+        EQ(c.kLineBaudRate, 9600);
+        EQ(c.hondaKcltGaugeAdder, 50);
+        EQ(CE_B(&c, verboseKLine), 0);
         /* the thermistor tables rise as the temperature falls */
         for (i = 1; i < 16; i++)
             CHECK(c.clt_mv[i] > c.clt_mv[i - 1] && c.clt_t[i] < c.clt_t[i - 1]);

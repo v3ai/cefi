@@ -64,6 +64,7 @@ void test_board_hellen_alphax_8chan(void)
         EQ(c.vref, 3300);
         EQ(c.an_div, 2000);
         EQ(c.vbat_div, 5853);
+        FLT_EQ(c.adcVcc, 3.0f);       /* rusEFI's default: no setHellenAnalogDividers on this board */
         /* the thermistor tables rise as the temperature falls */
         for (i = 1; i < 16; i++)
             CHECK(c.clt_mv[i] > c.clt_mv[i - 1] && c.clt_t[i] < c.clt_t[i - 1]);

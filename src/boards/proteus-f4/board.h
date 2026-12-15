@@ -43,6 +43,7 @@
         (c)->pin_iacv = 13; (c)->pin_vvt = 14; (c)->pin_boost = 15; (c)->pin_alt = 16; \
         (c)->pin_ac = 0; (c)->pin_cel = 0; (c)->pin_tach = 0; (c)->pin_ls7 = 0; \
         (c)->vbat_div = 9200; \
+        (c)->adcVcc = 3.3f;           /* proteus board configuration */ \
         (c)->clt_bias_resistor = 2700; (c)->iat_bias_resistor = 2700;     /* PROTEUS_DEFAULT_AT_PULLUP */ \
         (c)->knock_on = 1;            /* proteus_boardDefaultConfiguration: enableSoftwareKnock */ \
     } while (0)

@@ -233,6 +233,7 @@ static void miata_na(ce_cfg *c)
     c->clt_resistance_2 = 1150.0f; c->clt_resistance_3 = 330.0f; c->iat_tempC_2 = 40.0f; c->iat_tempC_3 = 80.0f;
     c->iat_resistance_1 = 16150.0f; c->iat_resistance_2 = 1150.0f; c->iat_resistance_3 = 330.0f;
     c->vssGearRatio = 1122; c->engineChartSize = 200UL; c->fan2AcMode = 1;
+    c->dynoCarCarMassKg = 950;
 }
 
 /* the idle PID and the bore of the 1.6 and 1994 cars */
@@ -262,7 +263,7 @@ static void miata_nb(ce_cfg *c)
     COPY(c->injector_battLagCorrTable, t_injector_battLagCorrTable); c->alternatorControl_pFactor = 16.0f;
     c->alternatorControl_iFactor = 8.0f; c->alternatorControl_dFactor = 0.1f; c->alternatorControl_offset = 20;
     c->alternatorControl_periodMs = 10; FILL(c->alternatorVoltageTargetTable, 140);
-    CE_SETB(c, isAlternatorControlEnabled, 1);
+    CE_SETB(c, isAlternatorControlEnabled, 1); c->dynoCarCarMassKg = 1070;
 }
 
 /* setMazdaMiataEngineNB2Defaults() and setMazdaMiataNB2() (mazda_miata_vvt.cpp) */
@@ -310,7 +311,7 @@ static void mercedes_m111(ce_cfg *c)
     c->tps1SecondaryMax = 926; c->throttlePedalUpVoltage = 0.38f; c->throttlePedalWOTVoltage = 4.77f;
     c->throttlePedalSecondaryUpVoltage = 4.64f; c->throttlePedalSecondaryWOTVoltage = 2.47f; c->etb_pFactor = 5.12f;
     c->etb_iFactor = 47.0f; c->etb_dFactor = 0.088f; c->etb_offset = 0; c->canVssNbcType = 1;
-    CE_SETB(c, enableCanVss, 1); c->canNbcType = 5;
+    CE_SETB(c, enableCanVss, 1); c->canNbcType = 5; c->dynoCarCarMassKg = 1250;
 }
 
 /* setNissanVqEngineConfig() (nissan_vq.cpp) */
@@ -327,6 +328,19 @@ static void dodge_sensors(ce_cfg *c)
     c->clt_resistance_1 = 336660.0f; c->clt_resistance_2 = 7550.0f; c->clt_resistance_3 = 390.0f;
     c->iat_tempC_1 = -40.0f; c->iat_tempC_2 = 30.0f; c->iat_tempC_3 = 120.0f; c->iat_resistance_1 = 336660.0f;
     c->iat_resistance_2 = 7550.0f; c->iat_resistance_3 = 390.0f;
+}
+
+/* setGmEcotec3() (gm_sbc.cpp): the throttle on SENT input 1 (its analog channels are the board's) */
+static void gm_ecotec3(ce_cfg *c)
+{
+    c->sentEtbType = 1; c->EtbSentInput = 1;   /* SentEtbType::GM_TYPE_1, SentInput::INPUT1 */
+}
+
+/* setDodgeRam1996() (dodge_ram.cpp): the sensors and the stepper idle valve */
+static void e_setDodgeRam1996(ce_cfg *c)
+{
+    dodge_sensors(c);
+    CE_SETB(c, useStepperIdle, 1);
 }
 
 /* what the three BMW M73 presets share (bmw_m73.cpp, bmw_m73_mre.cpp, bmw_m73_proteus.cpp) */
@@ -563,6 +577,7 @@ static void e_setGmLcv(ce_cfg *c)
 {
     gdi_fueling(c);
     gm_gdi(c);
+    gm_ecotec3(c);
     c->map_sensor_type = 13; c->hpfpCamLobes = 4; COPY(c->hpfpLobeProfileAngle, t_hpfpLobeProfileAngle);
 }
 
@@ -571,6 +586,7 @@ static void e_setGmSbcGen5(ce_cfg *c)
 {
     gdi_fueling(c);
     gm_gdi(c);
+    gm_ecotec3(c);
     c->map_sensor_type = 13; c->hpfpPumpVolume = 490; c->hpfpCamLobes = 3;
 }
 
@@ -579,6 +595,7 @@ static void e_setGmLtg(ce_cfg *c)
 {
     gdi_fueling(c);
     gm_gdi(c);
+    gm_ecotec3(c);
     c->hpfpCamLobes = 4; COPY(c->hpfpLobeProfileAngle, t_hpfpLobeProfileAngle);
 }
 
@@ -648,6 +665,7 @@ static void e_setSubaruEG33Defaults(ce_cfg *c)
     c->cylinderBankSelect1 = 0; c->cylinderBankSelect2 = 1; c->cylinderBankSelect3 = 0; c->cylinderBankSelect4 = 1;
     c->cylinderBankSelect5 = 0; c->cylinderBankSelect6 = 1; CE_SETB(c, canWriteEnabled, 0);
     FILL(c->crankingCycleBaseFuel, 5.0f); c->maxAcRpm = 60; c->tachPulsePerRev = 2000;
+    c->idleStepperReactionTime = 10.0f;
 }
 
 /* setMazdaMiataNA94() (mazda_miata_1_6.cpp): 80 MAZDA_MIATA_NA94 */
@@ -709,6 +727,7 @@ static void e_setGmSbc(ce_cfg *c)
     c->map_sensor_type = 13; c->clt_tempC_1 = -40.0f; c->clt_tempC_2 = 40.0f; c->clt_tempC_3 = 130.0f;
     c->clt_resistance_1 = 100000.0f; c->clt_resistance_2 = 1459.0f; c->clt_resistance_3 = 70.0f; c->etbFunctions1 = 0;
     c->etbFunctions2 = 0; CE_SETB(c, stepperDcInvertedPins, 0); CE_SETB(c, useHbridgesToDriveIdleStepper, 1);
+    CE_SETB(c, useStepperIdle, 1); CE_SETB(c, stepper_dc_use_two_wires, 0);   /* setStepperHw() */
     c->gppwm1_pwmFrequency = 0; FILL(c->gppwm1_table, 200);
 }
 
@@ -724,6 +743,7 @@ static void e_setHyundaiPb(ce_cfg *c)
     c->etbIdleThrottleRange = 6.0f; CE_SETB(c, disableEtbWhenEngineStopped, 1); c->hpfpCamLobes = 4;
     c->mc33_hpfp_i_peak = 100; c->mc33_hpfp_i_hold = 40; COPY(c->hpfpLobeProfileAngle, t_hpfpLobeProfileAngle);
     COPY(c->vvtTable1, t_vvtTable1_T2); COPY(c->vvtTable2, t_vvtTable2);
+    CE_SETB(c, rethrowHardFault, 1);
 }
 
 static const struct {
@@ -765,7 +785,7 @@ static const struct {
     { 56, e_setSubaru2011 },
     { 62, e_setMreVwPassatB6 },
     { 63, e_setEngineBMW_M73_Proteus },
-    { 64, dodge_sensors },
+    { 64, e_setDodgeRam1996 },
     { 65, e_setGmLnf },
     { 66, e_setHondaObd1 },
     { 67, e_setFordEcoboost },

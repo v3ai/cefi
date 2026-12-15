@@ -156,6 +156,7 @@ void test_board_alphax_silver(void)
     /* analog front end: Hellen dividers, 3.3 V, 4.7k pull-ups; MAP is the on-board H144_IN_MAP2 */
     EQ(c.an_div, 2000);
     EQ(c.vbat_div, 5853);
+    FLT_EQ(c.adcVcc, 3.0f);           /* rusEFI's default: no setHellenAnalogDividers on this board */
     EQ(c.vref, 3300);
     EQ(BOARD_NTC_PULLUP, 4700);
     for (k = 0; k < 16; k++) {

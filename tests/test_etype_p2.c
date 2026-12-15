@@ -447,7 +447,25 @@ static const p2row want[] = {
     { 104, "10,0,30,35,35,35,30,20,10,0,30,35,35,35,30,20,10,0,30,35,35,35,30,20,10" },
     { 104, "vvtTable2=50,50,50,50,50,40,40,40,50,50,50,50,50,40,40,40,50,50,50,50,50,40,40,40,50,50,50,50," },
     { 104, "40,40,40,40,50,50,50,50,40,40,40,40,50,50,50,50,40,40,40,40,50,50,50,50,40,40,40,40,50,50,50," },
-    { 104, "50,40,40,40,40" }
+    { 104, "50,40,40,40,40" },
+    /* the fields of steps 10a (drivers), 10b (console) and 10c (connectivity), which were not on the tune of the run
+       above: read from the preset functions of rusEFI 4185dc5 (pins and pin modes stay the board's, as above) */
+    { 10, "dynoCarCarMassKg=950" },              /* miataNAcommonEngineSettings() */
+    { 34, "dynoCarCarMassKg=950" },
+    { 41, "dynoCarCarMassKg=950" },
+    { 80, "dynoCarCarMassKg=950" },
+    { 69, "dynoCarCarMassKg=1070" },             /* setCommonMazdaNB() */
+    { 83, "dynoCarCarMassKg=1070" },
+    { 86, "dynoCarCarMassKg=1070" },
+    { 36, "dynoCarCarMassKg=1250" },             /* setMercedesM111EngineConfiguration() */
+    { 68, "dynoCarCarMassKg=1250" },
+    { 47, "sentEtbType=1 EtbSentInput=1" },      /* setGmEcotec3(): GM_TYPE_1 on SENT input 1 */
+    { 49, "sentEtbType=1 EtbSentInput=1" },
+    { 55, "sentEtbType=1 EtbSentInput=1" },
+    { 64, "useStepperIdle=1" },                  /* setDodgeRam1996() */
+    { 70, "idleStepperReactionTime=1e+01" },     /* setSubaruEG33Defaults() */
+    { 98, "useStepperIdle=1 stepper_dc_use_two_wires=0" },   /* setStepperHw() */
+    { 104, "rethrowHardFault=1" }                /* setHyundaiPb() */
 };
 
 #define NWANT ((int)(sizeof(want) / sizeof(want[0])))

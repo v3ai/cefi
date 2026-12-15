@@ -67,6 +67,9 @@ void test_board_uaefi(void)
         EQ(c.vref, 3300);
         EQ(c.an_div, 2000);
         EQ(c.vbat_div, 5853);
+        FLT_EQ(c.adcVcc, 3.3f);       /* setHellenAnalogDividers */
+        EQ(c.binarySerialRxPin, 1 + 16 * 3 + 5);    /* setHellenUart2: D5, D6 */
+        EQ(c.binarySerialTxPin, 1 + 16 * 3 + 6);
         /* the thermistor tables rise as the temperature falls */
         for (i = 1; i < 16; i++)
             CHECK(c.clt_mv[i] > c.clt_mv[i - 1] && c.clt_t[i] < c.clt_t[i - 1]);

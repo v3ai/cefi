@@ -76,6 +76,8 @@
         (c)->knock_on = 1;            /* enableSoftwareKnock = true */ \
         (c)->fps_comp = 1;            /* injectorCompensationMode = ICM_FixedRailPressure, */ \
         (c)->fps_ref = 3000; (c)->fps_rail = 3000;   /* fuelReferencePressure 300 kPa (rusEFI default) */ \
+        (c)->binarySerialRxPin = 54;  /* setHellenUart2: D5 (CE_TSCH_PIN(3, 5)), the secondary TunerStudio UART */ \
+        (c)->binarySerialTxPin = 55;  /* D6 */ \
     } while (0)
 
 /* inputs (each on its own EXTI line number) */
