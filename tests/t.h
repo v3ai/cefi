@@ -101,6 +101,7 @@ void test_bit(void);
 void test_rev(void);
 void test_p4(void);
 void test_store2(void);
+void test_upgrade(void);
 void test_f32(void);
 void test_tab(void);
 void test_gen(void);

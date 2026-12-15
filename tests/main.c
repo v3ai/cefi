@@ -65,6 +65,7 @@ int main(void)
     test_rev();
     test_p4();
     test_store2();
+    test_upgrade();
     test_f32();
     test_tab();
     test_gen();
